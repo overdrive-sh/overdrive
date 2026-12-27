@@ -45,7 +45,7 @@ use clap::{ArgGroup, Parser};
 use color_eyre::eyre::{Result, WrapErr};
 use serde::Serialize;
 
-use quint::render::{MAX_RUNS_PER_CHUNK, Spec};
+use quint::render::MAX_RUNS_PER_CHUNK;
 use quint::verdict::Verdict;
 use quint::{Quint, Validation as TraceValidation};
 
@@ -56,7 +56,7 @@ use overdrive_sim::{
     spec_coverage,
 };
 
-/// Quint trace validation: the mapping, the renderer, the verdicts and the `quint` spawn. The
+/// Quint trace validation: the renderer, the verdicts and the `quint` spawn. The
 /// library names none of them (ADR-0401, ADR-0402).
 mod quint;
 
@@ -421,16 +421,6 @@ fn validation_reserve(traces: usize) -> Duration {
     VALIDATION_ESTIMATE_PER_CHUNK.saturating_mul(chunks)
 }
 
-/// The mapped spec a scenario is validated against, when it has one: the gateway, until it is
-/// bound to its spec. A scenario bound by the library is found through `spec_coverage`.
-const fn spec_of_scenario(scenario: Invariant) -> Option<Spec> {
-    match scenario {
-        Invariant::GatewayApplicationGenerationLifecycleIsSafe
-        | Invariant::GatewayApplicationShutdownConverges => Some(Spec::GatewayApplication),
-        _ => None,
-    }
-}
-
 /// Where a trace came from, and so how its failure reproduces.
 #[derive(Debug, Clone)]
 enum Origin {
@@ -488,9 +478,12 @@ impl<'quint> Validation<'quint> {
                     scenario: result.name.clone(),
                     trace: trace.clone(),
                 });
-            } else if result.name.parse().ok().is_some_and(|scenario: Invariant| {
-                spec_of_scenario(scenario).is_some() || binding_of_scenario(scenario).is_some()
-            }) {
+            } else if result
+                .name
+                .parse()
+                .ok()
+                .is_some_and(|scenario: Invariant| binding_of_scenario(scenario).is_some())
+            {
                 self.untraced.push((origin.clone(), result.name.clone()));
             }
         }
@@ -608,11 +601,11 @@ impl PendingTrace {
     }
 }
 
-/// The specs the invocation validates against, mapped ones and library bindings; both empty when
-/// validation is off or no scenario of the invocation has a spec.
-fn specs_involved(args: &Args) -> (Vec<Spec>, Vec<&'static SpecBinding>) {
+/// The spec bindings the invocation validates against; empty when validation is off or no
+/// scenario of the invocation has a spec.
+fn bindings_involved(args: &Args) -> Vec<&'static SpecBinding> {
     if args.validate_every == 0 {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
     let scenario_of_file = |path: &Path| {
         let text = std::fs::read_to_string(path).ok()?;
@@ -623,24 +616,22 @@ fn specs_involved(args: &Args) -> (Vec<Spec>, Vec<&'static SpecBinding>) {
         || args.only.map_or_else(|| Invariant::ALL.to_vec(), |only| vec![only]),
         |path| scenario_of_file(path).into_iter().collect(),
     );
-    let mut specs: Vec<Spec> = scenarios.iter().copied().filter_map(spec_of_scenario).collect();
-    specs.dedup();
     let mut bindings: Vec<&'static SpecBinding> = Vec::new();
     for binding in scenarios.into_iter().filter_map(binding_of_scenario) {
         if !bindings.contains(&binding) {
             bindings.push(binding);
         }
     }
-    (specs, bindings)
+    bindings
 }
 
-/// Probe `quint` for the specs the invocation involves. `Ok(None)` when it involves none.
+/// Probe `quint` for the bindings the invocation involves. `Ok(None)` when it involves none.
 fn probe_quint(args: &Args) -> Result<Option<Quint>, String> {
-    let (specs, bindings) = specs_involved(args);
-    if specs.is_empty() && bindings.is_empty() {
+    let bindings = bindings_involved(args);
+    if bindings.is_empty() {
         return Ok(None);
     }
-    Quint::probe(&specs, &bindings, &dst_artifact_dir()).map(Some)
+    Quint::probe(&bindings, &dst_artifact_dir()).map(Some)
 }
 
 /// The outcome of an invocation `quint` refused before any seed ran.

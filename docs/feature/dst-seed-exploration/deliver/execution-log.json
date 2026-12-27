@@ -638,6 +638,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-27T02:38:57Z"
+    },
+    {
+      "sid": "05-06",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T02:52:32Z"
+    },
+    {
+      "sid": "05-06",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-12-27T03:16:09Z"
+    },
+    {
+      "sid": "05-06",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: pre-authored test fn gids (gateway_application.rs:2996) fails clippy unnecessary_wraps; acceptance designer must fix",
+      "t": "2026-12-27T03:16:09Z"
+    },
+    {
+      "sid": "05-06",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T03:19:30Z"
+    },
+    {
+      "sid": "05-06",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T03:21:45Z"
     }
   ]
 }

@@ -1,8 +1,7 @@
 //! The generated Quint module: chunking, the relative import of the binding's trace module and
 //! one `run` per trace (feature-delta § "Quint trace validation" → "Generated module").
 //!
-//! A run derived in the library renders generically from its binding and its derived steps; the
-//! gateway still renders a mapped trace through its own instance until it is bound to its spec.
+//! A run derived in the library renders generically from its binding and its derived steps.
 //!
 //! The shapes are crate-private to the `dst` binary (ADR-0401).
 
@@ -10,8 +9,6 @@ use std::fmt::Write as _;
 use std::path::{Component, Path};
 
 use overdrive_sim::spec::{Arg, DerivedStep, SpecBinding};
-
-use super::mapping::MappedTrace;
 
 /// The Quint module name of every generated chunk (one module per file).
 pub const CHUNK_MODULE: &str = "dst_chunk";
@@ -22,13 +19,6 @@ pub const MAX_RUNS_PER_CHUNK: usize = 10;
 /// The anchored match that selects exactly the generated runs `trace_1`, `trace_2`, ...: the
 /// spec's own runs never execute, and neither does the start action (`start_trace`).
 pub const RUN_MATCH: &str = "^trace_[0-9]+$";
-
-/// A spec still validated through a mapped trace rather than a derived run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Spec {
-    /// `specs/quint/public-ingress-gateway/gateway_application.qnt`.
-    GatewayApplication,
-}
 
 /// One generated module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,50 +130,15 @@ pub fn render_canary_chunk(
     module_text(&trace_import(binding, module_dir, spec_file), &runs)
 }
 
-/// The import line that restates the spec's instance: imports are not transitive, so every
-/// constant of the spec is bound here, and a drift in its constant list fails typecheck.
-fn import_line(spec: Spec, import_path: &str) -> String {
-    match spec {
-        Spec::GatewayApplication => {
-            format!("import gateway_application(OFF = Set(), REC = true).* from \"{import_path}\"")
-        }
-    }
-}
-
-/// One mapped run: the prelude, then each step's actions as `.then(..)` and its state as
-/// `.expect(..)`.
-fn render_mapped_run(trace: &MappedTrace) -> String {
-    let mut run = format!("{}\n", trace.prelude);
-    for step in &trace.steps {
-        for action in &step.actions {
-            writeln!(run, "    .then({action})").ok();
-        }
-        writeln!(run, "    .expect({})", step.expect).ok();
-    }
-    run
-}
-
-/// Render one chunk (at most [`MAX_RUNS_PER_CHUNK`] traces) of `spec`, imported in place from
-/// `spec_file`, into a module that lives in `module_dir`.
-pub fn render_chunk(
-    spec: Spec,
-    module_dir: &Path,
-    spec_file: &Path,
-    traces: &[MappedTrace],
-) -> RenderedChunk {
-    let import_path = relative_import_path(module_dir, spec_file);
-    let runs: Vec<String> = traces.iter().map(render_mapped_run).collect();
-    module_text(&import_line(spec, &import_path), &runs)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use overdrive_sim::spec::{ActionCall, Arg, DerivedStep, SpecBinding};
-    use overdrive_sim::{ClaimRead, SpecRun, SpecStep, VolumeEffect};
+    use overdrive_sim::{
+        ApplicationStatusRead, ClaimRead, GatewayEffect, SpecRun, SpecStep, VolumeEffect,
+    };
 
-    use super::super::mapping::{MappedStep, MappedTrace, map_gateway};
     use super::*;
 
     // -----------------------------------------------------------------------------------------
@@ -483,95 +438,78 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------------------------
-    // The gateway stays on the mapped path until the gateway's own derivation lands: these keep
-    // the cases that exercise it.
+    // The gateway renders through the same generic renderer as the volume: its run is derived in
+    // the library from `GatewayEffect`, so the renderer holds no gateway case.
     // -----------------------------------------------------------------------------------------
 
-    fn step(actions: &[&str], expect: &str) -> MappedStep {
-        MappedStep {
-            actions: actions.iter().map(|action| (*action).to_owned()).collect(),
-            expect: expect.to_owned(),
-        }
+    /// A gateway run: a declared Route, a staged generation promoted, a step that ends inside an
+    /// owner-restart window (not compared), and the step that holds the restart.
+    fn gateway_run() -> SpecRun {
+        let read = |staged, current, draining: &[u64]| ApplicationStatusRead {
+            staged,
+            current,
+            draining: draining.to_vec(),
+        };
+        let published = |staged, current, draining: &[u64]| {
+            GatewayEffect::StatusPublished(read(staged, current, draining))
+        };
+        SpecRun::derive(vec![
+            SpecStep {
+                effects: vec![GatewayEffect::RouteDeclared, published(Some(907), None, &[])],
+                state: read(Some(907), None, &[]),
+            },
+            SpecStep {
+                effects: vec![published(None, Some(907), &[])],
+                state: read(None, Some(907), &[]),
+            },
+            SpecStep {
+                effects: vec![GatewayEffect::GatewayShutdownBegan, published(None, None, &[907])],
+                state: read(None, None, &[907]),
+            },
+            SpecStep {
+                effects: vec![published(None, None, &[]), GatewayEffect::GatewayRestarted],
+                state: read(None, None, &[]),
+            },
+        ])
+        .expect("a declared Route, a promotion and an owner restart derive")
     }
 
-    /// A mapped gateway trace holding `steps`.
-    fn gateway_trace(steps: Vec<MappedStep>) -> MappedTrace {
-        let mut trace = map_gateway(&[]).expect("an empty gateway trace maps");
-        trace.steps = steps;
-        trace
-    }
-
-    fn render_gateway(traces: &[MappedTrace]) -> RenderedChunk {
-        render_chunk(
-            Spec::GatewayApplication,
-            Path::new("/work/target/dst/quint/gw"),
-            Path::new("/work/specs/quint/public-ingress-gateway/gateway_application.qnt"),
-            traces,
-        )
-    }
-
-    /// Contract: a mapped run is the prelude, then each step's actions as `.then(..)` and its
-    /// state as `.expect(..)`; a state-only step is a bare `.expect(..)`. Oracle: the module
-    /// text. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    /// Contract: a gateway run derived in the library renders through the generic renderer with
+    /// the binding's own trace module, start action and projection: `import app_trace.*`, the
+    /// start action, `t_<Name>` wrappers (`t_stage`, `t_probe_result(..)`, `t_restart_owner`), and
+    /// `.expect(app_projects(Set(..), Set(..)))` per compared step; the step ending inside the
+    /// restart window renders no `expect`, and the gateway's instance is restated nowhere.
+    /// Oracle: the module text of a small derived run. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    fn a_mapped_run_chains_each_steps_actions_then_its_state_and_a_state_only_step_is_a_bare_expect()
-     {
-        let trace = gateway_trace(vec![
-            step(&[], "st.current.map(o => o.gid) == Set() and Safety"),
-            step(&["route_declare", "stage"], "st.current.map(o => o.gid) == Set() and Safety"),
-            step(&[], "st.current.map(o => o.gid) == Set(1) and Safety"),
-        ]);
+    fn a_derived_gateway_run_renders_with_the_gateway_bindings_trace_start_and_projection() {
+        let run = gateway_run();
+        let binding = run.binding();
+        let spec_file = Path::new("/work").join(binding.file);
+        let module_dir = PathBuf::from("/work/target/dst/quint").join(binding.trace);
 
-        let chunk = render_gateway(&[trace]);
+        let chunk = render_spec_chunk(binding, &module_dir, &spec_file, &[run.steps()]);
 
         assert!(
-            chunk.source.contains(
-                "run trace_1 = init\n    .expect(st.current.map(o => o.gid) == Set() and Safety)\n    \
-                 .then(route_declare)\n    .then(stage)\n    \
-                 .expect(st.current.map(o => o.gid) == Set() and Safety)\n    \
-                 .expect(st.current.map(o => o.gid) == Set(1) and Safety)"
-            ),
-            "the run must chain actions then expect, with a bare expect for a state-only step; \
-             got:\n{}",
+            chunk.source.contains(&format!("import {}.* from \"", binding.trace)),
+            "the module imports the binding's trace module; got:\n{}",
             chunk.source
         );
-    }
-
-    /// Contract: mapped runs are named `trace_1`..`trace_N` per chunk. Oracle: the run names.
-    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn a_mapped_chunk_names_its_runs_trace_1_to_trace_n() {
-        let traces: Vec<MappedTrace> = (0..MAX_RUNS_PER_CHUNK)
-            .map(|_| {
-                gateway_trace(vec![step(&[], "st.current.map(o => o.gid) == Set() and Safety")])
-            })
-            .collect();
-
-        let chunk = render_gateway(&traces);
-
-        let expected: Vec<String> =
-            (1..=MAX_RUNS_PER_CHUNK).map(|n| format!("trace_{n}")).collect();
-        assert_eq!(chunk.run_names, expected);
-        assert_eq!(chunk.source.matches("run trace_").count(), MAX_RUNS_PER_CHUNK);
-    }
-
-    /// Contract: the gateway spec's instance is restated with its fixed parameters. Oracle: the
-    /// import line. Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn the_gateway_instance_is_restated_with_its_fixed_parameters() {
-        let chunk = render_gateway(&[gateway_trace(vec![step(
-            &[],
-            "st.current.map(o => o.gid) == Set() and Safety",
-        )])]);
-
         assert!(
             chunk.source.contains(
-                "import gateway_application(OFF = Set(), REC = true).* from \
-                 \"../../../../specs/quint/public-ingress-gateway/gateway_application\""
+                "run trace_1 = start_trace\n    .then(t_route_declare)\n    .then(t_stage)\n    \
+                 .expect(app_projects(Set(), Set()))\n    \
+                 .then(t_probe_result(1, true))\n    .expect(app_projects(Set(1), Set()))\n    \
+                 .then(t_restart_owner)\n    .expect(app_projects(Set(), Set()))\n"
             ),
-            "got:\n{}",
+            "the run chains the gateway wrappers and the two-set projection; the step inside the \
+             restart window renders nothing; got:\n{}",
             chunk.source
         );
-        assert!(chunk.source.contains("run trace_1 = init\n"), "got:\n{}", chunk.source);
+        assert_eq!(chunk.source.matches(".expect(").count(), 3, "got:\n{}", chunk.source);
+        assert!(
+            !chunk.source.contains("gateway_application("),
+            "no instance parameter is restated; got:\n{}",
+            chunk.source
+        );
     }
 }

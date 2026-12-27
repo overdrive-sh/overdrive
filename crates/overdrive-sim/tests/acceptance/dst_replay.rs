@@ -16,9 +16,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use overdrive_sim::{
-    ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, Harness, Invariant,
-    InvariantStatus, LaunchClaim, NotValidated, RootSeed, ScheduleFile, SpecCoverage, SpecRun,
-    SpecStep, SpecTrace, StartOutcome, VolumeEffect, spec_coverage,
+    ApplicationStatusRead, ClaimRead, GatewayEffect, Harness, Invariant, InvariantStatus,
+    LaunchClaim, NotValidated, RootSeed, ScheduleFile, SpecCoverage, SpecRun, SpecStep, SpecTrace,
+    StartOutcome, VolumeEffect, spec_coverage,
 };
 use overdrive_testing::placement;
 use proptest::prelude::*;
@@ -290,6 +290,31 @@ fn volume_outcome(
     }
 }
 
+/// What a passing gateway scenario's replay concluded: the derived run, or why it was not
+/// validated. A gateway scenario that passed always carries a gateway trace; a failed run
+/// carries none.
+fn gateway_outcome(
+    report: &overdrive_sim::RunReport,
+    context: &str,
+) -> Result<SpecRun, NotValidated> {
+    match &only_result(report).spec_trace {
+        Some(SpecTrace::GatewayApplication(outcome)) => outcome.clone(),
+        other => {
+            panic!("{context}: a passing gateway scenario carries a gateway trace, got {other:?}")
+        }
+    }
+}
+
+/// The derived run of a fresh gateway plan. A fresh plan is validated (the scenario holds no
+/// off-spec row, and the planner keeps within the spec's bounds), so a reason here is a planner
+/// defect.
+fn gateway_run(report: &overdrive_sim::RunReport, seed: u64) -> SpecRun {
+    match gateway_outcome(report, &format!("seed {seed}")) {
+        Ok(run) => run,
+        Err(reason) => panic!("seed {seed}: a fresh gateway plan must be validated, got {reason}"),
+    }
+}
+
 /// The three volume invariants are covered by the one `VolumeEffect` binding, which names the
 /// volume spec's trace module and caps (`TRACE_NA` = `TRACE_FB` = 6); the scenarios of the
 /// catalogue that have no spec stay uncovered.
@@ -317,6 +342,29 @@ fn the_three_volume_invariants_are_covered_by_the_node_volume_trace_binding() {
     );
 }
 
+/// Contract: `spec_coverage` of `gateway-application-generation-lifecycle-is-safe` is `Covered`
+/// with the binding of `gateway_application.qnt`'s `app_trace`: the owner module, the trace
+/// module, the start action and the projection the feature-delta names, and the generation bound
+/// `MAXG` = 4 read from the spec; the gateway binds no allocation ordinal and no fault budget.
+/// Oracle: `spec_coverage`. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn the_gateway_lifecycle_invariant_is_covered_by_the_gateway_application_trace_binding() {
+    let name = SPEC_SCENARIOS[0];
+    match spec_coverage(scenario(name)) {
+        SpecCoverage::Covered(binding) => {
+            assert_binding_names_gateway_application_spec(binding.file, name);
+            assert_eq!(binding.owner, "gateway_application", "{name}");
+            assert_eq!(binding.trace, "app_trace", "{name}");
+            assert_eq!(binding.start, "start_trace", "{name}");
+            assert_eq!(binding.projection, "app_projects", "{name}");
+            assert_eq!(binding.bound("MAXG"), Some(4), "{name}: the generation bound");
+            assert_eq!(binding.ordinal, None, "{name}: the gateway binds no ordinal bound");
+            assert_eq!(binding.budget, None, "{name}: the gateway binds no fault budget");
+        }
+        SpecCoverage::Uncovered => panic!("{name}: the gateway scenario is covered by its spec"),
+    }
+}
+
 /// Contract: a planner of a spec-covered scenario stays within the spec's bounds and guards: a
 /// fresh plan is never silently dropped from validation, and a volume run is not validated
 /// exactly for schedules holding an attack row or an unmapped fault row (the gateway holds none:
@@ -336,12 +384,10 @@ fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
 
             if name == SPEC_SCENARIOS[0] {
                 assert!(!off_spec, "{name}/{seed}: the gateway plans no off-spec row");
+                let outcome = gateway_outcome(&report, &format!("{name}/{seed}"));
                 assert!(
-                    matches!(
-                        only_result(&report).spec_trace,
-                        Some(SpecTrace::GatewayApplication(_))
-                    ),
-                    "{name}/{seed}: a fresh gateway plan carries its trace"
+                    outcome.is_ok(),
+                    "{name}/{seed}: a fresh gateway plan is validated, got {outcome:?}"
                 );
             } else {
                 let outcome = volume_outcome(&report, &format!("{name}/{seed}"));
@@ -483,8 +529,9 @@ proptest! {
     /// Contract: the gateway planner stays within the spec instance the trace is validated
     /// against: at most 3 Route declares, at most 4 application generations ever reported, and at
     /// most 2 retained connections open at once; and a fresh plan is validated (the scenario holds
-    /// no off-spec row), so its `spec_trace` is never dropped. Oracle: the `SpecTrace` of the
-    /// replay (owner effects and `application_status()` reads), for any seed.
+    /// no off-spec row), so its `spec_trace` is never dropped, and its derivation stages at most
+    /// `MAXG` times. Oracle: the derived run of the replay (owner effects and
+    /// `application_status()` reads as recorded, and the derived `stage` actions), for any seed.
     /// CONTRACT_SHAPE: pure-function (the plan is a function of the seed).
     #[test]
     fn the_gateway_planner_stays_within_the_specs_route_generation_and_connection_bounds(
@@ -492,11 +539,15 @@ proptest! {
     ) {
         let report = plan_and_replay(seed, scenario(SPEC_SCENARIOS[0]));
 
-        let Some(SpecTrace::GatewayApplication(steps)) = &only_result(&report).spec_trace else {
-            return Err(TestCaseError::fail(format!(
-                "seed {seed}: a fresh gateway plan must yield a gateway spec trace"
-            )));
+        let run = match gateway_outcome(&report, &format!("seed {seed}")) {
+            Ok(run) => run,
+            Err(reason) => {
+                return Err(TestCaseError::fail(format!(
+                    "seed {seed}: a fresh gateway plan must yield a derived run, got {reason}"
+                )));
+            }
         };
+        let steps = run.recorded::<GatewayEffect>().expect("the run records gateway steps");
         let declares = steps
             .iter()
             .flat_map(|step| &step.effects)
@@ -506,12 +557,24 @@ proptest! {
 
         let generations: BTreeSet<u64> = steps
             .iter()
-            .flat_map(|step| step.status.current.iter().chain(step.status.draining.iter()))
+            .flat_map(|step| step.state.current.iter().chain(step.state.draining.iter()))
             .copied()
             .collect();
         prop_assert!(
             generations.len() <= MAX_APPLICATION_GENERATIONS,
             "seed {seed}: generations {generations:?}"
+        );
+
+        let stages = run
+            .steps()
+            .iter()
+            .flat_map(|step| &step.actions)
+            .filter(|call| call.name == "stage")
+            .count();
+        let bound = run.binding().bound("MAXG").expect("the gateway binding reads MAXG");
+        prop_assert!(
+            u64::try_from(stages).is_ok_and(|stages| stages <= bound),
+            "seed {seed}: {stages} stages beyond the spec's generation bound {bound}"
         );
 
         let mut open = 0_i64;
@@ -645,16 +708,15 @@ fn the_gateway_status_read_lists_draining_generations_ascending_at_every_step() 
         let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
         let (path, table) = planned_table(dir.path(), seed, scenario(SPEC_SCENARIOS[0]));
         let report = replay_table(&path, &table);
-        let Some(SpecTrace::GatewayApplication(steps)) = &only_result(&report).spec_trace else {
-            panic!("seed {seed}: a fresh gateway plan must yield a gateway spec trace");
-        };
+        let run = gateway_run(&report, seed);
+        let steps = run.recorded::<GatewayEffect>().expect("the run records gateway steps");
         for (position, step) in steps.iter().enumerate() {
             assert!(
-                step.status.draining.windows(2).all(|pair| pair[0] < pair[1]),
+                step.state.draining.windows(2).all(|pair| pair[0] < pair[1]),
                 "seed {seed} step {position}: draining {:?} is not ascending",
-                step.status.draining
+                step.state.draining
             );
-            draining_seen += step.status.draining.len();
+            draining_seen += step.state.draining.len();
         }
     }
     assert!(draining_seen > 0, "some of 64 seeds must read a draining generation");
@@ -772,18 +834,16 @@ fn the_step_claim_read_agrees_with_what_the_launch_observed_of_the_claim() {
 // The gateway trace is the owner's published status rows (ruling Q6)
 // ---------------------------------------------------------------------------
 
-/// The gateway steps of a replayed plan.
-fn gateway_steps(report: &overdrive_sim::RunReport, seed: u64) -> Vec<GatewayStep> {
-    match &only_result(report).spec_trace {
-        Some(SpecTrace::GatewayApplication(steps)) => steps.clone(),
-        other => {
-            panic!("seed {seed}: a fresh gateway plan must yield a gateway trace, got {other:?}")
-        }
-    }
+/// The gateway steps of a replayed plan, as the world recorded them (`SpecRun::recorded`).
+fn gateway_steps(report: &overdrive_sim::RunReport, seed: u64) -> Vec<SpecStep<GatewayEffect>> {
+    gateway_run(report, seed)
+        .recorded::<GatewayEffect>()
+        .expect("a gateway run records gateway steps")
+        .to_vec()
 }
 
 /// The status rows the owner published in a trace, in observation order.
-fn published_rows(steps: &[GatewayStep]) -> Vec<&ApplicationStatusRead> {
+fn published_rows(steps: &[SpecStep<GatewayEffect>]) -> Vec<&ApplicationStatusRead> {
     steps
         .iter()
         .flat_map(|step| &step.effects)
@@ -835,12 +895,13 @@ fn the_gateway_trace_holds_the_owners_published_rows_and_no_probe_result_of_the_
                     | GatewayEffect::RouteWithdrawn
                     | GatewayEffect::ConnectionOpened
                     | GatewayEffect::ConnectionClosed { .. }
+                    | GatewayEffect::GatewayShutdownBegan
                     | GatewayEffect::GatewayRestarted => {}
                 }
             }
             if let Some(last) = last {
                 assert_eq!(
-                    &step.status, last,
+                    &step.state, last,
                     "seed {seed} step {position}: the status read at the end of the step is not the \
                      last row the owner published"
                 );
@@ -863,7 +924,7 @@ enum Fate {
 
 /// The fate of every staged generation, in stage order. A generation staged in two separate
 /// episodes is a recording defect and panics.
-fn staged_fates(steps: &[GatewayStep], seed: u64) -> Vec<(u64, Fate)> {
+fn staged_fates(steps: &[SpecStep<GatewayEffect>], seed: u64) -> Vec<(u64, Fate)> {
     let mut fates: Vec<(u64, Fate)> = Vec::new();
     let mut previous: Option<&ApplicationStatusRead> = None;
     let mut withdrawn_before_row = false;
@@ -1021,6 +1082,105 @@ fn a_hold_with_a_probe_failure_and_a_hold_with_a_withdraw_leave_one_fate_per_sta
     );
     assert!(failed_seen > 0, "no held probe failure ended as a failed generation");
     assert!(withdrawn_seen > 0, "no Route withdrawn under a hold ended as a withdrawn generation");
+}
+
+/// Plans of each kind the restart test replays at most: planning is cheap and replaying is not.
+const RESTART_PLANS: usize = 4;
+
+/// Contract: a gateway plan holding a restart-owner row yields `Some(Ok(run))` (a fresh plan is
+/// validated, the restart window included), and the world records, for each restart-owner row,
+/// `GatewayShutdownBegan` and then `GatewayRestarted`, in that order and in pairs; the final
+/// shutdown records neither, so a plan with no restart-owner row records neither. The derived run
+/// performs `restart_owner` once per restart-owner row. Fault stimulus: the plans' own
+/// restart-owner rows, driven through the scenario world. Oracle: the recorded effects and the
+/// derived actions of the replay, over the first `RESTART_PLANS` plans of each kind found.
+/// `CONTRACT_SHAPE`: pure-function (the plan is a function of the seed).
+#[test]
+fn a_gateway_plan_with_an_owner_restart_records_the_shutdown_beginning_then_the_restart() {
+    let dir = scratch();
+    let (mut restart_plans, mut plain_plans) = (0_usize, 0_usize);
+    for seed in spread(SEEDS_SCANNED) {
+        if restart_plans >= RESTART_PLANS && plain_plans >= 1 {
+            break;
+        }
+        let (path, table) = planned_table(dir.path(), seed, scenario(SPEC_SCENARIOS[0]));
+        let restart_rows = rows(&table).iter().filter(|row| op_of(row) == "restart-owner").count();
+        if (restart_rows > 0 && restart_plans >= RESTART_PLANS)
+            || (restart_rows == 0 && plain_plans >= 1)
+        {
+            continue;
+        }
+        let run = gateway_run(&replay_table(&path, &table), seed);
+        let steps = run.recorded::<GatewayEffect>().expect("the run records gateway steps");
+        let markers: Vec<&GatewayEffect> = steps
+            .iter()
+            .flat_map(|step| &step.effects)
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    GatewayEffect::GatewayShutdownBegan | GatewayEffect::GatewayRestarted
+                )
+            })
+            .collect();
+        assert_eq!(
+            markers.len(),
+            2 * restart_rows,
+            "seed {seed}: {restart_rows} restart-owner rows record a beginning and a restart \
+             each and the final shutdown records neither; got {markers:?}"
+        );
+        for pair in markers.chunks(2) {
+            assert_eq!(
+                pair,
+                [&GatewayEffect::GatewayShutdownBegan, &GatewayEffect::GatewayRestarted],
+                "seed {seed}: the shutdown beginning precedes its restart"
+            );
+        }
+        let restarts_derived = run
+            .steps()
+            .iter()
+            .flat_map(|step| &step.actions)
+            .filter(|call| call.name == "restart_owner")
+            .count();
+        assert_eq!(restarts_derived, restart_rows, "seed {seed}: one restart_owner per restart");
+        if restart_rows > 0 {
+            restart_plans += 1;
+        } else {
+            plain_plans += 1;
+        }
+    }
+    assert!(
+        restart_plans >= RESTART_PLANS && plain_plans >= 1,
+        "too few plans in {SEEDS_SCANNED} seeds: {restart_plans} with a restart-owner row, \
+         {plain_plans} without"
+    );
+}
+
+/// Asserts the binding's spec file is `gateway_application` under the public-ingress-gateway spec
+/// directory and exists in the repository: the path is walked as components so no spec-path
+/// literal appears.
+fn assert_binding_names_gateway_application_spec(file: &str, context: &str) {
+    let path = std::path::Path::new(file);
+    assert_eq!(
+        path.file_stem(),
+        Some(std::ffi::OsStr::new("gateway_application")),
+        "{context}: the binding names the gateway_application spec"
+    );
+    assert_eq!(
+        path.extension(),
+        Some(std::ffi::OsStr::new("qnt")),
+        "{context}: the binding names a Quint module"
+    );
+    let directory = path
+        .parent()
+        .and_then(std::path::Path::file_name)
+        .unwrap_or_else(|| panic!("{context}: the binding has a parent directory"));
+    assert_eq!(directory, "public-ingress-gateway", "{context}: the spec directory");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest
+        .ancestors()
+        .find(|dir| dir.join("specs").join("quint").is_dir())
+        .unwrap_or_else(|| panic!("{context}: no ancestor of the crate holds the spec tree"));
+    assert!(root.join(path).is_file(), "{context}: {file} resolves under {}", root.display());
 }
 
 /// Asserts the binding's spec file is `node_volume` under the node-local-volume spec directory

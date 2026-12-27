@@ -141,7 +141,11 @@ use crate::harness::{
 use crate::invariants::Invariant;
 use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
-use crate::{ApplicationStatusRead, FaultClass, GatewayEffect, GatewayStep, RootSeed, SpecTrace};
+use crate::spec::{
+    ActionCall, ActionDerivation, Arg, DerivedStep, NotValidated, SpecCoverage, SpecEffect,
+    SpecRun, SpecStep,
+};
+use crate::{FaultClass, RootSeed, SpecTrace};
 
 const HOST: &str = "gateway-node";
 /// The domain a plan's drawn public hostname sits under.
@@ -190,6 +194,265 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgY83Ae6Wzj7SwGAWV\n\
 EszPknPMHiPHQiG3seFUvfPklcGhRANCAASQRcvomlQfOFkWpwvBZ0Rvgu6oucbg\n\
 Y/HssrNGGTFXShz2cfBBiyl2kb5A5yG44hi3VVnW6Ifbwd7BoBDPtE55\n\
 -----END PRIVATE KEY-----\n";
+
+// ---------------------------------------------------------------------------
+// The effect vocabulary, its spec binding and its derivation (ADR-0422)
+// ---------------------------------------------------------------------------
+
+/// The effects a gateway scenario observes, bound to `gateway_application.qnt`.
+///
+/// The world records rows and no numbering: [`GatewayRows`] assigns the tokens and generation ids.
+#[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
+#[spec(
+    file = "specs/quint/public-ingress-gateway/gateway_application.qnt",
+    owner = "gateway_application",
+    trace = "app_trace",
+    start = "start_trace",
+    projection = "app_projects",
+    state = ApplicationStatusRead,
+    derivation = GatewayRows,
+    bounds("MAXG")
+)]
+pub enum GatewayEffect {
+    /// A Route was declared.
+    #[spec(action = "route_declare")]
+    RouteDeclared,
+    /// A Route was withdrawn.
+    #[spec(action = "route_withdraw")]
+    RouteWithdrawn,
+    /// An accepted `GatewayApplicationStatusRowV1` the owner published, seen through
+    /// `ObservationStore::subscribe_all_events()`.
+    #[spec(derived)]
+    StatusPublished(ApplicationStatusRead),
+    /// A connection opened.
+    #[spec(action = "open_connection")]
+    ConnectionOpened,
+    /// A connection closed.
+    #[spec(derived)]
+    ConnectionClosed {
+        /// The generation the connection was retained on, as the owner reports it.
+        generation: u64,
+    },
+    /// The `restart-owner` row began the owner's shutdown: recorded at `begin_shutdown` with
+    /// `Purpose::Restart`, after every row published before it. The final shutdown records
+    /// nothing.
+    #[spec(derived)]
+    GatewayShutdownBegan,
+    /// The successor owner was composed over the unchanged durable stores: recorded before it is
+    /// composed, so the rows it publishes follow.
+    #[spec(derived)]
+    GatewayRestarted,
+}
+
+/// A Gateway Application status row as the owner reports it.
+///
+/// Generation ids are the owner's, `draining` ascending. Read at the end of a step through
+/// `GatewayStatusReads::application_status()` and carried by every accepted status row the owner
+/// publishes ([`GatewayEffect::StatusPublished`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplicationStatusRead {
+    /// The staged generation.
+    pub staged: Option<u64>,
+    /// The current generation.
+    pub current: Option<u64>,
+    /// Draining generations, ascending.
+    pub draining: Vec<u64>,
+}
+
+impl ApplicationStatusRead {
+    /// Nothing staged, current or draining: the owner before its first evaluation and after its
+    /// shutdown.
+    const EMPTY: Self = Self { staged: None, current: None, draining: Vec::new() };
+
+    fn is_empty(&self) -> bool {
+        *self == Self::EMPTY
+    }
+}
+
+/// The gateway's derivation of a step's spec actions and expectation.
+///
+/// It is the numbering authority: it assigns the tokens and generation ids from the rows the
+/// owner published (feature-delta § "Gateway derivation: `GatewayRows`").
+#[derive(Default)]
+pub struct GatewayRows {
+    /// The status last seen outside an owner-restart window; empty at the start.
+    previous: Option<ApplicationStatusRead>,
+    /// The spec's generation id of each owner generation id staged since the last restart.
+    gids: BTreeMap<u64, u64>,
+    /// Stages so far: the token counter and the spec's `next_gid`, continuing across a restart.
+    stages: u64,
+    /// A `RouteWithdrawn` was recorded since the last stage.
+    withdrawn_since_stage: bool,
+    /// While an owner-restart window is open: the status last seen in it.
+    window: Option<ApplicationStatusRead>,
+}
+
+/// The spec's bound on application generation ids (`MAXG`), read from the binding.
+fn generation_bound() -> u64 {
+    <GatewayEffect as SpecEffect>::BINDING
+        .bound("MAXG")
+        .unwrap_or_else(|| unreachable!("the binding names `bounds(\"MAXG\")`"))
+}
+
+fn action(name: &'static str, args: Vec<Arg>) -> ActionCall {
+    ActionCall { name, args, budget: false }
+}
+
+impl GatewayRows {
+    fn previous(&self) -> ApplicationStatusRead {
+        self.previous.clone().unwrap_or(ApplicationStatusRead::EMPTY)
+    }
+
+    /// The spec generation id of an owner generation id, if it was staged since the last restart.
+    fn gid(&self, generation: u64) -> Result<u64, NotValidated> {
+        self.gids.get(&generation).copied().ok_or(NotValidated(
+            "a generation the owner reports as current, draining or closed was never staged",
+        ))
+    }
+
+    /// The generation ids as the spec's gids, ascending.
+    fn gid_set(&self, generations: impl Iterator<Item = u64>) -> Result<Vec<u64>, NotValidated> {
+        let mut gids = generations.map(|id| self.gid(id)).collect::<Result<Vec<u64>, _>>()?;
+        gids.sort_unstable();
+        Ok(gids)
+    }
+
+    fn refuse_inside_window(&self, reason: &'static str) -> Result<(), NotValidated> {
+        if self.window.is_some() { Err(NotValidated(reason)) } else { Ok(()) }
+    }
+
+    /// The calls of a variant that declares them.
+    fn declared(effect: &GatewayEffect) -> Result<Vec<ActionCall>, NotValidated> {
+        effect.calls().ok_or(NotValidated("an effect that declares its calls declared none"))
+    }
+
+    fn effect(
+        &mut self,
+        effect: &GatewayEffect,
+        actions: &mut Vec<ActionCall>,
+    ) -> Result<(), NotValidated> {
+        match effect {
+            GatewayEffect::RouteDeclared => {
+                self.refuse_inside_window("a Route was declared inside an owner-restart window")?;
+                actions.extend(Self::declared(effect)?);
+            }
+            GatewayEffect::RouteWithdrawn => {
+                self.refuse_inside_window("a Route was withdrawn inside an owner-restart window")?;
+                self.withdrawn_since_stage = true;
+                actions.extend(Self::declared(effect)?);
+            }
+            GatewayEffect::ConnectionOpened => {
+                self.refuse_inside_window("a connection opened inside an owner-restart window")?;
+                actions.extend(Self::declared(effect)?);
+            }
+            GatewayEffect::StatusPublished(row) => match &mut self.window {
+                Some(last) => *last = row.clone(),
+                None => self.published(row, actions)?,
+            },
+            GatewayEffect::ConnectionClosed { generation } => {
+                if self.window.is_none() {
+                    actions
+                        .push(action("close_connection", vec![Arg::Int(self.gid(*generation)?)]));
+                }
+            }
+            GatewayEffect::GatewayShutdownBegan => {
+                self.refuse_inside_window(
+                    "a second shutdown began inside an owner-restart window",
+                )?;
+                self.window = Some(self.previous());
+            }
+            GatewayEffect::GatewayRestarted => self.restarted(actions)?,
+        }
+        Ok(())
+    }
+
+    /// The window closes: the owner is composed again over the durable stores. The numbering
+    /// continues; the owner generation ids do not.
+    fn restarted(&mut self, actions: &mut Vec<ActionCall>) -> Result<(), NotValidated> {
+        let last = self
+            .window
+            .take()
+            .ok_or(NotValidated("the owner restarted with no owner-restart window open"))?;
+        if !last.is_empty() {
+            return Err(NotValidated(
+                "the status at the end of an owner-restart window is not empty",
+            ));
+        }
+        self.previous = None;
+        self.gids.clear();
+        self.withdrawn_since_stage = false;
+        actions.push(action("restart_owner", Vec::new()));
+        Ok(())
+    }
+
+    /// A status row the owner published outside a restart window: what it changed from the
+    /// previous status, as spec actions (a retirement first: the spec lets nothing else run while
+    /// a zero-lease draining generation is pending).
+    fn published(
+        &mut self,
+        row: &ApplicationStatusRead,
+        actions: &mut Vec<ActionCall>,
+    ) -> Result<(), NotValidated> {
+        let before = self.previous();
+        for retired in before.draining.iter().filter(|id| !row.draining.contains(id)) {
+            actions.push(action("retire", vec![Arg::Int(self.gid(*retired)?)]));
+        }
+        if let Some(candidate) = before.staged.filter(|id| row.staged != Some(*id)) {
+            let token = self.gid(candidate)?;
+            if row.current == Some(candidate) {
+                actions.push(action("probe_result", vec![Arg::Int(token), Arg::Bool(true)]));
+            } else if row.staged.is_none() && !self.withdrawn_since_stage {
+                actions.push(action("probe_result", vec![Arg::Int(token), Arg::Bool(false)]));
+            }
+        }
+        if let Some(staged) = row.staged.filter(|id| before.staged != Some(*id)) {
+            self.stage(staged, actions)?;
+        }
+        self.gid_set(row.current.into_iter().chain(row.draining.iter().copied()))?;
+        self.previous = Some(row.clone());
+        Ok(())
+    }
+
+    fn stage(
+        &mut self,
+        generation: u64,
+        actions: &mut Vec<ActionCall>,
+    ) -> Result<(), NotValidated> {
+        self.stages += 1;
+        if self.stages > generation_bound() {
+            return Err(NotValidated("more stages than the spec's generation bound (MAXG)"));
+        }
+        self.gids.insert(generation, self.stages);
+        self.withdrawn_since_stage = false;
+        actions.push(action("stage", Vec::new()));
+        Ok(())
+    }
+}
+
+impl ActionDerivation<GatewayEffect> for GatewayRows {
+    const PROJECTION_ARITY: usize = 2;
+
+    fn step(
+        &mut self,
+        effects: &[GatewayEffect],
+        state: &ApplicationStatusRead,
+    ) -> Result<DerivedStep, NotValidated> {
+        let mut actions = Vec::new();
+        for effect in effects {
+            self.effect(effect, &mut actions)?;
+        }
+        // The owner is mid-shutdown inside a window, which the spec has no state for.
+        let expect = if self.window.is_some() {
+            None
+        } else {
+            Some(vec![
+                Arg::Set(self.gid_set(state.current.into_iter())?),
+                Arg::Set(self.gid_set(state.draining.iter().copied())?),
+            ])
+        };
+        Ok(DerivedStep { actions, expect })
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Rows and plans
@@ -291,7 +554,7 @@ row_enum! {
 
 /// A scenario's row enum: it applies each of its rows to the world by calling the world's shared
 /// helpers.
-pub(crate) trait GatewayRows: Row + Send + Sync + Sized + 'static {
+pub(crate) trait ScenarioRows: Row + Send + Sync + Sized + 'static {
     fn op(&self) -> &'static str;
 
     /// The public hostname an `apply-route` row names.
@@ -304,7 +567,7 @@ pub(crate) trait GatewayRows: Row + Send + Sync + Sized + 'static {
     ) -> impl Future<Output = Result<(), Violation>> + Send;
 }
 
-impl GatewayRows for GatewayLifecycleRow {
+impl ScenarioRows for GatewayLifecycleRow {
     fn op(&self) -> &'static str {
         Self::op(self)
     }
@@ -352,7 +615,7 @@ impl GatewayRows for GatewayLifecycleRow {
     }
 }
 
-impl GatewayRows for GatewayShutdownRow {
+impl ScenarioRows for GatewayShutdownRow {
     fn op(&self) -> &'static str {
         Self::op(self)
     }
@@ -705,9 +968,16 @@ fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
     let invariant = Invariant::GatewayApplicationGenerationLifecycleIsSafe;
     let mut draft = Draft::new(seed, invariant);
     let mut body: Vec<Token<LifecycleOwn>> = draft.applies_and_retains(LIFECYCLE_APPLIES);
-    for _ in 0..draft.workload.gen_range(0..=2) {
+    // Every apply stages a generation and every restart stages the live Route afresh, and the
+    // spec's gid numbering continues across a restart: the plan stays within its `MAXG` stages.
+    let applies = body.iter().filter(|token| matches!(token, Token::Apply { .. })).count();
+    let restarts_allowed =
+        usize::try_from(generation_bound()).unwrap_or(usize::MAX).saturating_sub(applies);
+    for nth in 0..draft.workload.gen_range(0..=2) {
         let at = draft.schedule.gen_range(1..=body.len());
-        body.insert(at, Token::Own(LifecycleOwn::Restart));
+        if nth < restarts_allowed {
+            body.insert(at, Token::Own(LifecycleOwn::Restart));
+        }
     }
     if draft.workload.gen_bool(0.4) {
         body.push(Token::Own(LifecycleOwn::Withdraw));
@@ -1364,8 +1634,8 @@ async fn compose(
 }
 
 /// The one public hostname a plan's Route and certificate carry: every `apply-route` row names it.
-fn plan_hostname<R: GatewayRows>(plan: &GatewayPlan<R>) -> Result<String, String> {
-    let mut names = plan.row.iter().filter_map(GatewayRows::hostname);
+fn plan_hostname<R: ScenarioRows>(plan: &GatewayPlan<R>) -> Result<String, String> {
+    let mut names = plan.row.iter().filter_map(ScenarioRows::hostname);
     let first = names.next().ok_or_else(|| "the plan applies no Route".to_owned())?;
     if let Some(other) = names.find(|name| *name != first) {
         return Err(format!("the plan names two hostnames: {first} and {other}"));
@@ -1680,11 +1950,11 @@ pub(crate) struct GatewayWorld<R> {
     /// The effects observed in the step in progress (ADR-0401).
     effects: Vec<GatewayEffect>,
     /// The closed steps of the run: each with an effect, and the status read at its end.
-    steps: Vec<GatewayStep>,
+    steps: Vec<SpecStep<GatewayEffect>>,
     /// The owner's published status rows, from the store's subscription taken before the owner was
     /// composed.
     published: parking_lot::Mutex<LagAwareSubscription>,
-    /// The subscription reported a gap: rows may be missing, so there is no spec trace.
+    /// The subscription reported a gap: rows may be missing, so the run is not validated.
     lagged: bool,
     /// The final shutdown began: the spec has no action for it, so the trace stops there.
     recording: bool,
@@ -1698,7 +1968,7 @@ fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-impl<R: GatewayRows> GatewayWorld<R> {
+impl<R: ScenarioRows> GatewayWorld<R> {
     async fn build(plan: &GatewayPlan<R>, kind: Kind) -> Result<Self, Violation> {
         Self::start(plan, kind).await.map_err(violation)
     }
@@ -1834,6 +2104,18 @@ impl<R: GatewayRows> GatewayWorld<R> {
         }
     }
 
+    /// The run the recorded steps derive, or why the scenario is not validated: a subscription
+    /// that lagged (rows may be missing; the derivation cannot see it), or a row sequence the
+    /// derivation cannot classify.
+    fn gateway_run(&self) -> Result<SpecRun, NotValidated> {
+        if self.lagged {
+            return Err(NotValidated(
+                "the owner's status-row subscription lagged: rows may be missing",
+            ));
+        }
+        SpecRun::derive(self.steps.clone())
+    }
+
     /// Read `GatewayStatusReads::application_status()` as the owner reports it.
     async fn read_application(&self) -> Result<ApplicationStatusRead, Violation> {
         let row = self
@@ -1859,7 +2141,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
         }
         let status = self.read_application().await?;
         let effects = std::mem::take(&mut self.effects);
-        self.steps.push(GatewayStep { effects, status });
+        self.steps.push(SpecStep { effects, state: status });
         Ok(())
     }
 
@@ -2039,7 +2321,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
     }
 }
 
-impl<R: GatewayRows> GatewayWorld<R> {
+impl<R: ScenarioRows> GatewayWorld<R> {
     /// Open a keep-alive connection on the Current generation, scripted to serve one response
     /// and idle `span` of injected time before the peer's close_notify.
     async fn retain_connection(
@@ -2174,6 +2456,10 @@ impl<R: GatewayRows> GatewayWorld<R> {
             .take()
             .ok_or_else(|| violation("the plan stops an owner that is not running".to_owned()))?;
         let drain_deadline = grace.saturating_sub(DRAIN_RESERVE);
+        if purpose == Purpose::Restart {
+            // After every row the owner published before it: the rows the shutdown publishes follow.
+            self.record(GatewayEffect::GatewayShutdownBegan);
+        }
         self.shutdown = Some(InFlight {
             task: tokio::spawn(handle.shutdown(grace)),
             purpose,
@@ -2275,12 +2561,13 @@ fn drain_clients(retained: &mut Vec<Retained>) {
     }
 }
 
-impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
+impl<R: ScenarioRows> TimelineWorld for GatewayWorld<R> {
     type Row = R;
 
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+    const SPEC: SpecCoverage = SpecCoverage::Covered(GatewayEffect::BINDING);
 
     fn op(row: &R) -> &'static str {
         row.op()
@@ -2320,11 +2607,8 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
         self.close_step().await
     }
 
-    /// Some for every run that passed with no gap in the owner's published rows: the gateway rows
-    /// the spec has no action for either arm a fault whose effect appears on a later row or end the
-    /// trace (the final shutdown).
     fn spec_trace(&self, _rows: &[R]) -> Option<SpecTrace> {
-        (!self.lagged).then(|| SpecTrace::GatewayApplication(self.steps.clone()))
+        Some(SpecTrace::GatewayApplication(self.gateway_run()))
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
@@ -2370,7 +2654,7 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
     }
 }
 
-impl<R: GatewayRows> GatewayWorld<R> {
+impl<R: ScenarioRows> GatewayWorld<R> {
     fn release_hold(&mut self, trace: &mut Trace) {
         if let Ok(frontend) = frontend_for(self.ports.addresses) {
             self.ports.hold.release(frontend);
@@ -2569,6 +2853,7 @@ impl TimelineScenario for GatewayShutdownScenario {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking on a violated precondition")]
 mod tests {
     use super::*;
 
@@ -2654,5 +2939,694 @@ mod tests {
         };
         assert!(check_shutdown_report(&facts, 1_000, &[900]).is_err());
         assert!(check_shutdown_report(&facts, 1_000, &[1_001]).is_ok());
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The gateway's spec derivation (feature-delta "Gateway derivation: `GatewayRows`"): the
+    // derivation is the numbering authority, driven here through `SpecRun::derive` over
+    // hand-built `SpecStep<GatewayEffect>` sequences. Oracle: the derived steps (`SpecRun::steps`)
+    // or the `NotValidated` reason. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    // -----------------------------------------------------------------------------------------
+
+    use crate::spec::{ActionCall, ActionDerivation, Arg, DerivedStep, NotValidated, SpecEffect};
+    use crate::{SpecRun, SpecStep};
+
+    /// A status row as the owner reports it.
+    fn read(staged: Option<u64>, current: Option<u64>, draining: &[u64]) -> ApplicationStatusRead {
+        ApplicationStatusRead { staged, current, draining: draining.to_vec() }
+    }
+
+    /// The empty status: nothing staged, current or draining.
+    fn empty() -> ApplicationStatusRead {
+        read(None, None, &[])
+    }
+
+    /// An accepted status row the owner published.
+    fn published(staged: Option<u64>, current: Option<u64>, draining: &[u64]) -> GatewayEffect {
+        GatewayEffect::StatusPublished(read(staged, current, draining))
+    }
+
+    /// One scenario step: the effects observed and the status read at its end.
+    fn at_end(
+        effects: Vec<GatewayEffect>,
+        state: ApplicationStatusRead,
+    ) -> SpecStep<GatewayEffect> {
+        SpecStep { effects, state }
+    }
+
+    /// The `n`th owner generation id a test stages (`900 + n`); the owner's ids are opaque.
+    const fn id(n: u64) -> u64 {
+        900 + n
+    }
+
+    fn derive(steps: Vec<SpecStep<GatewayEffect>>) -> Result<SpecRun, NotValidated> {
+        SpecRun::derive(steps)
+    }
+
+    fn derived(steps: Vec<SpecStep<GatewayEffect>>) -> Vec<DerivedStep> {
+        derive(steps).expect("the steps derive").steps().to_vec()
+    }
+
+    /// A gateway action call: the gateway draws on no fault budget.
+    fn call(name: &'static str, args: Vec<Arg>) -> ActionCall {
+        ActionCall { name, args, budget: false }
+    }
+
+    /// The projection's arguments for these gids: current and draining.
+    fn gids(current: &[u64], draining: &[u64]) -> Vec<Arg> {
+        vec![Arg::Set(current.to_vec()), Arg::Set(draining.to_vec())]
+    }
+
+    /// A derived step's `expect` with each set ascending: the order a set is carried in is not
+    /// the contract (a set renders ascending).
+    fn normalised(step: &DerivedStep) -> Option<Vec<Arg>> {
+        step.expect.as_ref().map(|args| {
+            args.iter()
+                .map(|arg| match arg {
+                    Arg::Set(members) => {
+                        let mut ascending = members.clone();
+                        ascending.sort_unstable();
+                        Arg::Set(ascending)
+                    }
+                    other => other.clone(),
+                })
+                .collect()
+        })
+    }
+
+    /// The action calls of each derived step.
+    fn actions(steps: &[DerivedStep]) -> Vec<Vec<ActionCall>> {
+        steps.iter().map(|step| step.actions.clone()).collect()
+    }
+
+    /// The `n` generations a test stages in order, each superseding the last: `n` stages.
+    fn stages(n: u64) -> Vec<SpecStep<GatewayEffect>> {
+        (1..=n)
+            .map(|k| at_end(vec![published(Some(id(k)), None, &[])], read(Some(id(k)), None, &[])))
+            .collect()
+    }
+
+    /// A trace that stages `id(1)`, promotes it and holds a retained connection on it: the
+    /// generation is gid 1 and current.
+    fn one_current_generation() -> Vec<SpecStep<GatewayEffect>> {
+        vec![
+            at_end(
+                vec![GatewayEffect::RouteDeclared, published(Some(id(1)), None, &[])],
+                read(Some(id(1)), None, &[]),
+            ),
+            at_end(vec![published(None, Some(id(1)), &[])], read(None, Some(id(1)), &[])),
+            at_end(vec![GatewayEffect::ConnectionOpened], read(None, Some(id(1)), &[])),
+        ]
+    }
+
+    /// Asserts the reason names the shape by one of the given words (case-insensitive). The words
+    /// are the distinctive ones of the shape; the reason's exact text is not the contract.
+    fn assert_names_the_shape(outcome: &Result<SpecRun, NotValidated>, words: &[&str]) {
+        let Err(reason) = outcome else {
+            panic!("an unclassifiable shape must be not validated, got {outcome:?}");
+        };
+        let text = reason.0.to_lowercase();
+        assert!(
+            words.iter().any(|word| text.contains(&word.to_lowercase())),
+            "the reason must name the shape (one of {words:?}); got {reason}"
+        );
+    }
+
+    /// Asserts the binding's spec file is `gateway_application` under the public-ingress-gateway
+    /// spec directory and exists in the repository: the path is walked as components so no
+    /// spec-path literal appears.
+    fn assert_binding_names_gateway_application_spec(file: &str) {
+        let path = std::path::Path::new(file);
+        assert_eq!(
+            path.file_stem(),
+            Some(std::ffi::OsStr::new("gateway_application")),
+            "the binding names the gateway_application spec"
+        );
+        assert_eq!(
+            path.extension(),
+            Some(std::ffi::OsStr::new("qnt")),
+            "the binding names a Quint module"
+        );
+        let directory = path
+            .parent()
+            .and_then(std::path::Path::file_name)
+            .expect("the binding has a parent directory");
+        assert_eq!(directory, "public-ingress-gateway", "the spec directory");
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest
+            .ancestors()
+            .find(|dir| dir.join("specs").join("quint").is_dir())
+            .expect("an ancestor of the crate holds the spec tree");
+        assert!(root.join(path).is_file(), "{file} resolves under {}", root.display());
+    }
+
+    /// Contract: the gateway binds `gateway_application`'s `app_trace`: owner module, trace
+    /// module, start action, projection and the generation bound `MAXG` = 4; no ordinal and no
+    /// fault budget; the derivation's projection takes two arguments (current and draining).
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn the_gateway_vocabulary_binds_the_application_spec_trace_and_reads_its_generation_bound() {
+        let binding = GatewayEffect::BINDING;
+
+        assert_binding_names_gateway_application_spec(binding.file);
+        assert_eq!(binding.owner, "gateway_application");
+        assert_eq!(binding.trace, "app_trace");
+        assert_eq!(binding.start, "start_trace");
+        assert_eq!(binding.projection, "app_projects");
+        assert_eq!(binding.bound("MAXG"), Some(4));
+        assert_eq!(binding.ordinal, None);
+        assert_eq!(binding.budget, None);
+        assert_eq!(
+            <<GatewayEffect as SpecEffect>::Derivation as ActionDerivation<GatewayEffect>>::PROJECTION_ARITY,
+            2
+        );
+    }
+
+    /// Row: scenario start is `init`, which is the binding's start action: the derived steps
+    /// hold no `init` call, and the first step's actions are the first effect's.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_run_begins_at_the_start_action_so_no_derived_step_performs_init() {
+        let steps = derived(vec![at_end(vec![GatewayEffect::RouteDeclared], empty())]);
+
+        assert_eq!(GatewayEffect::BINDING.start, "start_trace");
+        assert!(
+            steps.iter().flat_map(|step| &step.actions).all(|call| call.name != "init"),
+            "init is the start action, never a derived call; got {steps:?}"
+        );
+        assert_eq!(actions(&steps), vec![vec![call("route_declare", vec![])]]);
+    }
+
+    /// Row: `RouteDeclared` is `route_declare`.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_declared_route_is_route_declare() {
+        let steps = derived(vec![at_end(vec![GatewayEffect::RouteDeclared], empty())]);
+
+        assert_eq!(actions(&steps), vec![vec![call("route_declare", vec![])]]);
+        assert_eq!(normalised(&steps[0]), Some(gids(&[], &[])));
+    }
+
+    /// Row: `RouteWithdrawn` is `route_withdraw`.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_withdrawn_route_is_route_withdraw() {
+        let steps = derived(vec![
+            at_end(vec![GatewayEffect::RouteDeclared], empty()),
+            at_end(vec![GatewayEffect::RouteWithdrawn], empty()),
+        ]);
+
+        assert_eq!(actions(&steps)[1], vec![call("route_withdraw", vec![])]);
+    }
+
+    /// Row: a row whose `staged` goes from `None` to `Some(x)` is `stage`, the first token; the
+    /// staged generation is not compared, so the expectation is empty current and draining sets.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_staged_generation_appearing_is_stage() {
+        let steps = derived(vec![at_end(
+            vec![GatewayEffect::RouteDeclared, published(Some(id(1)), None, &[])],
+            read(Some(id(1)), None, &[]),
+        )]);
+
+        assert_eq!(
+            actions(&steps),
+            vec![vec![call("route_declare", vec![]), call("stage", vec![])]]
+        );
+        assert_eq!(normalised(&steps[0]), Some(gids(&[], &[])));
+    }
+
+    /// Row: a staged id that clears and is now `current` is `probe_result(k, true)` with the
+    /// token `k` of its stage, and the projected state is that gid as current.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_staged_generation_that_becomes_current_is_a_true_probe_result() {
+        let mut trace = one_current_generation();
+        trace.truncate(2);
+
+        let steps = derived(trace);
+
+        assert_eq!(
+            actions(&steps)[1],
+            vec![call("probe_result", vec![Arg::Int(1), Arg::Bool(true)])]
+        );
+        assert_eq!(normalised(&steps[1]), Some(gids(&[1], &[])));
+    }
+
+    /// Row: a staged id that clears, is not promoted and has seen no `RouteWithdrawn` since its
+    /// stage is `probe_result(k, false)`: the failure is read from the rows, no effect says it.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_staged_generation_that_clears_unpromoted_is_a_false_probe_result() {
+        let steps = derived(vec![
+            at_end(
+                vec![GatewayEffect::RouteDeclared, published(Some(id(1)), None, &[])],
+                read(Some(id(1)), None, &[]),
+            ),
+            at_end(vec![published(None, None, &[])], empty()),
+        ]);
+
+        assert_eq!(
+            actions(&steps)[1],
+            vec![call("probe_result", vec![Arg::Int(1), Arg::Bool(false)])]
+        );
+        assert_eq!(normalised(&steps[1]), Some(gids(&[], &[])));
+    }
+
+    /// Row: a rejected promotion lands as the same false `probe_result`: the candidate clears
+    /// while the earlier current generation stays current, so it was not promoted; the token is
+    /// the candidate's own (2), not the current generation's.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_rejected_promotion_is_a_false_probe_result_for_the_candidates_own_token() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(
+            vec![published(Some(id(2)), Some(id(1)), &[])],
+            read(Some(id(2)), Some(id(1)), &[]),
+        ));
+        trace.push(at_end(vec![published(None, Some(id(1)), &[])], read(None, Some(id(1)), &[])));
+
+        let steps = derived(trace);
+
+        assert_eq!(actions(&steps)[3], vec![call("stage", vec![])]);
+        assert_eq!(
+            actions(&steps)[4],
+            vec![call("probe_result", vec![Arg::Int(2), Arg::Bool(false)])]
+        );
+        assert_eq!(normalised(&steps[4]), Some(gids(&[1], &[])));
+    }
+
+    /// Row: a staged id that clears in the row that follows `RouteWithdrawn` is part of
+    /// `route_withdraw` and has no result of its own.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_staged_generation_cleared_with_its_withdrawn_route_has_no_probe_result() {
+        let steps = derived(vec![
+            at_end(
+                vec![GatewayEffect::RouteDeclared, published(Some(id(1)), None, &[])],
+                read(Some(id(1)), None, &[]),
+            ),
+            at_end(vec![GatewayEffect::RouteWithdrawn, published(None, None, &[])], empty()),
+        ]);
+
+        assert_eq!(actions(&steps)[1], vec![call("route_withdraw", vec![])]);
+        assert_eq!(normalised(&steps[1]), Some(gids(&[], &[])));
+    }
+
+    /// Row: the row a withdraw publishes may follow in a later step than the step that recorded
+    /// `RouteWithdrawn`; the clear is still part of `route_withdraw`, with no result.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn the_row_a_withdraw_publishes_in_a_later_step_still_has_no_probe_result() {
+        let steps = derived(vec![
+            at_end(
+                vec![GatewayEffect::RouteDeclared, published(Some(id(1)), None, &[])],
+                read(Some(id(1)), None, &[]),
+            ),
+            at_end(vec![GatewayEffect::RouteWithdrawn], read(Some(id(1)), None, &[])),
+            at_end(vec![published(None, None, &[])], empty()),
+        ]);
+
+        assert_eq!(actions(&steps)[1], vec![call("route_withdraw", vec![])]);
+        assert_eq!(actions(&steps)[2], Vec::<ActionCall>::new());
+    }
+
+    /// Row: `Some(x)` to `Some(y)` is `stage` for `y` with no result for `x` (supersession), and
+    /// the numbering continues: `y`'s promotion is token 2.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_superseded_staged_generation_has_no_result_and_the_numbering_continues() {
+        let mut trace = stages(2);
+        trace.push(at_end(vec![published(None, Some(id(2)), &[])], read(None, Some(id(2)), &[])));
+
+        let steps = derived(trace);
+
+        assert_eq!(actions(&steps)[0], vec![call("stage", vec![])]);
+        assert_eq!(actions(&steps)[1], vec![call("stage", vec![])]);
+        assert_eq!(
+            actions(&steps)[2],
+            vec![call("probe_result", vec![Arg::Int(2), Arg::Bool(true)])]
+        );
+        assert_eq!(normalised(&steps[2]), Some(gids(&[2], &[])));
+    }
+
+    /// Row: a draining id the next row no longer lists is `retire(gid)`; the projection maps the
+    /// current and draining ids to their gids.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_draining_generation_absent_from_the_next_row_is_retired_by_its_gid() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(
+            vec![published(Some(id(2)), Some(id(1)), &[])],
+            read(Some(id(2)), Some(id(1)), &[]),
+        ));
+        trace.push(at_end(
+            vec![published(None, Some(id(2)), &[id(1)])],
+            read(None, Some(id(2)), &[id(1)]),
+        ));
+        trace.push(at_end(vec![published(None, Some(id(2)), &[])], read(None, Some(id(2)), &[])));
+
+        let steps = derived(trace);
+
+        assert_eq!(normalised(&steps[4]), Some(gids(&[2], &[1])));
+        assert_eq!(actions(&steps)[5], vec![call("retire", vec![Arg::Int(1)])]);
+        assert_eq!(normalised(&steps[5]), Some(gids(&[2], &[])));
+    }
+
+    /// Row: the projection maps the owner's ids to their gids, whatever order the ids sort in:
+    /// ids 50, 40 and 30 are staged in that order (gids 1, 2, 3), so the draining ids the owner
+    /// lists ascending (40, 50) are the gids 2 and 1, and the current id 30 is gid 3.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn the_expectation_maps_current_and_draining_ids_to_their_gids_not_to_their_order() {
+        let steps = derived(vec![
+            at_end(vec![published(Some(50), None, &[])], read(Some(50), None, &[])),
+            at_end(vec![published(None, Some(50), &[])], read(None, Some(50), &[])),
+            at_end(vec![published(Some(40), Some(50), &[])], read(Some(40), Some(50), &[])),
+            at_end(vec![published(None, Some(40), &[50])], read(None, Some(40), &[50])),
+            at_end(vec![published(Some(30), Some(40), &[50])], read(Some(30), Some(40), &[50])),
+            at_end(vec![published(None, Some(30), &[40, 50])], read(None, Some(30), &[40, 50])),
+        ]);
+
+        assert_eq!(normalised(&steps[3]), Some(gids(&[2], &[1])));
+        assert_eq!(normalised(&steps[5]), Some(gids(&[3], &[1, 2])));
+    }
+
+    /// Row: `ConnectionOpened` is `open_connection`.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn an_opened_connection_is_open_connection() {
+        let steps = derived(one_current_generation());
+
+        assert_eq!(actions(&steps)[2], vec![call("open_connection", vec![])]);
+    }
+
+    /// Row: `ConnectionClosed { generation }` is `close_connection(gid of generation)`.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_closed_connection_is_close_connection_for_the_gid_of_its_generation() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(
+            vec![GatewayEffect::ConnectionClosed { generation: id(1) }],
+            read(None, Some(id(1)), &[]),
+        ));
+
+        let steps = derived(trace);
+
+        assert_eq!(actions(&steps)[3], vec![call("close_connection", vec![Arg::Int(1)])]);
+    }
+
+    /// A trace of a retained connection on the current generation, then an owner restart in one
+    /// step: the old owner publishes its demotion and its empty row, the forced close is
+    /// recorded, and the successor is composed.
+    fn restart_step() -> SpecStep<GatewayEffect> {
+        at_end(
+            vec![
+                GatewayEffect::GatewayShutdownBegan,
+                published(None, None, &[id(1)]),
+                GatewayEffect::ConnectionClosed { generation: id(1) },
+                published(None, None, &[]),
+                GatewayEffect::GatewayRestarted,
+            ],
+            empty(),
+        )
+    }
+
+    /// Restart window: every `StatusPublished` and `ConnectionClosed` inside the window is
+    /// absorbed (no `retire`, no `close_connection`), and `restart_owner` is emitted at
+    /// `GatewayRestarted`; the step holding `GatewayRestarted` is compared, against empty sets.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_restart_absorbs_the_rows_and_closes_inside_its_window_and_emits_restart_owner() {
+        let mut trace = one_current_generation();
+        trace.push(restart_step());
+
+        let steps = derived(trace);
+
+        assert_eq!(actions(&steps)[3], vec![call("restart_owner", vec![])]);
+        assert_eq!(normalised(&steps[3]), Some(gids(&[], &[])));
+    }
+
+    /// Restart window: a step that ends inside the window carries `expect` `None` (the owner is
+    /// mid-shutdown); the step that holds `GatewayRestarted` is compared. The actions are emitted
+    /// at the restart, not before.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_step_ending_inside_the_restart_window_is_not_compared_and_the_closing_step_is() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(
+            vec![GatewayEffect::GatewayShutdownBegan, published(None, None, &[id(1)])],
+            read(None, None, &[id(1)]),
+        ));
+        trace.push(at_end(
+            vec![
+                GatewayEffect::ConnectionClosed { generation: id(1) },
+                published(None, None, &[]),
+                GatewayEffect::GatewayRestarted,
+            ],
+            empty(),
+        ));
+
+        let steps = derived(trace);
+
+        assert_eq!(steps[3].expect, None, "a step ending inside the window is not compared");
+        assert_eq!(actions(&steps)[3], Vec::<ActionCall>::new());
+        assert_eq!(actions(&steps)[4], vec![call("restart_owner", vec![])]);
+        assert_eq!(normalised(&steps[4]), Some(gids(&[], &[])));
+    }
+
+    /// Restart window: a window that holds no row is valid when the status last seen is already
+    /// empty (the previous row is the one consulted).
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_restart_window_holding_no_row_closes_on_the_previous_empty_status() {
+        let steps = derived(vec![
+            at_end(vec![GatewayEffect::RouteDeclared], empty()),
+            at_end(
+                vec![GatewayEffect::GatewayShutdownBegan, GatewayEffect::GatewayRestarted],
+                empty(),
+            ),
+        ]);
+
+        assert_eq!(actions(&steps)[1], vec![call("restart_owner", vec![])]);
+    }
+
+    /// Restart window: the id-to-gid map clears while the token counter and `next_gid` continue,
+    /// so the same owner id staged after the restart is a new gid (2), is promoted with token 2,
+    /// and is the gid a later `close_connection` names.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn the_same_owner_id_staged_after_a_restart_gets_a_new_gid() {
+        let mut trace = one_current_generation();
+        trace.push(restart_step());
+        trace.push(at_end(vec![published(Some(id(1)), None, &[])], read(Some(id(1)), None, &[])));
+        trace.push(at_end(vec![published(None, Some(id(1)), &[])], read(None, Some(id(1)), &[])));
+        trace.push(at_end(
+            vec![GatewayEffect::ConnectionClosed { generation: id(1) }],
+            read(None, Some(id(1)), &[]),
+        ));
+
+        let steps = derived(trace);
+
+        assert_eq!(
+            actions(&steps)[4],
+            vec![call("stage", vec![])],
+            "the successor's first row is an ordinary stage from the empty status"
+        );
+        assert_eq!(
+            actions(&steps)[5],
+            vec![call("probe_result", vec![Arg::Int(2), Arg::Bool(true)])]
+        );
+        assert_eq!(normalised(&steps[5]), Some(gids(&[2], &[])));
+        assert_eq!(actions(&steps)[6], vec![call("close_connection", vec![Arg::Int(2)])]);
+    }
+
+    /// Row: a row with the same `staged`, `current` and `draining` as the previous status (the
+    /// successor's first row after a withdraw, a change of `unavailable` only) maps to nothing.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_row_with_the_same_status_as_the_previous_one_maps_to_nothing() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(vec![published(None, Some(id(1)), &[])], read(None, Some(id(1)), &[])));
+
+        let steps = derived(trace);
+
+        assert_eq!(actions(&steps)[3], Vec::<ActionCall>::new());
+        assert_eq!(normalised(&steps[3]), Some(gids(&[1], &[])));
+    }
+
+    /// A trace with a restart-window shape that is not classifiable: `inside` effects sit
+    /// between `GatewayShutdownBegan` and the empty row that closes it.
+    fn window_holding(inside: Vec<GatewayEffect>) -> Vec<SpecStep<GatewayEffect>> {
+        let mut effects = vec![GatewayEffect::GatewayShutdownBegan];
+        effects.extend(inside);
+        effects.push(published(None, None, &[]));
+        effects.push(GatewayEffect::GatewayRestarted);
+        let mut trace = one_current_generation();
+        trace.push(at_end(effects, empty()));
+        trace
+    }
+
+    /// Unclassifiable: a `ConnectionOpened` inside the restart window.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_connection_opened_inside_the_restart_window_is_not_validated() {
+        let outcome = derive(window_holding(vec![GatewayEffect::ConnectionOpened]));
+
+        assert_names_the_shape(&outcome, &["connection", "restart", "window"]);
+    }
+
+    /// Unclassifiable: a `RouteDeclared` inside the restart window.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_route_declared_inside_the_restart_window_is_not_validated() {
+        let outcome = derive(window_holding(vec![GatewayEffect::RouteDeclared]));
+
+        assert_names_the_shape(&outcome, &["declare", "restart", "window"]);
+    }
+
+    /// Unclassifiable: a `RouteWithdrawn` inside the restart window.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_route_withdrawn_inside_the_restart_window_is_not_validated() {
+        let outcome = derive(window_holding(vec![GatewayEffect::RouteWithdrawn]));
+
+        assert_names_the_shape(&outcome, &["withdraw", "restart", "window"]);
+    }
+
+    /// Unclassifiable: a second `GatewayShutdownBegan` inside an open window.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_second_shutdown_beginning_inside_the_restart_window_is_not_validated() {
+        let outcome = derive(window_holding(vec![GatewayEffect::GatewayShutdownBegan]));
+
+        assert_names_the_shape(&outcome, &["shutdown", "restart", "window"]);
+    }
+
+    /// Unclassifiable: a `GatewayRestarted` with no open window.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_restart_with_no_open_window_is_not_validated() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(vec![GatewayEffect::GatewayRestarted], read(None, Some(id(1)), &[])));
+
+        let outcome = derive(trace);
+
+        assert_names_the_shape(&outcome, &["restart", "window"]);
+    }
+
+    /// Unclassifiable: the status last seen in the window is not empty when it closes (the
+    /// postcondition of the owner's shutdown).
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_restart_window_closing_on_a_status_that_is_not_empty_is_not_validated() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(
+            vec![
+                GatewayEffect::GatewayShutdownBegan,
+                published(None, None, &[id(1)]),
+                GatewayEffect::GatewayRestarted,
+            ],
+            empty(),
+        ));
+
+        let outcome = derive(trace);
+
+        assert_names_the_shape(&outcome, &["empty", "status", "restart"]);
+    }
+
+    /// Unclassifiable: a window that holds no row closes against the previous status, which is
+    /// not empty here.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_restart_window_with_no_row_after_a_non_empty_status_is_not_validated() {
+        let mut trace = one_current_generation();
+        trace.push(at_end(
+            vec![GatewayEffect::GatewayShutdownBegan, GatewayEffect::GatewayRestarted],
+            empty(),
+        ));
+
+        let outcome = derive(trace);
+
+        assert_names_the_shape(&outcome, &["empty", "status", "restart"]);
+    }
+
+    /// Unclassifiable: a Current generation id that was never staged.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_current_generation_that_was_never_staged_is_not_validated() {
+        let outcome = derive(vec![at_end(
+            vec![GatewayEffect::RouteDeclared, published(None, Some(id(1)), &[])],
+            read(None, Some(id(1)), &[]),
+        )]);
+
+        assert_names_the_shape(&outcome, &["stage", "current", "generation"]);
+    }
+
+    /// Unclassifiable: more stages than `MAXG`, read from the binding. `MAXG` stages derive; one
+    /// more is not validated.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn more_stages_than_the_specs_generation_bound_are_not_validated() {
+        let max = GatewayEffect::BINDING.bound("MAXG").expect("the binding reads MAXG");
+
+        assert!(derive(stages(max)).is_ok(), "{max} stages are within the bound");
+        assert_names_the_shape(&derive(stages(max + 1)), &["stage", "generation", "bound", "maxg"]);
+    }
+
+    /// The token counter and `next_gid` continue across a restart, so the bound counts stages
+    /// before and after it: `MAXG` stages split by a restart derive, one more is not validated.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn the_generation_bound_counts_the_stages_on_both_sides_of_a_restart() {
+        let max = GatewayEffect::BINDING.bound("MAXG").expect("the binding reads MAXG");
+        let split = |total: u64| {
+            let mut trace = stages(2);
+            trace.push(at_end(
+                vec![
+                    GatewayEffect::GatewayShutdownBegan,
+                    published(None, None, &[]),
+                    GatewayEffect::GatewayRestarted,
+                ],
+                empty(),
+            ));
+            trace.extend((3..=total).map(|k| {
+                at_end(vec![published(Some(id(k)), None, &[])], read(Some(id(k)), None, &[]))
+            }));
+            trace
+        };
+
+        assert!(derive(split(max)).is_ok(), "{max} stages across a restart are within the bound");
+        assert_names_the_shape(&derive(split(max + 1)), &["stage", "generation", "bound", "maxg"]);
     }
 }

@@ -11,41 +11,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use overdrive_sim::SpecTrace;
 use overdrive_sim::spec::{SpecBinding, SpecRun};
 
-pub mod mapping;
 pub mod render;
 pub mod verdict;
 
-use mapping::{MappedStep, MappedTrace};
 use render::{
-    MAX_RUNS_PER_CHUNK, RUN_MATCH, RenderedChunk, Spec, render_canary_chunk, render_spec_chunk,
+    MAX_RUNS_PER_CHUNK, RUN_MATCH, RenderedChunk, render_canary_chunk, render_spec_chunk,
 };
 use verdict::{Verdict, map_verdicts, probe_outcome};
-
-impl Spec {
-    /// The directory name under `quint/` that holds this spec's generated modules.
-    const fn label(self) -> &'static str {
-        match self {
-            Self::GatewayApplication => "gateway",
-        }
-    }
-
-    /// The name a rejection reports for this spec.
-    const fn owner(self) -> &'static str {
-        match self {
-            Self::GatewayApplication => "gateway_application",
-        }
-    }
-
-    /// The spec file, referenced in place from the repository root.
-    fn file(self) -> PathBuf {
-        let relative = match self {
-            Self::GatewayApplication => {
-                "specs/quint/public-ingress-gateway/gateway_application.qnt"
-            }
-        };
-        repository_root().join(relative)
-    }
-}
 
 /// The checkout the binary was built from: the specs are referenced in place under it.
 fn repository_root() -> PathBuf {
@@ -94,24 +66,12 @@ struct QuintRun {
     output: String,
 }
 
-/// A trace the library derived (or mapped) and the chunk of its spec that holds its run.
-enum Pending<'trace> {
-    /// A run derived in the library from a spec binding.
-    Derived(&'trace SpecRun),
-    /// A gateway trace mapped in the binary.
-    Mapped(Spec, MappedTrace),
-}
-
 impl Quint {
-    /// Probe `quint` for every spec binding and mapped spec the invocation involves:
-    /// `quint --version` is at least the pinned minimum, and one generated chunk holding an accept
-    /// canary and a reject canary yields exactly those verdicts. `Err` is the reason printed after
+    /// Probe `quint` for every spec binding the invocation involves: `quint --version` is at
+    /// least the pinned minimum, and one generated chunk holding an accept canary and a reject
+    /// canary yields exactly those verdicts. `Err` is the reason printed after
     /// `dst: REFUSED quint:`.
-    pub fn probe(
-        specs: &[Spec],
-        bindings: &[&'static SpecBinding],
-        artifacts: &Path,
-    ) -> Result<Self, String> {
+    pub fn probe(bindings: &[&'static SpecBinding], artifacts: &Path) -> Result<Self, String> {
         let artifacts = std::path::absolute(artifacts)
             .map_err(|error| format!("cannot resolve {}: {error}", artifacts.display()))?;
         let version_run = Command::new("quint")
@@ -131,12 +91,6 @@ impl Quint {
             })?;
             probe_canaries(&version_output, &judged, binding.owner)?;
         }
-        for spec in specs {
-            let judged = quint.run_chunk(spec.label(), false, |directory| {
-                render::render_chunk(*spec, directory, &spec.file(), &canaries())
-            })?;
-            probe_canaries(&version_output, &judged, spec.owner())?;
-        }
         Ok(quint)
     }
 
@@ -146,31 +100,24 @@ impl Quint {
     }
 
     /// Validate `traces`, one verdict per trace in order. A derived run is rendered by the generic
-    /// renderer, a gateway trace is mapped first; runs go through `quint test` in chunks of at
-    /// most ten per spec. A trace the library did not validate is answered without rendering or
-    /// spawning anything. A rejected chunk's module and output are kept under `failures/` when
-    /// `retain` is set; every other chunk file is deleted.
+    /// renderer; runs go through `quint test` in chunks of at most ten per binding. A trace the
+    /// library did not validate is answered without rendering or spawning anything. A rejected
+    /// chunk's module and output are kept under `failures/` when `retain` is set; every other
+    /// chunk file is deleted.
     pub fn validate(&self, traces: &[SpecTrace], retain: bool) -> Vec<Validation> {
         let mut results: Vec<Option<Validation>> = vec![None; traces.len()];
-        let mut pending: Vec<(usize, Pending<'_>)> = Vec::with_capacity(traces.len());
+        let mut runs: Vec<(usize, &SpecRun)> = Vec::with_capacity(traces.len());
         for (index, trace) in traces.iter().enumerate() {
             match trace {
-                SpecTrace::NodeVolume(Ok(run)) => pending.push((index, Pending::Derived(run))),
-                SpecTrace::NodeVolume(Err(reason)) => {
+                SpecTrace::NodeVolume(Ok(run)) | SpecTrace::GatewayApplication(Ok(run)) => {
+                    runs.push((index, run));
+                }
+                SpecTrace::NodeVolume(Err(reason)) | SpecTrace::GatewayApplication(Err(reason)) => {
                     results[index] = Some(Validation::NotValidated(reason.to_string()));
                 }
-                SpecTrace::GatewayApplication(steps) => match mapping::map_gateway(steps) {
-                    Ok(mapped) => {
-                        pending.push((index, Pending::Mapped(Spec::GatewayApplication, mapped)));
-                    }
-                    Err(error) => {
-                        results[index] = Some(Validation::NotValidated(error.to_string()));
-                    }
-                },
             }
         }
-        self.validate_derived(&pending, retain, &mut results);
-        self.validate_mapped(&pending, retain, &mut results);
+        self.validate_derived(&runs, retain, &mut results);
         results
             .into_iter()
             .map(|result| result.unwrap_or_else(|| unreachable!("every trace got a verdict")))
@@ -180,19 +127,12 @@ impl Quint {
     /// The derived runs, chunked per binding.
     fn validate_derived(
         &self,
-        pending: &[(usize, Pending<'_>)],
+        runs: &[(usize, &SpecRun)],
         retain: bool,
         results: &mut [Option<Validation>],
     ) {
-        let runs: Vec<(usize, &SpecRun)> = pending
-            .iter()
-            .filter_map(|(index, entry)| match entry {
-                Pending::Derived(run) => Some((*index, *run)),
-                Pending::Mapped(..) => None,
-            })
-            .collect();
         let mut bindings: Vec<&'static SpecBinding> = Vec::new();
-        for (_, run) in &runs {
+        for (_, run) in runs {
             if !bindings.contains(&run.binding()) {
                 bindings.push(run.binding());
             }
@@ -208,37 +148,6 @@ impl Quint {
                     render_spec_chunk(binding, directory, &spec_file, &steps)
                 });
                 let validations = validations_of(judged, binding.owner, chunk.len());
-                for ((index, _), validation) in chunk.iter().zip(validations) {
-                    results[*index] = Some(validation);
-                }
-            }
-        }
-    }
-
-    /// The mapped traces, chunked per spec.
-    fn validate_mapped(
-        &self,
-        pending: &[(usize, Pending<'_>)],
-        retain: bool,
-        results: &mut [Option<Validation>],
-    ) {
-        for spec in [Spec::GatewayApplication] {
-            let of_spec: Vec<(usize, &MappedTrace)> = pending
-                .iter()
-                .filter_map(|(index, entry)| match entry {
-                    Pending::Mapped(candidate, trace) if *candidate == spec => {
-                        Some((*index, trace))
-                    }
-                    _ => None,
-                })
-                .collect();
-            for chunk in of_spec.chunks(MAX_RUNS_PER_CHUNK) {
-                let runs: Vec<MappedTrace> =
-                    chunk.iter().map(|(_, trace)| (*trace).clone()).collect();
-                let judged = self.run_chunk(spec.label(), retain, |directory| {
-                    render::render_chunk(spec, directory, &spec.file(), &runs)
-                });
-                let validations = validations_of(judged, spec.owner(), chunk.len());
                 for ((index, _), validation) in chunk.iter().zip(validations) {
                     results[*index] = Some(validation);
                 }
@@ -352,23 +261,6 @@ fn spawn_test(file: &Path, module: &str) -> Result<QuintRun, String> {
     let mut merged = String::from_utf8_lossy(&output.stdout).into_owned();
     merged.push_str(&String::from_utf8_lossy(&output.stderr));
     Ok(QuintRun { status: output.status.code().unwrap_or(-1), output: merged })
-}
-
-/// The gateway's accept canary and reject canary: the same run over its initial state, the second
-/// with one projected value flipped.
-fn canaries() -> [MappedTrace; 2] {
-    let canary = |expect: &str| MappedTrace {
-        prelude: "init",
-        steps: vec![MappedStep { actions: Vec::new(), expect: expect.to_owned() }],
-    };
-    [
-        canary(
-            "st.current.map(o => o.gid) == Set() and st.draining.map(o => o.gid) == Set() and Safety",
-        ),
-        canary(
-            "st.current.map(o => o.gid) == Set(1) and st.draining.map(o => o.gid) == Set() and Safety",
-        ),
-    ]
 }
 
 #[cfg(test)]

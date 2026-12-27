@@ -44,11 +44,12 @@ pub use harness::{
     spec_coverage,
 };
 pub use invariants::Invariant;
+pub use invariants::gateway_application::{ApplicationStatusRead, GatewayEffect};
 pub use invariants::volume_launch::{ClaimRead, LaunchClaim, StartOutcome, VolumeEffect};
 pub use schedule::{ScheduleFile, ScheduleFileError};
 pub use seed::RootSeed;
 pub use spec::{NotValidated, SpecBinding, SpecCoverage, SpecRun, SpecStep};
-pub use spec_trace::{ApplicationStatusRead, GatewayEffect, GatewayStep, SpecTrace};
+pub use spec_trace::SpecTrace;
 pub use trace::{
     SENSITIVITY_MIN_SEEDS, Sensitivity, TraceDigest, TraceDigestParseError, sensitivity,
 };
