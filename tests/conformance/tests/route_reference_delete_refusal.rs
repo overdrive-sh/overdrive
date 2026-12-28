@@ -105,7 +105,6 @@ async fn a_delete_of_a_service_a_route_names_is_refused_and_writes_nothing() {
 /// moves the lifecycle to deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "no `routes` field")]
 async fn after_the_route_is_withdrawn_the_same_delete_is_accepted() {
     let node = RouteNode::boot_with_gateway(231).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -209,7 +208,6 @@ async fn the_refusal_holds_with_the_volumes_flag_and_on_the_streaming_lane() {
 /// CONTRACT_SHAPE: pure-function. Universe: the response and event bodies.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the accepted delete answer carries no `routes` field")]
 async fn an_accepted_delete_answers_without_a_routes_field_on_both_lanes() {
     let node = RouteNode::boot_with_gateway(234).await;
     node.deploy_running_service("api-a", &[(8080, "tcp")]).await;

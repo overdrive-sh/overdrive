@@ -1547,7 +1547,6 @@ pub async fn delete_workload(
     Query(query): Query<DeleteWorkloadQuery>,
 ) -> Result<Response, ControlPlaneError> {
     let workload_id = parse_workload_id_path(&workload_id_str)?;
-    let routes: Vec<String> = Vec::new();
     let (outcome, volumes) =
         match decide_and_commit_delete(&state, &workload_id, query.volumes).await? {
             DeleteDecision::Decided(outcome, volumes) => (outcome, volumes),
@@ -1559,8 +1558,7 @@ pub async fn delete_workload(
         wake_after_committed_delete(&state, &workload_id);
     }
     if wants_ndjson(&headers) {
-        let accepted =
-            DeleteEvent::Accepted { workload_id: workload_id.to_string(), volumes, routes };
+        let accepted = DeleteEvent::Accepted { workload_id: workload_id.to_string(), volumes };
         let stream = crate::streaming::build_delete_stream(state, workload_id, accepted);
         return Response::builder()
             .status(axum::http::StatusCode::OK)
@@ -1568,13 +1566,8 @@ pub async fn delete_workload(
             .body(Body::from_stream(stream))
             .map_err(|e| ControlPlaneError::internal("build delete streaming response", e));
     }
-    Ok(Json(DeleteWorkloadResponse {
-        workload_id: workload_id.to_string(),
-        outcome,
-        volumes,
-        routes,
-    })
-    .into_response())
+    Ok(Json(DeleteWorkloadResponse { workload_id: workload_id.to_string(), outcome, volumes })
+        .into_response())
 }
 
 /// Supersede the open lane and enqueue the teardown evaluation of a delete that has

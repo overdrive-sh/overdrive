@@ -301,47 +301,6 @@ pub fn assert_workload_deleting(reply: &Reply, id: &str, what: &str, remaining: 
     }
 }
 
-/// Asserts the JSON `DeleteWorkloadResponse` of an accepted delete carries exactly the pinned
-/// fields: `workload_id`, `outcome`, `volumes`, and `routes` (the Route ids, deduplicated and
-/// sorted ascending bytewise).
-///
-/// # Panics
-///
-/// When a field is missing, mistyped or `routes` is not sorted and deduplicated.
-#[must_use]
-pub fn delete_response_routes(reply: &Reply, id: &str, volumes: bool) -> Vec<String> {
-    assert_eq!(
-        reply.text("workload_id"),
-        Some(id),
-        "the response names the workload: {}",
-        reply.raw
-    );
-    assert_eq!(
-        reply.body.get("volumes").and_then(Value::as_bool),
-        Some(volumes),
-        "the response reports the recorded `volumes`: {}",
-        reply.raw
-    );
-    let routes: Vec<String> = reply
-        .body
-        .get("routes")
-        .and_then(Value::as_array)
-        .unwrap_or_else(|| panic!("the response carries a `routes` array: {}", reply.raw))
-        .iter()
-        .map(|route| {
-            route
-                .as_str()
-                .unwrap_or_else(|| panic!("a `routes` entry is a Route id string: {}", reply.raw))
-                .to_owned()
-        })
-        .collect();
-    let mut sorted = routes.clone();
-    sorted.sort();
-    sorted.dedup();
-    assert_eq!(routes, sorted, "`routes` is deduplicated and sorted ascending: {}", reply.raw);
-    routes
-}
-
 /// The declared-state universe a bounded-change or unbounded-preservation
 /// assertion compares: every intent-store entry, and every allocation row the
 /// observation store holds, reached through the same ports the node serves.

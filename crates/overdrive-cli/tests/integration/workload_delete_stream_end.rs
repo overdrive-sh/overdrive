@@ -37,7 +37,7 @@ use tempfile::TempDir;
 placement!(host_pure);
 
 const ACCEPTED: &[u8] =
-    b"{\"event\":\"accepted\",\"workload_id\":\"nightly-report\",\"volumes\":false,\"routes\":[]}\n";
+    b"{\"event\":\"accepted\",\"workload_id\":\"nightly-report\",\"volumes\":false}\n";
 const PROGRESS: &[u8] = b"{\"event\":\"progress\",\"remaining\":[\"purging_service\"]}\n";
 const DELETED: &[u8] = b"{\"event\":\"deleted\",\"workload_id\":\"nightly-report\"}\n";
 
@@ -101,11 +101,7 @@ async fn a_stream_that_closes_without_deleted_is_still_deleting_not_an_error() {
     assert_eq!(
         seen,
         vec![
-            DeleteEvent::Accepted {
-                workload_id: "nightly-report".to_owned(),
-                volumes: false,
-                routes: Vec::new(),
-            },
+            DeleteEvent::Accepted { workload_id: "nightly-report".to_owned(), volumes: false },
             DeleteEvent::Progress { remaining: vec![TeardownStage::PurgingService] },
         ]
     );

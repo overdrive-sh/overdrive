@@ -118,8 +118,6 @@ pub struct DeleteOutput {
     pub outcome: DeleteOutcome,
     /// The `volumes` value the first accepted request recorded.
     pub volumes: bool,
-    /// Route ids naming the workload; none is withdrawn by the delete.
-    pub routes: Vec<String>,
     /// Endpoint the request was issued to.
     pub endpoint: Url,
 }
@@ -150,7 +148,6 @@ pub async fn delete_detached(args: DeleteArgs) -> Result<DeleteOutput, CliError>
         workload_id: resp.workload_id,
         outcome: resp.outcome,
         volumes: resp.volumes,
-        routes: resp.routes,
         endpoint,
     })
 }

@@ -190,15 +190,6 @@ pub fn workload_restart_accepted(out: &RestartOutput) -> String {
     s
 }
 
-/// The Route ids that stay declared after a delete, as one line; empty when
-/// the workload has none (R3: a delete never withdraws a Route).
-fn delete_routes_line(routes: &[String]) -> String {
-    if routes.is_empty() {
-        return String::new();
-    }
-    format!("Routes still declared (not withdrawn): {}\n", routes.join(", "))
-}
-
 const fn volumes_word(volumes: bool) -> &'static str {
     if volumes { "erase" } else { "keep" }
 }
@@ -236,7 +227,6 @@ pub fn workload_delete_accepted(out: &DeleteOutput) -> String {
             let _ = writeln!(s, "Workload '{id}' was already deleted.");
         }
     }
-    s.push_str(&delete_routes_line(&out.routes));
     let _ = writeln!(s, "Endpoint: {}", out.endpoint);
     let _ = writeln!(s, "Next: overdrive workload describe {id}");
     s
@@ -246,9 +236,9 @@ pub fn workload_delete_accepted(out: &DeleteOutput) -> String {
 #[must_use]
 pub fn workload_delete_event(event: &DeleteEvent) -> String {
     match event {
-        DeleteEvent::Accepted { workload_id, volumes, routes } => {
+        DeleteEvent::Accepted { workload_id, volumes } => {
             let erasing = if *volumes { " and erasing its volumes" } else { "" };
-            format!("Deleting workload '{workload_id}'{erasing}.\n{}", delete_routes_line(routes))
+            format!("Deleting workload '{workload_id}'{erasing}.\n")
         }
         DeleteEvent::Progress { remaining } => {
             format!("Remaining  {}\n", remaining_stages(remaining))

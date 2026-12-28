@@ -47,10 +47,6 @@ async fn the_delete_stream_reports_accepted_then_progress_on_change_then_deleted
         Some(false),
         "`accepted` carries the recorded `volumes`: {accepted}"
     );
-    assert!(
-        accepted.get("routes").is_some_and(serde_json::Value::is_array),
-        "`accepted` carries the `routes` list: {accepted}"
-    );
     let deleted = &stream.events[stream.events.len() - 1];
     assert_eq!(
         deleted.get("workload_id").and_then(serde_json::Value::as_str),

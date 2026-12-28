@@ -16,12 +16,8 @@ use url::Url;
 
 placement!(host_pure);
 
-fn accepted_event(volumes: bool, routes: &[&str]) -> DeleteEvent {
-    DeleteEvent::Accepted {
-        workload_id: "nightly-report".to_owned(),
-        volumes,
-        routes: routes.iter().map(|r| (*r).to_owned()).collect(),
-    }
+fn accepted_event(volumes: bool) -> DeleteEvent {
+    DeleteEvent::Accepted { workload_id: "nightly-report".to_owned(), volumes }
 }
 
 fn detached(outcome: DeleteOutcome, volumes: bool) -> DeleteOutput {
@@ -29,7 +25,6 @@ fn detached(outcome: DeleteOutcome, volumes: bool) -> DeleteOutput {
         workload_id: "nightly-report".to_owned(),
         outcome,
         volumes,
-        routes: Vec::new(),
         endpoint: Url::parse("https://127.0.0.1:7001").expect("a valid endpoint"),
     }
 }
@@ -37,7 +32,7 @@ fn detached(outcome: DeleteOutcome, volumes: bool) -> DeleteOutput {
 #[test]
 fn a_streaming_delete_without_volumes_says_the_workload_is_being_deleted() {
     assert_eq!(
-        workload_delete_event(&accepted_event(false, &[])),
+        workload_delete_event(&accepted_event(false)),
         "Deleting workload 'nightly-report'.\n"
     );
 }
@@ -45,16 +40,8 @@ fn a_streaming_delete_without_volumes_says_the_workload_is_being_deleted() {
 #[test]
 fn a_streaming_delete_with_volumes_says_its_volumes_are_being_erased() {
     assert_eq!(
-        workload_delete_event(&accepted_event(true, &[])),
+        workload_delete_event(&accepted_event(true)),
         "Deleting workload 'nightly-report' and erasing its volumes.\n"
-    );
-}
-
-#[test]
-fn a_streaming_delete_names_the_routes_that_stay_declared_on_the_next_line() {
-    assert_eq!(
-        workload_delete_event(&accepted_event(false, &["route-a", "route-b"])),
-        "Deleting workload 'nightly-report'.\nRoutes still declared (not withdrawn): route-a, route-b\n"
     );
 }
 
@@ -64,7 +51,6 @@ fn a_streaming_delete_names_the_routes_that_stay_declared_on_the_next_line() {
 /// pre-change control plane sent it, so the body holds whatever shape the
 /// event type has afterwards.
 #[test]
-#[should_panic(expected = "an accepted delete must not render a Routes still declared line")]
 fn an_accepted_delete_renders_no_routes_still_declared_line() {
     let event: DeleteEvent = serde_json::from_str(
         r#"{"event":"accepted","workload_id":"nightly-report","volumes":false,"routes":["route-a"]}"#,

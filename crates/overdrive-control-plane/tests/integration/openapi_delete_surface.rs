@@ -29,7 +29,6 @@ fn schema_block(yaml: &str, schema: &str) -> Vec<String> {
 /// When the delete response and event schemas are read
 /// Then neither names a `routes` property: the field is removed in a single cut.
 #[test]
-#[should_panic(expected = "carries no `routes` property after the feature")]
 fn the_delete_response_and_event_schemas_carry_no_routes_property() {
     let yaml = openapi_lib::generate_yaml().expect("generate_yaml succeeds");
     for schema in ["DeleteWorkloadResponse", "DeleteEvent"] {

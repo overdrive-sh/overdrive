@@ -44,11 +44,6 @@ async fn a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_serv
         &accepted,
         "a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched",
     );
-    assert!(
-        super::support::delete_response_routes(&accepted, "nightly-report", false).is_empty(),
-        "no Route names the Job, so `routes` is empty: {}",
-        accepted.raw
-    );
 
     node.settle(5).await;
     let deleting =

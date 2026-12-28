@@ -156,9 +156,6 @@ pub struct DeleteWorkloadResponse {
     pub outcome: DeleteOutcome,
     /// The `volumes` value the first accepted request recorded.
     pub volumes: bool,
-    /// The Route ids naming the workload, sorted bytewise and deduplicated.
-    /// None is withdrawn by the delete.
-    pub routes: Vec<String>,
 }
 
 /// Outcome of `DELETE /v1/workloads/{id}`.
@@ -187,8 +184,6 @@ pub enum DeleteEvent {
         workload_id: String,
         /// The `volumes` value the first accepted request recorded.
         volumes: bool,
-        /// The Route ids naming the workload, sorted bytewise and deduplicated.
-        routes: Vec<String>,
     },
     /// The stages of the teardown that are still to finish.
     Progress { remaining: Vec<TeardownStage> },

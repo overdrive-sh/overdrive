@@ -141,8 +141,7 @@ pub enum JobCommand {
 pub enum WorkloadCommand {
     /// Delete a declared workload: end its allocations and release what it
     /// held. Waits and streams progress until the workload is deleted;
-    /// `--detach` returns once the delete is accepted. Routes naming the
-    /// workload stay declared.
+    /// `--detach` returns once the delete is accepted.
     Delete {
         id: String,
         /// Also erase the volume the workload used.

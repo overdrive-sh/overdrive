@@ -1084,18 +1084,12 @@ components:
         required:
         - workload_id
         - volumes
-        - routes
         - event
         properties:
           event:
             type: string
             enum:
             - accepted
-          routes:
-            type: array
-            items:
-              type: string
-            description: The Route ids naming the workload, sorted bytewise and deduplicated.
           volumes:
             type: boolean
             description: The `volumes` value the first accepted request recorded.
@@ -1148,17 +1142,9 @@ components:
       - workload_id
       - outcome
       - volumes
-      - routes
       properties:
         outcome:
           $ref: '#/components/schemas/DeleteOutcome'
-        routes:
-          type: array
-          items:
-            type: string
-          description: |-
-            The Route ids naming the workload, sorted bytewise and deduplicated.
-            None is withdrawn by the delete.
         volumes:
           type: boolean
           description: The `volumes` value the first accepted request recorded.
