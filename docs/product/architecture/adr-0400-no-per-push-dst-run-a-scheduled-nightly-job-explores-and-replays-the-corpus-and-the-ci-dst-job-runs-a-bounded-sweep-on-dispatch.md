@@ -2,7 +2,7 @@
 
 ## Status
 
-**Accepted** (feature `dst-seed-exploration`, decisions D9 and D10; approved by the user 2026-12-01; the per-push clause is replaced by Decision 13, approved by the user 2026-12-27, recorded in `docs/feature/dst-seed-exploration/design/wave-decisions.md`). Command contract: `docs/feature/dst-seed-exploration/feature-delta.md` § "`cargo dst` command surface". The `--validate-every` values are set after measurement (wave-decisions V-3).
+**Accepted** (feature `dst-seed-exploration`, decisions D9 and D10; approved by the user 2026-12-01; the per-push clause is replaced by Decision 13, approved by the user 2026-12-27, recorded in `docs/feature/dst-seed-exploration/design/wave-decisions.md`). Command contract: `docs/feature/dst-seed-exploration/feature-delta.md` § "`cargo dst` command surface". `--validate-every` is 1 for both jobs (Decision 15, 2026-12-27).
 
 ## Context
 
@@ -15,8 +15,8 @@ The user pushes between every commit, so a blocking pre-push DST step would gate
 ## Decision
 
 1. **No per-push DST run.** `lefthook.yml` has no DST step. A bug the nightly finds is fixed with an ordinary regression test in the owning crate's suite, which pre-push already runs (`cargo nextest run --workspace --features integration-tests`); its schedule file stays in the corpus as the nightly's replay input (ADR-0398).
-2. **CI.** The `dst` job in `ci.yml` runs `cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every <N>`: the corpus in full, then 32 fresh seeds. 32 is the sensitivity threshold (ADR-0396), so the sweep always evaluates the sensitivity gate whatever the runner's speed; `--budget` would not guarantee that. `ci.yml` stays `workflow_dispatch` only (GH #402); this decision changes the command, not the trigger, and the job is not a per-push gate.
-3. **Nightly.** A new `schedule:` workflow job on `ubuntu-latest` runs `cargo run -p overdrive-sim --bin dst -- --budget 2h --jobs <all cores> --twin-every 16 --validate-every <N>` and uploads `target/dst/` (summary, output log, failures, retained Quint modules) as artifacts. It does all the exploration and replays the corpus, which always runs in full. It is the repository's first scheduled job. A trace whose Quint validation is slow (a run in which `CpCrash` is followed by `Reclaim`, 37 to 87 s alone) fits inside the two-hour budget. `nightly.yml`'s header and `testing.md` job J describe it (the sim has no netem).
+2. **CI.** The `dst` job in `ci.yml` runs `cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every 1`: the corpus in full, then 32 fresh seeds, every trace validated. 32 is the sensitivity threshold (ADR-0396), so the sweep always evaluates the sensitivity gate whatever the runner's speed; `--budget` would not guarantee that. `ci.yml` stays `workflow_dispatch` only (GH #402); this decision changes the command, not the trigger, and the job is not a per-push gate.
+3. **Nightly.** A new `schedule:` workflow job on `ubuntu-latest` runs `cargo run -p overdrive-sim --bin dst -- --budget 2h --jobs <all cores> --twin-every 16 --validate-every 1` and uploads `target/dst/` (summary, output log, failures, retained Quint modules) as artifacts. It does all the exploration and replays the corpus, which always runs in full. It is the repository's first scheduled job. A trace whose Quint validation is slow (a run in which `CpCrash` is followed by `Reclaim`, 37 to 87 s alone) fits inside the two-hour budget. `nightly.yml`'s header and `testing.md` job J describe it (the sim has no netem).
 
 The nightly runs `bpf-build` first, as the CI `dst` job does. Both jobs install the pinned Quint toolchain (ADR-0402). The jobs build the workspace as every other job does; the tokio cfg is workspace-wide (ADR-0391).
 

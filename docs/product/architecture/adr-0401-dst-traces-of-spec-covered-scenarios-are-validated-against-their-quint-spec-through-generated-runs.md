@@ -24,7 +24,7 @@ The trace of each spec-covered scenario is validated against the spec by one rou
 - A scenario's planner respects the spec's guards and the spec instance's bounds. A guard that does not hold at apply time drops the trace from validation; it is never reported as a rejection.
 - A guest that sends no READY within the boot deadline is recorded as a start outcome of its own and maps to the spec's `BootDeadline` action, so such a run is validated, not dropped. The generated module instantiates the spec with its boot-deadline parameter enabled. The spec is unchanged. [superseded by ADR-0422: the spec's `vol_trace` instance enables it]
 - The gateway scenario records the status rows the owner publishes, in order; the `dst` binary derives the spec's stage, probe-result, withdraw and retire actions and their numbering from consecutive rows [superseded by ADR-0422: the gateway's derivation type does]. A lagged subscription, or more stages than the spec instance allows, leaves the trace unvalidated.
-- Runs are generated in chunks, because evaluation is superlinear in the number of runs per module.
+- Runs are generated in chunks, because every `quint test` process pays a fixed cost (about 1.1 s for a gateway chunk, 3.4 s for a volume chunk) and evaluation is linear in the number of runs per module over the measured range (gateway 1.11 s + 0.155 s per run, volume 3.36 s + 0.253 s per run; `docs/feature/dst-seed-exploration/spike/findings-quint-chunk-throughput.md`). A chunk holds enough runs to amortise the fixed cost and no more than the cap in the feature-delta.
 - A rejected trace is an ordinary DST failure (ADR-0402). No new spec is written by this feature.
 
 ## Alternatives considered
