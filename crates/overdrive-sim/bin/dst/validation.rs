@@ -155,7 +155,7 @@ impl<'quint> Validation<'quint> {
         let Some(quint) = self.quint else { return };
         let traces: Vec<Result<SpecRun, NotValidated>> =
             self.pending.iter().map(|p| p.trace.clone()).collect();
-        let verdicts = quint.validate_concurrently(&traces, true, self.jobs);
+        let verdicts = quint.validate(&traces, true, self.jobs);
         let (mut validated, mut not_validated) = (0_usize, 0_usize);
         let mut tool_errors: BTreeSet<String> = BTreeSet::new();
         for (pending, verdict) in self.pending.iter().zip(verdicts) {

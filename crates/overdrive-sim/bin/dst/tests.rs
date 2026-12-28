@@ -864,11 +864,11 @@ fn each_binding_has_its_own_batch_wall_estimate_from_the_measured_fit() {
     let (gateway, volume) = (batch_wall(gateway()), batch_wall(volume()));
 
     assert!(
-        (Duration::from_millis(4_000)..=Duration::from_millis(4_500)).contains(&gateway),
+        (Duration::from_secs(4)..=Duration::from_millis(4_500)).contains(&gateway),
         "the gateway batch wall is about 4.2 s; got {gateway:?}"
     );
     assert!(
-        (Duration::from_millis(8_000)..=Duration::from_millis(9_000)).contains(&volume),
+        (Duration::from_secs(8)..=Duration::from_secs(9)).contains(&volume),
         "the volume batch wall is about 8.5 s; got {volume:?}"
     );
 }

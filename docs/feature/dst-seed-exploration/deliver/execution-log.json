@@ -862,6 +862,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-28T00:01:45Z"
+    },
+    {
+      "sid": "06-01",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: refactor folding a duplicate entry point; the existing validate and run_bounded tests are the guard",
+      "t": "2026-12-28T00:04:27Z"
+    },
+    {
+      "sid": "06-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-28T00:06:15Z"
+    },
+    {
+      "sid": "06-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-28T00:06:15Z"
     }
   ]
 }

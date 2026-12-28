@@ -102,21 +102,12 @@ impl Quint {
     }
 
     /// Validate `traces`, one verdict per trace in order. A derived run is rendered by the generic
-    /// renderer; runs go through `quint test` in chunks of at most twenty per binding. A trace
-    /// the library did not validate is answered without rendering or spawning anything. A
-    /// rejected chunk's module and output are kept under `failures/` when `retain` is set; every
-    /// other chunk file is deleted. One chunk at a time: the shrink oracle validates one run.
+    /// renderer; runs go through `quint test` in chunks of at most twenty per binding, a binding's
+    /// chunks running at most `jobs` `quint test` processes at once (Decision 12). A trace the
+    /// library did not validate is answered without rendering or spawning anything. A rejected
+    /// chunk's module and output are kept under `failures/` when `retain` is set; every other
+    /// chunk file is deleted.
     pub fn validate(
-        &self,
-        traces: &[Result<SpecRun, NotValidated>],
-        retain: bool,
-    ) -> Vec<Validation> {
-        self.validate_concurrently(traces, retain, 1)
-    }
-
-    /// [`Self::validate`] with the chunks of a binding running at most `jobs` `quint test`
-    /// processes at once (Decision 12).
-    pub fn validate_concurrently(
         &self,
         traces: &[Result<SpecRun, NotValidated>],
         retain: bool,
@@ -319,6 +310,11 @@ fn spawn_test(file: &Path, module: &str) -> Result<QuintRun, String> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::significant_drop_tightening,
+    reason = "test synchronisation: a poisoned lock is a test failure, and a guard is held across a condvar wait by design"
+)]
 mod tests {
     use std::sync::{Condvar, Mutex};
     use std::time::Duration;
@@ -354,7 +350,7 @@ mod tests {
         let traces: Vec<Result<SpecRun, NotValidated>> =
             reasons.iter().map(|reason| Err(NotValidated(reason))).collect();
 
-        let results = unspawned().validate(&traces, true);
+        let results = unspawned().validate(&traces, true, 1);
 
         assert_eq!(results.len(), reasons.len(), "one validation per trace");
         for (result, reason) in results.iter().zip(reasons) {
