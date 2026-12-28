@@ -59,7 +59,7 @@
 //! | 158, 159, 160 | S-PIG-62 (disabled, enabled, gated) |
 //! | 163, 164 | S-PIG-74 (b), (c); (a), a hook that does not fire (`GatewayConnectDataplane::probe` returns `Unavailable`, sentinel receipt absent), is the S-PIG-57 (I) stimulus. 161 is unused |
 //! | 165, 166 | S-PIG-100 (refused relay probe; once per boot) |
-//! | 169, 170, 171 | S-PIG-140 (garbage; invalid Route), S-PIG-141 (shutdown). No Service is deployed, so none binds TCP/443 |
+//! | 169, 170, 171 | S-PIG-140 (garbage; invalid Route), S-PIG-141 (shutdown). The Service the Route names is deployed before any Route is declared |
 
 #![allow(
     clippy::doc_markdown,
@@ -2019,6 +2019,7 @@ impl World {
     /// still answers, and after the slot is restored to a valid empty set a
     /// declare succeeds: the fault did not wedge the owner.
     async fn assert_decode_fault_is_typed_and_does_not_wedge(&self, bytes: &[u8], arm: &str) {
+        self.deploy_service().await;
         self.store_route_set_bytes(bytes).await;
 
         let post = self.route_post("/").await;
@@ -2167,7 +2168,7 @@ async fn a_well_formed_envelope_holding_an_invalid_route_is_a_typed_500_route_de
 async fn a_route_owner_that_ended_in_shutdown_answers_503_gateway_owner_unavailable_on_both_methods()
  {
     let mut world = World::boot(Spec::enabled(171)).await;
-    world.declare_route("/").await;
+    world.promoted().await;
     let before = world.stored_route_set().await;
     assert!(before.is_some(), "the declared Route is stored");
 

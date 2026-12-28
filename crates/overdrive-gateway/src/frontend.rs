@@ -2,18 +2,104 @@
 //!
 //! Reads only the Service intent and the VIP view; nothing is written.
 
+use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use overdrive_core::aggregate::lineage::{LifecyclePhase, WorkloadHeadEnvelope};
 use overdrive_core::aggregate::{IntentKey, WorkloadIntent, WorkloadIntentEnvelope};
 use overdrive_core::codec::decode_envelope_bytes;
+use overdrive_core::codec::envelope::EnvelopeError;
+use overdrive_core::dataplane::Proto;
 use overdrive_core::dataplane::ServiceFrontend;
-use overdrive_core::id::WorkloadId;
 use overdrive_core::public_ingress::ServiceListenerReference;
+use overdrive_core::traits::intent_store::IntentStoreError;
 use overdrive_core::traits::{IntentStore, ServiceVipView};
+use tokio_util::bytes::Bytes;
 
 use crate::ports::{ServiceFrontendResolve, ServiceFrontendResolveError};
+
+/// How the named workload stands against a Route's Service-listener reference.
+pub(crate) enum FrontendClass {
+    /// No head row: the id was never declared, or its body stands without a head.
+    NeverDeclared,
+    Deleting,
+    Deleted,
+    NotAService,
+    ListenerNotExposed {
+        port: NonZeroU16,
+        protocol: Proto,
+    },
+    /// A Declared Service exposing the listener; carries its declaration.
+    Declared(Box<WorkloadIntent>),
+}
+
+/// A store fault reading the Declared Service; never a classification.
+pub(crate) enum FrontendReadError {
+    Intent(IntentStoreError),
+    Decode(EnvelopeError),
+}
+
+impl From<FrontendReadError> for ServiceFrontendResolveError {
+    fn from(error: FrontendReadError) -> Self {
+        match error {
+            FrontendReadError::Intent(source) => Self::ServiceIntent(source),
+            FrontendReadError::Decode(_) => Self::ServiceIntentDecode,
+        }
+    }
+}
+
+/// The one Declared-Service read the resolver and the Route-set owner share.
+///
+/// Reads the head row first, then (for a `Declared` head only) the body row,
+/// then the kind and listener check; returns the head bytes read with the
+/// classification. A `Declared` head with an absent body re-reads from the head
+/// (the head moved); an absent body under unchanged head bytes is a store
+/// fault, as is an undecodable head or body.
+pub(crate) async fn read_service_frontend(
+    intent: &dyn IntentStore,
+    reference: &ServiceListenerReference,
+) -> Result<(Option<Bytes>, FrontendClass), FrontendReadError> {
+    let service = reference.service();
+    let head_key = IntentKey::for_workload_head(service);
+    let mut head_bytes =
+        intent.get(head_key.as_bytes()).await.map_err(FrontendReadError::Intent)?;
+    loop {
+        let Some(head) = head_bytes.clone() else {
+            return Ok((None, FrontendClass::NeverDeclared));
+        };
+        let decoded = decode_envelope_bytes::<WorkloadHeadEnvelope>(&head)
+            .map_err(FrontendReadError::Decode)?;
+        match decoded.phase {
+            LifecyclePhase::Deleting => return Ok((Some(head), FrontendClass::Deleting)),
+            LifecyclePhase::Deleted { .. } => return Ok((Some(head), FrontendClass::Deleted)),
+            LifecyclePhase::Declared => {}
+        }
+        let body = intent
+            .get(IntentKey::for_workload(service).as_bytes())
+            .await
+            .map_err(FrontendReadError::Intent)?;
+        let Some(body) = body else {
+            let reread =
+                intent.get(head_key.as_bytes()).await.map_err(FrontendReadError::Intent)?;
+            if reread == head_bytes {
+                return Err(FrontendReadError::Intent(IntentStoreError::NotFound));
+            }
+            head_bytes = reread;
+            continue;
+        };
+        let declared = decode_envelope_bytes::<WorkloadIntentEnvelope>(&body)
+            .map_err(FrontendReadError::Decode)?;
+        let WorkloadIntent::Service(service_intent) = &declared else {
+            return Ok((Some(head), FrontendClass::NotAService));
+        };
+        let (port, protocol) = (reference.port(), reference.protocol());
+        if !service_intent.listeners.iter().any(|l| l.port == port && l.protocol == protocol) {
+            return Ok((Some(head), FrontendClass::ListenerNotExposed { port, protocol }));
+        }
+        return Ok((Some(head), FrontendClass::Declared(Box::new(declared))));
+    }
+}
 
 pub(crate) struct IntentServiceFrontendResolver {
     intent: Arc<dyn IntentStore>,
@@ -23,33 +109,6 @@ pub(crate) struct IntentServiceFrontendResolver {
 impl IntentServiceFrontendResolver {
     pub(crate) fn new(intent: Arc<dyn IntentStore>, vip_view: Arc<dyn ServiceVipView>) -> Self {
         Self { intent, vip_view }
-    }
-}
-
-impl IntentServiceFrontendResolver {
-    /// A head that is `Deleting` or `Deleted`, or absent, makes the Service
-    /// absent: production writes the body and head atomically, so a body with no
-    /// head is not a declared Service. Its body and VIP may still stand.
-    async fn require_declared_head(
-        &self,
-        service: &WorkloadId,
-    ) -> Result<(), ServiceFrontendResolveError> {
-        let head_bytes = self
-            .intent
-            .get(IntentKey::for_workload_head(service).as_bytes())
-            .await
-            .map_err(ServiceFrontendResolveError::ServiceIntent)?;
-        let Some(head_bytes) = head_bytes else {
-            return Err(ServiceFrontendResolveError::ServiceAbsent { service: service.clone() });
-        };
-        let head = decode_envelope_bytes::<WorkloadHeadEnvelope>(&head_bytes)
-            .map_err(|_| ServiceFrontendResolveError::ServiceIntentDecode)?;
-        match head.phase {
-            LifecyclePhase::Declared => Ok(()),
-            LifecyclePhase::Deleting | LifecyclePhase::Deleted { .. } => {
-                Err(ServiceFrontendResolveError::ServiceAbsent { service: service.clone() })
-            }
-        }
     }
 }
 
@@ -68,24 +127,26 @@ impl ServiceFrontendResolve for IntentServiceFrontendResolver {
         reference: &ServiceListenerReference,
     ) -> Result<ServiceFrontend, ServiceFrontendResolveError> {
         let service = reference.service();
-        let bytes = self
-            .intent
-            .get(IntentKey::for_workload(service).as_bytes())
+        let (_head, class) = read_service_frontend(self.intent.as_ref(), reference)
             .await
-            .map_err(ServiceFrontendResolveError::ServiceIntent)?
-            .ok_or_else(|| ServiceFrontendResolveError::ServiceAbsent {
-                service: service.clone(),
-            })?;
-        self.require_declared_head(service).await?;
-        let intent = decode_envelope_bytes::<WorkloadIntentEnvelope>(&bytes)
-            .map_err(|_| ServiceFrontendResolveError::ServiceIntentDecode)?;
-        let WorkloadIntent::Service(declared) = &intent else {
-            return Err(ServiceFrontendResolveError::TargetNotService { service: service.clone() });
+            .map_err(ServiceFrontendResolveError::from)?;
+        let intent = match class {
+            FrontendClass::Declared(intent) => intent,
+            FrontendClass::NeverDeclared | FrontendClass::Deleting | FrontendClass::Deleted => {
+                return Err(ServiceFrontendResolveError::ServiceAbsent {
+                    service: service.clone(),
+                });
+            }
+            FrontendClass::NotAService => {
+                return Err(ServiceFrontendResolveError::TargetNotService {
+                    service: service.clone(),
+                });
+            }
+            FrontendClass::ListenerNotExposed { port, protocol } => {
+                return Err(ServiceFrontendResolveError::ListenerAbsent { port, protocol });
+            }
         };
         let (port, protocol) = (reference.port(), reference.protocol());
-        if !declared.listeners.iter().any(|l| l.port == port && l.protocol == protocol) {
-            return Err(ServiceFrontendResolveError::ListenerAbsent { port, protocol });
-        }
         let digest =
             intent.spec_digest().map_err(|_| ServiceFrontendResolveError::ServiceIntentDecode)?;
         let vip = self

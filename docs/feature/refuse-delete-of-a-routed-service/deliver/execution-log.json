@@ -64,6 +64,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-28T01:45:06Z"
+    },
+    {
+      "sid": "02-03",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-28T01:49:27Z"
+    },
+    {
+      "sid": "02-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-12-28T03:15:17Z"
+    },
+    {
+      "sid": "02-03",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: three owner-level worlds in public_ingress_gateway_boot_shutdown.rs declare a Route with no Service deployed and now get 409 route_target_refused; fixture fix belongs to the acceptance designer",
+      "t": "2026-12-28T03:15:17Z"
+    },
+    {
+      "sid": "02-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-28T03:50:22Z"
+    },
+    {
+      "sid": "02-03",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-28T03:50:22Z"
     }
   ]
 }

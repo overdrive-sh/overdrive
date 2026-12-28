@@ -4,18 +4,24 @@
 //! reads the slot, decides and writes inside that task's turn, so two
 //! competing Route IDs cannot both claim the slot.
 
+use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use overdrive_core::aggregate::IntentKey;
 use overdrive_core::codec::envelope::EnvelopeError;
+use overdrive_core::dataplane::Proto;
+use overdrive_core::id::WorkloadId;
 use overdrive_core::public_ingress::{
     PublicRouteSetV1, Route, RouteApplyOutcome, RouteCodecError, RouteId, RouteWithdrawOutcome,
 };
 use overdrive_core::traits::IntentStore;
-use overdrive_core::traits::intent_store::{IntentStoreError, PutOutcome};
+use overdrive_core::traits::intent_store::{IntentStoreError, PutOutcome, TxnOp, TxnOutcome};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::bytes::Bytes;
 use tokio_util::sync::CancellationToken;
+
+use crate::frontend::{FrontendClass, FrontendReadError, read_service_frontend};
 
 /// Command channel depth: commands are small and answered one at a time.
 const COMMAND_CAPACITY: usize = 16;
@@ -42,7 +48,8 @@ impl PublicRouteSetHandle {
     ///
     /// # Errors
     /// `OccupiedByDifferentRoute` when the slot holds another Route ID;
-    /// `Intent` / `Decode` for store failures; `OwnerUnavailable` when the
+    /// `TargetRefused` when the named workload is not a Declared Service
+    /// exposing the listener; `Intent` / `Decode` for store failures; `OwnerUnavailable` when the
     /// owner task is gone.
     pub async fn apply(&self, route: Route) -> Result<RouteApplyOutcome, PublicRouteSetError> {
         let (reply, answer) = oneshot::channel();
@@ -72,8 +79,21 @@ impl PublicRouteSetHandle {
     }
 }
 
+/// Why a Route's target is not admissible. Server-side only: the wire carries
+/// the single code `route_target_refused`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouteTargetRefusal {
+    NeverDeclared,
+    Deleting,
+    Deleted,
+    NotAService,
+    ListenerNotExposed { port: NonZeroU16, protocol: Proto },
+}
+
 #[derive(Debug, Error)]
 pub enum PublicRouteSetError {
+    #[error("Route target {service} refused: {refusal:?}")]
+    TargetRefused { service: WorkloadId, refusal: RouteTargetRefusal },
     #[error("Route intent operation failed: {0}")]
     Intent(IntentStoreError),
     #[error("Route decode failed: {0}")]
@@ -156,22 +176,79 @@ impl PublicRouteSetOwner {
             .map_err(PublicRouteSetError::Intent)
     }
 
+    /// Admit the Route's target through the shared Declared-Service read, then
+    /// commit the Route set requiring the head bytes that read returned. A
+    /// `Conflict` means the head moved (or a delete committed): re-read and
+    /// re-decide.
     async fn apply(&self, route: Route) -> Result<RouteApplyOutcome, PublicRouteSetError> {
-        let Some(current) = Self::read(self.intent.as_ref()).await? else {
-            self.write(Some(route)).await?;
-            return Ok(RouteApplyOutcome::Declared);
-        };
-        if current.route_id() != route.route_id() {
-            return Err(PublicRouteSetError::OccupiedByDifferentRoute {
-                current: current.route_id().clone(),
-                attempted: route.route_id().clone(),
-            });
+        loop {
+            let current = Self::read(self.intent.as_ref()).await?;
+            if let Some(current) = &current {
+                if current.route_id() != route.route_id() {
+                    return Err(PublicRouteSetError::OccupiedByDifferentRoute {
+                        current: current.route_id().clone(),
+                        attempted: route.route_id().clone(),
+                    });
+                }
+                if *current == route {
+                    return Ok(RouteApplyOutcome::Unchanged);
+                }
+            }
+            let reference = route.service_listener();
+            let service = reference.service();
+            let (head, class) = read_service_frontend(self.intent.as_ref(), reference)
+                .await
+                .map_err(Self::read_fault)?;
+            let refusal = match class {
+                FrontendClass::Declared(_) => None,
+                FrontendClass::NeverDeclared => Some(RouteTargetRefusal::NeverDeclared),
+                FrontendClass::Deleting => Some(RouteTargetRefusal::Deleting),
+                FrontendClass::Deleted => Some(RouteTargetRefusal::Deleted),
+                FrontendClass::NotAService => Some(RouteTargetRefusal::NotAService),
+                FrontendClass::ListenerNotExposed { port, protocol } => {
+                    Some(RouteTargetRefusal::ListenerNotExposed { port, protocol })
+                }
+            };
+            if let Some(refusal) = refusal {
+                return Err(PublicRouteSetError::TargetRefused {
+                    service: service.clone(),
+                    refusal,
+                });
+            }
+            let bytes = Self::encode(&PublicRouteSetV1 { route: Some(route.clone()) })?;
+            let outcome = self
+                .intent
+                .txn(vec![
+                    TxnOp::Require {
+                        key: Bytes::copy_from_slice(
+                            IntentKey::for_workload_head(service).as_bytes(),
+                        ),
+                        expected: head,
+                    },
+                    TxnOp::Put {
+                        key: Bytes::copy_from_slice(IntentKey::public_route_set().as_bytes()),
+                        value: Bytes::from(bytes),
+                    },
+                ])
+                .await
+                .map_err(PublicRouteSetError::Intent)?;
+            match outcome {
+                TxnOutcome::Committed if current.is_some() => {
+                    return Ok(RouteApplyOutcome::Replaced);
+                }
+                TxnOutcome::Committed => return Ok(RouteApplyOutcome::Declared),
+                TxnOutcome::Conflict => {}
+            }
         }
-        if current == route {
-            return Ok(RouteApplyOutcome::Unchanged);
+    }
+
+    fn read_fault(error: FrontendReadError) -> PublicRouteSetError {
+        match error {
+            FrontendReadError::Intent(source) => PublicRouteSetError::Intent(source),
+            FrontendReadError::Decode(source) => {
+                PublicRouteSetError::Decode(RouteCodecError::Envelope(source))
+            }
         }
-        self.write(Some(route)).await?;
-        Ok(RouteApplyOutcome::Replaced)
     }
 
     async fn withdraw(

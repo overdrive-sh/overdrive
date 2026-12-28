@@ -441,6 +441,14 @@ pub enum ControlPlaneError {
         route: overdrive_core::public_ingress::RouteId,
     },
 
+    /// A Route whose named workload is not a Declared Service exposing the
+    /// listener. Maps to 409 `route_target_refused`; nothing is written.
+    #[error("Route target {service} refused: {refusal:?}")]
+    RouteTargetRefused {
+        service: overdrive_core::id::WorkloadId,
+        refusal: overdrive_gateway::route_set::RouteTargetRefusal,
+    },
+
     /// A handler's run of a reconciler's own hydration failed. Pass-through of
     /// the typed cause; answered as 500, never absorbed into an empty result.
     #[error("hydration failed: {0}")]
@@ -980,6 +988,33 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
                 field: None,
             },
         ),
+        ControlPlaneError::RouteTargetRefused { service, refusal } => {
+            use overdrive_gateway::route_set::RouteTargetRefusal;
+
+            let message = match refusal {
+                RouteTargetRefusal::NeverDeclared => format!(
+                    "workload '{service}' is not declared; deploy the Service before declaring a Route that names it"
+                ),
+                RouteTargetRefusal::Deleting => {
+                    format!("workload '{service}' is being deleted; a Route cannot name it")
+                }
+                RouteTargetRefusal::Deleted => format!(
+                    "workload '{service}' was deleted; deploy the Service before declaring a Route that names it"
+                ),
+                RouteTargetRefusal::NotAService => {
+                    format!(
+                        "workload '{service}' is not a Service; a Route can name only a Service"
+                    )
+                }
+                RouteTargetRefusal::ListenerNotExposed { port, protocol } => {
+                    format!("Service '{service}' does not expose listener {port}/{protocol}")
+                }
+            };
+            (
+                StatusCode::CONFLICT,
+                ErrorBody { error: "route_target_refused".into(), message, field: None },
+            )
+        }
         ControlPlaneError::GatewayDisabled => (
             StatusCode::CONFLICT,
             ErrorBody {

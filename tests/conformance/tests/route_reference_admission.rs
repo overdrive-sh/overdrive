@@ -72,7 +72,6 @@ async fn assert_refused(
 /// CONTRACT_SHAPE: bounded-change. Universe: the Route set row; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a Route naming a never-declared workload must be refused")]
 async fn a_route_naming_a_workload_that_was_never_declared_is_refused() {
     let node = RouteNode::boot_with_gateway(240).await;
     let before = node.route_set_bytes().await;
@@ -96,7 +95,6 @@ async fn a_route_naming_a_workload_that_was_never_declared_is_refused() {
 /// CONTRACT_SHAPE: bounded-change. Universe: the Route set row; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a Route naming a Deleting workload must be refused")]
 async fn a_route_naming_a_deleting_service_is_refused() {
     let node = RouteNode::boot_with_gateway(241).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -129,7 +127,6 @@ async fn a_route_naming_a_deleting_service_is_refused() {
 /// CONTRACT_SHAPE: bounded-change. Universe: the Route set row; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a Route naming a Deleted workload must be refused")]
 async fn a_route_naming_a_deleted_service_is_refused() {
     let node = RouteNode::boot_with_gateway(242).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -157,7 +154,6 @@ async fn a_route_naming_a_deleted_service_is_refused() {
 /// CONTRACT_SHAPE: bounded-change. Universe: the Route set row; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a Route naming a Job must be refused")]
 async fn a_route_naming_a_job_is_refused() {
     let node = RouteNode::boot_with_gateway(243).await;
     node.deploy_running_job("nightly-report").await;
@@ -182,7 +178,6 @@ async fn a_route_naming_a_job_is_refused() {
 /// CONTRACT_SHAPE: bounded-change. Universe: the Route set row; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a Route naming a listener the Service does not expose must be refused")]
 async fn a_route_naming_a_listener_the_service_does_not_expose_is_refused() {
     let node = RouteNode::boot_with_gateway(244).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -270,7 +265,6 @@ async fn a_freshly_deployed_service_and_a_stopped_service_are_admissible() {
 /// CONTRACT_SHAPE: bounded-change. Universe: the Route set row; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a replacement naming a non-Declared-Service target must be refused")]
 async fn replacing_the_live_route_with_a_bad_target_is_refused_and_the_live_route_stays() {
     let node = RouteNode::boot_with_gateway(247).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -320,9 +314,6 @@ async fn replacing_the_live_route_with_a_bad_target_is_refused_and_the_live_rout
 /// unchanged by the refusal, naming the Route after the second declare.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "a Route naming a Deleted id must be refused until the id is deployed again"
-)]
 async fn after_the_delete_completes_and_the_id_is_deployed_again_a_route_naming_it_is_accepted() {
     let node = RouteNode::boot_with_gateway(248).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;

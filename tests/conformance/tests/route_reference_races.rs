@@ -115,9 +115,6 @@ async fn a_delete_that_loses_to_a_route_declared_in_the_same_moment_is_refused()
 /// is the only RED reachable before the owner commit exists).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the owner's Route apply must be a guarded commit, but no guarded commit was held before the delete"
-)]
 async fn a_route_that_loses_to_a_delete_committed_in_the_same_moment_is_refused() {
     let node = RouteNode::boot_with_gateway(251).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -175,9 +172,6 @@ async fn a_route_that_loses_to_a_delete_committed_in_the_same_moment_is_refused(
 /// is the only RED reachable before the owner commit exists).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the owner's Route apply must be a guarded commit, but none was held across the delete and the redeploy"
-)]
 async fn a_route_held_across_a_delete_and_a_redeploy_is_judged_against_the_new_incarnation() {
     let node = RouteNode::boot_with_gateway(252).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;

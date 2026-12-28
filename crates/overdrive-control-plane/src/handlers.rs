@@ -2430,6 +2430,9 @@ fn route_set_error(error: overdrive_gateway::route_set::PublicRouteSetError) -> 
         | PublicRouteSetError::WithdrawIdMismatch { .. } => {
             ControlPlaneError::Conflict { message: error.to_string() }
         }
+        PublicRouteSetError::TargetRefused { service, refusal } => {
+            ControlPlaneError::RouteTargetRefused { service, refusal }
+        }
         PublicRouteSetError::Intent(source) => ControlPlaneError::Intent(source),
         PublicRouteSetError::Decode(source) => ControlPlaneError::RouteDecode(source),
         PublicRouteSetError::Encode(source) => ControlPlaneError::RouteEncode(source),
