@@ -38,7 +38,7 @@ use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::dataplane::Proto;
 use overdrive_core::id::{AllocationId, ContentHash, MeshServiceName, ServiceVip, WorkloadId};
 use overdrive_core::net::ListenPort;
-use overdrive_core::public_ingress::PublicRouteSetV1;
+use overdrive_core::public_ingress::{PublicRouteSetV1, RouteId};
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
 use overdrive_core::traits::ServiceVipView;
 use overdrive_core::traits::intent_store::{TxnOp, TxnOutcome};
@@ -1330,6 +1330,16 @@ fn conflicting_transition(id: &WorkloadId) -> ControlPlaneError {
     }
 }
 
+/// The 409 for a delete whose head or Route-set row moved twice between read
+/// and commit.
+fn conflicting_delete(id: &WorkloadId) -> ControlPlaneError {
+    ControlPlaneError::Conflict {
+        message: format!(
+            "workload '{id}' or the public Route set changed while the delete was being committed; retry"
+        ),
+    }
+}
+
 /// The first deletion request recorded for `head`'s workload: the revision a
 /// `Deleting` or `Deleted` head names.
 async fn recorded_deletion_request(
@@ -1430,6 +1440,13 @@ async fn decide_and_commit_delete(
         };
         match read.head.phase {
             LifecyclePhase::Declared => {
+                let route_set = state.store.get(IntentKey::public_route_set().as_bytes()).await?;
+                if let Some(route) = routes_naming(route_set.as_ref(), id)? {
+                    return Err(ControlPlaneError::WorkloadNamedByRoute {
+                        workload_id: id.clone(),
+                        route,
+                    });
+                }
                 if !volumes && declares_volume(state, id, &read).await? {
                     return Ok(DeleteDecision::RefusedWithoutVolumesFlag);
                 }
@@ -1442,6 +1459,10 @@ async fn decide_and_commit_delete(
                         TxnOp::Require {
                             key: Bytes::copy_from_slice(head_key.as_bytes()),
                             expected: Some(read.bytes),
+                        },
+                        TxnOp::Require {
+                            key: Bytes::copy_from_slice(IntentKey::public_route_set().as_bytes()),
+                            expected: route_set,
                         },
                         TxnOp::Put {
                             key: Bytes::copy_from_slice(revision_key.as_bytes()),
@@ -1470,26 +1491,24 @@ async fn decide_and_commit_delete(
             }
         }
     }
-    Err(conflicting_transition(id))
+    Err(conflicting_delete(id))
 }
 
-/// The Route ids whose listener names `id`, read from the Route-set row,
-/// sorted bytewise and deduplicated. Nothing is withdrawn.
-async fn routes_naming(
-    state: &AppState,
+/// The Route naming `id` in the Route-set row `bytes` read (`None` when the
+/// row is absent). The set holds at most one Route.
+fn routes_naming(
+    bytes: Option<&Bytes>,
     id: &WorkloadId,
-) -> Result<Vec<String>, ControlPlaneError> {
-    let Some(bytes) = state.store.get(IntentKey::public_route_set().as_bytes()).await? else {
-        return Ok(Vec::new());
+) -> Result<Option<RouteId>, ControlPlaneError> {
+    let Some(bytes) = bytes else {
+        return Ok(None);
     };
-    let set = PublicRouteSetV1::from_store_bytes(&bytes)?;
-    let named: BTreeSet<String> = set
+    let set = PublicRouteSetV1::from_store_bytes(bytes)?;
+    Ok(set
         .route
         .iter()
-        .filter(|route| route.service_listener().service() == id)
-        .map(|route| route.route_id().to_string())
-        .collect();
-    Ok(named.into_iter().collect())
+        .find(|route| route.service_listener().service() == id)
+        .map(|route| route.route_id().clone()))
 }
 
 /// `DELETE /v1/workloads/{id}?volumes=<bool>` — withdraw a declared workload.
@@ -1528,8 +1547,7 @@ pub async fn delete_workload(
     Query(query): Query<DeleteWorkloadQuery>,
 ) -> Result<Response, ControlPlaneError> {
     let workload_id = parse_workload_id_path(&workload_id_str)?;
-    // Read before the commit: nothing after it may turn a committed delete into an error.
-    let routes = routes_naming(&state, &workload_id).await?;
+    let routes: Vec<String> = Vec::new();
     let (outcome, volumes) =
         match decide_and_commit_delete(&state, &workload_id, query.volumes).await? {
             DeleteDecision::Decided(outcome, volumes) => (outcome, volumes),
@@ -2447,8 +2465,6 @@ pub async fn withdraw_route(
     State(state): State<AppState>,
     Path(route_id): Path<String>,
 ) -> Result<Json<api::WithdrawRouteResponse>, ControlPlaneError> {
-    use overdrive_core::public_ingress::RouteId;
-
     let commands = state.gateway.routes().ok_or(ControlPlaneError::GatewayDisabled)?;
     let id = RouteId::new(&route_id).map_err(|error| ControlPlaneError::Validation {
         message: error.to_string(),

@@ -433,6 +433,14 @@ pub enum ControlPlaneError {
         remaining: Vec<overdrive_core::aggregate::lineage::TeardownStage>,
     },
 
+    /// A delete of a workload a public Route names. Maps to 409
+    /// `workload_named_by_route`; nothing is written.
+    #[error("workload {workload_id} is named by Route {route}")]
+    WorkloadNamedByRoute {
+        workload_id: overdrive_core::id::WorkloadId,
+        route: overdrive_core::public_ingress::RouteId,
+    },
+
     /// A handler's run of a reconciler's own hydration failed. Pass-through of
     /// the typed cause; answered as 500, never absorbed into an empty result.
     #[error("hydration failed: {0}")]
@@ -962,6 +970,16 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
                 },
             )
         }
+        ControlPlaneError::WorkloadNamedByRoute { workload_id, route } => (
+            StatusCode::CONFLICT,
+            ErrorBody {
+                error: "workload_named_by_route".into(),
+                message: format!(
+                    "workload '{workload_id}' is named by Route '{route}'. Withdraw it first: overdrive route withdraw {route}"
+                ),
+                field: None,
+            },
+        ),
         ControlPlaneError::GatewayDisabled => (
             StatusCode::CONFLICT,
             ErrorBody {

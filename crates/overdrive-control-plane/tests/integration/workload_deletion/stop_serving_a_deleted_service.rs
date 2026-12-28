@@ -17,7 +17,7 @@ use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
 
 use super::support::{
-    MAX_TICKS, Node, NodeOptions, PURGING_SERVICE, assert_delete_accepted, mesh_name, remaining_of,
+    MAX_TICKS, Node, PURGING_SERVICE, assert_delete_accepted, mesh_name, remaining_of,
 };
 
 const ID: &str = "dns-resolver";
@@ -189,65 +189,6 @@ async fn addresses_and_listener_facts_are_released_only_after_the_dataplane_purg
         "describe lists the purge stage while the dataplane holds the entry"
     );
     assert_not_served(&node, ID, &deployed).await;
-    node.shutdown().await;
-}
-
-/// Outcome anchor: OUT-WD-ROUTE-REPORTED
-/// CONTRACT_SHAPE: bounded-change.
-///
-/// Given a Running Service `api` and a Route `public-api` that names it,
-///   declared through the production route endpoint on a node whose gateway is
-///   enabled
-/// When the operator deletes `api`
-/// Then the delete response `routes` names the Route,
-///  And once the delete completes the Route set is byte-identical to what it
-///      was, and re-declaring the same Route is `Unchanged` (it stays declared).
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_route_naming_the_deleted_service_is_reported_and_stays_declared() {
-    let dir = TempDir::new().expect("tempdir");
-    let node = Node::boot_with(
-        &dir,
-        std::sync::Arc::new(overdrive_sim::adapters::dataplane::SimDataplane::new()),
-        NodeOptions { gateway_octet: Some(201) },
-    )
-    .await;
-    node.deploy_running_service_with("api", &[(8080, "tcp")]).await;
-    let route = node.submit_route("public-api", "api", 8080).await;
-    assert!(
-        route.ok(),
-        "harness precondition: the Route is declared: {} {}",
-        route.status,
-        route.raw
-    );
-    let route_set_before = node.route_set_bytes().await.expect("the Route set row");
-
-    let accepted = node.delete("api", false).await;
-    assert_delete_accepted(
-        &accepted,
-        "a_route_naming_the_deleted_service_is_reported_and_stays_declared",
-    );
-    assert_eq!(
-        super::support::delete_response_routes(&accepted, "api", false),
-        vec!["public-api".to_owned()],
-        "the delete response lists the Route ids that reference the workload, as `POST /v1/routes` returned them: {}",
-        accepted.raw
-    );
-
-    node.tick_until_deleted("api").await;
-    assert_eq!(
-        node.route_set_bytes().await,
-        Some(route_set_before),
-        "the delete withdraws no Route: the Route set is unchanged"
-    );
-    let again = node.submit_route("public-api", "api", 8080).await;
-    assert_eq!(
-        again.text("outcome"),
-        Some("Unchanged"),
-        "the Route is still declared: {} {}",
-        again.status,
-        again.raw
-    );
     node.shutdown().await;
 }
 

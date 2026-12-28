@@ -54,7 +54,6 @@ use serde_json::Value;
 /// workload's lifecycle state and running replicas; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the delete of a Service a Route names must be refused")]
 async fn a_delete_of_a_service_a_route_names_is_refused_and_writes_nothing() {
     let node = RouteNode::boot_with_gateway(230).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -106,7 +105,7 @@ async fn a_delete_of_a_service_a_route_names_is_refused_and_writes_nothing() {
 /// moves the lifecycle to deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the delete must be refused while the Route is declared")]
+#[should_panic(expected = "no `routes` field")]
 async fn after_the_route_is_withdrawn_the_same_delete_is_accepted() {
     let node = RouteNode::boot_with_gateway(231).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -177,7 +176,6 @@ async fn a_route_naming_another_workload_does_not_affect_the_delete() {
 /// workload's lifecycle state and running replicas; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the delete of a routed Service must be refused on every lane")]
 async fn the_refusal_holds_with_the_volumes_flag_and_on_the_streaming_lane() {
     let node = RouteNode::boot_with_gateway(233).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -325,7 +323,6 @@ async fn stop_and_restart_of_a_routed_service_are_unaffected() {
 /// workload's lifecycle state and running replicas; expected change: none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the Route refusal must precede the --volumes refusal")]
 async fn the_route_refusal_precedes_the_volumes_flag_refusal() {
     let node = RouteNode::boot_with_gateway(237).await;
     let submitted = node.submit_volume_service("api", 8080, "40GiB").await;

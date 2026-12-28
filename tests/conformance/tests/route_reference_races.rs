@@ -56,7 +56,6 @@ const ROUTE_APPLY_COMMIT: &str = "public-ingress/route-set";
 /// set row; expected change: the row names the Route, the lifecycle is unchanged.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the delete that lost the race to a Route declaration must be refused")]
 async fn a_delete_that_loses_to_a_route_declared_in_the_same_moment_is_refused() {
     let node = RouteNode::boot_with_gateway(250).await;
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
@@ -242,9 +241,6 @@ async fn a_route_held_across_a_delete_and_a_redeploy_is_judged_against_the_new_i
 /// reachable before the delete retries on a Route-set change).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the delete must require the Route-set row, but no second guarded delete commit followed the Route-set change"
-)]
 async fn a_delete_whose_commits_conflict_twice_on_the_route_set_answers_the_delete_specific_conflict()
  {
     let node = RouteNode::boot_with_gateway(253).await;

@@ -47,7 +47,7 @@ use overdrive_control_plane::dns_responder::name_index::NameIndex;
 use overdrive_control_plane::dns_responder::{GuestDns, GuestDnsDeps, GuestDnsFactory};
 use overdrive_control_plane::node_adapters::IntentStoreAdapter;
 use overdrive_control_plane::{
-    BootAdapters, GatewayAdapters, ServerConfig, ServerHandle, run_server_with_obs_and_driver,
+    BootAdapters, ServerConfig, ServerHandle, run_server_with_obs_and_driver,
 };
 use overdrive_core::aggregate::lineage::{
     WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionEnvelope,
@@ -57,13 +57,10 @@ use overdrive_core::aggregate::{
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::byte_size::ByteSize;
-use overdrive_core::ca::kek::KEK_LEN;
-use overdrive_core::ca::root_key_envelope::KekId;
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::guest_transport::{GuestCid, LaunchToken, VsockListenPort};
-use overdrive_core::id::PublicCertifiedKeyId;
 use overdrive_core::id::{AllocationId, ContentHash, MeshServiceName, NameAnswer, WorkloadId};
 use overdrive_core::reconcilers::FrontendAddrView;
 use overdrive_core::traits::clock::Clock;
@@ -88,15 +85,11 @@ use overdrive_core::vm::config::{
     Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfig, VmConfinement, VmmIdentity, VsockPort,
 };
 use overdrive_core::volume::{VolumeOperation, VolumeSize};
-use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
-use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
 use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::driver::SimDriver;
-use overdrive_sim::adapters::gateway::SimGatewayAdapters;
 use overdrive_sim::adapters::guest_network::SimSharedGuestNetworkOwner;
-use overdrive_sim::adapters::kek::SimKek;
 use overdrive_sim::adapters::probers::{SimHttpProber, SimTcpProber};
 use overdrive_sim::adapters::{SimDataplaneComposer, SimGuestDnsFactory};
 use overdrive_sim::{
@@ -577,14 +570,6 @@ pub struct Node {
     vm_artifacts: Option<std::path::PathBuf>,
 }
 
-/// Boot options beyond the default composition.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NodeOptions {
-    /// Enable the public-ingress gateway on `127.<octet>.0.1` (Route admission
-    /// through `POST /v1/routes`).
-    pub gateway_octet: Option<u8>,
-}
-
 /// What one observation of a deleting workload shows.
 #[derive(Debug, Clone, Copy)]
 pub struct DeletionObservation {
@@ -604,54 +589,28 @@ impl Node {
     /// process). A second boot over the same `dir` reads the first lifetime's
     /// intent and observation stores from disk.
     pub async fn boot_over(dir: &TempDir, dataplane: Arc<SimDataplane>) -> Self {
-        Self::boot_with(dir, dataplane, NodeOptions::default()).await
-    }
-
-    /// Boot over `dir` with the given dataplane handle and options.
-    pub async fn boot_with(
-        dir: &TempDir,
-        dataplane: Arc<SimDataplane>,
-        options: NodeOptions,
-    ) -> Self {
-        Self::boot_inner(dir, dataplane, options, VolumeNode::None).await
+        Self::boot_inner(dir, dataplane, VolumeNode::None).await
     }
 
     /// Boot over `dir` with a node-local volume pool (or the node without one)
     /// and a fresh `SimDataplane`.
     pub async fn boot_with_volumes(dir: &TempDir, volumes: VolumeNode) -> Self {
-        Self::boot_inner(dir, Arc::new(SimDataplane::new()), NodeOptions::default(), volumes).await
+        Self::boot_inner(dir, Arc::new(SimDataplane::new()), volumes).await
     }
 
     #[allow(
         clippy::too_many_lines,
         reason = "one composition of the production boot over every adapter the node supplies"
     )]
-    async fn boot_inner(
-        dir: &TempDir,
-        dataplane: Arc<SimDataplane>,
-        options: NodeOptions,
-        volumes: VolumeNode,
-    ) -> Self {
+    async fn boot_inner(dir: &TempDir, dataplane: Arc<SimDataplane>, volumes: VolumeNode) -> Self {
         let data_dir = dir.path().join("data");
         let operator_config_dir = dir.path().join("conf");
         std::fs::create_dir_all(&data_dir).expect("create data dir");
         std::fs::create_dir_all(&operator_config_dir).expect("create operator config dir");
         let clock = Arc::new(SimClock::new());
         let clock_port: Arc<dyn Clock> = clock.clone();
-        let gateway = options.gateway_octet.map(|octet| {
-            let (chain_path, key_path) = write_public_key_files(dir.path());
-            GatewayConfig::new(
-                Ipv4Addr::new(127, octet, 0, 1),
-                ManualCertifiedKeyConfig::new(
-                    PublicCertifiedKeyId::new(GATEWAY_CERTIFIED_KEY_ID).expect("key id"),
-                    chain_path,
-                    key_path,
-                ),
-            )
-        });
         let config = ServerConfig {
             tick_cadence: TICK,
-            gateway,
             ..crate::integration::node_adapters::test_config(data_dir, operator_config_dir.clone())
         };
         let mut boot: BootAdapters = crate::integration::node_adapters::boot_adapters(&config);
@@ -660,19 +619,6 @@ impl Node {
         let dns = Arc::new(CapturingGuestDns::default());
         boot.guest_dns = Arc::clone(&dns) as Arc<dyn GuestDnsFactory>;
         boot.clock = Arc::clone(&clock_port);
-        if options.gateway_octet.is_some() {
-            let sim = SimGatewayAdapters::new(Arc::clone(&clock_port));
-            boot.gateway = GatewayAdapters {
-                certified_key_codec: Arc::new(PublicCertifiedKeyAeadCodec::new(Arc::new(
-                    SimKek::new().with(
-                        &KekId::new("overdrive-public-certified-key").expect("custody KEK id"),
-                        [0x5a; KEK_LEN],
-                    ),
-                ))),
-                client_mtls: sim.client_mtls(),
-                relay: sim.relay(),
-            };
-        }
         let faults = Arc::new(AllocatorFaultStore::over(Arc::clone(boot.stores.intent.store())));
         boot.stores.intent = IntentStoreAdapter::new(
             Arc::clone(&faults) as Arc<dyn IntentStore>,
@@ -800,7 +746,7 @@ impl Node {
         let dataplane = Arc::clone(&self.dataplane);
         let volumes = self.volumes.next_process();
         self.crash_frozen().await;
-        Self::boot_inner(dir, dataplane, NodeOptions::default(), volumes).await
+        Self::boot_inner(dir, dataplane, volumes).await
     }
 
     /// As [`Node::reboot_frozen`], keeping the node's volume pool: the pool and
@@ -810,7 +756,7 @@ impl Node {
         let dataplane = Arc::clone(&self.dataplane);
         let volumes = self.volumes.next_process();
         self.shutdown_frozen().await;
-        Self::boot_inner(dir, dataplane, NodeOptions::default(), volumes).await
+        Self::boot_inner(dir, dataplane, volumes).await
     }
 
     /// Take the node down, advancing the clock while it drains.
@@ -1718,28 +1664,6 @@ pub fn vip_entry_key(spec_digest: &str) -> Vec<u8> {
     key
 }
 
-const GATEWAY_CERTIFIED_KEY_ID: &str = "api-origin";
-/// The hostname the Route fixtures serve.
-pub const ROUTE_HOSTNAME: &str = "api.example.com";
-
-fn write_public_key_files(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let chain_path = dir.join("api-origin-chain.pem");
-    let key_path = dir.join("api-origin-key.pem");
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("test key");
-    let mut params =
-        rcgen::CertificateParams::new(vec![ROUTE_HOSTNAME.to_owned()]).expect("certificate params");
-    params.is_ca = rcgen::IsCa::NoCa;
-    params.not_before = rcgen::date_time_ymd(2020, 1, 1);
-    params.not_after = rcgen::date_time_ymd(2100, 1, 1);
-    let cert = params.self_signed(&key).expect("test certificate");
-    std::fs::write(&chain_path, cert.pem()).expect("write certificate");
-    std::fs::write(&key_path, key.serialize_pem()).expect("write private key");
-    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
-        .expect("private-key mode");
-    (chain_path, key_path)
-}
-
 impl Node {
     /// `F` the frontend allocator holds for the workload's mesh name.
     #[must_use]
@@ -1837,28 +1761,6 @@ impl Node {
         &self,
     ) -> Vec<overdrive_core::traits::observation_store::ServiceBackendRow> {
         self.obs.all_service_backends_rows().await.expect("the observation store reads")
-    }
-
-    /// `POST /v1/routes` for a Route named `route_id` serving `service`:`port`.
-    pub async fn submit_route(&self, route_id: &str, service: &str, port: u16) -> Reply {
-        Self::reply(self.client.post(format!("{}/v1/routes", self.base)).json(&serde_json::json!({
-            "id": route_id,
-            "hostname": ROUTE_HOSTNAME,
-            "path": "/",
-            "path_match": "segment_prefix",
-            "certified_key": GATEWAY_CERTIFIED_KEY_ID,
-            "target": { "service": service, "port": port, "protocol": "tcp" },
-        })))
-        .await
-    }
-
-    /// The `public-ingress/route-set` entry of the intent store, when any.
-    pub async fn route_set_bytes(&self) -> Option<Bytes> {
-        self.intent_entries()
-            .await
-            .into_iter()
-            .find(|(key, _)| key.contains("route-set"))
-            .map(|(_, value)| value)
     }
 }
 
