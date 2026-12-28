@@ -2419,7 +2419,7 @@ Nightly:
   G  Tier 3 + Tier 4 against bpf-next                                  soft-fail
   H  PREVAIL second-opinion analysis                                   soft-fail
   I  cargo xtask mutants --workspace     full corpus; trend tracking
-  J  cargo run -p overdrive-sim --bin dst -- --budget 2h --twin-every 16 …
+  J  cargo run -p overdrive-sim --bin dst -- --seeds 5000 --twin-every 16 …
                                          scheduled long sweep + full corpus
                                          replay; uploads target/dst/
 

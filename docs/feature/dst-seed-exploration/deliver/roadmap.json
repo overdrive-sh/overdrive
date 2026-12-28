@@ -4,7 +4,7 @@
     "feature_id": "dst-seed-exploration",
     "created_at": "2026-12-17T12:00:00Z",
     "goal": "Make Overdrive DST explore timelines: one root seed drives schedule, faults and workload; sweeps, determinism checks, regression corpus, Quint trace validation; and workflow terminal persistence (ADR-0403..0407)",
-    "total_steps": 33,
+    "total_steps": 34,
     "walking_skeleton_gate": "01-05",
     "design_refs": [
       "docs/feature/dst-seed-exploration/feature-delta.md",
@@ -1224,11 +1224,49 @@
             "rg -n \"turmoil|StdRng|OVERDRIVE_DST_SEED|--nodes|SystemTime::now\" CLAUDE.md .claude docs/product crates .cargo",
             "cargo xtask metal run -- cargo xtask placement-lint"
           ],
-          "implementation_notes": "Infrastructure step. --validate-every is 1 for the nightly and the CI job (Decision 15); no value is measured or placed. The before run of the measurement uses the commit before this step. There is no push budget and no pre-push step (Decision 13). Precondition owned by the architect or the user, not this step: the testing.md job J wording and the testing.md:7 turmoil line are edited before this step's stale-wording search can be empty; surface them, do not edit them. The search covers crates/ in full, not only overdrive-sim. bpf-build stays a prerequisite. No xtask subcommand, no runner entry.",
+          "implementation_notes": "Infrastructure step. --validate-every is 1 for the nightly and the CI job (Decision 15); no value is measured or placed. The before run of the measurement uses the commit before this step. There is no push budget and no pre-push step (Decision 13). Precondition owned by the architect or the user, not this step: the testing.md job J wording and the testing.md:7 turmoil line are edited before this step's stale-wording search can be empty; surface them, do not edit them. The search covers crates/ in full, not only overdrive-sim. bpf-build stays a prerequisite. No xtask subcommand, no runner entry. Superseded by 06-02 (Decision 21, 2026-12-28), as delivered history that is not rewritten: the criteria 'Deadline' and 'Mandatory traces', the '--budget' clauses of 'Deletion', the 'Measurement' criterion and the nightly's '--budget 2h' command. The streaming overlap, the one --jobs bound, the 20-run chunk, the full drain, deterministic verdicts, fault isolation, the shrink oracle's single-process validation and the CI job command stand.",
           "files_to_modify": [
             "crates/overdrive-sim/bin/dst/",
             ".github/workflows/ci.yml",
             ".github/workflows/nightly.yml"
+          ]
+        },
+        {
+          "id": "06-02",
+          "name": "Size the nightly by seed count; delete the wall-clock budget",
+          "description": "Delete --budget and everything that existed only for a wall-clock bound, and size the nightly by seed count (Decision 21, 2026-12-28). The dst binary has no --budget flag; the sweep modes are --seeds N, --seed and --replay. Limit collapses into the plain seed count: exactly N fresh seeds run, validation is never held back for time, and no deadline exists anywhere. Deleted: the 'budget exhausted' reason, Limit (Limit::admits, Limit::chunk_admitted, Limit::Budget), parse_budget, the --budget field of Args, the deadline rule, the validation pace (Validation::pace_by and its limit/start state), the fresh-versus-mandatory eligibility distinction, and the tests that defended them. Kept: streaming overlap, the one --jobs bound over seeds and quint test processes, chunks of at most 20 runs of one binding (a shorter chunk only in the final drain), fault isolation, deterministic verdicts, the library's not-validated reasons in summary.json quint.not_validated. The nightly runs --seeds 5000 --jobs \"$(nproc)\" --twin-every 16 --validate-every 1; N is a workflow value, not a binary constant. Contract: feature-delta § \"`cargo dst` command surface\" and § \"Cadence\" → \"Streaming validation\".",
+          "criteria": [
+            "Unknown flag: dst --budget <DUR> (any value) is rejected by clap as an unknown argument, exit status 2, and no seed runs; the mode group is seed | seeds | replay, and --replay still conflicts with --seed, --seeds and --only.",
+            "Count: dst --seeds N explores exactly N fresh seeds (summary.json seeds_run == N for any N >= 1, including N = 1, with no seed admitted beyond the count and none skipped), each from the sweep root printed on the first line (a fresh root from OS entropy per invocation), after the corpus replay.",
+            "Every selected trace judged: with --validate-every 1, every fresh trace of every explored seed, every corpus entry's trace and a replayed file's trace has exactly one verdict (validated, rejected, tool error, or a library not-validated reason) before the invocation ends; with --validate-every K, exactly the traces of seeds with index % K == 0 plus the corpus and replay traces; quint.traces_validated + sum(quint.not_validated) equals the number of traces selected, whatever --jobs and whatever the time a chunk takes (checked with a stubbed quint of known chunk duration, not a timing assertion on a real quint).",
+            "No budget reason: no code path produces the reason \"budget exhausted\"; summary.json quint.not_validated holds only the library's NotValidated reasons ({} when none), and the console line per not-validated trace and the closing 'quint <version>: <v> validated, <n> not validated' line count only those.",
+            "Deletion: Limit, Limit::admits, Limit::chunk_admitted, parse_budget, the BUDGET_EXHAUSTED constant, Args.budget, Validation::pace_by and the pace state, and every test of them (a_budget_always_admits_the_first_seed_and_stops_once_spent, budgets_parse_with_a_unit_and_reject_everything_else, a_chunk_for_a_fresh_trace_starts_only_before_the_deadline, work_in_flight_at_the_deadline_finishes_and_nothing_new_starts_after_it, the_wall_clock_past_the_deadline_is_at_most_the_chunk_in_flight_plus_one_seed, a_full_chunk_of_corpus_traces_is_validated_after_the_deadline_has_passed and the budgeted-sweep helper) no longer exist; rg -n 'Limit::|chunk_admitted|parse_budget|BUDGET_EXHAUSTED|budget exhausted|--budget' crates/overdrive-sim returns nothing except the test that asserts --budget is rejected; the surviving tests are rewritten or removed, never salvaged by repurposing.",
+            "Streaming overlap and one bound still hold: the first quint test chunk starts before the last seed of the sweep finishes (a run with more than 20 derived runs of one binding), a full chunk of 20 dispatches as soon as 20 runs of that binding are queued, a shorter chunk exists only in the final drain, and seeds in flight plus quint test processes in flight never exceed --jobs (peak over both kinds of work, with --jobs 1 running one unit at a time).",
+            "Fault isolation still holds: a panic in a chunk's worker and a quint test tool error each yield a tool error for every run of that chunk only, attributed to no seed; the other chunks still produce verdicts and the worker keeps running; the shrink oracle still validates its one candidate with Quint::validate_chunk(&[&run], false), synchronously.",
+            "Determinism still holds: the same traces validated with --jobs 1 and --jobs 8, and in a different order of completion, produce the same verdict kind per (origin, scenario) key, the same console lines, failure list and not_validated counts, ordered by key; a rejected trace is rejected whichever chunk carries it; the same --seeds N invocation always selects the same set of traces to judge, independent of timing.",
+            "No time bound: no deadline, timeout, elapsed-time comparison or wall-clock reserve gates the start of a seed or a chunk anywhere in the dst binary; a stubbed quint that holds a chunk for a long time delays the invocation's end and changes no verdict and no count.",
+            "Nightly wiring: .github/workflows/nightly.yml's dst job runs 'cargo run -p overdrive-sim --bin dst -- --seeds 5000 --jobs \"$(nproc)\" --twin-every 16 --validate-every 1', keeps its 170-minute job timeout and uploads target/dst/ with if: always(); the step name, the job comment and the header describe a seed-count cadence and carry no two-hour, overrun or time-budget claim; no per-process timeout is added.",
+            "No doc or comment presents --budget as current: ci.yml carries at most a comment-only touch if it names the budget; rg -n -- '--budget|budget exhausted|chunk_admitted' docs/product .claude CLAUDE.md .github crates returns only text that records the deletion as history (wave-decisions Decision 21, the 06-01 supersession note, the dated measurement and review records, and the spike findings)."
+          ],
+          "scenario": "S-cadence",
+          "test_file": "",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": [
+            "06-01"
+          ],
+          "estimate_hours": 3,
+          "verification": [
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every 1",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests",
+            "rg -n -- \"--budget|budget exhausted|chunk_admitted\" docs/product .claude CLAUDE.md .github crates",
+            "cargo xtask metal run -- cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Infrastructure and deletion step; no new API, flag, mode or constant. Limit collapses into the plain seed count: the sweep takes the count N as a u64 and starts seed index i iff i < N (the first-seed exemption existed only for the budget). Internal structure (how the count is threaded, whether the pace parameter of the validation queue disappears entirely) is the crafter's; the contract is the dst command surface, summary.json and the nightly command above. Delete code and its tests in one commit (deletion discipline). Test authorship (the unknown-flag, count, every-trace-judged and no-time-bound bodies) belongs to the acceptance designer; the crafter removes only the superseded tests and does not write replacements. The dst_cli distill scenario 'a_budgeted_sweep_runs_at_least_one_seed' (distill/test-scenarios.md) is replaced by the unknown-flag scenario. Details that are history, not current contract, stay untouched: the measurement and review records under deliver/, spike findings, earlier steps' delivered descriptions.",
+          "files_to_modify": [
+            "crates/overdrive-sim/bin/dst/",
+            ".github/workflows/nightly.yml",
+            ".github/workflows/ci.yml"
           ]
         }
       ]

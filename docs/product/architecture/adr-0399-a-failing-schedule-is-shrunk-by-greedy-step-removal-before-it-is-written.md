@@ -20,5 +20,5 @@ Before a failure file is written, the driver repeatedly tries removing one row f
 
 ## Consequences
 
-- Shrink replays are bounded by rows × passes; each is one scenario on the paused clock, plus one Quint invocation when the failure being shrunk is a rejection. Shrinking runs only on failure, after the fresh-seed budget is spent.
+- Shrink replays are bounded by rows × passes; each is one scenario on the paused clock, plus one Quint invocation when the failure being shrunk is a rejection. Shrinking runs only on failure, after the fresh seeds are explored.
 - Because every fault parameter is a materialised explicit value, removing a row never changes what another row does.

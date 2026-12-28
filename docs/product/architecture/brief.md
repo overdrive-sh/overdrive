@@ -2923,7 +2923,7 @@ No proprietary dependencies. All maintained, active, above 1k stars.
 |---|---|---|
 | Performance efficiency — time behaviour | *Phase 2+ guardrail* — `commercial.md` "Control Plane Density" target (<50ms cold start) | Direct redb open; no Raft overhead. Not a Phase 1 CI gate — density claims become measurable only once tenant clusters run on the infrastructure layer (see `upstream-changes.md` for K4 reframe). |
 | Performance efficiency — resource util. | *Phase 2+ guardrail* — `commercial.md` "Control Plane Density" target (<30MB RSS empty) | Single redb file; no background tasks (single-mode). Not a Phase 1 CI gate — same reframe as above. |
-| Performance efficiency — DST wall-clock | No wall-clock target; every sweep is bounded by its own limit | Seeded timeline driver on a paused-clock runtime; the nightly sweep is bounded by `--budget 2h` and the dispatched CI sweep by `--seeds 32` (ADR-0400) |
+| Performance efficiency — DST wall-clock | No wall-clock target; every sweep is bounded by its own limit | Seeded timeline driver on a paused-clock runtime; the nightly sweep is bounded by `--seeds 5000` (set from the first scheduled run's wall time, inside the job timeout) and the dispatched CI sweep by `--seeds 32` (ADR-0400) |
 | Reliability — fault tolerance | DST catches partition, clock skew, reorder, node crash | Sim adapters inject the fault catalogue from testing.md |
 | Reliability — recoverability | Snapshot round-trip bit-identical | proptest with randomised contents; CI gate (K6) |
 | Maintainability — testability | Every source of nondeterminism injectable | Ports table above; `dst-lint` enforces; CI gate (K2) |

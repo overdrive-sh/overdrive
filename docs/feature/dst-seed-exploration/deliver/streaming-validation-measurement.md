@@ -1,5 +1,7 @@
 # Trace validation during the sweep, under a 120 s budget: one run per arm
 
+Historical record: the wall-clock budget this measured was deleted by Decision 21 (2026-12-28; step 06-02); the nightly sizes exploration by seed count.
+
 A measurement, not a test. It records what two single runs printed. One run per arm gives no spread, so it
 supports no claim of improvement and no claim that the overrun bound holds.
 

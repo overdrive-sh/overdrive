@@ -26,7 +26,7 @@ Two checks consume them:
 
 - **Verdict-only twin check (status quo).** Rejected: cannot see trajectory drift.
 - **Twin-run every seed everywhere.** Rejected for the nightly (halves its seeds); hence the rate flag.
-- **Derive the rate from `--budget`.** Rejected: hidden coupling.
+- **Derive the rate from the size of the run.** Rejected: hidden coupling; `--twin-every` states the rate.
 - **Count distinct full digests for sensitivity.** Rejected: row offsets alone differ per seed, so a scenario whose seed changes only timing would pass a gate that exists to catch exactly that.
 - **Write both twin traces as artifact files.** Rejected: large files for a yes/no question; the first diverging event is the diagnosis.
 - **No sensitivity gate.** Rejected: it is the only check that a seed does anything.
