@@ -77,7 +77,7 @@ Other commits worth naming:
 - Stale DST-harness claims fixed in `7a79b7753`: `docs/product/architecture/brief.md`, `c4-diagrams.md`, `docs/product/vision.md`, `docs/product/journeys/trust-the-sim.yaml`, `docs/product/journeys/author-a-durable-workflow.yaml` and `.claude/rules/testing.md`.
 - A retained executed validation run, `8e995815b`, from `deliver/trace-validation-sweep.md`.
 - Refactor pass `a6731503f` (folds the `Origin` helpers and drops the duplicated `quint` handle in `Validation`).
-- Spike probe deletion `232a3166c` (see Finalization record).
+- Spike probe deletion `e5b2136e4` (see Finalization record).
 
 ### Gates
 
@@ -141,7 +141,7 @@ Known residuals, none of them tracked as a deferral:
 
 ## Documentation
 
-Website documentation and a blog post were committed in `392ae3a37`:
+Website documentation and a blog post were committed in `f5b423bfa`:
 
 - `website/content/docs/how-to/run-the-dst-harness.mdx`
 - `website/content/docs/concepts/deterministic-simulation-testing.mdx`
@@ -156,13 +156,13 @@ Review: an independent documentation reviewer approved on the third round (2026-
 ## Finalization record
 
 - **EDD verification:** none, for the reason under Gates.
-- **Documentation (committed in `392ae3a37`):** the pages and post listed above.
+- **Documentation (committed in `f5b423bfa`):** the pages and post listed above.
 - **Validation:** website checks as listed above.
 - **Reviewer verdict:** approved on the third round, 2026-12-28.
 - **Review artifact:** none for the documentation. Code review records are `deliver/review-phase-05.md` and `deliver/review-phase-06.md`.
 - **Closed issues:** none. The feature resolves no open issue.
 - **DES integrity:** `des-verify-integrity` reports "All 34 steps have complete DES traces" (2026-12-28).
-- **Spike probes:** the ten probe directories this feature held under `spike-scratch/` (`dst-*` and `quint-chunk-throughput`) were deleted in `232a3166c`, because the implementation they validated has landed. Their findings stay in `docs/feature/dst-seed-exploration/spike/`.
+- **Spike probes:** the ten probe directories this feature held under `spike-scratch/` (`dst-*` and `quint-chunk-throughput`) were deleted in `e5b2136e4`, because the implementation they validated has landed. Their findings stay in `docs/feature/dst-seed-exploration/spike/`.
 - **Metal cleanup (2026-12-28):** five stale remote checkouts on the test machine whose head was this feature were removed: `22dca077…` (21 GB), `7367f341…` (3.0 GB), `7f6cc661…` (23 GB), `8ad24b65…` (6.2 GB, the streaming-validation measurement's before arm) and `d3dd1f81…` (38 GB). The workspace checkout `22720dee…` (321 GB) was removed at finalization, after this record was committed. No evidence the record needs was left on the box.
 
 ## Migrated and permanent artifacts
