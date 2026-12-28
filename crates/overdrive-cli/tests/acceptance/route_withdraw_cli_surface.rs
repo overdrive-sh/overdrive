@@ -1,11 +1,12 @@
 //! The argv surface and operator text of `overdrive route withdraw <ID>`
 //! (feature `refuse-delete-of-a-routed-service`, DDD-5, US-RDR-1). Default
 //! lane, in-process, pure: `Cli::try_parse_from` and the render function.
-//! Placement: host-pure. Contract shape: pure-function.
+//! Placement: host-pure.
 //!
-//! The argv test is a guard that passes on the declarative clap scaffold. The
-//! render tests are pending: their body runs on every run and fails on the
-//! scaffold marker until the renderer exists.
+//! CONTRACT_SHAPE: pure-function (argv in, typed verb out; typed output in,
+//! operator text out). Universe: the parsed command and the rendered text.
+
+#![allow(clippy::doc_markdown)]
 
 use clap::Parser as _;
 use overdrive_cli::cli::{Cli, Command, RouteCommand};

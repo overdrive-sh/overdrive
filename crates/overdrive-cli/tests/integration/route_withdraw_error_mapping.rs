@@ -1,19 +1,17 @@
 //! How `overdrive route withdraw <ID>` maps what the control plane answers
-//! (feature `refuse-delete-of-a-routed-service`, US-RDR-1, AC1.1 to AC1.6): the
-//! CLI's own surface, its handler against values a scripted control plane
-//! sends. What the control plane decides (a withdrawn Route stops serving, a
-//! different live Route id is refused, the disabled gateway answers first)
-//! is system behaviour and is proven through the public API in
+//! (feature `refuse-delete-of-a-routed-service`, US-RDR-1, AC1.1 to AC1.3,
+//! AC1.5, AC1.6): the CLI's own surface, its handler against values a scripted
+//! control plane sends. What the control plane decides (a withdrawn Route
+//! stops serving, a different live Route id is refused, a disabled gateway
+//! answers `gateway_disabled`) is system behaviour and is proven through the public API in
 //! `tests/conformance/tests/route_withdrawal.rs`.
 //!
 //! A TLS server answers `DELETE /v1/routes/:id` with the status and body the
 //! test scripts and records the id it received. The handler is called
 //! directly; no subprocess is spawned (`crates/overdrive-cli/CLAUDE.md`).
 //!
-//! Pending: the handler is a RED scaffold, so each body fails at its
-//! `withdraw` call with the scaffold marker until the verb exists.
-//!
-//! CONTRACT_SHAPE: pure-function. Universe: the typed handler result, the
+//! CONTRACT_SHAPE: pure-function (a scripted answer in, a typed result out;
+//! the handler changes nothing). Universe: the typed handler result, the
 //! rendered text, and the id the scripted server received.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -37,8 +35,6 @@ use overdrive_testing::placement;
 use tempfile::TempDir;
 
 placement!(host_pure);
-
-const SCAFFOLD: &str = "RED scaffold: commands::route::withdraw is not implemented";
 
 /// A scripted control plane and what it saw.
 struct Scripted {
@@ -96,7 +92,7 @@ async fn a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id() {
 
     let out = withdraw(args("public-api", plane.config.clone()))
         .await
-        .unwrap_or_else(|error| panic!("{SCAFFOLD}: {error:?}"));
+        .unwrap_or_else(|error| panic!("withdraw failed: {error:?}"));
 
     assert_eq!(out.route_id, "public-api");
     assert_eq!(out.outcome, RouteWithdrawOutcome::Withdrawn);
@@ -112,7 +108,7 @@ async fn an_unchanged_answer_is_an_unchanged_output_not_an_error() {
 
     let out = withdraw(args("public-api", plane.config.clone()))
         .await
-        .unwrap_or_else(|error| panic!("{SCAFFOLD}: {error:?}"));
+        .unwrap_or_else(|error| panic!("withdraw failed: {error:?}"));
 
     assert_eq!(out.outcome, RouteWithdrawOutcome::Unchanged);
 }
@@ -137,27 +133,7 @@ async fn a_conflict_answer_is_the_typed_status_error_with_the_servers_body() {
                 body.message
             );
         }
-        other => panic!("{SCAFFOLD}: expected the typed 409, got {other:?}"),
-    }
-}
-
-/// AC1.4. Given the control plane answers 409 `gateway_disabled`
-/// When Ana runs `overdrive route withdraw public-api`
-/// Then the error is the typed HTTP-status error with that code and message.
-#[tokio::test]
-async fn a_gateway_disabled_answer_is_the_typed_status_error() {
-    let plane = control_plane(
-        409,
-        r#"{"error":"gateway_disabled","message":"public ingress gateway is disabled","field":null}"#,
-    );
-
-    match withdraw(args("public-api", plane.config.clone())).await {
-        Err(CliError::HttpStatus { status, body }) => {
-            assert_eq!(status, 409);
-            assert_eq!(body.error, "gateway_disabled");
-            assert_eq!(body.message, "public ingress gateway is disabled");
-        }
-        other => panic!("{SCAFFOLD}: expected the typed disabled error, got {other:?}"),
+        other => panic!("expected the typed 409, got {other:?}"),
     }
 }
 
@@ -180,7 +156,7 @@ async fn a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_
         Err(CliError::InvalidSpec { .. }) => {
             panic!("the client must not pre-validate the Route id (R-53)")
         }
-        other => panic!("{SCAFFOLD}: expected the typed 400, got {other:?}"),
+        other => panic!("expected the typed 400, got {other:?}"),
     }
     assert_eq!(
         *plane.received.lock().expect("the log locks"),
@@ -225,7 +201,7 @@ async fn an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_render
                 "the rendering is deploy's: {rendered}"
             );
         }
-        other => panic!("{SCAFFOLD}: expected the transport error, got {other:?}"),
+        other => panic!("expected the transport error, got {other:?}"),
     }
     assert!(
         plane.received.lock().expect("the log locks").is_empty(),

@@ -587,11 +587,10 @@ The behavioural contract spans two production owners (the control-plane delete h
 | `integration::route_withdraw_error_mapping::a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id` | AC1.1 (handler against a scripted control plane) | P |
 | `integration::route_withdraw_error_mapping::an_unchanged_answer_is_an_unchanged_output_not_an_error` | AC1.2 | P |
 | `integration::route_withdraw_error_mapping::a_conflict_answer_is_the_typed_status_error_with_the_servers_body` | AC1.3 | P |
-| `integration::route_withdraw_error_mapping::a_gateway_disabled_answer_is_the_typed_status_error` | AC1.4 | P |
 | `integration::route_withdraw_error_mapping::a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_is_returned` | AC1.5 (no client pre-validation) | P |
 | `integration::route_withdraw_error_mapping::an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_renders_it` | AC1.6 | P |
 
-39 tests: 26 pending RED, 13 guards. Nearly every pending test is an error, refusal or interleaving path, well above 40%. Every AC (1.1-1.6, 2.1-2.7, 3.1-3.8) and boundary scenario (1-6) is covered, with the rulings below for the three not testable through production. One test per behaviour: the CLI-handler versions of the delete refusal, the streaming refusal, the undeclared-target Route and the withdraw-then-delete journey are the conformance tests above, not repeated through CLI handlers.
+38 tests: 25 pending RED, 13 guards. Nearly every pending test is an error, refusal or interleaving path, well above 40%. Every AC (1.1-1.6, 2.1-2.7, 3.1-3.8) and boundary scenario (1-6) is covered, with the rulings below for the three not testable through production. One test per behaviour: the CLI-handler versions of the delete refusal, the streaming refusal, the undeclared-target Route and the withdraw-then-delete journey are the conformance tests above, not repeated through CLI handlers (this includes the typed `gateway_disabled` answer: the handler maps it through the same `?` path as the 409 `conflict` test).
 
 ## Wave: DISTILL / [REF] Rulings on obligations not covered by a test
 

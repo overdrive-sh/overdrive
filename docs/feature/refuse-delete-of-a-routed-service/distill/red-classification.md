@@ -58,7 +58,6 @@ Run on metal, native substrate, 2026-12-27 (`cargo xtask metal run -- cargo next
 | integration::route_withdraw_error_mapping::a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id | RED | `commands::route::withdraw` is a RED scaffold |
 | integration::route_withdraw_error_mapping::an_unchanged_answer_is_an_unchanged_output_not_an_error | RED | same |
 | integration::route_withdraw_error_mapping::a_conflict_answer_is_the_typed_status_error_with_the_servers_body | RED | same |
-| integration::route_withdraw_error_mapping::a_gateway_disabled_answer_is_the_typed_status_error | RED | same |
 | integration::route_withdraw_error_mapping::a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_is_returned | RED | same |
 | integration::route_withdraw_error_mapping::an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_renders_it | RED | same |
 
@@ -74,4 +73,4 @@ Two tests added on the user's approval; both ran on metal (native): `2 tests run
 
 The CLI handler and render pending tests are RED on the scaffold marker (`RED scaffold: ... is not implemented`), the repo convention. Their bodies after the scaffold call (the typed output, the id received by the scripted server, the rendered lines with the trailing-slash `Endpoint:`) are therefore unproven until DELIVER activates them: a body bug behind the scaffold call would surface only then.
 
-Totals: 39 tests. 26 RED-pending (conformance 16, control plane 1, CLI 9), 13 guards that pass today (conformance 12, CLI 1). 0 BROKEN.
+Totals: 38 tests. 25 RED-pending (conformance 16, control plane 1, CLI 8), 13 guards that pass today (conformance 12, CLI 1). 0 BROKEN.
