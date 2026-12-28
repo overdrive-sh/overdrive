@@ -137,19 +137,6 @@ fn a_sweep_prints_its_root_seed_first_and_reports_the_traces_it_saw() {
     assert!(summary.get("quint").is_none(), "no validated scenario ran, so no quint field");
 }
 
-/// Contract: `--budget` spends wall time on fresh seeds and always finishes the seed in flight, so
-/// a budgeted sweep runs at least one seed. Oracle: exit status and `seeds_run`.
-/// CONTRACT_SHAPE: bounded-change.
-#[test]
-fn a_budgeted_sweep_runs_at_least_one_seed() {
-    let target = tempfile::tempdir().expect("tempdir");
-
-    let out = run_dst(target.path(), &["--budget", "2s", "--only", CLUSTER_SCENARIO]);
-
-    assert!(out.status.success(), "a budgeted sweep must pass; stderr:\n{}", stderr_of(&out));
-    assert!(summary(target.path())["seeds_run"].as_u64().unwrap_or(0) >= 1);
-}
-
 /// Contract: an unknown scenario name, and the name of a check that left the catalogue, is a usage
 /// error raised by clap's value parser over `Invariant::from_str`: exit 2 (not the runtime error's
 /// exit 1), the rejected name on stderr, no seed line for a run that never started. Oracle: exit
@@ -260,7 +247,7 @@ fn a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run()
     assert!(digest(&direct).is_some(), "and the result line carries one");
 }
 
-/// Contract: `--replay` conflicts with `--seed`, `--seeds`, `--budget` and `--only`; a conflict is
+/// Contract: `--replay` conflicts with `--seed`, `--seeds` and `--only`; a conflict is
 /// clap's own usage error, exit 2, raised before any run starts (no seed line on stdout). The file
 /// is a readable planned schedule, so a missing conflict would run it instead of refusing it.
 /// Oracle: exit status, stderr and stdout. CONTRACT_SHAPE: unbounded-preservation (the file is
@@ -273,9 +260,7 @@ fn sad_a_replay_combined_with_another_run_selector_is_a_usage_error() {
     Harness::plan(RootSeed::new(7), invariant).write(&file).expect("the plan writes");
     let file = file.to_str().expect("utf-8 path");
 
-    for selector in
-        [["--seed", "1"], ["--seeds", "2"], ["--budget", "2s"], ["--only", CLUSTER_SCENARIO]]
-    {
+    for selector in [["--seed", "1"], ["--seeds", "2"], ["--only", CLUSTER_SCENARIO]] {
         let out = run_dst(dir.path(), &["--replay", file, selector[0], selector[1]]);
 
         assert_eq!(
