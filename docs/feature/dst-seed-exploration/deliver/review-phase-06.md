@@ -63,3 +63,19 @@ No findings. Checked clean: chunk paths and the per-process serial, the fixed `q
 | P-2 | The final drain runs at most one chunk per binding | — | declined: the leftover of each binding is under 20 runs by construction, so the tail is one chunk per binding, which is the contract's overrun |
 | P-3 | The measurement is one run per arm with a reused before arm | crafter | fix: as F1. The record claims only what it observed; nine replicates are a benchmark, which the contract does not ask for |
 | P-H1 | Nightly sizing on a hosted runner is unmeasured | — | note: as B-H4 |
+
+## Review of the seed-count change (Decision 21)
+
+Change: `f44181c7f..615af3dee`. Five lenses, all `sonnet`, code mode.
+- The full `overdrive-sim` suite passed before the round (metal run `3865a0d3bb5731b28948b615`: 747 passed, 1 skipped).
+- The bug hunter and security lenses filed no findings.
+
+| Id | Lens | Finding | Owner | Disposition |
+|---|---|---|---|---|
+| A-1 | adversarial | No test proved that the sweep's corpus replay hands each entry's trace to validation. Every caller passed `Validation::off()`, and the real corpus is empty | acceptance designer | fixed: `a_sweep_hands_each_corpus_entry_s_trace_to_validation_for_one_verdict`. It fails (`left: 1, right: 5`, run `6b1402132dc3c114a570c9cc`) when the `offer_file` call is removed |
+| A-2 | adversarial | The new tests landed in the crafter's commit, so their author cannot be verified from the diff | — | note: the acceptance designer authored them; the crafter committed them with the deletion |
+| A-3 | adversarial | The held-chunk test's doc comment claims chunk sizes it never asserts | acceptance designer | fixed: the sizes are asserted |
+| A-4 / S-1 / S-2 | adversarial, subtractive | Stale `Limit` and "nightly budget" text in the delta; deadline and "mandatory" vocabulary in test comments; distill rows naming the deleted CLI test | architect, acceptance designer | fixed |
+| X-1 | security (note) | The claim that `output.log` shows where a hung `quint` stuck holds only for the seed phase, because verdict lines print after the drain | architect | fixed: the delta and Decision 21 state it accurately; no mechanism added |
+| P-1 | performance | The contract gave no wall-time estimate for N = 5000 | architect | fixed: derived estimate of 54–83 min on 4 vCPU and 108–167 min on 2 vCPU. N is set from the first scheduled run |
+| S-H1 | subtractive | `Arc<Shared>` where a scoped borrow could do | — | note: not deadline-caused; left to the refactor pass |

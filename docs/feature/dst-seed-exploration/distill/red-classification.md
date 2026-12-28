@@ -39,7 +39,7 @@ The binary does not accept `--validate-every` yet, so any test that passes it ex
 |---|---|---|
 | `dst_cli::walking_skeleton_...` | RED-real | "the result line must carry the scenario's full trace digest" |
 | `dst_cli::a_sweep_prints_its_root_seed_first_...` | RED-real | "a sweep of 4 seeds must pass" |
-| `dst_cli::a_budgeted_sweep_runs_at_least_one_seed` | RED-real | "a budgeted sweep must pass" |
+| `dst_cli::a_budget_flag_is_clap_s_unknown_argument_error_and_no_seed_runs` | RED-real | "`--budget` must be rejected as an unknown argument" |
 | `dst_cli::sad_an_unknown_or_removed_scenario_name_is_a_usage_error` | RED-real | "an unknown scenario name is a usage error" |
 | `dst_cli::sad_a_replay_of_an_unreadable_or_unparseable_file_...` | RED-real | "an unreadable schedule file is a DST failure" |
 | `dst_cli::a_planned_schedule_replayed_by_the_binary_...` | RED-real | "a planned schedule replays green" (`--replay` not implemented) |

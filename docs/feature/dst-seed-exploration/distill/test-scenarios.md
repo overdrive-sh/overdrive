@@ -95,7 +95,7 @@ Files `I/dst_cli.rs`, `I/dst_harness_smoke.rs`, `I/dst_clean_clone_green.rs`, la
 |---|---|---|---|
 | walking skeleton (above) | stdout, `output.log`, `summary.json`, exit 0 | dst_cli::walking_skeleton_a_developer_runs_one_seed_and_gets_a_trace_digest_per_scenario | RED-real |
 | `--seeds N` prints `sweep root seed: R` first, runs N seeds, names the seed on every result line, writes `sweep_root_seed`, `seeds_run`, `scenarios[].distinct_traces` | stdout and summary | dst_cli::a_sweep_prints_its_root_seed_first_and_reports_the_traces_it_saw | RED-real |
-| `--budget` always finishes the seed in flight, so it runs at least one seed | exit 0, `seeds_run >= 1` | dst_cli::a_budgeted_sweep_runs_at_least_one_seed | RED-real |
+| `--budget` does not exist: clap rejects it as an unknown argument and no seed runs | exit 2, no seed run | dst_cli::a_budget_flag_is_clap_s_unknown_argument_error_and_no_seed_runs | RED-real |
 | an unknown or removed scenario name is a usage error: exit 2, no seed line | exit and stderr | dst_cli::sad_an_unknown_or_removed_scenario_name_is_a_usage_error | RED-real |
 | `--validate-every 0` runs a spec-covered scenario with no `quint` available | exit 0, digest, no `quint` field | dst_cli::validate_every_zero_runs_a_spec_covered_scenario_without_quint | RED-real (flag missing) |
 | a replay of an unreadable or unparseable file is a DST failure: exit 1, `schedule-file` failure, reproduce line | exit, stderr, summary | dst_cli::sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_schedule_file_failure | RED-real |
