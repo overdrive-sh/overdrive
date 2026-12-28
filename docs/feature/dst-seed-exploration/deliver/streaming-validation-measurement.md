@@ -1,34 +1,42 @@
-# Streaming validation: before and after (step 06-01)
+# Trace validation during the sweep, under a 120 s budget: one run per arm
 
-One recorded measurement, not a test. Configuration: `--budget 120s --jobs 4 --validate-every 1`, native metal host, quint 0.32.0, `substrate=native`.
+A measurement, not a test. It records what two single runs printed. One run per arm gives no spread, so it
+supports no claim of improvement and no claim that the overrun bound holds.
 
-## Before (commit 6a9b5d4d7)
+Command, both arms: `cargo run -p overdrive-sim --bin dst -- --budget 120s --jobs 4 --validate-every 1`, run as
+`OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=1700 cargo xtask metal run -- <command>`.
 
-Not re-run for this record: the runner binds one checkout, and the old commit was not built on the box for this step. The figures are from the run already recorded at the same configuration before the change (validation after the sweep, budget reserve from per-binding constants).
+Substrate, both arms: `OVERDRIVE_METAL_SUBSTRATE substrate=native` (the metal box), quint 0.32.0.
 
-| Quantity | Value |
-|---|---|
-| `seeds_run` | 326 |
-| `quint.traces_validated` | 828 |
-| `quint.not_validated` | not recorded as a map (the field did not exist) |
-| Wall clock beyond the budget | 63 s |
+Source of the figures: `cargo xtask metal pull` does not transfer `target/`, so `summary.json` was not
+retrieved. `seeds_run`, validated, the not-validated reasons with their counts, and the wall clock are read from
+the printed output: the closing `quint 0.32.0: N validated, M not validated` and `dst: N seeds x 19 scenarios
+passed in T ms` lines, and the per-trace `quint: <scenario> <origin> not validated: <reason>` lines, counted by
+reason.
 
-## After (this step's working tree, run `7c61e7c0e060bf2e35bd91ee`)
+| | Before | After |
+|---|---|---|
+| Commit | `6a9b5d4d7` (validation after the sweep), built in a clean worktree | `b55bff9e9` (validation while the sweep runs) |
+| Metal run id | `75265013bd5a59fe0032c1c4` | `cef26e0057a98d17f970a4be` |
+| Sweep root seed | 4245059416456187043 | 8538297402249501104 |
+| `seeds_run` | 325 | 223 |
+| Traces validated | 817 | 540 |
+| Traces not validated | 808 | 575 |
+| Not validated, `a schedule row the spec has no action for` | 808 | 554 |
+| Not validated, `budget exhausted` | 0 | 21 |
+| Wall clock | 211.368 s | 197.295 s |
+| Wall clock beyond the 120 s budget | 91.4 s | 77.3 s |
+| Exit status, failures | 0, none | 0, none |
 
-Command: `cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --budget 120s --jobs 4 --validate-every 1`
+Both arms ended with `dst: N seeds x 19 scenarios passed`.
 
-Console result: `quint 0.32.0: 640 validated, 675 not validated`, `dst: 263 seeds x 19 scenarios passed in 164484 ms`.
+Seeds run and traces validated are both lower in the after run than in the before run. The two runs draw
+different seeds (different sweep root seeds), and the arms share one box with no control for other load, so this
+record does not attribute the difference to the change.
 
-| Quantity | Value |
-|---|---|
-| `seeds_run` | 263 |
-| `quint.traces_validated` | 640 |
-| `quint.not_validated` | 675 in total: 18 for `budget exhausted`, 657 for the library's reasons (printed lines; `summary.json` was not pulled back from the box) |
-| Wall clock | 164.484 s |
-| Wall clock beyond the budget | 44.5 s |
+An earlier after-arm run on the working tree before the review fixes (run `7c61e7c0e060bf2e35bd91ee`, recorded
+in the previous version of this file) printed 263 seeds, 640 validated, 675 not validated (18 `budget
+exhausted`) and a wall clock of 164.484 s, so the run-to-run spread of one arm is not small.
 
-The invocation ended with exit status 0 and no failure.
-
-## Other runs of the same step
-
-- `cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every 1` (run `153b9a20a84403080b5b2942`): `quint 0.32.0: 80 validated, 80 not validated`, `dst: 32 seeds x 19 scenarios passed in 17722 ms`.
+A shorter after-arm run, `--seeds 32 --validate-every 1` (run `09366a4d58d71d1c163aed44`), printed `79
+validated, 81 not validated` and `32 seeds x 19 scenarios passed in 17319 ms`.
