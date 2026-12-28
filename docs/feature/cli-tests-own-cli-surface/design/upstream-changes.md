@@ -13,8 +13,8 @@ Changes DESIGN makes to the DISCUSS slice plan and acceptance criteria. The DISC
 | 05 | files 14, 15; 19 to 17 | unchanged; 17 to 15 | file 14 has 15 tests, not 14. Must first promote or relocate the helpers file 15 exports (see slice order table) |
 | 06 | files 13, 32; 17 to 15 | file 13 only; 15 to 14 | file 32 moved to slice 01 |
 | 07 | files 31, 33, 34; 15 to 12 | unchanged; 14 to 11 | |
-| 08 | files 17, 22, 30, 35, 36; 12 to 7 | unchanged; 11 to 6 | carries the Gap 1 resolution (file 30); no part is blocked |
-| 09 | files 7, 26, 27, 29 + 18, 28, 9; 7 to 0 | files 26, 27, 29 + 18, 28, 9 and `serve_lifetime_support`; 6 to 0 | file 7 moved to slice 03 |
+| 08 | files 17, 22, 30, 35, 36; 12 to 7 | unchanged; 11 to 6 | carries the Gap 1 resolution (file 30) and the deletion of the `Kill` path and `serve_lifetime_support.rs`; no part is blocked |
+| 09 | files 7, 26, 27, 29 + 18, 28, 9; 7 to 0 | files 26, 27, 29 + 18, 28, 9; 6 to 0 | file 7 moved to slice 03 |
 | 10 | close-out | unchanged, plus nextest catch-all removal and dev-dependency pruning | |
 
 Allowlist after each slice: 36, 33, 25, 18, 17, 15, 14, 11, 6, 0, 0.
@@ -33,7 +33,7 @@ Allowlist after each slice: 36, 33, 25, 18, 17, 15, 14, 11, 6, 0, 0.
 
 The user approved the design on 2026-12-28 (`feature-delta.md` § "User approvals"): Gap 1 as resolved, A1 to A7 as narrowed, the per-test destinations, the drop list D1 to D29 and the revisions above. No decision is open.
 
-- Gap 1 is resolved in slice 08 by a private `run_with` in `serve_lifetime.rs`; the `Kill` path (`ServeSignal::Kill`, `ServeExit::Killed`, `ServeHandle::kill_for_test`) is deleted in slice 09 with `serve_lifetime_support.rs`.
+- Gap 1 is resolved in slice 08 by a private `run_with` in `serve_lifetime.rs`; the `Kill` path (`ServeSignal::Kill`, `ServeExit::Killed`, `ServeHandle::kill_for_test`, `kill_serve_owner`, `Lane::kill_serve`) and `serve_lifetime_support.rs` are deleted in the same slice-08 commit.
 - Slice 01 no longer promotes `TeardownBound` (no destination consumes it) and records the before and after Metal wall time of `overdrive-system-conformance`.
 - Slice 08: the real-nft fail-stop test goes to the control-plane suite (conformance gains no `overdrive-netlink`); the packet decoder and its 4 remaining tests stay in `tests/conformance/src`; `synthetic_d7_accounting_...` is dropped (D28); `early_observation_failure_...` stays as a pure harness test; the `vsock-density` family has one profile, one metric and 12 replicates.
 - Slice 09 lands A1 (scripted upgrade route) and A2 (two CLI pump tests) before files 27 and 29 are deleted.
