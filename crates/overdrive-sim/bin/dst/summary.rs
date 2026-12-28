@@ -40,8 +40,7 @@ pub struct Outcome {
 pub struct QuintReport {
     pub version: String,
     pub traces_validated: usize,
-    /// Traces not validated, by reason text: the library's reasons and the binary's own
-    /// `"budget exhausted"`; empty when none.
+    /// Traces not validated, by reason text: the library's reasons; empty when none.
     pub not_validated: BTreeMap<String, usize>,
 }
 

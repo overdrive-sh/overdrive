@@ -1,6 +1,6 @@
 //! The Quint validation offering by cadence: which traces of which runs are offered, what Quint said, and the refusal when `quint` cannot be probed.
 
-use crate::cli::{Args, Limit, Mode};
+use crate::cli::{Args, Mode};
 use crate::failure::{FailureKind, FailureRecord, reproduce_replay};
 use crate::quint::Quint;
 use crate::quint::Validation as TraceValidation;
@@ -18,9 +18,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
-
-/// The reason a fresh trace still queued when the deadline passed is not validated.
-pub const BUDGET_EXHAUSTED: &str = "budget exhausted";
 
 /// Whether the trace of the fresh seed at `index` is validated: every Nth, the first included;
 /// `0` validates none.
@@ -66,12 +63,10 @@ impl PendingTrace {
     }
 }
 
-/// A derived run waiting for a chunk. A corpus entry's or replayed file's run is mandatory: no
-/// deadline stops its chunk.
+/// A derived run waiting for a chunk, under the slot of the trace it judges.
 struct Queued {
     slot: usize,
     run: SpecRun,
-    mandatory: bool,
 }
 
 /// A chunk's worth of queued runs: at most `MAX_RUNS_PER_CHUNK`, all of one binding.
@@ -84,46 +79,24 @@ struct Chunk {
 struct Queue {
     waiting: Vec<(&'static SpecBinding, Vec<Queued>)>,
     judged: Vec<(usize, TraceValidation)>,
-    /// The sweep's limit and start, once a sweep runs: after its deadline no chunk starts for a
-    /// fresh trace.
-    pace: Option<(Limit, Instant)>,
 }
 
 impl Queue {
-    /// Hand over the verdicts of the chunks that ran, by slot, with the slots of the fresh runs
-    /// still queued: after the drain, those are the ones the deadline held back.
-    fn settle(&mut self) -> (BTreeMap<usize, TraceValidation>, BTreeSet<usize>) {
-        let judged = std::mem::take(&mut self.judged).into_iter().collect();
-        let held_back = self
-            .waiting
-            .iter()
-            .flat_map(|(_, queued)| queued)
-            .filter(|item| !item.mandatory)
-            .map(|item| item.slot)
-            .collect();
-        (judged, held_back)
+    /// Hand over the verdicts of the chunks that ran, by slot.
+    fn settle(&mut self) -> BTreeMap<usize, TraceValidation> {
+        std::mem::take(&mut self.judged).into_iter().collect()
     }
 
-    /// The next chunk: the first binding with a full chunk of eligible runs, or, in the final
-    /// drain, with any eligible run. A fresh run is eligible only until the sweep's deadline.
+    /// The next chunk: the first binding with a full chunk of queued runs, or, in the final
+    /// drain, with any queued run.
     fn take_chunk(&mut self, drain: bool) -> Option<Chunk> {
-        let fresh_admitted =
-            self.pace.is_none_or(|(limit, started)| limit.chunk_admitted(started.elapsed()));
         for (_, queued) in &mut self.waiting {
-            let eligible = queued.iter().filter(|item| item.mandatory || fresh_admitted).count();
-            if eligible < MAX_RUNS_PER_CHUNK && !(drain && eligible > 0) {
+            let ready = queued.len() >= MAX_RUNS_PER_CHUNK || (drain && !queued.is_empty());
+            if !ready {
                 continue;
             }
-            let mut items = Vec::with_capacity(eligible.min(MAX_RUNS_PER_CHUNK));
-            let mut kept = Vec::with_capacity(queued.len());
-            for item in queued.drain(..) {
-                if items.len() < MAX_RUNS_PER_CHUNK && (item.mandatory || fresh_admitted) {
-                    items.push(item);
-                } else {
-                    kept.push(item);
-                }
-            }
-            *queued = kept;
+            let rest = queued.split_off(queued.len().min(MAX_RUNS_PER_CHUNK));
+            let items = std::mem::replace(queued, rest);
             return Some(Chunk { items });
         }
         None
@@ -197,7 +170,7 @@ impl<'quint> Validation<'quint> {
     }
 
     pub fn new(quint: Option<&'quint Quint>, every: u64, jobs: usize) -> Self {
-        let queue = Queue { waiting: Vec::new(), judged: Vec::new(), pace: None };
+        let queue = Queue { waiting: Vec::new(), judged: Vec::new() };
         Self {
             quint,
             every,
@@ -207,10 +180,8 @@ impl<'quint> Validation<'quint> {
         }
     }
 
-    /// A sweep under `limit` that started at `started` is about to run: its deadline now stops
-    /// chunks for fresh traces. The handle is what the sweep's workers run chunks through.
-    pub fn pace_by(&self, limit: Limit, started: Instant) -> ChunkWorker<'quint> {
-        self.shared.queue().pace = Some((limit, started));
+    /// The handle the sweep's workers run full chunks through.
+    pub fn chunk_worker(&self) -> ChunkWorker<'quint> {
         ChunkWorker(Arc::clone(&self.shared))
     }
 
@@ -219,7 +190,6 @@ impl<'quint> Validation<'quint> {
         if self.quint.is_none() {
             return;
         }
-        let mandatory = matches!(origin, Origin::File(_));
         for result in report.invariants.iter().filter(|r| r.status == InvariantStatus::Pass) {
             let Some(trace) = &result.spec_trace else { continue };
             let slot = self.slots.len();
@@ -232,7 +202,7 @@ impl<'quint> Validation<'quint> {
                 Err(reason) => {
                     pending.verdict = Some(TraceValidation::NotValidated(reason.to_string()));
                 }
-                Ok(run) => self.shared.enqueue(Queued { slot, run: run.clone(), mandatory }),
+                Ok(run) => self.shared.enqueue(Queued { slot, run: run.clone() }),
             }
             self.slots.push(pending);
         }
@@ -253,7 +223,7 @@ impl<'quint> Validation<'quint> {
     }
 
     /// Validate what is still queued, on `--jobs` workers: every chunk of at most twenty runs of
-    /// one binding, as many as can start. A fresh trace the deadline holds back stays queued.
+    /// one binding, as many as can start.
     fn drain(&self) {
         std::thread::scope(|scope| {
             for _ in 0..self.jobs {
@@ -267,26 +237,18 @@ impl<'quint> Validation<'quint> {
     pub fn conclude(mut self, outcome: &mut Outcome, console: &mut Console) {
         let Some(quint) = self.quint else { return };
         self.drain();
-        let (mut judged, held_back) = self.shared.queue().settle();
-        let mut resolved: Vec<(PendingTrace, TraceValidation)> =
-            std::mem::take(&mut self.slots)
-                .into_iter()
-                .enumerate()
-                .map(|(slot, mut pending)| {
-                    let verdict = pending
-                        .verdict
-                        .take()
-                        .or_else(|| judged.remove(&slot))
-                        .unwrap_or_else(|| {
-                            assert!(
-                                held_back.contains(&slot),
-                                "a derived run is judged by a chunk or is a fresh run the deadline held back"
-                            );
-                            TraceValidation::NotValidated(BUDGET_EXHAUSTED.to_owned())
-                        });
-                    (pending, verdict)
-                })
-                .collect();
+        let mut judged = self.shared.queue().settle();
+        let mut resolved: Vec<(PendingTrace, TraceValidation)> = std::mem::take(&mut self.slots)
+            .into_iter()
+            .enumerate()
+            .map(|(slot, mut pending)| {
+                let verdict =
+                    pending.verdict.take().or_else(|| judged.remove(&slot)).unwrap_or_else(|| {
+                        unreachable!("a derived run is judged by exactly one chunk")
+                    });
+                (pending, verdict)
+            })
+            .collect();
         resolved.sort_by(|(a, _), (b, _)| a.sort_key().cmp(&b.sort_key()));
         let mut validated = 0_usize;
         let mut not_validated: BTreeMap<String, usize> = BTreeMap::new();
@@ -332,7 +294,7 @@ impl<'quint> Validation<'quint> {
 pub struct ChunkWorker<'quint>(Arc<Shared<'quint>>);
 
 impl ChunkWorker<'_> {
-    /// Run one full chunk if one is queued and its deadline allows; `false` when none ran.
+    /// Run one full chunk if one is queued; `false` when none ran.
     pub fn run_full_chunk(&self) -> bool {
         self.0.run_chunk(false)
     }

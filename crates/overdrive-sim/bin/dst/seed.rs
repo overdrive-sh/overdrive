@@ -1,6 +1,6 @@
 //! Seed execution and the sweep: one seed's run and its twin check, the worker threads, and the digest ledgers that gate a sweep.
 
-use crate::cli::{Args, Limit, Mode};
+use crate::cli::{Args, Mode};
 use crate::corpus::panic_detail;
 use crate::failure::{FailureKind, FailureRecord};
 use crate::summary::{Console, Outcome, seed_lines};
@@ -245,7 +245,7 @@ impl SweepLedger {
 /// processes in flight never exceed `--jobs`.
 pub fn run_sweep(
     root: RootSeed,
-    limit: Limit,
+    seeds: u64,
     args: &Args,
     started: Instant,
     console: &mut Console,
@@ -255,7 +255,7 @@ pub fn run_sweep(
     let next = AtomicU64::new(0);
     let (sender, receiver) = mpsc::channel::<SeedAnswer>();
     let mut ledger = SweepLedger::default();
-    let chunks = validation.pace_by(limit, started);
+    let chunks = validation.chunk_worker();
 
     std::thread::scope(|scope| {
         for _ in 0..jobs {
@@ -270,7 +270,7 @@ pub fn run_sweep(
                             continue;
                         }
                         let index = next.fetch_add(1, Ordering::SeqCst);
-                        if !limit.admits(index, started.elapsed()) {
+                        if index >= seeds {
                             break;
                         }
                         let seed = RootSeed::sweep_seed(root, index);

@@ -1,7 +1,7 @@
 //! Unit tests of the `dst` binary's modules — what cargo-mutants uses to kill mutations in them.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use crate::cli::{Args, Limit, Mode, parse_budget};
+use crate::cli::{Args, Mode};
 use crate::corpus::{execute_replay, replay_corpus, run_replay, sweep_with_corpus};
 use crate::exit_status;
 use crate::failure::{
@@ -82,7 +82,7 @@ fn a_sweep_replays_the_corpus_first_and_reports_each_entry() {
     let outcome = sweep_with_corpus(
         &corpus,
         RootSeed::new(5),
-        Limit::Count(1),
+        1,
         &args,
         Instant::now(),
         &mut console,
@@ -244,27 +244,6 @@ fn distinct_semantic_digests_over_a_sweep_are_not_insensitive() {
     let (distinct, failures) = gate_of(root, &runs);
     assert_eq!(distinct.get("scenario-a"), Some(&32));
     assert!(failures.is_empty());
-}
-
-#[test]
-fn a_budget_always_admits_the_first_seed_and_stops_once_spent() {
-    let limit = Limit::Budget(Duration::from_secs(2));
-    assert!(limit.admits(0, Duration::from_secs(60)));
-    assert!(limit.admits(5, Duration::from_millis(1999)));
-    assert!(!limit.admits(5, Duration::from_secs(2)));
-    assert!(Limit::Count(3).admits(2, Duration::from_secs(60)));
-    assert!(!Limit::Count(3).admits(3, Duration::ZERO));
-}
-
-#[test]
-fn budgets_parse_with_a_unit_and_reject_everything_else() {
-    assert_eq!(parse_budget("45s"), Ok(Duration::from_secs(45)));
-    assert_eq!(parse_budget("10m"), Ok(Duration::from_secs(600)));
-    assert_eq!(parse_budget("2h"), Ok(Duration::from_secs(7200)));
-    assert_eq!(parse_budget("500ms"), Ok(Duration::from_millis(500)));
-    for bad in ["45", "s", "", "4x", "-3s"] {
-        assert!(parse_budget(bad).is_err(), "{bad:?} must be rejected");
-    }
 }
 
 #[test]
@@ -838,7 +817,7 @@ fn summary_json_carries_the_quint_version_and_validated_count_only_when_validati
     outcome.quint = Some(QuintReport {
         version: "0.33.1".to_owned(),
         traces_validated: 3,
-        not_validated: BTreeMap::from([("budget exhausted".to_owned(), 2)]),
+        not_validated: BTreeMap::from([("a row the spec has no action for".to_owned(), 2)]),
     });
     let with = serde_json::to_value(build_summary(&outcome)).expect("serialises");
     assert_eq!(
@@ -846,7 +825,7 @@ fn summary_json_carries_the_quint_version_and_validated_count_only_when_validati
         serde_json::json!({
             "version": "0.33.1",
             "traces_validated": 3,
-            "not_validated": { "budget exhausted": 2 }
+            "not_validated": { "a row the spec has no action for": 2 }
         })
     );
 
@@ -928,8 +907,8 @@ impl Drop for EnvGuard {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Streaming validation under one deadline (feature-delta § "Cadence" →
-// "Streaming validation"). Every test below that drives validation runs a stand-in `quint` found
+// Streaming validation, sized by seed count (feature-delta § "Cadence" →
+// "Streaming validation": no deadline). Every test below that drives validation runs a stand-in `quint` found
 // through `PATH`: the dst binary starts a process named `quint`, so the stand-in is the only
 // testability boundary there is. It records when each `quint test` starts and ends, how many seed
 // result lines `output.log` held at that moment, and what the module held, and it answers like
@@ -938,8 +917,7 @@ impl Drop for EnvGuard {
 
 /// The stand-in `quint`. Knobs, all environment variables the test sets:
 /// `FAKE_QUINT_LOG` (call log), `FAKE_QUINT_SEED_LOG` (the `output.log` whose result lines it
-/// counts), `FAKE_QUINT_HOLD_SECS` (every chunk takes this long), `FAKE_QUINT_HOLD_FIRST` (the first
-/// chunk to start waits until `FAKE_QUINT_RELEASE` exists), `FAKE_QUINT_JITTER` (a chunk's duration
+/// counts), `FAKE_QUINT_HOLD_SECS` (every chunk takes this long), `FAKE_QUINT_JITTER` (a chunk's duration
 /// varies with its process id, so completion order differs from start order),
 /// `FAKE_QUINT_REJECT_MOD` (a run whose text, run name excluded, hashes to a multiple of the value
 /// is rejected: a verdict that depends on the trace alone) and `FAKE_QUINT_BREAK_RUNS` (a chunk of
@@ -960,11 +938,6 @@ finish() { printf 'E %s %s %s\n' "$$" "$(now)" "$(seed_lines)" >> "$FAKE_QUINT_L
 if [ "$kind" = canary ]; then
   printf '  m\n    ok trace_1 passed 1 test(s)\n    1) trace_2 failed after 1 test(s)\n\n  1) trace_2:\n       Error [QNT508]: Expect condition does not hold true\n'
   finish; exit 1
-fi
-if [ -n "$FAKE_QUINT_HOLD_FIRST" ] && mkdir "$FAKE_QUINT_HOLD_FIRST" 2>/dev/null; then
-  : > "$FAKE_QUINT_HOLD_FIRST/started"
-  waited=0
-  while [ ! -e "$FAKE_QUINT_RELEASE" ] && [ "$waited" -lt 2400 ]; do sleep 0.05; waited=$((waited + 1)); done
 fi
 if [ -n "$FAKE_QUINT_HOLD_SECS" ]; then sleep "$FAKE_QUINT_HOLD_SECS"; fi
 if [ -n "$FAKE_QUINT_JITTER" ]; then sleep "0.$(( $$ % 4 ))"; fi
@@ -1243,26 +1216,6 @@ fn validate_offered(
     }
 }
 
-/// Contract (feature-delta § "Streaming validation", "The deadline"): `Limit::chunk_admitted(elapsed)` is the pure
-/// deadline rule for a chunk of fresh traces: a count always admits it, a budget admits it iff
-/// `elapsed < budget`, so a chunk never starts at or after the deadline. Oracle: the verdict of the
-/// rule for elapsed times below, at and above the budget. Tier 1. `CONTRACT_SHAPE`: pure-function.
-#[test]
-fn a_chunk_for_a_fresh_trace_starts_only_before_the_deadline() {
-    let budget = Limit::Budget(Duration::from_secs(10));
-    assert!(budget.chunk_admitted(Duration::ZERO), "a chunk may start at once");
-    assert!(budget.chunk_admitted(Duration::from_millis(9_999)), "and just before the deadline");
-    assert!(!budget.chunk_admitted(Duration::from_secs(10)), "not at the deadline");
-    assert!(!budget.chunk_admitted(Duration::from_secs(11)), "not after it");
-    assert!(
-        !Limit::Budget(Duration::ZERO).chunk_admitted(Duration::ZERO),
-        "a deadline that has passed before the sweep started admits no fresh chunk"
-    );
-    for elapsed in [Duration::ZERO, Duration::from_secs(3_600)] {
-        assert!(Limit::Count(32).chunk_admitted(elapsed), "a count has no deadline");
-    }
-}
-
 /// Contract (feature-delta § "Streaming validation", "Hand-off"): a seed's derived trace is handed to validation as
 /// soon as the seed is absorbed, so the first `quint test` chunk starts before the last seed of the
 /// sweep finishes. Oracle: the number of seed result lines `output.log` held when the first chunk
@@ -1404,313 +1357,10 @@ fn seeds_and_quint_chunks_in_flight_never_exceed_jobs() {
     }
 }
 
-/// What a budgeted sweep over queued fresh traces did.
-struct Swept {
-    outcome: Outcome,
-    /// The console lines of the sweep and of the conclusion.
-    lines: Vec<String>,
-    /// Wall clock from the sweep's start to the end of the conclusion.
-    wall: Duration,
-}
-
-/// A sweep of one worker under `--budget`, over an empty corpus, with `queued` fresh gateway traces
-/// already handed to the validation queue before it starts (so the work waiting at the deadline
-/// does not depend on how fast seeds run), then the conclusion. `watcher` runs beside the sweep and
-/// is told when the invocation has ended.
-fn budgeted_sweep_over_queued_fresh_traces(
-    stand_in: &StandIn,
-    budget: Duration,
-    queued: u64,
-    watcher: impl FnOnce(&std::sync::atomic::AtomicBool) + Send,
-) -> Swept {
-    let quint = stand_in.probe(&[gateway()]);
-    let mut validation = Validation::new(Some(&quint), 1, 1);
-    for n in 0..queued {
-        let run = seed_with_trace(1_000 + n, DERIVING_SCENARIO, Ok(gateway_run()));
-        validation.offer_seed(n, &run);
-    }
-    let args = Args::parse_from(["dst", "--jobs", "1", "--only", DERIVING_SCENARIO]);
-    let log = stand_in.target.path().join("sweep.log");
-    let mut console = logging_console(&log);
-    let finished = std::sync::atomic::AtomicBool::new(false);
-    let started = Instant::now();
-    let outcome = std::thread::scope(|scope| {
-        scope.spawn(|| watcher(&finished));
-        let mut outcome = sweep_with_corpus(
-            &stand_in.target.path().join("no-corpus"),
-            RootSeed::new(5),
-            Limit::Budget(budget),
-            &args,
-            started,
-            &mut console,
-            &mut validation,
-        );
-        validation.conclude(&mut outcome, &mut console);
-        finished.store(true, std::sync::atomic::Ordering::SeqCst);
-        outcome
-    });
-    let wall = started.elapsed();
-    let lines =
-        std::fs::read_to_string(&log).expect("the log").lines().map(str::to_owned).collect();
-    Swept { outcome, lines, wall }
-}
-
-/// Contract (feature-delta § "Streaming validation", "The deadline"): with `--budget B`, once the
-/// deadline passes no seed (after seed 0) and no chunk for a fresh trace starts; a chunk in flight
-/// runs to completion and its verdicts are reported; every fresh trace still queued is reported
-/// not validated with the reason `budget exhausted`, counted in `quint.not_validated` and printed
-/// once. Oracle: 50 fresh traces are queued before a one-worker sweep, whose first chunk the
-/// stand-in holds until the budget has elapsed since the chunk started (so the deadline has surely
-/// passed); then exactly one chunk ever started, it ran past the deadline, its 20 verdicts are
-/// reported, only seed 0 ran, and the other 30 queued traces and seed 0's trace are each counted and
-/// printed as `budget exhausted`. Fault stimulus: a chunk held across the deadline. Tier 3.
-/// `CONTRACT_SHAPE`: bounded-change.
-#[test]
-fn work_in_flight_at_the_deadline_finishes_and_nothing_new_starts_after_it() {
-    const BUDGET: Duration = Duration::from_secs(1);
-    const QUEUED: u64 = 50;
-    let mut stand_in = StandIn::new(&[]);
-    let hold = stand_in.bin.path().join("hold");
-    let release = stand_in.bin.path().join("release");
-    stand_in.knobs.push(("FAKE_QUINT_HOLD_FIRST", hold.to_str().unwrap().to_owned()));
-    stand_in.knobs.push(("FAKE_QUINT_RELEASE", release.to_str().unwrap().to_owned()));
-    let _env = stand_in.environment();
-
-    let swept = budgeted_sweep_over_queued_fresh_traces(&stand_in, BUDGET, QUEUED, |finished| {
-        // Wait for the first chunk to start, then let the whole budget elapse before it ends.
-        let give_up = Instant::now() + Duration::from_secs(60);
-        while !hold.join("started").exists() {
-            if finished.load(std::sync::atomic::Ordering::SeqCst) || Instant::now() > give_up {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        std::thread::sleep(BUDGET);
-        std::fs::write(&release, "").expect("release the held chunk");
-    });
-
-    let chunks = stand_in.chunks();
-    assert_eq!(
-        chunks.len(),
-        1,
-        "no chunk starts after the deadline although {} traces were still queued: {chunks:?}",
-        QUEUED - 20
-    );
-    let in_flight = &chunks[0];
-    assert_eq!(in_flight.runs, 20, "the chunk in flight is a full chunk");
-    let held_for =
-        in_flight.ended_ns.expect("the chunk in flight at the deadline ran to completion")
-            - in_flight.started_ns;
-    assert!(
-        held_for >= BUDGET.as_nanos(),
-        "the chunk was still in flight when the deadline passed: held {held_for} ns"
-    );
-    assert_eq!(swept.outcome.seeds_run, 1, "no seed starts after the deadline, seed 0 aside");
-    let report = swept.outcome.quint.expect("validation ran");
-    assert_eq!(report.traces_validated, 20, "the held chunk's verdicts are reported");
-    // The 30 queued traces left after the held chunk, and seed 0's own trace.
-    let held_back = usize::try_from(QUEUED).unwrap() - 20 + swept.outcome.seeds_run;
-    assert_eq!(
-        report.not_validated,
-        BTreeMap::from([("budget exhausted".to_owned(), held_back)]),
-        "every fresh trace still queued at the deadline is counted, and no other reason arises"
-    );
-    assert_eq!(
-        report.traces_validated + held_back,
-        usize::try_from(QUEUED).unwrap() + swept.outcome.seeds_run,
-        "every offered trace has one verdict or one counted reason"
-    );
-    assert_eq!(
-        swept.lines.iter().filter(|line| line.ends_with("not validated: budget exhausted")).count(),
-        held_back,
-        "each trace not validated for the deadline is printed once"
-    );
-}
-
-/// Contract (feature-delta § "Streaming validation", "The deadline"): the overrun is the longest
-/// unit in flight at the deadline, a seed or one chunk, and the binary waits for nothing else.
-/// Oracle: 160 fresh traces (eight full chunks) are queued before a one-worker sweep under a 1 s
-/// budget, against a stand-in whose every chunk takes exactly 2 s; the invocation, conclusion
-/// included, must end within the budget plus one chunk plus a slack for one seed. A drain that
-/// validated the queue after the deadline would take eight chunks, 16 s, and fail. The slack is
-/// 3 s: it covers seed 0 (a gateway seed with its twin run takes milliseconds) and the stand-in's
-/// process start-up on a loaded machine, and stays far below the 10 s a second chunk would add.
-/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
-#[test]
-fn the_wall_clock_past_the_deadline_is_at_most_the_chunk_in_flight_plus_one_seed() {
-    const BUDGET: Duration = Duration::from_secs(1);
-    const CHUNK: Duration = Duration::from_secs(2);
-    const SLACK_FOR_ONE_SEED: Duration = Duration::from_secs(3);
-    let stand_in = StandIn::new(&[("FAKE_QUINT_HOLD_SECS", "2")]);
-    let _env = stand_in.environment();
-
-    let swept = budgeted_sweep_over_queued_fresh_traces(&stand_in, BUDGET, 160, |_| {});
-
-    assert!(
-        swept.wall <= BUDGET + CHUNK + SLACK_FOR_ONE_SEED,
-        "the invocation took {:?}, past the {BUDGET:?} deadline by more than one {CHUNK:?} chunk \
-         and a seed",
-        swept.wall
-    );
-    assert_eq!(
-        stand_in.chunks().len(),
-        1,
-        "only the chunk started before the deadline ran; the 140 queued traces were not drained"
-    );
-    let report = swept.outcome.quint.expect("validation ran");
-    assert_eq!(report.traces_validated, 20, "the chunk in flight at the deadline is reported");
-    assert_eq!(
-        report.not_validated.get("budget exhausted"),
-        Some(&(140 + swept.outcome.seeds_run)),
-        "the queue left at the deadline is reported, not run"
-    );
-}
-
-/// Contract (feature-delta § "Streaming validation", "Without a budget"): with no deadline,
-/// `--seed` and `--replay` validate every selected trace before the invocation ends, each with one
-/// verdict, and no trace is reported for `budget exhausted`. Oracle: the report of `crate::run`
-/// over `--seed` and over `--replay` of a planned file, against a stand-in that validates every
-/// trace. Tier 3. `CONTRACT_SHAPE`: bounded-change.
-#[test]
-fn a_seed_and_a_replayed_file_each_validate_their_trace_with_no_budget_exhausted() {
-    let stand_in = StandIn::new(&[]);
-    let _env = stand_in.environment();
-    let file = stand_in.target.path().join("replayed.toml");
-    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
-    write_planned(&file, scenario, 21);
-    let seed_args = Args::parse_from(["dst", "--seed", "7", "--only", DERIVING_SCENARIO]);
-    let replay_args = Args::parse_from(["dst", "--replay", file.to_str().unwrap()]);
-
-    for (entry, args) in [("--seed", seed_args), ("--replay", replay_args)] {
-        let outcome = crate::run(&args).expect("the invocation runs");
-
-        assert!(outcome.failures.is_empty(), "{entry}: {:?}", outcome.failures);
-        let report = outcome.quint.expect("validation ran");
-        assert_eq!(report.traces_validated, 1, "{entry}: the selected trace has its verdict");
-        assert!(
-            report.not_validated.is_empty(),
-            "{entry}: nothing is not validated, `budget exhausted` least of all: {:?}",
-            report.not_validated
-        );
-    }
-}
-
-/// Contract (feature-delta § "Streaming validation", "The deadline" and "Mandatory traces"): a
-/// corpus trace is mandatory, so a full chunk of 20 runs of one binding is validated after the
-/// deadline has passed, and the rest in the drain. Oracle: 22 corpus entries of one binding and a
-/// deadline already passed (`--budget 0s`): the stand-in sees a chunk of 20 and a chunk of 2, every
-/// corpus trace has its verdict, and only seed 0's fresh trace is `budget exhausted`.
-/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
-#[test]
-fn a_full_chunk_of_corpus_traces_is_validated_after_the_deadline_has_passed() {
-    let stand_in = StandIn::new(&[]);
-    let _env = stand_in.environment();
-    let corpus = stand_in.target.path().join("corpus");
-    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
-    for seed in 100..122_u64 {
-        write_planned(&corpus.join(DERIVING_SCENARIO).join(format!("{seed}.toml")), scenario, seed);
-    }
-    let args =
-        Args::parse_from(["dst", "--budget", "0s", "--jobs", "2", "--only", DERIVING_SCENARIO]);
-    let quint = stand_in.probe(&[gateway()]);
-    let mut validation = Validation::new(Some(&quint), 1, 2);
-    let mut console = logging_console(&stand_in.target.path().join("sweep.log"));
-
-    let mut outcome = sweep_with_corpus(
-        &corpus,
-        RootSeed::new(5),
-        Limit::Budget(Duration::ZERO),
-        &args,
-        Instant::now(),
-        &mut console,
-        &mut validation,
-    );
-    validation.conclude(&mut outcome, &mut console);
-
-    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
-    let mut runs: Vec<usize> = stand_in.chunks().iter().map(|chunk| chunk.runs).collect();
-    runs.sort_unstable();
-    assert_eq!(runs, vec![2, 20], "22 mandatory runs make a full chunk and a short one");
-    let report = outcome.quint.expect("validation ran");
-    assert_eq!(report.traces_validated, 22, "every corpus trace has its verdict");
-    assert_eq!(
-        report.not_validated,
-        BTreeMap::from([("budget exhausted".to_owned(), 1)]),
-        "only seed 0's fresh trace is held back by the deadline"
-    );
-}
-
-/// Contract (feature-delta § "Streaming validation", "The deadline" and "Mandatory traces"): when the deadline has already
-/// passed before the sweep starts (`--budget 0s`), seed 0 still runs, its fresh trace is reported
-/// not validated for `budget exhausted` (counted in `quint.not_validated`, printed as
-/// `quint: <scenario> <origin> not validated: budget exhausted`), and every corpus entry's trace is
-/// still validated and never reported for the deadline. Oracle: the report and the console lines.
-/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
-#[test]
-fn a_passed_deadline_leaves_the_fresh_trace_not_validated_and_the_corpus_traces_validated() {
-    let stand_in = StandIn::new(&[]);
-    let _env = stand_in.environment();
-    let corpus = stand_in.target.path().join("corpus");
-    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
-    let entries = [11_u64, 12, 13, 14];
-    for seed in entries {
-        write_planned(&corpus.join(DERIVING_SCENARIO).join(format!("{seed}.toml")), scenario, seed);
-    }
-    let args =
-        Args::parse_from(["dst", "--budget", "0s", "--jobs", "2", "--only", DERIVING_SCENARIO]);
-    let quint = stand_in.probe(&[gateway()]);
-    let mut validation = Validation::new(Some(&quint), 1, 2);
-    let log = stand_in.target.path().join("sweep.log");
-    let mut console = logging_console(&log);
-    let root = RootSeed::new(5);
-
-    let mut outcome = sweep_with_corpus(
-        &corpus,
-        root,
-        Limit::Budget(Duration::ZERO),
-        &args,
-        Instant::now(),
-        &mut console,
-        &mut validation,
-    );
-    validation.conclude(&mut outcome, &mut console);
-
-    assert_eq!(outcome.seeds_run, 1, "seed 0 always runs and no other seed starts");
-    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
-    let report = outcome.quint.expect("validation ran");
-    let lines: Vec<String> =
-        std::fs::read_to_string(&log).expect("the log").lines().map(str::to_owned).collect();
-    let fresh = RootSeed::sweep_seed(root, 0);
-    let expected_line =
-        format!("quint: {DERIVING_SCENARIO} seed={fresh} not validated: budget exhausted");
-    assert!(
-        lines.contains(&expected_line) && report.not_validated.get("budget exhausted") == Some(&1),
-        "a fresh trace queued at the deadline must be reported not validated: budget exhausted; \
-         counted {:?}, lines {:?}",
-        report.not_validated,
-        lines.iter().filter(|line| line.starts_with("quint")).collect::<Vec<_>>()
-    );
-    assert!(
-        lines.iter().all(|line| !(line.contains("file=") && line.contains("budget exhausted"))),
-        "a corpus trace is never reported for the deadline"
-    );
-    let other_reasons: usize = report
-        .not_validated
-        .iter()
-        .filter(|(reason, _)| reason.as_str() != "budget exhausted")
-        .map(|(_, count)| *count)
-        .sum();
-    assert_eq!(
-        report.traces_validated + other_reasons,
-        entries.len(),
-        "every corpus entry's trace is validated or has a library reason, whatever the deadline"
-    );
-}
-
-/// Contract (feature-delta § "Streaming validation", "Without a budget"; "Results"): with no deadline every offered trace is
-/// validated or has a library not-validated reason before the invocation ends, each receives
-/// exactly one verdict, `quint.not_validated` counts each reason and holds no `budget exhausted`
-/// entry, and the console prints one line per not-validated trace and a closing line counting every
+/// Contract (feature-delta § "Streaming validation", "No deadline"; "Results"): every offered
+/// trace is validated or has a library not-validated reason before the invocation ends, each
+/// receives exactly one verdict, `quint.not_validated` counts each library reason and holds no
+/// other, and the console prints one line per not-validated trace and a closing line counting every
 /// reason. Oracle: the report, from fresh seeds, a replayed or corpus file and library reasons.
 /// Tier 1 (offers into the validation queue, a stand-in tool). `CONTRACT_SHAPE`: bounded-change.
 #[test]
@@ -1747,7 +1397,7 @@ fn a_full_drain_gives_every_queued_trace_one_verdict_and_counts_each_not_validat
     assert_eq!(
         reported.not_validated,
         BTreeMap::from([(reason.to_owned(), 3)]),
-        "quint.not_validated must count every not-validated reason, and hold no `budget exhausted`"
+        "quint.not_validated must count every library not-validated reason and hold no other"
     );
     let not_validated_lines =
         reported.lines.iter().filter(|line| line.contains("not validated:")).count();
@@ -1915,4 +1565,229 @@ fn a_chunk_the_tool_cannot_judge_is_a_tool_error_for_its_own_runs_only() {
     assert_eq!(reported.failures.len(), 1, "one tool error, deduplicated: {:?}", reported.failures);
     assert_eq!(reported.failures[0].0, "quint-error");
     assert_eq!(reported.failures[0].1, None, "a tool error is attributed to no seed");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Exploration sized by seed count, no wall-clock budget (feature-delta § "`cargo dst` command
+// surface" and § "Cadence" → "Streaming validation", "No deadline"; Decision 21).
+// ---------------------------------------------------------------------------------------------
+
+/// Contract (feature-delta § "`cargo dst` command surface"): `--budget` does not exist. Whatever
+/// its value, and beside any other flag, it is clap's unknown-argument usage error (exit status 2),
+/// so the invocation never reaches `run` and no seed runs. Oracle: the parse result and its exit
+/// code. Tier 1. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn a_budget_flag_is_clap_s_unknown_argument_error_and_no_seed_runs() {
+    for argv in [
+        vec!["dst", "--budget", "2h"],
+        vec!["dst", "--budget", "45s"],
+        vec!["dst", "--budget", "0s"],
+        vec!["dst", "--budget", "not-a-duration"],
+        vec!["dst", "--seeds", "5", "--budget", "2h"],
+    ] {
+        let err = Args::try_parse_from(&argv).expect_err(&format!(
+            "`{}` must be rejected as an unknown argument",
+            argv[1..].join(" ")
+        ));
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument, "{argv:?}: {err}");
+        assert_eq!(err.exit_code(), 2, "{argv:?}: a usage error exits 2");
+    }
+}
+
+/// Contract (feature-delta § "`cargo dst` command surface"): the mode group is `seed | seeds |
+/// replay`, mutually exclusive, and `--replay` also conflicts with `--only`; each alone parses.
+/// Oracle: the parse result of each pair, a usage error (exit 2) for a conflict. Tier 1.
+/// `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn the_mode_flags_are_seed_seeds_and_replay_and_exclude_each_other() {
+    for argv in [
+        vec!["dst", "--seed", "1"],
+        vec!["dst", "--seeds", "2"],
+        vec!["dst", "--replay", "entry.toml"],
+    ] {
+        assert!(Args::try_parse_from(&argv).is_ok(), "{argv:?} parses alone");
+    }
+    for argv in [
+        vec!["dst", "--seed", "1", "--seeds", "2"],
+        vec!["dst", "--seed", "1", "--replay", "entry.toml"],
+        vec!["dst", "--seeds", "2", "--replay", "entry.toml"],
+        vec!["dst", "--replay", "entry.toml", "--only", "write-through-ordering"],
+    ] {
+        let err = Args::try_parse_from(&argv).expect_err("two modes, or a replay with --only");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict, "{argv:?}: {err}");
+        assert_eq!(err.exit_code(), 2, "{argv:?}");
+    }
+}
+
+/// A sweep of `seeds` fresh seeds of the gateway scenario through the binary's own `run`, against
+/// the stand-in `quint`.
+fn sweep_under(stand_in: &StandIn, seeds: u64, jobs: u64, every: u64) -> Outcome {
+    let _env = stand_in.environment();
+    let args = Args::parse_from([
+        "dst",
+        "--seeds",
+        &seeds.to_string(),
+        "--jobs",
+        &jobs.to_string(),
+        "--validate-every",
+        &every.to_string(),
+        "--only",
+        DERIVING_SCENARIO,
+    ]);
+    crate::run(&args).expect("the sweep runs")
+}
+
+/// Corpus entries of the gateway scenario: each is a mandatory trace of the sweep.
+fn corpus_traces_of_the_gateway_scenario() -> usize {
+    std::fs::read_dir(crate::corpus::corpus_root().join(DERIVING_SCENARIO))
+        .map_or(0, |entries| entries.filter_map(Result::ok).count())
+}
+
+/// Contract (feature-delta § "`cargo dst` command surface", `--seeds`; § "Streaming validation",
+/// "No deadline"): `--seeds N` explores exactly N fresh seeds, including N = 1, each named once, the
+/// sweep root seed first on the log; with `--validate-every K` exactly the seeds with
+/// `index % K == 0`, plus the corpus entries, are selected, and each selected trace has one verdict
+/// before the invocation ends: `quint.traces_validated + sum(quint.not_validated)` equals the
+/// number selected. Oracle: `Outcome` and `output.log` of the binary's own sweep against a stand-in
+/// that validates every trace; one case per count and cadence. Tier 3 (the binary's own sweep).
+/// `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn seeds_n_explores_exactly_n_fresh_seeds_and_every_selected_trace_has_one_verdict() {
+    for (seeds, every) in [(1_u64, 1_u64), (7, 3), (21, 1)] {
+        let stand_in = StandIn::new(&[]);
+
+        let outcome = sweep_under(&stand_in, seeds, 2, every);
+
+        assert!(outcome.failures.is_empty(), "N={seeds}: {:?}", outcome.failures);
+        assert_eq!(outcome.seeds_run, usize::try_from(seeds).unwrap(), "N={seeds}: seeds run");
+        let log = std::fs::read_to_string(stand_in.output_log()).expect("the output log");
+        assert!(
+            log.lines().next().is_some_and(|line| line.starts_with("sweep root seed: ")),
+            "N={seeds}: the sweep root seed is the first line: {log}"
+        );
+        let named: BTreeSet<&str> = log
+            .lines()
+            .filter(|line| line.starts_with("invariant:"))
+            .filter_map(|line| line.split_whitespace().find(|word| word.starts_with("seed=")))
+            .collect();
+        assert_eq!(
+            named.len(),
+            usize::try_from(seeds).unwrap(),
+            "N={seeds}: every explored seed is named once and none twice"
+        );
+        let selected = (0..seeds).filter(|index| validates_fresh_seed(every, *index)).count()
+            + corpus_traces_of_the_gateway_scenario();
+        let report = outcome.quint.expect("validation ran");
+        let reasons: usize = report.not_validated.values().sum();
+        assert_eq!(
+            report.traces_validated + reasons,
+            selected,
+            "N={seeds} every {every}: each selected trace has one verdict or one counted reason"
+        );
+        assert!(
+            report.not_validated.is_empty(),
+            "N={seeds}: the gateway scenario derives for every seed, so no trace is held back: \
+             {:?}",
+            report.not_validated
+        );
+    }
+}
+
+/// Contract (feature-delta § "Streaming validation", "No deadline"; criterion "No time bound"): no
+/// deadline, timeout or elapsed-time comparison gates a seed or a chunk, so a stand-in `quint`
+/// that holds every chunk for a second delays the invocation's end and changes no verdict and no
+/// count. Oracle: the same sweep against a stand-in that answers at once and one that holds each
+/// chunk 1 s; the seeds run, traces validated, not-validated reasons and failures are equal, every
+/// held chunk's recorded duration is at least the hold, and the chunks are those of 25 runs (20, then
+/// 5 in the final drain). A recorded duration of the stand-in, not a timing assertion on a real
+/// `quint`. Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_quint_that_holds_a_chunk_delays_the_end_and_changes_no_verdict_or_count() {
+    const SEEDS: u64 = 25;
+    let prompt = StandIn::new(&[]);
+    let held = StandIn::new(&[("FAKE_QUINT_HOLD_SECS", "1")]);
+
+    let quick = sweep_under(&prompt, SEEDS, 2, 1);
+    let slow = sweep_under(&held, SEEDS, 2, 1);
+
+    assert!(quick.failures.is_empty() && slow.failures.is_empty(), "{:?}", slow.failures);
+    assert_eq!(quick.seeds_run, slow.seeds_run, "the same seeds are explored");
+    assert_eq!(slow.seeds_run, usize::try_from(SEEDS).unwrap());
+    let (quick_report, slow_report) =
+        (quick.quint.expect("validation ran"), slow.quint.expect("validation ran"));
+    assert_eq!(
+        (slow_report.traces_validated, &slow_report.not_validated),
+        (quick_report.traces_validated, &quick_report.not_validated),
+        "a held chunk changes no verdict and no count"
+    );
+    assert_eq!(
+        slow_report.traces_validated,
+        usize::try_from(SEEDS).unwrap() + corpus_traces_of_the_gateway_scenario(),
+        "every selected trace is judged however long a chunk takes"
+    );
+    assert!(slow_report.not_validated.is_empty(), "{:?}", slow_report.not_validated);
+    let chunks = held.chunks();
+    assert!(!chunks.is_empty(), "the held sweep validated chunks");
+    for chunk in &chunks {
+        let held_for = chunk.ended_ns.expect("every chunk ran to completion") - chunk.started_ns;
+        assert!(
+            held_for >= 1_000_000_000,
+            "the stand-in held the chunk for 1 s and the binary waited it out: {held_for} ns"
+        );
+    }
+}
+
+/// Contract (feature-delta § "Streaming validation", "Hand-off" and "No deadline"): the corpus
+/// entries' traces are queued and judged like any other, in chunks of at most 20 runs of one
+/// binding, a shorter chunk only in the drain, and each has its verdict. Oracle: 22 corpus-origin
+/// traces of one binding offered to a validation, the stand-in sees a chunk of 20 and a chunk of
+/// 2, every trace is validated, none is held back. Tier 1 (offers into the validation queue, a
+/// stand-in tool). `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn twenty_two_corpus_traces_make_a_chunk_of_twenty_and_a_chunk_of_two_all_validated() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+
+    let reported = validate_offered(&stand_in, 2, |validation| {
+        for n in 0..22_u32 {
+            let path = std::path::PathBuf::from(format!("/corpus/{DERIVING_SCENARIO}/{n}.toml"));
+            let run = seed_with_trace(1, DERIVING_SCENARIO, Ok(gateway_run()));
+            validation.offer_file(&path, &run.report);
+        }
+    });
+
+    let mut runs: Vec<usize> = stand_in.chunks().iter().map(|chunk| chunk.runs).collect();
+    runs.sort_unstable();
+    assert_eq!(runs, vec![2, 20], "22 runs make a full chunk and a short one in the drain");
+    assert_eq!(reported.traces_validated, 22, "every corpus trace has its verdict");
+    assert!(reported.not_validated.is_empty(), "{:?}", reported.not_validated);
+    assert!(reported.failures.is_empty(), "{:?}", reported.failures);
+}
+
+/// Contract (feature-delta § "Streaming validation", "No deadline"): `--seed` and `--replay`
+/// validate their one trace before the invocation ends, with one verdict and no reason of the
+/// binary's own. Oracle: the report of `crate::run` over `--seed` and over `--replay` of a planned
+/// file, against a stand-in that validates every trace. Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_seed_and_a_replayed_file_each_validate_their_trace() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let file = stand_in.target.path().join("replayed.toml");
+    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
+    write_planned(&file, scenario, 21);
+    let seed_args = Args::parse_from(["dst", "--seed", "7", "--only", DERIVING_SCENARIO]);
+    let replay_args = Args::parse_from(["dst", "--replay", file.to_str().unwrap()]);
+
+    for (entry, args) in [("--seed", seed_args), ("--replay", replay_args)] {
+        let outcome = crate::run(&args).expect("the invocation runs");
+
+        assert!(outcome.failures.is_empty(), "{entry}: {:?}", outcome.failures);
+        let report = outcome.quint.expect("validation ran");
+        assert_eq!(report.traces_validated, 1, "{entry}: the selected trace has its verdict");
+        assert!(
+            report.not_validated.is_empty(),
+            "{entry}: nothing is not validated: {:?}",
+            report.not_validated
+        );
+    }
 }

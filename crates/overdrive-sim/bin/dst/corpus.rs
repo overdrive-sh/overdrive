@@ -1,6 +1,6 @@
 //! The promoted corpus and `--replay`: walking the corpus, replaying a schedule file.
 
-use crate::cli::{Args, Limit, Mode};
+use crate::cli::{Args, Mode};
 use crate::failure::{FailureKind, FailureRecord, reproduce_replay};
 use crate::seed::{SeedRun, run_sweep};
 use crate::summary::{Console, Outcome, seed_lines};
@@ -13,19 +13,19 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// Replay the corpus under `corpus` (every entry, whatever the budget), then the fresh seeds of the
+/// Replay the corpus under `corpus` (every entry), then the fresh seeds of the
 /// sweep: the corpus lines print first and its failures lead the outcome's.
 pub fn sweep_with_corpus(
     corpus: &Path,
     root: RootSeed,
-    limit: Limit,
+    seeds: u64,
     args: &Args,
     started: Instant,
     console: &mut Console,
     validation: &mut Validation<'_>,
 ) -> Outcome {
     let corpus_failures = replay_corpus(corpus, args.only, console, validation);
-    let mut outcome = run_sweep(root, limit, args, started, console, validation);
+    let mut outcome = run_sweep(root, seeds, args, started, console, validation);
     outcome.failures.splice(0..0, corpus_failures);
     outcome
 }

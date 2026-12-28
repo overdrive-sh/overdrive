@@ -2,8 +2,8 @@
 # full-workspace mutation testing (started by hand), trend tracking.
 #
 # Scope: nightly soak; NOT gating PRs. The `dst` job runs on the schedule: it
-# replays the corpus in full and explores fresh seeds for two hours, validating
-# every trace with Quint (ADR-0400). Per-PR mutation testing is diff-scoped in
+# replays the corpus in full and explores a fixed number of fresh seeds,
+# validating every trace with Quint (ADR-0400). Per-PR mutation testing is diff-scoped in
 # ci.yml. The mutants job exists to catch baseline drift that a diff-scoped
 # run cannot see (e.g. a test refactor that weakens assertions on code
 # outside the current PR); it runs only when this workflow is started by hand.
@@ -162,12 +162,11 @@ jobs:
           # fails with a confusing surface.
           if-no-files-found: error
 
-  # DST exploration (ADR-0400): the
-  # corpus replayed in full, then fresh seeds for two hours on every core,
-  # each trace validated with Quint. One deadline covers the sweep and its
-  # validation; work in flight when it passes finishes, so the job timeout
-  # sits above two hours by the longest unit in flight (one seed, or one
-  # chunk; a volume chunk of 20 can take 80 to 180 s or more).
+  # DST exploration (ADR-0400): the corpus replayed in full, then 5000 fresh
+  # seeds on every core, each trace validated with Quint. The run is sized by
+  # its seed count: it ends when those seeds and every selected trace's
+  # validation are done. The job timeout is a ceiling on the job, not part of
+  # the run's logic.
   dst:
     name: cargo dst (nightly exploration)
     if: github.event_name == 'schedule'
@@ -208,10 +207,10 @@ jobs:
           bash infra/provision/install-quint.sh "$HOME/.cache/quint-toolchain"
           echo "$HOME/.cache/quint-toolchain/bin" >> "$GITHUB_PATH"
 
-      - name: cargo dst --budget 2h
+      - name: cargo dst --seeds 5000
         run: |
           cargo run -p overdrive-sim --bin dst -- \
-            --budget 2h --jobs "$(nproc)" --twin-every 16 --validate-every 1
+            --seeds 5000 --jobs "$(nproc)" --twin-every 16 --validate-every 1
 
       - name: Upload DST artifacts
         if: always()

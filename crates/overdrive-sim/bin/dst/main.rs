@@ -1,7 +1,7 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::expect_used)]
 //! `cargo dst` — DST harness binary (ADR-0006, amended by ADR-0397).
 //!
-//! * `--seed S` runs one seed plus its twin check; `--seeds N` and `--budget DUR` sweep seeds
+//! * `--seed S` runs one seed plus its twin check; `--seeds N` sweeps N seeds
 //!   derived from a printed sweep root seed; bare `cargo dst` runs one fresh seed from OS entropy.
 //! * A single seed run and a sweep print their seed (`seed: S`) or sweep root seed
 //!   (`sweep root seed: R`) on **line 1** of stdout (survives a killed run); a replay prints no seed
@@ -53,7 +53,7 @@ use overdrive_testing::overdrive_test_default;
 #[cfg(test)]
 overdrive_test_default!(host_pure);
 
-use crate::cli::{Args, Limit};
+use crate::cli::Args;
 use crate::corpus::{corpus_root, run_replay, sweep_with_corpus};
 use crate::seed::{fresh_seed, run_single};
 use crate::summary::{Console, Outcome, finish};
@@ -105,8 +105,8 @@ pub fn run(args: &Args) -> Result<Outcome> {
         finish(&mut outcome, started, console, quint.as_ref())?;
         return Ok(outcome);
     }
-    match (args.seeds, args.budget) {
-        (None, None) => {
+    match args.seeds {
+        None => {
             let seed = args.seed.unwrap_or_else(fresh_seed);
             let mut console = Console::stdout_only();
             console.line(&format!("seed: {seed}"));
@@ -115,16 +115,14 @@ pub fn run(args: &Args) -> Result<Outcome> {
             finish(&mut outcome, started, console, quint.as_ref())?;
             Ok(outcome)
         }
-        (seeds, budget) => {
+        Some(seeds) => {
             let root = fresh_seed();
             let mut console = Console::streaming().wrap_err("creating DST artifacts")?;
             console.line(&format!("sweep root seed: {root}"));
-            let limit =
-                seeds.map_or_else(|| Limit::Budget(budget.unwrap_or_default()), Limit::Count);
             let mut outcome = sweep_with_corpus(
                 &corpus_root(),
                 root,
-                limit,
+                seeds,
                 args,
                 started,
                 &mut console,
