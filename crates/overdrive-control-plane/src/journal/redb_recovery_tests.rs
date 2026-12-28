@@ -6,8 +6,7 @@
 //! own `FileBackend` (a real file, a real `flock`) and fails the k-th matching operation of one kind
 //! (write, `sync_data`, read), once or persistently, from a fault plan the test holds in an `Arc`.
 //! The factory returns a fresh wrapper over the same plan on every open, so the adapter's drop and
-//! lazy reopen go through the same code path as the first open. The model is
-//! `spike-scratch/dst-redb-poison-recovery/`; the measured behaviour is
+//! lazy reopen go through the same code path as the first open. The measured behaviour is
 //! `docs/feature/dst-seed-exploration/spike/findings-redb-poison.md` (redb 2.6.3): a failed call
 //! poisons the handle, a reopen heals it with every committed entry intact, and a commit that
 //! returned `Err` is durable after a `sync_data` failure and absent after a write or read failure.
