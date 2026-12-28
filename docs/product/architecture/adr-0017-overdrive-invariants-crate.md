@@ -30,7 +30,7 @@ fifth is on the horizon:
 
 | Consumer | Status | Notes |
 |---|---|---|
-| Tier 1 DST (turmoil + Sim\*) | Shipping — ADR-0004 | Invariants live inline in `overdrive-sim` |
+| Tier 1 DST (seeded timeline driver + Sim\*) | Shipping — ADR-0004 | Invariants live inline in `overdrive-sim` |
 | Tier 3 real-kernel integration (QEMU) | Planned — testing.md §Tier 3 | Needs to assert the same safety/convergence properties against real kernel traces |
 | Chaos reconciler (whitepaper §18) | Planned — Phase 3+ | §21 fault catalogue already shared with DST; invariants must follow |
 | Tier 3.5 agent-driven exerciser | Proposed — Deliverable 2 | Separation-of-authorship demands invariants *not* authored by the exerciser |
@@ -66,7 +66,7 @@ crate_class = "core"
 ```
 
 The crate lives next to `overdrive-core` and depends only on it. It
-declares no dependency on `turmoil`, `tokio`, `rkyv`, `redb`, or any
+declares no dependency on `tokio`, `rkyv`, `redb`, or any
 I/O-bearing crate — by ADR-0003, `core` crate class is DST-lint-scanned
 for banned APIs, and that scan is what enforces the reusability
 promise. An invariant that could not be evaluated in a simulation
@@ -75,7 +75,7 @@ can be evaluated over pure state is trivially reusable across every
 consumer in the table above.
 
 **Why not `adapter-sim`**: `adapter-sim` (ADR-0004) is the home for
-turmoil-dependent wiring and is banned from the production compile
+the simulation harness and seeded adapters and is banned from the production compile
 path. Invariants ride the production compile path (chaos reconciler
 in §18 evaluates them live). The crate must be `core`.
 
@@ -193,7 +193,7 @@ implementations live in adjacent crates:
 
 | Implementation | Home crate | Source of state |
 |---|---|---|
-| `SimState` | `overdrive-sim` (ADR-0004) | turmoil tick stream |
+| `SimState` | `overdrive-sim` (ADR-0004) | seeded timeline stream |
 | `KernelTraceState` | `overdrive-bpf` (Tier 3, testing.md §22) | eBPF ringbuf + `bpftool map dump` projections |
 | `LiveClusterState` | `overdrive-control-plane` | `ObservationStore` subscriptions + telemetry ringbuf |
 
@@ -237,7 +237,7 @@ Concretely, the single PR:
    (which moves to `crates/overdrive-invariants/tests/`).
 
 This amends ADR-0004 in scope — the sim crate keeps its single-crate
-shape and its turmoil wiring; what moves out (and is deleted at source)
+shape and its timeline-driver wiring; what moves out (and is deleted at source)
 is the taxonomy and predicate shape. ADR-0004's "one-crate-for-sim"
 decision is unaffected.
 
@@ -284,17 +284,17 @@ does not support front-loading that investment.
 
 None. The invariants crate is a pure-logic `core` crate — no external
 APIs to contract-test. The `State` trait's three implementations each
-have their own external boundaries (turmoil, aya-rs, Corrosion),
+have their own external boundaries (the seeded timeline driver, aya-rs, Corrosion),
 covered in the crates that own them.
 
 ## Alternatives considered
 
 ### Alternative A — Keep invariants in `overdrive-sim`, export a public module
 
-**Rejected.** ADR-0004 bans `turmoil` from the production compile
+**Rejected.** ADR-0004 keeps the sim harness and seeded adapters off the production compile
 path. The chaos reconciler (§18) and the real-kernel integration
 harness (testing.md §22) are both production-compile; depending on
-`overdrive-sim` to consume its invariant module would pull `turmoil`
+`overdrive-sim` to consume its invariant module would pull the sim harness
 into crates that must not have it. The DST-lint gate would reject
 this. Either the rule erodes or the code doesn't compile; neither
 is acceptable.
@@ -306,7 +306,7 @@ adapter-sim | binary`) is deliberately closed. A fifth class would
 require updating `dst-lint`, the `FromStr` parser in xtask, every
 `Cargo.toml` that declares a class, and every doc that enumerates
 the classes. The existing `core` class already satisfies the
-constraints (no I/O, DST-lint-scanned, no turmoil). The delta is a
+constraints (no I/O, DST-lint-scanned, no sim harness). The delta is a
 tax without a benefit.
 
 ### Alternative C — Invariants-as-trait instead of invariants-as-enum
@@ -425,7 +425,7 @@ is the honest compromise.
   invariant fails this test at registration.
 - **Architectural rule enforcement** — per principle 11 (enforceable
   architecture rules), the language-appropriate tool for enforcing
-  "`overdrive-invariants` may not depend on `turmoil`, `rkyv`, `redb`,
+  "`overdrive-invariants` may not depend on `overdrive-sim`, `rkyv`, `redb`,
   `tokio::net`, or any crate declaring `crate_class != core`" is
   **dst-lint** (ADR-0006) already, extended with a manifest-level check
   on direct dependencies of `core` crates. No new tooling required.
@@ -434,7 +434,7 @@ is the honest compromise.
 
 - **Relates to ADR-0003** — uses the `core` class without amendment.
 - **Amends ADR-0004** — the sim crate keeps its single-crate shape;
-  the invariant taxonomy moves out. Sim adapters, harness, turmoil
+  the invariant taxonomy moves out. Sim adapters, harness, timeline-driver
   wiring, and `tests/dst/*.rs` layout per ADR-0005 are unchanged.
 - **Relates to ADR-0005** — invariant-evaluator unit tests live in
   `crates/overdrive-invariants/tests/*.rs` (plumbing layout per

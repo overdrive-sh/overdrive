@@ -4,6 +4,8 @@
 
 Accepted. 2026-04-21.
 
+Amended by ADR-0390: the one-crate decision stands. The harness is an own seeded timeline driver and `turmoil` is no longer a dependency, so the turmoil statements below record the original rationale, not the current harness.
+
 ## Context
 
 The Phase 1 walking skeleton needs:
