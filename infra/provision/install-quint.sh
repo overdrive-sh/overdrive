@@ -4,7 +4,8 @@
 # pre-populated QUINT_HOME holding the Apalache distribution and the Rust
 # evaluator that Quint would otherwise download on first use.
 #
-# CONSUMED BY: the `quint` job in .github/workflows/ci.yml.
+# CONSUMED BY: the `dst`, `quint` and `quint-check` jobs in .github/workflows/ci.yml, the `dst` job in
+# .github/workflows/nightly.yml, and infra/metal/provision.sh.
 # infra/lima/overdrive-dev.yaml carries the same pins inline in its
 # `param:` block and its Quint provisioning step (Lima templates cannot
 # reference a file in a particular checkout); keep the two aligned.

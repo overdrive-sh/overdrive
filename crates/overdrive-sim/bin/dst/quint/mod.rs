@@ -10,14 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::corpus::panic_detail;
 
-use overdrive_sim::spec::{NotValidated, SpecBinding, SpecRun};
+use overdrive_sim::spec::{SpecBinding, SpecRun};
 
 pub mod render;
 pub mod verdict;
 
-use render::{
-    MAX_RUNS_PER_CHUNK, RUN_MATCH, RenderedChunk, render_canary_chunk, render_spec_chunk,
-};
+use render::{RUN_MATCH, RenderedChunk, render_canary_chunk, render_spec_chunk};
 use verdict::{Verdict, map_verdicts, probe_outcome};
 
 /// The checkout the binary was built from: the specs are referenced in place under it.
@@ -98,49 +96,6 @@ impl Quint {
     /// The `quint --version` text.
     pub fn version(&self) -> &str {
         &self.version
-    }
-
-    /// Validate `traces`, one verdict per trace in order, serially: the shrink oracle's entry for
-    /// one candidate. A derived run is rendered by the generic renderer; runs go through `quint
-    /// test` in chunks of at most twenty per binding. A trace the library did not validate is
-    /// answered without rendering or spawning anything. A rejected chunk's module and output are
-    /// kept under `failures/` when `retain` is set; every other chunk file is deleted.
-    pub fn validate(
-        &self,
-        traces: &[Result<SpecRun, NotValidated>],
-        retain: bool,
-    ) -> Vec<Validation> {
-        let mut results: Vec<Option<Validation>> = vec![None; traces.len()];
-        let mut runs: Vec<(usize, &SpecRun)> = Vec::with_capacity(traces.len());
-        for (index, trace) in traces.iter().enumerate() {
-            match trace {
-                Ok(run) => runs.push((index, run)),
-                Err(reason) => {
-                    results[index] = Some(Validation::NotValidated(reason.to_string()));
-                }
-            }
-        }
-        let mut bindings: Vec<&'static SpecBinding> = Vec::new();
-        for (_, run) in &runs {
-            if !bindings.contains(&run.binding()) {
-                bindings.push(run.binding());
-            }
-        }
-        for binding in bindings {
-            let of_binding: Vec<&(usize, &SpecRun)> =
-                runs.iter().filter(|(_, run)| run.binding() == binding).collect();
-            for chunk in of_binding.chunks(MAX_RUNS_PER_CHUNK) {
-                let chunk_runs: Vec<&SpecRun> = chunk.iter().map(|(_, run)| *run).collect();
-                let validations = self.validate_chunk(&chunk_runs, retain);
-                for ((index, _), validation) in chunk.iter().zip(validations) {
-                    results[*index] = Some(validation);
-                }
-            }
-        }
-        results
-            .into_iter()
-            .map(|result| result.unwrap_or_else(|| unreachable!("every trace got a verdict")))
-            .collect()
     }
 
     /// Validate one chunk in one process: at most `MAX_RUNS_PER_CHUNK` runs of one binding. A
@@ -269,53 +224,4 @@ fn spawn_test(file: &Path, module: &str) -> Result<QuintRun, String> {
     let mut merged = String::from_utf8_lossy(&output.stdout).into_owned();
     merged.push_str(&String::from_utf8_lossy(&output.stderr));
     Ok(QuintRun { status: output.status.code().unwrap_or(-1), output: merged })
-}
-
-#[cfg(test)]
-mod tests {
-    use overdrive_sim::{NotValidated, SpecRun};
-
-    use super::*;
-
-    /// A `Quint` that never spawned anything: a trace the library did not validate must be
-    /// answered without ever reaching `quint`.
-    fn unspawned() -> Quint {
-        Quint {
-            version: "0.33.1".to_owned(),
-            artifacts: PathBuf::from("/nonexistent/dst"),
-            chunks: AtomicUsize::new(0),
-        }
-    }
-
-    /// Contract: a volume trace outside the spec instance (an allocation ordinal above
-    /// `TRACE_NA`, more fault-budget actions than `TRACE_FB`, 6 and 6) or one the derivation
-    /// cannot classify arrives as `Some(Err(NotValidated))` and is reported as not validated
-    /// with its reason: never a rejection, never a tool error, and nothing is rendered or
-    /// spawned for it. Oracle: the `Validation` per trace of an un-probed `Quint` (the test
-    /// would fail on a spawn error). Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn a_volume_trace_the_library_did_not_validate_is_not_validated_with_its_reason_never_a_rejection()
-     {
-        let reasons = [
-            "an action argument is above the spec's ordinal bound",
-            "the run draws on the fault budget beyond the spec's bound",
-            "a row the spec has no action for",
-        ];
-        let traces: Vec<Result<SpecRun, NotValidated>> =
-            reasons.iter().map(|reason| Err(NotValidated(reason))).collect();
-
-        let results = unspawned().validate(&traces, true);
-
-        assert_eq!(results.len(), reasons.len(), "one validation per trace");
-        for (result, reason) in results.iter().zip(reasons) {
-            match result {
-                Validation::NotValidated(text) => {
-                    assert!(text.contains(reason), "the reason must be reported; got {text:?}");
-                }
-                other => panic!(
-                    "a trace the library did not validate must be not validated, got {other:?}"
-                ),
-            }
-        }
-    }
 }

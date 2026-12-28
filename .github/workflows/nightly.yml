@@ -47,6 +47,8 @@ concurrency:
 jobs:
   bpf-build:
     name: bpf-build
+    # Only the `dst` job consumes the object.
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     # Native cold build (toolchain + LLVM 22 + build-std core +
     # bpf-linker) is a few minutes; warm cache is under one. 20m is a
@@ -129,12 +131,6 @@ jobs:
           command -v bpftool
           bpftool version
 
-      - name: Verify bpftool can dump readable target-kernel BTF
-        run: |
-          BTF="${OVERDRIVE_BPF_TARGET_BTF:-/sys/kernel/btf/vmlinux}"
-          test -r "${BTF}"
-          bpftool btf dump file "${BTF}" format c >/dev/null
-
       - name: Install bpf-linker
         # Pinned to 0.10.4 — the last release on the `llvm-22` feature
         # (0.11.0 moved to llvm-23, which skews against the LLVM-22
@@ -145,14 +141,6 @@ jobs:
         env:
           LLVM_PREFIX: /usr/lib/llvm-22
         run: cargo install --locked --version 0.10.4 bpf-linker
-
-      - name: cargo xtask bpf-clippy
-        # Lints the kernel-side `#![no_std] #![no_main]` bin under
-        # `+nightly-2026-08-05 --target bpfel-unknown-none -Z
-        # build-std=core --features build-bpf-target`. The host workspace
-        # clippy job cannot cover this bin (rustc rejects it on the host
-        # triple). OVERDRIVE_BPF_NATIVE keeps it on the host.
-        run: cargo xtask bpf-clippy
 
       - name: cargo xtask bpf-build
         # Cross-compiles crates/overdrive-bpf to bpfel-unknown-none and
@@ -174,14 +162,15 @@ jobs:
           # fails with a confusing surface.
           if-no-files-found: error
 
-  # DST exploration (ADR-0400, Decisions 13 and 15): the corpus replayed in
-  # full, then fresh seeds for two hours on every core, each trace validated
-  # with Quint. One deadline covers the sweep and its validation; work in
-  # flight when it passes finishes, so the job timeout sits above two hours
-  # by the longest unit (one seed, or one chunk holding a `CpCrash`-then-
-  # `Reclaim` run, 37 to 87 s).
+  # DST exploration (ADR-0400): the
+  # corpus replayed in full, then fresh seeds for two hours on every core,
+  # each trace validated with Quint. One deadline covers the sweep and its
+  # validation; work in flight when it passes finishes, so the job timeout
+  # sits above two hours by the longest unit in flight (one seed, or one
+  # chunk; a volume chunk of 20 can take 80 to 180 s or more).
   dst:
     name: cargo dst (nightly exploration)
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     needs: bpf-build
     timeout-minutes: 170

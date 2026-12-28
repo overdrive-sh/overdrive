@@ -12,10 +12,11 @@ use overdrive_sim::{
     Invariant, InvariantStatus, RootSeed, RunReport, ScheduleFile, ScheduleFileError, SpecCoverage,
     SpecRun, spec::SpecBinding, spec_coverage,
 };
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// The reason a fresh trace still queued when the deadline passed is not validated.
@@ -89,6 +90,20 @@ struct Queue {
 }
 
 impl Queue {
+    /// Hand over the verdicts of the chunks that ran, by slot, with the slots of the fresh runs
+    /// still queued: after the drain, those are the ones the deadline held back.
+    fn settle(&mut self) -> (BTreeMap<usize, TraceValidation>, BTreeSet<usize>) {
+        let judged = std::mem::take(&mut self.judged).into_iter().collect();
+        let held_back = self
+            .waiting
+            .iter()
+            .flat_map(|(_, queued)| queued)
+            .filter(|item| !item.mandatory)
+            .map(|item| item.slot)
+            .collect();
+        (judged, held_back)
+    }
+
     /// The next chunk: the first binding with a full chunk of eligible runs, or, in the final
     /// drain, with any eligible run. A fresh run is eligible only until the sweep's deadline.
     fn take_chunk(&mut self, drain: bool) -> Option<Chunk> {
@@ -131,7 +146,7 @@ struct Shared<'quint> {
 
 impl Shared<'_> {
     fn queue(&self) -> MutexGuard<'_, Queue> {
-        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+        self.queue.lock()
     }
 
     /// Queue a derived run for the next chunk of its binding.
@@ -150,12 +165,12 @@ impl Shared<'_> {
         let Some(quint) = self.quint else { return false };
         let Some(chunk) = self.queue().take_chunk(drain) else { return false };
         let runs: Vec<&SpecRun> = chunk.items.iter().map(|item| &item.run).collect();
-        let mut verdicts = quint.validate_chunk(&runs, true).into_iter();
+        let verdicts = quint.validate_chunk(&runs, true);
+        if verdicts.len() != chunk.items.len() {
+            unreachable!("validate_chunk judges every run of the chunk exactly once");
+        }
         let mut queue = self.queue();
-        for item in &chunk.items {
-            let verdict = verdicts.next().unwrap_or_else(|| {
-                TraceValidation::ToolError("quint gave no verdict for this run".to_owned())
-            });
+        for (item, verdict) in chunk.items.iter().zip(verdicts) {
             queue.judged.push((item.slot, verdict));
         }
         true
@@ -241,7 +256,7 @@ impl<'quint> Validation<'quint> {
     /// one binding, as many as can start. A fresh trace the deadline holds back stays queued.
     fn drain(&self) {
         std::thread::scope(|scope| {
-            for _ in 0..self.jobs.max(1) {
+            for _ in 0..self.jobs {
                 scope.spawn(|| while self.shared.run_chunk(true) {});
             }
         });
@@ -252,25 +267,34 @@ impl<'quint> Validation<'quint> {
     pub fn conclude(mut self, outcome: &mut Outcome, console: &mut Console) {
         let Some(quint) = self.quint else { return };
         self.drain();
-        let judged = std::mem::take(&mut self.shared.queue().judged);
-        for (slot, verdict) in judged {
-            self.slots[slot].verdict = Some(verdict);
-        }
-        // A derived run still unjudged was a fresh one the deadline held back.
-        for pending in &mut self.slots {
-            pending
-                .verdict
-                .get_or_insert_with(|| TraceValidation::NotValidated(BUDGET_EXHAUSTED.to_owned()));
-        }
-        self.slots.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        let (mut judged, held_back) = self.shared.queue().settle();
+        let mut resolved: Vec<(PendingTrace, TraceValidation)> =
+            std::mem::take(&mut self.slots)
+                .into_iter()
+                .enumerate()
+                .map(|(slot, mut pending)| {
+                    let verdict = pending
+                        .verdict
+                        .take()
+                        .or_else(|| judged.remove(&slot))
+                        .unwrap_or_else(|| {
+                            assert!(
+                                held_back.contains(&slot),
+                                "a derived run is judged by a chunk or is a fresh run the deadline held back"
+                            );
+                            TraceValidation::NotValidated(BUDGET_EXHAUSTED.to_owned())
+                        });
+                    (pending, verdict)
+                })
+                .collect();
+        resolved.sort_by(|(a, _), (b, _)| a.sort_key().cmp(&b.sort_key()));
         let mut validated = 0_usize;
         let mut not_validated: BTreeMap<String, usize> = BTreeMap::new();
         let mut tool_errors: BTreeSet<String> = BTreeSet::new();
-        for pending in &self.slots {
-            match &pending.verdict {
-                None => unreachable!("every slot got a verdict above"),
-                Some(TraceValidation::Validated) => validated += 1,
-                Some(TraceValidation::NotValidated(reason)) => {
+        for (pending, verdict) in &resolved {
+            match verdict {
+                TraceValidation::Validated => validated += 1,
+                TraceValidation::NotValidated(reason) => {
                     *not_validated.entry(reason.clone()).or_default() += 1;
                     console.line(&format!(
                         "quint: {} {} not validated: {reason}",
@@ -278,17 +302,17 @@ impl<'quint> Validation<'quint> {
                         pending.origin.describe()
                     ));
                 }
-                Some(TraceValidation::Rejected { spec, run, detail, kept }) => {
+                TraceValidation::Rejected { spec, run, detail, kept } => {
                     outcome.failures.push(pending.rejected(spec, run, detail, kept.as_ref()));
                 }
-                Some(TraceValidation::ToolError(detail)) => {
+                TraceValidation::ToolError(detail) => {
                     if tool_errors.insert(detail.clone()) {
                         outcome.failures.push(pending.tool_error(detail));
                     }
                 }
             }
         }
-        if !self.slots.is_empty() {
+        if !resolved.is_empty() {
             console.line(&format!(
                 "quint {}: {validated} validated, {} not validated",
                 quint.version(),
