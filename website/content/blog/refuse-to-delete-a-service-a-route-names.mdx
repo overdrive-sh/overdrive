@@ -1,0 +1,92 @@
+---
+title: "Refusing to delete a Service that a public Route names"
+description: "A delete used to leave the public Route that named the Service declared and dangling. We now refuse the delete and refuse Routes that name anything but a declared Service. This post covers the alternatives we rejected, how two store transactions make the rule atomic, and what one run on a physical server shows."
+date: 2026-12-28
+author: The Overdrive team
+summary: Why workload delete answers 409 while a Route names the workload, why a Route is admitted only for a declared Service that exposes its listener, what AWS, Kubernetes Gateway API and Heroku do instead, how the two checks stay atomic without a new store primitive, the overdrive route withdraw verb the refusal points to, and what we did and did not verify.
+---
+
+Overdrive's public ingress gateway answers HTTPS requests for a hostname by forwarding them to a Service. You declare a Route that names the hostname, a certificate and the Service. The Route holds the Service's id, port and protocol. The gateway resolves that id to the Service's virtual IP (VIP) once and keeps the address until the Route set changes.
+
+`overdrive workload delete` removes a workload and what it owned, including a Service's VIP. Until now it accepted a Service that a Route named and left the Route declared. The delete printed the Route's id after the delete was irreversible, and no command withdrew a Route. You had to call the operator API with `curl`.
+
+A dangling Route does harm. While no workload held the freed VIP, the hostname answered `503`. Once the allocator gave the address to another Service, the hostname answered `502`, and before we added an identity check it answered with the wrong Service entirely. We wrote that story in [Making a deleted Service's hostname stop answering for someone else](/blog/the-gateway-refuses-a-recycled-address). That post made the exposure safe. It did not remove the cause. A delete still created the dangling Route.
+
+We now refuse the delete. This post covers what we compared, how the rule stays atomic, and what we verified.
+
+## What the rule is
+
+Two checks enforce one rule: the Route set names only declared Services.
+
+- `workload delete` of a workload that a Route names answers `409 workload_named_by_route`. The message names the Route and gives the command to run next. Nothing is written.
+- A Route is admitted only when the workload it names is declared, is a Service, and exposes the Route's port and protocol. A Route that names an undeclared, deleting or deleted workload, a Job, or a listener the Service does not expose is refused with `409 route_target_refused`.
+
+A refused delete looks like this:
+
+```text
+$ overdrive workload delete pay-api
+control plane returned HTTP 409: workload_named_by_route (workload 'pay-api' is named by Route 'pay-route'. Withdraw it first: overdrive route withdraw pay-route)
+```
+
+The refusal would be a dead end without a way to act on it, so we added the verb it names. `overdrive route withdraw <id>` prints `Route '<id>' withdrawn.` and the endpoint, or `Route '<id>' was already withdrawn.` if no Route is declared. It calls the existing withdraw endpoint. No server change was needed.
+
+## What we compared
+
+We surveyed how eleven platforms bind a route to a backend and what happens when the backend goes away. Most documentation is silent on the case. Three answers are documented well enough to compare.
+
+**Strict, as AWS Application Load Balancer does.** `DeleteTargetGroup` fails with `ResourceInUse` while any rule references the group, and `CreateRule` fails with `TargetGroupNotFound` for a missing group. The dangling state cannot be represented. The cost is ordering: remove the rule, then the group.
+
+**Cascade, as Heroku does.** Destroying an app frees its custom domains. This works because a domain belongs to one app and has no life of its own. An Overdrive Route is a separate resource that names a Service, so a cascade would make a delete withdraw public exposure as a side effect. We rejected that. A command that ends a workload should not also end an internet-facing hostname without being asked.
+
+**Loose with status, as Kubernetes Gateway API does.** The delete succeeds, the Route's `ResolvedRefs` condition flips to `False` with reason `BackendNotFound`, traffic to the invalid backend gets a `500`, and the reference re-resolves when a Service of that name returns. The design works because the Route binds by name and the platform re-resolves it. Our gateway holds the resolved address until the Route set changes, and re-resolving it without racing the VIP release is open work tracked in issue [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425). We could have adopted the loose model by building that first. We chose not to, because a delete would still silently leave a hostname published for a missing or replaced backend.
+
+We also considered a warning with a confirmation, or a `--keep-routes` flag. No surveyed platform documents a flag-gated override of a refused delete of a referenced backend, so we had no precedent to copy. A flag only relaxes a refusal, so we can add one later without breaking anyone.
+
+## Why strict fits, and what it costs
+
+Strict on both sides leaves no state to reason about. After a refused delete, the Service is declared with its allocations running and the Route keeps answering. After a refused Route, the Route set is byte-identical to before.
+
+Refusing only the delete would leave the other door open. Without admission checks, an operator script could declare a Route for a Service that has not been deployed yet, or a Job, and publish a hostname for something the gateway cannot serve.
+
+The cost is operator work. Retiring a routed Service takes two steps, withdraw and then delete, and a script that declared the Route before deploying the Service now fails. The deeper cost is that today a Service's spec cannot change in place, so replacing a routed Service means withdraw, delete, deploy and declare the Route again, with a gap in exposure. In-place updates are planned work, for example [rolling deploys](https://github.com/overdrive-sh/overdrive/issues/64) and [revision tracking](https://github.com/overdrive-sh/overdrive/issues/180). Once they exist, a spec change will no longer go through a delete, and the refusal stops being a cost in the update path.
+
+## Keeping the two checks atomic
+
+Both checks read state that the other side writes. The delete handler reads the Route set. The component that owns the Route set reads the workload's head record, the row that holds its lifecycle state. Reading and then writing in two steps would let a Route and a delete both commit.
+
+We did not add a lock or a store primitive. The store's transactions already accept a guard on any key: a batch commits only if each guarded key still holds the bytes the caller read. Each side guards the key the other side writes.
+
+- The delete commits only if the head record and the Route-set row are unchanged since it read them.
+- A Route's apply commits only if the named workload's head record is unchanged since it read it.
+
+Whichever commits first changes a key the other requires. The second transaction reports a conflict and writes nothing. It then re-reads and decides again. The delete sees the Route and refuses, or the Route sees `Deleting` and refuses. The delete retries twice and then answers `409 conflict`. The Route owner retries until it decides, because the head record changes only when an operator deletes or deploys.
+
+The owner reads the head record first and the workload's body second, and the gateway's frontend lookup reads in the same order. A body that does not match the head means the head moved after we read it, so the guard conflicts and the owner decides again. A head record never takes the same bytes twice for one id, so a Route held across a delete and a redeploy is judged against the new Service and not the old one.
+
+We considered a Quint specification (Quint is the model-checking language we use for concurrent protocols) for the two guards and decided against it. It would restate the store's guard contract, and deterministic interleaving tests falsify the property directly.
+
+## What we verified
+
+Tests drive the server's public HTTPS API in-process. They cover the refusal and its exact text, every Route-admission refusal, a delete refused after a Route commits in the same moment, a Route refused after a delete commits in the same moment, a Route held across a delete and a redeploy, and the sequence delete, refused, withdraw, delete.
+
+We also ran the built binary once on a physical x86_64 server with KVM, kernel 7.0.0-48. We started `serve` with the gateway, deployed two Services, `pay-api` and `docs-site`, and a Route `pay-route` for `pay.example.test` that names `pay-api`. Then, in order:
+
+1. `overdrive workload delete pay-api` exited `2` with the refusal text above. `workload describe pay-api` still showed one running allocation, and a request for the hostname still answered `200`.
+2. `overdrive workload delete docs-site`, which no Route names, exited `0` and printed `Deleting workload 'docs-site'.`
+3. `overdrive route withdraw pay-route` exited `0`, printed `Route 'pay-route' withdrawn.` and an `Endpoint:` line equal to the one `deploy` prints. A request for the hostname then failed to connect, and the gateway status showed `listener_bound:false` and `unavailable:"route_absent"`.
+4. `overdrive workload delete pay-api` exited `0` and printed `Deleting workload 'pay-api'.`
+5. A second `overdrive route withdraw pay-route` exited `0` and printed `Route 'pay-route' was already withdrawn.`
+
+The first two attempts of that run taught us two things about our own checks. We had predicted that the hostname would answer `404` after the withdraw. It does not. The gateway unbinds its listener when the last Route goes, so the client gets a refused connection. We corrected the prediction and kept the first attempts. The first attempt also failed our check that the two `Endpoint:` lines match, because we compared them as raw strings and one ended in a slash. The check now ignores one trailing slash.
+
+## What we did not measure
+
+The satisfying run was a single pass on one machine, after two earlier attempts, kept unchanged, exposed the wrong 404 prediction and a trailing-slash comparison. We did not repeat it, time it, or race a delete against a Route declaration in it. The races are covered by the in-process tests, not by the run on the server. The refusal path was not checked under load.
+
+The limits are present-tense facts:
+
+- The gateway serves one Route per node. Issue [#352: several Routes and hostnames on one listener](https://github.com/overdrive-sh/overdrive/issues/352) tracks lifting this.
+- `overdrive route withdraw` exists, but reading the gateway's status still takes `curl` with the operator credentials. Issue [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355) tracks the status verb.
+- There is no override for the refusal. To delete a routed Service you withdraw its Route first.
+
+The identity check from the earlier post stays in place as a second gate. The delete refusal removes the way a Route came to name a Service that was gone, and the check still covers the restart window that issue [#424: stale backend rows after a restart](https://github.com/overdrive-sh/overdrive/issues/424) tracks.

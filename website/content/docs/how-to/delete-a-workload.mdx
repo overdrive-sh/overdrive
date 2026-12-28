@@ -1,6 +1,6 @@
 ---
 title: Delete a workload
-description: Delete a Job, a Service, and a workload with a node-local volume with overdrive workload delete, watch the teardown, survive a serve restart mid-delete, and redeploy the same id.
+description: Delete a Job, a Service, a Service a public Route names, and a workload with a node-local volume with overdrive workload delete, watch the teardown, survive a serve restart mid-delete, and redeploy the same id.
 ---
 
 This guide deletes workloads you deployed. `overdrive workload delete` ends a workload's allocations, removes a Service's dataplane entries, frees its addresses, erases its volume when you ask, and removes its declaration. It differs from `overdrive job stop`, which ends the allocations and keeps everything else. The [CLI reference](/docs/reference/cli#overdrive-workload-delete) lists every flag and refusal.
@@ -73,7 +73,37 @@ Deleted workload 'service-vm-e08'.
 
 After `ending_allocations`, the control plane removes the Service's backends and its entries in the dataplane maps (`purging_service`). Then it frees the Service's virtual IP and its mesh frontend address (`releasing_addresses`). Other Services keep their entries. The next Service you deploy can receive the freed address.
 
-If a Route names the Service as its upstream, a line follows the first, `Routes still declared (not withdrawn): <route ids>`. The delete leaves the Route in place. See [Limits](#limits).
+## Delete a Service that a Route names
+
+A public Route names its Service by id. A delete is refused while a Route names the workload, so a Route never points at a Service that is gone. To see the refusal, run the delete while the Route `public-api` names `api`:
+
+```bash
+overdrive workload delete api
+```
+
+```text
+control plane returned HTTP 409: workload_named_by_route (workload 'api' is named by Route 'public-api'. Withdraw it first: overdrive route withdraw public-api)
+```
+
+The command exits `2` and changes nothing. The Service stays declared with its allocations running, and the Route keeps answering. The refusal comes before the `--volumes` refusal, so a routed Service that declares a volume reports the Route first.
+
+To retire the Service, withdraw the Route, then delete:
+
+```bash
+overdrive route withdraw public-api
+overdrive workload delete api
+```
+
+```text
+Route 'public-api' withdrawn.
+Endpoint: https://127.0.0.1:7644/
+Deleting workload 'api'.
+Remaining  ending_allocations, purging_service, releasing_addresses
+Remaining  purging_service, releasing_addresses
+Deleted workload 'api'.
+```
+
+A delete never withdraws a Route. A workload that no Route names deletes as usual, even while another Route is declared. [Expose a service publicly](/docs/how-to/expose-a-service-publicly#retire-a-routed-service) shows the Route side.
 
 ## Delete a workload that has a volume
 
@@ -168,8 +198,6 @@ After the delete, the same spec is a first deploy. The redeployed workload start
 ## Limits
 
 - A stuck delete cannot be cancelled or forced. A hung block device, an unreleased claim on the volume, or a persistent LVM failure leaves the workload in `Deleting` at `erasing_volume`. The control plane keeps retrying, with a wait that grows from 1 to 60 seconds between attempts and never gives up. On a node with no volume pool, a delete of a workload that declares a volume stays in `Deleting` the same way. Issue [#398: cancel or force a workload delete that cannot complete](https://github.com/overdrive-sh/overdrive/issues/398) tracks lifting this.
-- A deleted Service's Route stays declared. The gateway refuses to carry the Route's requests to any workload other than the Service the Route names, so a Service that receives the freed virtual IP never answers them. While no workload holds the freed address the Route answers `503`. Once another workload takes it, the Route answers `502`. Deploying the Service again does not end this when another workload holds the address. The new Service gets a different virtual IP, and the gateway keeps dialling the old one until the Route set changes. To stop the refusals, change or withdraw the Route. See [Expose a service publicly](/docs/how-to/expose-a-service-publicly#why-a-hostname-is-refused). Issue [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425) tracks this.
-- No CLI verb withdraws a Route. Withdraw one with `DELETE /v1/routes/{id}`. Issue [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355) tracks the verb.
 - A workload with a volume cannot be deleted without `--volumes`, and volumes cannot be listed or deleted on their own. Issue [#396: volumes as a first-class object](https://github.com/overdrive-sh/overdrive/issues/396) tracks this. A workload declares one volume, and the delete erases that one. Issue [#364: several named volumes per VM workload](https://github.com/overdrive-sh/overdrive/issues/364) tracks several.
 - Allocation rows of a deleted workload stay in the observation store. A redeployed id does not read them. Issues [#320: ServiceLifecycle view and terminal allocation rows are never pruned](https://github.com/overdrive-sh/overdrive/issues/320) and [#337: watermark-based row pruning](https://github.com/overdrive-sh/overdrive/issues/337) track reclaiming them.
 - A delete removes every exposure of a Service at once. Withdrawing one public raw-TCP exposure while the Service runs is not possible. Issue [#380: withdraw a public raw-TCP exposure without stopping its Service](https://github.com/overdrive-sh/overdrive/issues/380) tracks it.

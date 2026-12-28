@@ -1,6 +1,6 @@
 # E25 — an operator cannot delete a Service a public Route names; the refusal gives the exact withdraw command, and after withdrawing the same delete goes through
 
-**Surface:** E (end-to-end: `serve` + `deploy` + `route withdraw` + `workload delete` through a real node) · **KPI:** none (feature outcome KPIs: 0 dangling Routes created by `workload delete`; 0 documented procedures that need `curl` for Route withdrawal) · **Status:** `pending`
+**Surface:** E (end-to-end: `serve` + `deploy` + `route withdraw` + `workload delete` through a real node) · **KPI:** none (feature outcome KPIs: 0 dangling Routes created by `workload delete`; 0 documented procedures that need `curl` for Route withdrawal) · **Status:** `satisfied` (valid for SHA `47fb773e` on native metal only; verdict from the independent audit dated 2026-12-28)
 
 - Anchor: US-RDR-2 AC2.1 (a delete of a workload a Route names is refused, names the Route, nothing is written, the workload stays `Declared` with its allocations running) and AC2.2 (after the Route is withdrawn the same delete is accepted) (`docs/feature/refuse-delete-of-a-routed-service/feature-delta.md` § User stories)
 - Anchor: US-RDR-1 AC1.1 (withdrawing the live Route prints `Route '<id>' withdrawn.` and `Endpoint: <endpoint>`, exits 0, and its hostname is no longer routed) and AC1.2 (with no Route declared the command prints `Route '<id>' was already withdrawn.` and exits 0) (`docs/feature/refuse-delete-of-a-routed-service/feature-delta.md` § User stories)
@@ -45,32 +45,44 @@ Route id); `workload describe pay-api` after the refusal shows `Deleting` or a c
 
 The original claim 4 predicted that after the withdraw the hostname "answers 404 (no Route)". That was a wrong prediction about pre-existing
 gateway behaviour, not a feature defect: the public-ingress design unbinds the public listener when the last Route is withdrawn, so a client
-gets connection refused, not a 404. Capture attempts 1 and 2 (`evidence/runs/20261228T064039.866400346Z-2199024`,
-`evidence/runs/20261228T064343.353834157Z-2204747`) were made against the 404 prediction; attempt 2 recorded check 4.3 `NOT_OBSERVED`
-(every request ended `Failed to connect ... Connection refused`, and the gateway status showed `listener_bound:false`,
-`unavailable:"route_absent"`). The claim and the runner's check 4.3 were corrected after attempts 1-2 and before the final capture. Attempts
-1-2 are retained unchanged as evidence; they are not deleted or rewritten.
+gets connection refused, not a 404. The public-ingress feature-delta records this in its "Route deletion" row (commit `a5c3f09b4`, 2026-11-03):
+the current application moves to Draining and is then retired and unbound.
+
+Three capture attempts were made, all retained unchanged under `evidence/runs/`:
+
+1. `20261228T064039.866400346Z-2199024`. It checked the 404 prediction. It also failed check 4.2, which compared the withdraw output's
+   `Endpoint:` line to the deploy output's with a raw string comparison, so a trailing slash on one side failed the check. Check 4.2 now ignores
+   one trailing slash.
+2. `20261228T064343.353834157Z-2204747`. It recorded check 4.3 `NOT_OBSERVED`: every request ended `Failed to connect ... Connection refused`, and the
+   gateway status showed `listener_bound:false`, `unavailable:"route_absent"`.
+3. `20261228T064702.424693402Z-2209204`. The satisfying run, made after the claim and the runner's checks 4.2 and 4.3 were corrected.
 
 Claim 2 was also made honest in the same correction: it no longer says the request is "answered by `pay-api`", since the two Services share
 a guest image.
 
 ## Verification
 
-To be captured at DELIVER or DEVOPS, by a different person or agent than the implementation author, against the built
-`overdrive` binary on the native-metal substrate (`.claude/rules/testing.md` § "Native-metal expectation captures run with `--exclusive`"):
+The capture ran once per attempt on the native-metal substrate (`.claude/rules/testing.md` § "Native-metal expectation captures run with `--exclusive`"):
 
 ```bash
 cargo xtask metal run --exclusive -- env KEY=VALUE ... verification/harness/run-expectation.sh E25
 ```
 
-One `overdrive serve` with the gateway flags, the deploy of `pay-api`, `docs-site` and the Route, then in this order: the delete of
-`pay-api` (refused), `workload describe pay-api` and a request for the hostname, the delete of `docs-site` (accepted), `route withdraw
-pay-route`, a request for the hostname, the delete of `pay-api` (accepted), and the second `route withdraw pay-route`. Record verbatim
-stdout, stderr and exit code of every `overdrive` invocation and the client's responses. Three contrasting cases, not a matrix: refused
-and accepted deletes, first and second withdraw. A runner script is written at capture time; none exists now, so the harness records
-`pending`. The refusal's correctness under concurrency and every Route-admission refusal are covered by the test tiers, not re-proved
-here. A reviewer who did not capture the evidence judges each numbered claim from the captured text and sets the status.
+The runner is `runner.sh` in this directory. One `overdrive serve` with the gateway flags, the deploy of `pay-api`, `docs-site` and the Route, then in this order: the delete of
+`pay-api` (refused, exit 2), `workload describe pay-api` and a request for the hostname, the delete of `docs-site` (accepted), `route withdraw
+pay-route`, a request for the hostname, the delete of `pay-api` (accepted), and the second `route withdraw pay-route`. Every `overdrive` invocation's
+stdout, stderr and exit code, and the client's responses, are saved verbatim. Three contrasting cases, not a matrix: refused
+and accepted deletes, first and second withdraw. The refusal's correctness under concurrency and every Route-admission refusal are covered by the test tiers, not re-proved
+here.
+
+An independent auditor, who did not capture the evidence, reviewed the final run on 2026-12-28 and found all six sub-claims supported and the claim-4
+correction honest. That audit sets the status above. The record applies to SHA `47fb773e` (working tree dirty, diff preserved) on native metal. It is not a
+claim about later commits.
 
 ## Evidence
 
-None yet. Status `pending`.
+- Runner: `runner.sh`.
+- Run metadata: `evidence/verification.yaml` (SHA `47fb773e2760e940ad5d1587ca64bbf93a1693aa`, substrate `native-metal`, runner exit 0).
+- Check log: `evidence/run.log`. The final run ended with `failed_checks=0`.
+- Final run directory: `evidence/runs/20261228T064702.424693402Z-2209204/` (per-command `.cmd`, `.out`, `.exit`, `.start` and `.end` files).
+- Earlier attempts: `evidence/runs/20261228T064039.866400346Z-2199024/` and `evidence/runs/20261228T064343.353834157Z-2204747/`.

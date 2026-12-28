@@ -11,7 +11,8 @@ explains what the gateway does with the request.
 
 <Callout title="Prerequisites">
 	You need a running Service with a TCP listener (see
-	[Deploy a workload](/docs/how-to/deploy-a-workload)), a certificate chain and
+	[Deploy a workload](/docs/how-to/deploy-a-workload)). Deploy the Service before
+	its Route. You also need a certificate chain and
 	private key valid for your hostname, and a DNS A record from the hostname to the
 	gateway address. Overdrive does not create DNS records. The checked-in example at
 	`examples/public-ingress-gateway/` runs `serve` as root on an x86_64 host.
@@ -75,8 +76,8 @@ explains what the gateway does with the request.
 	<Step>
 		**Write the operator credentials to files.** `serve` stores the operator
 		endpoint and the base64-encoded CA, client certificate and client key in the
-		current context of `~/.overdrive/config`. No CLI verb calls the gateway
-		endpoints, so `curl` needs them as files.
+		current context of `~/.overdrive/config`. No CLI verb reports the
+		gateway's status, so the `curl` status check needs them as files.
 
 		```bash
 		mkdir -p ~/.overdrive/operator && python3 - <<'EOF'
@@ -146,13 +147,57 @@ gateway configuration error before it starts anything else.
 The first line reads `replaced` when you change an existing Route, and `unchanged`
 when the file matches what the node holds. A node holds one Route, so a Route with
 a different `id` returns `409`. To replace it with a new `id`, withdraw the current
-Route first:
+Route first with `overdrive route withdraw`. See
+[Withdraw a Route](#withdraw-a-route).
+
+A Route can name only a Service that is declared and exposes the Route's port and
+protocol. `deploy` refuses a Route whose target is not, and the Route set does not
+change:
+
+| The Route names | Refusal |
+| --- | --- |
+| A workload that was never declared | `workload '<id>' is not declared; deploy the Service before declaring a Route that names it` |
+| A workload that is being deleted | `workload '<id>' is being deleted; a Route cannot name it` |
+| A workload that was deleted | `workload '<id>' was deleted; deploy the Service before declaring a Route that names it` |
+| A Job or another workload that is not a Service | `workload '<id>' is not a Service; a Route can name only a Service` |
+| A port the Service does not expose | `Service '<id>' does not expose listener <port>/<protocol>` |
+
+Each refusal is a `409 route_target_refused` and the command exits `2`. A Route that
+replaces the live Route faces the same check, and the live Route stays in place when
+the replacement is refused.
+
+## Withdraw a Route
+
+To stop serving the hostname, withdraw the Route by its id:
 
 ```bash
-cd ~/.overdrive/operator
-curl --cacert ca.pem --cert client.pem --key client-key.pem \
-  --request DELETE "$(cat endpoint)/v1/routes/public-api"
+overdrive route withdraw public-api
 ```
+
+```text
+Route 'public-api' withdrawn.
+Endpoint: <operator endpoint>
+```
+
+With no Route left, the gateway unbinds its public listener, and a request for the
+hostname is refused at connect. Withdrawing a Route that is already gone is not an
+error. The command exits `0` and prints `Route 'public-api' was already withdrawn.`
+followed by the `Endpoint:` line. If a different Route is live, the command exits
+`2` with a `409` that names both ids, and the live Route stays. When `serve` runs
+without the gateway flags, the command fails with `gateway_disabled`.
+
+## Retire a routed Service
+
+`overdrive workload delete` refuses a Service while a Route names it. To retire a
+routed Service, withdraw the Route, then delete the Service:
+
+```bash
+overdrive route withdraw public-api
+overdrive workload delete api
+```
+
+The refusal text and the delete's output are in
+[Delete a workload](/docs/how-to/delete-a-workload#delete-a-service-that-a-route-names).
 
 ## Make a request
 
@@ -184,16 +229,8 @@ of the Route's Service. If they differ, the gateway closes the connection to tha
 backend before the TLS handshake, sends no request bytes, and answers `502` with an
 empty body.
 
-A Route stays declared when you delete its Service. After the delete, requests
-answer `503` while no workload holds the freed virtual IP, because the Service's
-map entries are gone. Once another workload takes that address, requests answer
-`502`.
-
 The gateway compares workload ids, not allocations. A restarted Service is still
-served. A Service deleted and deployed again under the same id is served when it
-receives the same virtual IP. If it receives a different one, see the limits below.
-A new workload deployed under the deleted Service's id is also served, because the
-id is the identity.
+served.
 
 A refusal writes one `WARN` line to the `serve` output at the default log level:
 
@@ -209,11 +246,7 @@ format prints the message and fields but not the event's name,
 Route generation per 60 seconds, however many requests it refuses. Replacing the
 Route reopens the bound. The refusal does not change `GET /v1/gateway/status`.
 
-To stop the refusals, change or withdraw the Route. Redeploying the Service does
-not end them when another workload holds the freed address, because the redeployed
-Service gets a different virtual IP and the gateway keeps dialling the old one until
-the Route set changes. An identical Route is unchanged and does not change the
-Route set.
+To stop the refusals, change or withdraw the Route.
 
 ## When it fails
 
@@ -230,9 +263,8 @@ Route set.
 ## Limits
 
 - A node holds one Route. Issue [#352: several Routes and hostnames on one listener](https://github.com/overdrive-sh/overdrive/issues/352) tracks lifting this.
-- A Service you delete and deploy again receives a new virtual IP when another workload took its old one in between. The gateway keeps the address it resolved until the Route set changes, so the hostname answers `502` or `503` until you change or withdraw the Route. Issue [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425) tracks this.
 - After `serve` restarts, a stored backend record can name a guest address that another workload now holds. The gateway's first TLS flight, which carries the server name and protocol for the hostname, can reach that workload. The workload's guest refuses the handshake, and the gateway sends no HTTP byte. Issue [#424: stale backend rows after a restart](https://github.com/overdrive-sh/overdrive/issues/424) tracks closing this.
-- Whoever deploys a workload under a deleted Service's id receives the Route's traffic. Issues [#81: operator certificates](https://github.com/overdrive-sh/overdrive/issues/81) and [#269: multi-tenancy primitives](https://github.com/overdrive-sh/overdrive/issues/269) track authorization and scoping.
+- No CLI verb reports the gateway's status. The status check above uses `curl` with the operator credentials. Issue [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355) tracks the verb.
 
 ## Where to go next
 

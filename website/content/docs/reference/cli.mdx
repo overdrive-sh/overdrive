@@ -1,6 +1,6 @@
 ---
 title: CLI reference
-description: Every overdrive command, flag, and exit code — serve, deploy, and the job, node, workload, and cluster verbs, including workload delete.
+description: Every overdrive command, flag, and exit code — serve, deploy, and the job, route, node, workload, and cluster verbs, including route withdraw and workload delete.
 ---
 
 `overdrive` is the single binary for both running the control plane and
@@ -136,7 +136,7 @@ protocol = "tcp"
 | `path` | Absolute raw path with no query or fragment. |
 | `path_match` | `exact` or `segment_prefix`. |
 | `certified_key` | The id passed to `serve --gateway-certified-key-id`. |
-| `[route.target]` | `service` (a deployed Service id), `port`, and `protocol`, which must be `tcp`. |
+| `[route.target]` | `service` (a declared Service id), `port`, and `protocol`, which must be `tcp`. The Service must expose that port and protocol. |
 
 Deploying a Route prints three lines:
 
@@ -149,9 +149,37 @@ Endpoint: ...
 The first line reads `declared`, `replaced`, or `unchanged`. The output is the
 same with or without `--detach`. A node holds one Route. Deploying a Route with a
 different `id` returns a 409 conflict. When `serve` started without the gateway
-flags, a Route deploy is refused with `gateway_disabled`. See
+flags, a Route deploy is refused with `gateway_disabled`. A Route that names a
+workload that is not declared, is being deleted, was deleted, is not a Service, or
+does not expose the port is refused with `409 route_target_refused`, and the message
+says which. Deploy the Service first. See
 [the public ingress gateway](/docs/concepts/public-ingress-gateway) for what a
 Route does.
+
+## `overdrive route`
+
+### `overdrive route withdraw`
+
+```text
+overdrive route withdraw <ID>
+```
+
+`withdraw` removes the public Route with the id `<ID>`. The command takes the id as
+you type it, and the server validates it. With no Route left, the gateway unbinds its
+public listener. See
+[Expose a service publicly](/docs/how-to/expose-a-service-publicly#withdraw-a-route).
+
+| Outcome | Output | Exit |
+| --- | --- | --- |
+| The Route was declared and is now withdrawn | `Route '<ID>' withdrawn.` | `0` |
+| No Route is declared | `Route '<ID>' was already withdrawn.` | `0` |
+| A different Route is declared | `409 conflict`. The message names both ids, and the declared Route stays. | `2` |
+| `serve` runs without the gateway flags | `409 gateway_disabled` | `2` |
+
+Each success is followed by `Endpoint: <endpoint>`, the same line `deploy` prints.
+
+A workload that a Route names cannot be deleted until you withdraw the Route. See
+[`overdrive workload delete`](#overdrive-workload-delete).
 
 ## `overdrive tunnel`
 
@@ -250,9 +278,8 @@ Remaining  purging_service, releasing_addresses, erasing_volume
 Deleted workload 'volume-notes'.
 ```
 
-Without `--volumes` the first line reads `Deleting workload '<ID>'.`. When Routes
-name the workload as their upstream Service, a line follows the first, `Routes still declared (not
-withdrawn): <route ids>`. A delete never withdraws a Route.
+Without `--volumes` the first line reads `Deleting workload '<ID>'.`. A delete never
+withdraws a Route.
 
 With `--detach` the command prints one of these and exits `0`:
 
@@ -305,7 +332,9 @@ Each refusal exits `2` and changes nothing.
 | Case | Error |
 | --- | --- |
 | The id was never declared | `404 not_found`. The message names the id and lists the declared workloads. |
+| A public Route names the workload | `409 workload_named_by_route`. The message names the Route and the command that withdraws it: `workload '<ID>' is named by Route '<ROUTE-ID>'. Withdraw it first: overdrive route withdraw <ROUTE-ID>`. This refusal comes before the volume refusal. |
 | The workload declares a volume and you omitted `--volumes` | `409 volume_requires_flag`. The message names `--volumes`. |
+| The workload or the Route set changed twice while the delete committed | `409 conflict`. Retry the delete. |
 
 While a workload is being deleted, `deploy` of the same id, `job stop`, `workload
 restart` and `tunnel` are refused with `409 workload_deleting`. The message reads

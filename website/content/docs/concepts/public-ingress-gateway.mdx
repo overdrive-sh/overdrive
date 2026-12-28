@@ -141,12 +141,21 @@ Three operator HTTP endpoints sit on the control plane's mTLS listener.
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /v1/routes` | Declare a Route. `overdrive deploy` calls it. |
-| `DELETE /v1/routes/{id}` | Withdraw a Route. |
+| `DELETE /v1/routes/{id}` | Withdraw a Route. `overdrive route withdraw` calls it. |
 | `GET /v1/gateway/status` | Report whether the gateway is enabled and whether the listener is bound. |
 
-No CLI verb exists for status or withdrawal. When `serve` runs without the gateway
+No CLI verb reports status. When `serve` runs without the gateway
 flags, the Route endpoints return `409` with `gateway_disabled` and status reports
 `enabled: false`.
+
+A Route and the Service it names stay consistent in both directions. The node
+admits a Route only when the workload it names is a declared Service that exposes
+the Route's port and protocol. It refuses `workload delete` of a Service while a
+Route names it, so the Route set never names a missing, deleted or non-Service
+workload. Each refusal names its cause, and the delete refusal gives the command
+that withdraws the Route. The node decides each case in one store transaction, so a Route declared
+at the same moment as a delete either commits first, and the delete is refused, or
+is itself refused.
 
 Resource use per exchange is bounded. Measured on one host with a Linux 7.0
 kernel and counted for the whole `serve` process, an exchange holds nine
@@ -165,13 +174,10 @@ most 1,152. Resident memory grows about 173 KiB per exchange on a base of
 - A Route's hostname reaches only the Service the Route names. The gateway compares
   the workload identity of the backend it selects with the Route's Service before
   it starts the handshake, and answers `502` on a mismatch. Issue
-  [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425)
-  tracks the case where a redeployed Service receives a new address and the
-  hostname stays refused until the Route set changes. Issue
   [#424: stale backend rows after a restart](https://github.com/overdrive-sh/overdrive/issues/424)
   tracks the window after a `serve` restart in which the first TLS flight can
   reach another workload's guest, which refuses the handshake.
-- No CLI verb withdraws a Route. Issue
+- No CLI verb reports the gateway's status. Issue
   [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355)
   tracks the verb.
 - Certificates come from files. Issue
