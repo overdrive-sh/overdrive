@@ -1,0 +1,3 @@
+withdraw=https://127.0.0.1:35573/
+deploy=https://127.0.0.1:35573/
+operator_config=https://127.0.0.1:35573

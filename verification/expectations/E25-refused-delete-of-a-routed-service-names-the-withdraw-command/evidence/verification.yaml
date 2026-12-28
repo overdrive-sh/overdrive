@@ -1,0 +1,16 @@
+expectation_id: "E25"
+date_utc: "2026-12-28T06:47:01Z"
+overdrive_sha: "47fb773e2760e940ad5d1587ca64bbf93a1693aa"
+working_tree_dirty: true
+dst_seed: 1
+harness_sha: "ebfde69b80c052175546238760efeb77fb64292a"
+harness_invocation: "verification/harness/run-expectation.sh E25"
+runner_invoked: true
+execution_status: "succeeded"
+execution_substrate: "native-metal"
+executed_in_lima: false
+runner_exit_code: "0"
+anchors: ["US-RDR-2 AC2.1 (a delete of a workload a Route names is refused, names the Route, nothing is written, the workload stays `Declared` with its allocations running) and AC2.2 (after the Route is withdrawn the same delete is accepted) (`docs/feature/refuse-delete-of-a-routed-service/feature-delta.md` § User stories)","US-RDR-1 AC1.1 (withdrawing the live Route prints `Route '<id>' withdrawn.` and `Endpoint: <endpoint>`, exits 0, and its hostname is no longer routed) and AC1.2 (with no Route declared the command prints `Route '<id>' was already withdrawn.` and exits 0) (`docs/feature/refuse-delete-of-a-routed-service/feature-delta.md` § User stories)","the pinned operator texts, DDD-4 and DDD-5 (`docs/feature/refuse-delete-of-a-routed-service/feature-delta.md` § Interface contracts: the `workload_named_by_route` message and the `route_withdrawn` rendering)"]
+anchor_status: "present"
+# NOTE: 'satisfied' is a HUMAN/auditor verdict written into README.md after
+# adversarial review of the captured evidence below — never auto-stamped here.

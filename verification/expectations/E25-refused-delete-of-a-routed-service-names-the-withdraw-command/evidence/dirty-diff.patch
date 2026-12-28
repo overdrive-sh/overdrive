@@ -1,0 +1,168 @@
+diff --git a/.serena/project.yml b/.serena/project.yml
+index 89e41034a..62ffa456c 100644
+--- a/.serena/project.yml
++++ b/.serena/project.yml
+@@ -44,12 +44,13 @@ ignored_paths:
+ # Added on 2025-04-18
+ read_only: false
+ 
+-# list of tool names to exclude.
++# list of tool names (and tool markers) to exclude.
+ # This extends the existing exclusions (e.g. from the global configuration)
+ # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
+ excluded_tools: []
+ 
+-# list of tools to include that would otherwise be disabled (particularly optional tools that are disabled by default).
++# list of tools (and tool markers) to include that would otherwise be disabled (particularly optional tools
++# that are disabled by default).
+ # This extends the existing inclusions (e.g. from the global configuration).
+ # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
+ included_optional_tools: []
+@@ -77,8 +78,14 @@ base_modes:
+ # See https://oraios.github.io/serena/02-usage/050_configuration.html#modes
+ default_modes:
+ 
+-# initial prompt for the project. It will always be given to the LLM upon activating the project
+-# (contrary to the memories, which are loaded on demand).
++# initial prompt for the project, which will be provided to the LLM as part of the initial instructions
++# or upon activating the project.
++# The prompt can embed project memories using the `{{ embed_memory("memory_name") }}` syntax.
++# Example:
++#   initial_prompt: |
++#     You are working on GitHub project myorg/myrepo.
++#     {{ embed_memory("project_overview") }}
++#     {{ embed_memory("project_guidelines") }}
+ initial_prompt: ""
+ 
+ # time budget (seconds) per tool call for the retrieval of additional symbol information
+@@ -141,21 +148,22 @@ ls_workspace_folders:
+ - .
+ 
+ # list of language servers to start when using the LSP backend; choose from:
+-#   ada                    al                     angular                ansible                bash
+-#   bsl                    clojure                cpp                    cpp_ccls               crystal
+-#   csharp                 csharp_omnisharp       cue                    dart                   deno
+-#   elixir                 elm                    erlang                 fortran                fsharp
+-#   gdscript               gleam                  go                     groovy                 haskell
+-#   haxe                   hlsl                   html                   java                   json
+-#   julia                  julia_fatou            kotlin                 latex                  lean4
+-#   lua                    luau                   markdown               matlab                 msl
+-#   nextflow               nix                    ocaml                  pascal                 perl
+-#   php                    php_phpactor           php_phpantom           powershell             python
+-#   python_basedpyright    python_jedi            python_pyrefly         python_ty              qml
+-#   r                      rego                   ruby                   ruby_solargraph        rust
+-#   scala                  scss                   solidity               svelte                 swift
+-#   systemverilog          terraform              toml                   typescript             typescript_vts
+-#   vue                    wolfram                yaml                   zig
++#   ada                    al                     angular                ansible                astro
++#   bash                   bsl                    clojure                cpp                    cpp_ccls
++#   crystal                csharp                 csharp_omnisharp       cue                    dart
++#   deno                   elixir                 elm                    erlang                 fortran
++#   fsharp                 gdscript               gleam                  go                     groovy
++#   haskell                haxe                   hlsl                   html                   java
++#   json                   julia                  julia_fatou            kotlin                 latex
++#   lean4                  lua                    lua_emmylua            luau                   markdown
++#   matlab                 msl                    nextflow               nix                    ocaml
++#   pascal                 perl                   php                    php_devsense           php_phpactor
++#   php_phpantom           powershell             python                 python_basedpyright    python_jedi
++#   python_pyrefly         python_ty              qml                    r                      rego
++#   ruby                   ruby_solargraph        rust                   scala                  scss
++#   solidity               svelte                 swift                  systemverilog          terraform
++#   toml                   typescript             typescript_tsgo        typescript_vts         vue
++#   vbnet                  wolfram                yaml                   zig
+ #   (This list may be outdated; generated with scripts/print_language_list.py;
+ #   For the current list, see values of the LanguageServerId enum here:
+ #   https://github.com/oraios/serena/blob/main/src/solidlsp/ls_config.py)
+@@ -164,6 +172,7 @@ ls_workspace_folders:
+ #   - For C, use cpp
+ #   - For JavaScript, use typescript
+ #   - For Angular projects, use angular (subsumes typescript+html; requires `npm install` in the project root)
++#   - For Astro projects, use astro (subsumes typescript/javascript for .astro projects; requires npm)
+ #   - For Svelte projects, use svelte (subsumes typescript/javascript for .svelte projects; requires npm)
+ #   - For Deno projects, use deno (serves the same .ts/.js files as typescript; requires the deno CLI on PATH)
+ #   - For SCSS / Sass / plain CSS, use scss (some-sass-language-server handles all three)
+@@ -186,6 +195,7 @@ language_servers:
+ included_apis: []
+ 
+ # list of APIs (facades or facade methods, e.g. "lsp" or "lsp.find_symbol") to exclude from the REPL.
++# Add "marker:editing" to exclude all editing functions.
+ # This extends the existing exclusions (e.g. from the global configuration).
+ excluded_apis: []
+ 
+@@ -193,3 +203,16 @@ excluded_apis: []
+ # Valid values: tools, REPL (see the global configuration for details); leave empty to use the global setting.
+ # Note: the interface is fixed at startup. If a project is activated post-init, its setting is not applied.
+ agent_interface:
++
++# strategy for synchronizing file-system changes made outside Serena with language servers.
++# Possible values:
++#  * unset: use the global setting or, if that is also unset, the recommended strategy (currently "full").
++#  * full: walk all project source files before symbolic operations and notify language servers of changes.
++#  * none: do not scan for file changes made outside Serena. Only use this for a checkout whose files
++#      are never changed or changed only through Serena; otherwise language-server results may become stale
++#      after editor, agent, git, shell or build operations.
++ls_file_system_sync_strategy:
++
++# number of minutes a language server can be idle before it is stopped to free memory.
++# Leave empty to inherit the global setting or set to 0 to disable idle shutdown for this project.
++ls_idle_shutdown_minutes:
+diff --git a/docs/feature/refuse-delete-of-a-routed-service/feature-delta.md b/docs/feature/refuse-delete-of-a-routed-service/feature-delta.md
+index 0c837b38e..e2fb9efab 100644
+--- a/docs/feature/refuse-delete-of-a-routed-service/feature-delta.md
++++ b/docs/feature/refuse-delete-of-a-routed-service/feature-delta.md
+@@ -65,7 +65,7 @@ All stories are drivable through `overdrive serve`, `overdrive deploy` and the `
+ - **Decision enabled:** Ana can end a hostname's public exposure from the CLI and then decide to delete or replace the Service behind it.
+ 
+ #### Domain examples
+-1. Happy path: `public-api` is declared for `pay-api`; `overdrive route withdraw public-api` prints `Route 'public-api' withdrawn.`; `curl https://pay.example.test/` now answers 404 (no Route).
++1. Happy path: `public-api` is declared for `pay-api`; `overdrive route withdraw public-api` prints `Route 'public-api' withdrawn.`; `curl https://pay.example.test/` is now refused at connect, because the gateway unbinds its public listener when the last Route is withdrawn (status: `listener_bound:false`, `route_absent`).
+ 2. Already gone: no Route is declared; the same command prints `Route 'public-api' was already withdrawn.` and exits 0.
+ 3. Wrong id: Route `public-api` is live; `overdrive route withdraw docs-site` is refused (server 409), prints the server's message, exits non-zero, `public-api` still serves.
+ 4. Gateway disabled: node started without `--gateway-*` flags; the command prints the `gateway_disabled` error and exits non-zero.
+diff --git a/verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/README.md b/verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/README.md
+index fd4ab5045..2b2f1ea62 100644
+--- a/verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/README.md
++++ b/verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/README.md
+@@ -23,13 +23,13 @@ deployed a Service `pay-api` (the checked-in public-ingress example's VM Service
+    Route and gives the exact command to run; she can copy it. It does not print `Deleting workload 'pay-api'.` and does not print a
+    `Routes still declared` line.
+ 2. **A refusal changes nothing.** After the refused delete, `overdrive workload describe pay-api` shows the same declared state as
+-   before (not `Deleting`, allocation still Running), and a request for `https://pay.example.test/` is still answered by `pay-api`.
++   before (not `Deleting`, allocation still Running), and a request for `https://pay.example.test/exact` is still answered 200 with the same body as before the refusal. Both Services run the same guest image, so the body cannot identify which Service answered; what is checked is the 200 and the identical body, plus the Route's declared target still being `pay-api` (the deploy of `pay-route` with `target.service = pay-api` is recorded in check P.3).
+ 3. **Refused versus accepted, in the same node state.** While `pay-route` is still declared, `overdrive workload delete docs-site`
+    (a Service no Route names) is accepted and prints `Deleting workload 'docs-site'.` The Route's existence does not block the delete of an
+    unrelated workload.
+ 4. **Withdrawing is one `overdrive` command and it ends the exposure.** `overdrive route withdraw pay-route` exits 0 and prints
+    `Route 'pay-route' withdrawn.` followed by an `Endpoint:` line carrying the node's control-plane address, the same address
+-   `overdrive deploy` prints. A request for `https://pay.example.test/` is then no longer routed (it answers 404, no Route).
++   `overdrive deploy` prints. With no Route left, the gateway unbinds its public listener (`docs/feature/public-ingress-gateway/feature-delta.md`, lifecycle boundary scenario "Route deletion": the current application moves to Draining and is then retired and unbound), so a request for `https://pay.example.test/` is refused at connect (curl exit 7, no HTTP response), and `GET /v1/gateway/status` reports `listener_bound:false`, `application.listener.state:"unbound"` and `application.unavailable:"route_absent"`.
+ 5. **The same delete now goes through.** `overdrive workload delete pay-api`, run again unchanged, exits 0 and prints
+    `Deleting workload 'pay-api'.`
+ 6. **Withdrawing twice is harmless and says so.** A second `overdrive route withdraw pay-route` exits 0 and prints
+@@ -37,11 +37,23 @@ deployed a Service `pay-api` (the checked-in public-ingress example's VM Service
+ 
+ What would refute it: the first delete of `pay-api` is accepted, or exits 0, or prints `Deleting workload 'pay-api'.`; the refusal names no
+ Route or omits or misspells the `overdrive route withdraw pay-route` command (for example prints a `curl` instruction or a bare
+-Route id); `workload describe pay-api` after the refusal shows `Deleting` or a changed allocation set, or the hostname stops answering from
+-`pay-api`; the delete of the unrouted `docs-site` is refused, or refused with a message naming `pay-route`; the withdraw output lacks
+-`Route 'pay-route' withdrawn.` or the `Endpoint:` line, exits non-zero, or the hostname is still routed afterwards; the second delete of
++Route id); `workload describe pay-api` after the refusal shows `Deleting` or a changed allocation set, or the hostname stops answering 200 with the same body; the delete of the unrouted `docs-site` is refused, or refused with a message naming `pay-route`; the withdraw output lacks
++`Route 'pay-route' withdrawn.` or the `Endpoint:` line, exits non-zero, or the hostname still accepts a connection or answers an HTTP response after the withdraw, or the gateway status still reports the listener bound or lacks `route_absent`; the second delete of
+ `pay-api` after the withdraw is still refused; the second withdraw exits non-zero, errors, or prints `withdrawn.` as if it had acted.
+ 
++## Claim correction
++
++The original claim 4 predicted that after the withdraw the hostname "answers 404 (no Route)". That was a wrong prediction about pre-existing
++gateway behaviour, not a feature defect: the public-ingress design unbinds the public listener when the last Route is withdrawn, so a client
++gets connection refused, not a 404. Capture attempts 1 and 2 (`evidence/runs/20261228T064039.866400346Z-2199024`,
++`evidence/runs/20261228T064343.353834157Z-2204747`) were made against the 404 prediction; attempt 2 recorded check 4.3 `NOT_OBSERVED`
++(every request ended `Failed to connect ... Connection refused`, and the gateway status showed `listener_bound:false`,
++`unavailable:"route_absent"`). The claim and the runner's check 4.3 were corrected after attempts 1-2 and before the final capture. Attempts
++1-2 are retained unchanged as evidence; they are not deleted or rewritten.
++
++Claim 2 was also made honest in the same correction: it no longer says the request is "answered by `pay-api`", since the two Services share
++a guest image.
++
+ ## Verification
+ 
+ To be captured at DELIVER or DEVOPS, by a different person or agent than the implementation author, against the built

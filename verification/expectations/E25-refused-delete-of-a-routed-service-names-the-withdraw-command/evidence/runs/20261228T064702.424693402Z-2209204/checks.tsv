@@ -1,0 +1,21 @@
+P.1	OBSERVED	2026-12-28T06:47:15.759917939Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	pay-api is Running
+P.2	OBSERVED	2026-12-28T06:47:15.865575624Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	docs-site is Running
+P.3	OBSERVED	2026-12-28T06:47:15.959006511Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	deploy of Route pay-route (target.service = pay-api) exited 0
+P.4	OBSERVED	2026-12-28T06:47:16.052188883Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	gateway status reports listener_bound after the Route is declared
+B.1	OBSERVED	2026-12-28T06:47:16.279285185Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	baseline GET https://pay.example.test/exact answered 200 before any delete (attempts: 1)
+1.1	OBSERVED	2026-12-28T06:47:16.325214283Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	workload delete pay-api while pay-route is declared exited 2 (non-zero required)
+1.2	OBSERVED	2026-12-28T06:47:16.336569113Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	output contains the full refusal text naming Route 'pay-route' and the command 'overdrive route withdraw pay-route'
+1.3	OBSERVED	2026-12-28T06:47:16.349284676Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	output does not print Deleting workload 'pay-api'.
+1.4	OBSERVED	2026-12-28T06:47:16.360879867Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	output does not print a 'Routes still declared' line
+1.5	OBSERVED	2026-12-28T06:47:16.374316965Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	output contains no curl instruction
+2.1	OBSERVED	2026-12-28T06:47:16.475625022Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	describe pay-api after the refusal: spec digest, replicas and allocation rows identical to before (R2-core.diff rc=0), allocation Running, no Deleting
+2.2	OBSERVED	2026-12-28T06:47:16.622884774Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	GET https://pay.example.test/exact after the refusal is answered 200 with the guest's body (attempts: 1)
+3.1	OBSERVED	2026-12-28T06:47:16.946771908Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	workload delete docs-site while pay-route is still declared exited 0 and printed Deleting workload 'docs-site'.
+3.2	OBSERVED	2026-12-28T06:47:16.963233715Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	the docs-site delete output does not name pay-route
+4.1	OBSERVED	2026-12-28T06:47:17.060719859Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	route withdraw pay-route exited 0 and printed the line Route 'pay-route' withdrawn.
+4.2	OBSERVED	2026-12-28T06:47:17.080110601Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	withdraw Endpoint line 'https://127.0.0.1:35573/' equals the endpoint deploy printed 'https://127.0.0.1:35573/' and the node's operator endpoint 'https://127.0.0.1:35573' (one trailing slash ignored)
+4.3	OBSERVED	2026-12-28T06:47:17.238445067Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	GET https://pay.example.test/exact after the withdraw was refused at connect (curl exit 7, http_code 000) (first attempt rc: 7; attempts: 1; last rc: 7, http_code: 000)
+4.4	OBSERVED	2026-12-28T06:47:17.399884034Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	gateway status after the withdraw reports listener_bound:false, listener state unbound and unavailable route_absent (R6-gateway-status.last)
+5.1	OBSERVED	2026-12-28T06:47:17.674857717Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	workload delete pay-api, unchanged, exited 0 and printed Deleting workload 'pay-api'.
+6.1	OBSERVED	2026-12-28T06:47:17.856283941Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	second route withdraw pay-route exited 0 and printed Route 'pay-route' was already withdrawn. (not 'withdrawn.')
+6.2	OBSERVED	2026-12-28T06:47:17.875089556Z	47fb773e2760e940ad5d1587ca64bbf93a1693aa	second withdraw prints the Endpoint line 'https://127.0.0.1:35573/'

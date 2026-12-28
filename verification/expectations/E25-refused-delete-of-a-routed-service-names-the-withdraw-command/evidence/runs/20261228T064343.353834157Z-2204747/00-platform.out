@@ -1,0 +1,10 @@
+kernel=7.0.0-48-generic
+arch=x86_64
+virt=none
+boot_id=229cbb56-843e-4581-a4ea-0d8a61b14846
+sha=47fb773e2760e940ad5d1587ca64bbf93a1693aa
+ M .serena/project.yml
+?? verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/evidence/
+?? verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/runner.sh
+uid=0
+RUST_LOG=<unset>

@@ -1,0 +1,4 @@
+Deleting workload 'docs-site'.
+Remaining  ending_allocations, purging_service, releasing_addresses
+Remaining  purging_service, releasing_addresses
+Deleted workload 'docs-site'.

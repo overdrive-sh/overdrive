@@ -1,0 +1,4 @@
+Deleting workload 'pay-api'.
+Remaining  ending_allocations, purging_service, releasing_addresses
+Remaining  purging_service, releasing_addresses
+Deleted workload 'pay-api'.

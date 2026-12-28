@@ -1,0 +1,5 @@
+ M .serena/project.yml
+ M docs/feature/refuse-delete-of-a-routed-service/feature-delta.md
+ M verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/README.md
+?? verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/evidence/
+?? verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/runner.sh

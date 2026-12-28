@@ -1,0 +1,7 @@
+* Added pay.example.test:443:127.0.0.1 to DNS cache
+* Hostname pay.example.test was found in DNS cache
+*   Trying 127.0.0.1:443...
+* connect to 127.0.0.1 port 443 from 127.0.0.1 port 46192 failed: Connection refused
+* Failed to connect to pay.example.test port 443 after 0 ms: Could not connect to server
+* closing connection #0
+curl: (7) Failed to connect to pay.example.test port 443 after 0 ms: Could not connect to server

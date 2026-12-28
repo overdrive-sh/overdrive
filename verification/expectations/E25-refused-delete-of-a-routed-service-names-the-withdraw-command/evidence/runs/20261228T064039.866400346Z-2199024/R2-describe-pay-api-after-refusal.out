@@ -1,0 +1,22 @@
+Service 'pay-api' (kind: Service)
+Spec digest: e90dbf8b00c886c69c0ce0cb127679a518d4e3ec698721c26cf1cd8a7f261df0
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-pay-api-0          Running      0          (c=22,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-pay-api-0: 100.95.0.2
+VIP:           10.96.0.2
+Listeners:
+  8080/tcp
+Issued certificates:
+  serial:        bb70f031656cf4d65ed29cd64e65d303
+    spiffe_id:     spiffe://overdrive.local/workload/pay-api
+    issuer_serial: 1da0c7ad9ef71e102e01baacd5d37331
+    not_after:     1798443620.845623882
+Probes:
+  startup probe[0] tcp 0.0.0.0:8080 last=pass last_observed_at=1798440083276
+  readiness probe[0] http GET http://0.0.0.0:8080/ready last=pass last_observed_at=1798440083278

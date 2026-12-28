@@ -1,0 +1,18 @@
+   Compiling overdrive-dataplane v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-dataplane)
+   Compiling tower v0.5.3
+   Compiling rtnetlink v0.23.0
+   Compiling overdrive-host v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-host)
+   Compiling overdrive-fwd v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-fwd)
+   Compiling tokio-rustls v0.26.4
+   Compiling axum-server v0.7.3
+   Compiling hyper-rustls v0.27.9
+   Compiling axum v0.7.9
+   Compiling tower-http v0.6.8
+   Compiling reqwest v0.12.28
+   Compiling overdrive-netlink v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-netlink)
+   Compiling overdrive-gateway v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-gateway)
+   Compiling utoipa-axum v0.1.3
+   Compiling overdrive-worker v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-worker)
+   Compiling overdrive-control-plane v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-control-plane)
+   Compiling overdrive-cli v0.0.0 (/home/administrator/overdrive-worktrees/d9a346cca5b275d2c96eb05adac4b1c050904549c8724ae3d6f2954fe15dc8a9/crates/overdrive-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 34.50s

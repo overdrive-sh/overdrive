@@ -65,7 +65,7 @@ All stories are drivable through `overdrive serve`, `overdrive deploy` and the `
 - **Decision enabled:** Ana can end a hostname's public exposure from the CLI and then decide to delete or replace the Service behind it.
 
 #### Domain examples
-1. Happy path: `public-api` is declared for `pay-api`; `overdrive route withdraw public-api` prints `Route 'public-api' withdrawn.`; `curl https://pay.example.test/` now answers 404 (no Route).
+1. Happy path: `public-api` is declared for `pay-api`; `overdrive route withdraw public-api` prints `Route 'public-api' withdrawn.`; `curl https://pay.example.test/` is now refused at connect, because the gateway unbinds its public listener when the last Route is withdrawn (status: `listener_bound:false`, `route_absent`).
 2. Already gone: no Route is declared; the same command prints `Route 'public-api' was already withdrawn.` and exits 0.
 3. Wrong id: Route `public-api` is live; `overdrive route withdraw docs-site` is refused (server 409), prints the server's message, exits non-zero, `public-api` still serves.
 4. Gateway disabled: node started without `--gateway-*` flags; the command prints the `gateway_disabled` error and exits non-zero.
