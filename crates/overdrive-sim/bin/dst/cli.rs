@@ -29,7 +29,8 @@ pub struct Args {
     /// and `--only`.
     #[arg(long, value_name = "FILE")]
     pub replay: Option<PathBuf>,
-    /// Seeds run in parallel (default: available parallelism).
+    /// Seeds run in parallel, and `quint test` processes at once (default: available
+    /// parallelism).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub jobs: Option<u64>,
     /// Run only the named scenario (e.g. `sim-observation-lww-converges`).
@@ -43,6 +44,16 @@ pub struct Args {
     /// is always validated unless `0`.
     #[arg(long, default_value_t = 1)]
     pub validate_every: u64,
+}
+
+impl Args {
+    /// `--jobs`, or the available parallelism: seed workers and concurrent `quint test` processes.
+    pub fn worker_jobs(&self) -> usize {
+        self.jobs.map_or_else(
+            || std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+            |jobs| usize::try_from(jobs).unwrap_or(usize::MAX),
+        )
+    }
 }
 
 /// A scenario name, as clap's value parser: an unknown or removed name is a usage error (exit 2)

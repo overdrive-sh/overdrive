@@ -29,14 +29,38 @@ pub const fn validates_stored_schedule(validate_every: u64) -> bool {
     validate_every != 0
 }
 
-/// Wall time one chunk of validation is expected to take, for the budget's reserve.
-pub const VALIDATION_ESTIMATE_PER_CHUNK: Duration = Duration::from_secs(5);
+/// Wall time one concurrent batch of a binding's chunks of twenty runs is expected to take, for
+/// the budget's reserve. Source: the fits in `spike/findings-quint-chunk-throughput.md` (metal,
+/// quint 0.32.0): gateway 1.11 s + 0.155 s per run (4.2 s at 20 runs), volume 3.36 s + 0.253 s
+/// per run (8.5 s at 20 runs). A binding without an entry has no measurement.
+const QUINT_BATCH_WALL_ESTIMATE: [(&str, Duration); 2] = [
+    ("gateway_application", Duration::from_millis(4_200)),
+    ("node_volume", Duration::from_millis(8_500)),
+];
 
-/// The wall time a sweep keeps back for validating `traces` already collected: no seed starts
-/// once the remaining budget no longer covers it.
-pub fn validation_reserve(traces: usize) -> Duration {
-    let chunks = u32::try_from(traces.div_ceil(MAX_RUNS_PER_CHUNK)).unwrap_or(u32::MAX);
-    VALIDATION_ESTIMATE_PER_CHUNK.saturating_mul(chunks)
+fn batch_wall_estimate(binding: &SpecBinding) -> Duration {
+    QUINT_BATCH_WALL_ESTIMATE.iter().find(|(owner, _)| *owner == binding.owner).map_or_else(
+        || {
+            unreachable!(
+                "spec {} has no QUINT_BATCH_WALL_ESTIMATE: measure its chunk throughput and add it",
+                binding.owner
+            )
+        },
+        |(_, wall)| *wall,
+    )
+}
+
+/// The wall time a sweep keeps back for validating the derived runs already collected, per
+/// binding: `ceil(chunks / jobs)` concurrent batches at the binding's batch wall, summed over the
+/// bindings. No seed starts once the remaining budget no longer covers it.
+pub fn validation_reserve(derived: &[(&'static SpecBinding, usize)], jobs: usize) -> Duration {
+    derived
+        .iter()
+        .map(|(binding, runs)| {
+            let batches = runs.div_ceil(MAX_RUNS_PER_CHUNK).div_ceil(jobs.max(1));
+            batch_wall_estimate(binding).saturating_mul(u32::try_from(batches).unwrap_or(u32::MAX))
+        })
+        .sum()
 }
 
 /// Where a trace came from, and so how its failure reproduces.
@@ -67,6 +91,7 @@ pub const fn binding_of_scenario(scenario: Invariant) -> Option<&'static SpecBin
 pub struct Validation<'quint> {
     pub quint: Option<&'quint Quint>,
     pub every: u64,
+    pub jobs: usize,
     pub pending: Vec<PendingTrace>,
 }
 
@@ -74,11 +99,11 @@ impl<'quint> Validation<'quint> {
     /// No validation: nothing is offered and nothing is reported.
     #[cfg(test)]
     pub const fn off() -> Self {
-        Self { quint: None, every: 0, pending: Vec::new() }
+        Self { quint: None, every: 0, jobs: 1, pending: Vec::new() }
     }
 
-    pub const fn new(quint: Option<&'quint Quint>, every: u64) -> Self {
-        Self { quint, every, pending: Vec::new() }
+    pub const fn new(quint: Option<&'quint Quint>, every: u64, jobs: usize) -> Self {
+        Self { quint, every, jobs, pending: Vec::new() }
     }
 
     /// Offer the traces of the passing, spec-covered scenarios of `report` under `origin`.
@@ -97,9 +122,17 @@ impl<'quint> Validation<'quint> {
         }
     }
 
-    /// The offered traces that derived a run: only those spawn a `quint` run.
-    pub fn derived(&self) -> usize {
-        self.pending.iter().filter(|pending| pending.trace.is_ok()).count()
+    /// The offered traces that derived a run, counted per binding: only those spawn a `quint`
+    /// run. A trace that did not derive one is counted nowhere.
+    pub fn derived(&self) -> Vec<(&'static SpecBinding, usize)> {
+        let mut counts: Vec<(&'static SpecBinding, usize)> = Vec::new();
+        for run in self.pending.iter().filter_map(|pending| pending.trace.as_ref().ok()) {
+            match counts.iter_mut().find(|(binding, _)| *binding == run.binding()) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((run.binding(), 1)),
+            }
+        }
+        counts
     }
 
     /// Offer a fresh seed's report when its index is scheduled.
@@ -122,7 +155,7 @@ impl<'quint> Validation<'quint> {
         let Some(quint) = self.quint else { return };
         let traces: Vec<Result<SpecRun, NotValidated>> =
             self.pending.iter().map(|p| p.trace.clone()).collect();
-        let verdicts = quint.validate(&traces, true);
+        let verdicts = quint.validate_concurrently(&traces, true, self.jobs);
         let (mut validated, mut not_validated) = (0_usize, 0_usize);
         let mut tool_errors: BTreeSet<String> = BTreeSet::new();
         for (pending, verdict) in self.pending.iter().zip(verdicts) {

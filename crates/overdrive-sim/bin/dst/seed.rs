@@ -8,14 +8,14 @@ use crate::validation::{Validation, validation_reserve};
 use color_eyre::eyre::Result;
 use overdrive_sim::{
     Harness, Invariant, InvariantStatus, RootSeed, RunReport, SENSITIVITY_MIN_SEEDS, Sensitivity,
-    TraceDigest, TwinMismatch, TwinnedReport, sensitivity,
+    SpecBinding, TraceDigest, TwinMismatch, TwinnedReport, sensitivity,
 };
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 /// Stack for a seed worker: the timeline drivers hold large futures on the calling thread, and a
@@ -250,13 +250,11 @@ pub fn run_sweep(
     console: &mut Console,
     validation: &mut Validation<'_>,
 ) -> Outcome {
-    let jobs = args.jobs.map_or_else(
-        || std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
-        |jobs| usize::try_from(jobs).unwrap_or(usize::MAX),
-    );
+    let jobs = args.worker_jobs();
     let next = AtomicU64::new(0);
-    // The derived traces collected so far: a budgeted sweep keeps back the time to validate them.
-    let collected = AtomicUsize::new(0);
+    // The derived traces collected so far, per binding: a budgeted sweep keeps back the time to
+    // validate them.
+    let collected: Mutex<Vec<(&'static SpecBinding, usize)>> = Mutex::new(Vec::new());
     let (sender, receiver) = mpsc::channel::<SeedAnswer>();
     let mut ledger = SweepLedger::default();
 
@@ -270,7 +268,10 @@ pub fn run_sweep(
                 .spawn_scoped(scope, move || {
                     loop {
                         let index = next.fetch_add(1, Ordering::SeqCst);
-                        let reserve = validation_reserve(collected.load(Ordering::SeqCst));
+                        let reserve = validation_reserve(
+                            &collected.lock().unwrap_or_else(PoisonError::into_inner),
+                            jobs,
+                        );
                         if !limit.admits(index, started.elapsed() + reserve) {
                             break;
                         }
@@ -290,7 +291,7 @@ pub fn run_sweep(
             let (run, failures) = absorb(answer, console);
             if let Some(run) = &run {
                 validation.offer_seed(index, run);
-                collected.store(validation.derived(), Ordering::SeqCst);
+                *collected.lock().unwrap_or_else(PoisonError::into_inner) = validation.derived();
             }
             ledger.record(index, run, failures);
         }

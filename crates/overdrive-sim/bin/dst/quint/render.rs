@@ -14,7 +14,7 @@ use overdrive_sim::spec::{Arg, DerivedStep, SpecBinding};
 pub const CHUNK_MODULE: &str = "dst_chunk";
 
 /// At most this many runs per chunk and per `quint test` invocation.
-pub const MAX_RUNS_PER_CHUNK: usize = 10;
+pub const MAX_RUNS_PER_CHUNK: usize = 20;
 
 /// The anchored match that selects exactly the generated runs `trace_1`, `trace_2`, ...: the
 /// spec's own runs never execute, and neither does the start action (`start_trace`).
@@ -324,16 +324,16 @@ mod tests {
         );
     }
 
-    /// Contract: runs are named `trace_1`..`trace_N`, at most ten per chunk, and the selector is
+    /// Contract: runs are named `trace_1`..`trace_N`, at most twenty per chunk, and the selector is
     /// the anchored `^trace_[0-9]+$`. Oracle: the run names and the selector. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    fn a_chunk_names_its_runs_trace_1_to_trace_10_under_the_anchored_selector() {
+    fn a_chunk_names_its_runs_trace_1_to_trace_20_under_the_anchored_selector() {
         let runs: Vec<Vec<DerivedStep>> = (0..MAX_RUNS_PER_CHUNK).map(|_| one_step_run()).collect();
 
         let chunk = render(&runs);
 
-        assert_eq!(MAX_RUNS_PER_CHUNK, 10, "a chunk holds at most ten runs");
+        assert_eq!(MAX_RUNS_PER_CHUNK, 20, "a chunk holds at most twenty runs");
         let expected: Vec<String> =
             (1..=MAX_RUNS_PER_CHUNK).map(|n| format!("trace_{n}")).collect();
         assert_eq!(chunk.run_names, expected);
@@ -347,6 +347,28 @@ mod tests {
         assert_eq!(chunk.source.matches("run trace_").count(), MAX_RUNS_PER_CHUNK);
 
         assert_eq!(RUN_MATCH, "^trace_[0-9]+$");
+    }
+
+    /// Contract: twenty-one derived runs of one binding fill one chunk of twenty and a second of one;
+    /// each chunk numbers its runs from `trace_1` (`trace_1`..`trace_20`, then `trace_1`). Oracle:
+    /// the chunks' run names, cut the way the validator cuts a binding's runs (`chunks` of
+    /// `MAX_RUNS_PER_CHUNK`). Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn twenty_one_runs_render_as_a_chunk_of_twenty_and_a_chunk_of_one_each_numbered_from_trace_1() {
+        let runs: Vec<Vec<DerivedStep>> = (0..21).map(|_| one_step_run()).collect();
+
+        let chunks: Vec<RenderedChunk> = runs.chunks(MAX_RUNS_PER_CHUNK).map(render).collect();
+
+        assert_eq!(chunks.len(), 2, "21 runs are two chunks, not {}", chunks.len());
+        let first: Vec<String> = (1..=20).map(|n| format!("trace_{n}")).collect();
+        assert_eq!(chunks[0].run_names, first, "the first chunk holds twenty runs");
+        assert_eq!(chunks[1].run_names, vec!["trace_1".to_owned()], "the second holds the 21st");
+        assert!(
+            chunks[1].source.contains("run trace_1 = start_trace\n")
+                && !chunks[1].source.contains("run trace_2 = "),
+            "the second chunk declares trace_1 only; got:\n{}",
+            chunks[1].source
+        );
     }
 
     /// Contract: the canary is spec-agnostic: the accept canary is `<start>.expect(true)` and the

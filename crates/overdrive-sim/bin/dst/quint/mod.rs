@@ -7,6 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use crate::corpus::panic_detail;
 
 use overdrive_sim::spec::{NotValidated, SpecBinding, SpecRun};
 
@@ -99,14 +102,25 @@ impl Quint {
     }
 
     /// Validate `traces`, one verdict per trace in order. A derived run is rendered by the generic
-    /// renderer; runs go through `quint test` in chunks of at most ten per binding. A trace the
-    /// library did not validate is answered without rendering or spawning anything. A rejected
-    /// chunk's module and output are kept under `failures/` when `retain` is set; every other
-    /// chunk file is deleted.
+    /// renderer; runs go through `quint test` in chunks of at most twenty per binding. A trace
+    /// the library did not validate is answered without rendering or spawning anything. A
+    /// rejected chunk's module and output are kept under `failures/` when `retain` is set; every
+    /// other chunk file is deleted. One chunk at a time: the shrink oracle validates one run.
     pub fn validate(
         &self,
         traces: &[Result<SpecRun, NotValidated>],
         retain: bool,
+    ) -> Vec<Validation> {
+        self.validate_concurrently(traces, retain, 1)
+    }
+
+    /// [`Self::validate`] with the chunks of a binding running at most `jobs` `quint test`
+    /// processes at once (Decision 12).
+    pub fn validate_concurrently(
+        &self,
+        traces: &[Result<SpecRun, NotValidated>],
+        retain: bool,
+        jobs: usize,
     ) -> Vec<Validation> {
         let mut results: Vec<Option<Validation>> = vec![None; traces.len()];
         let mut runs: Vec<(usize, &SpecRun)> = Vec::with_capacity(traces.len());
@@ -118,18 +132,20 @@ impl Quint {
                 }
             }
         }
-        self.validate_derived(&runs, retain, &mut results);
+        self.validate_derived(&runs, retain, jobs, &mut results);
         results
             .into_iter()
             .map(|result| result.unwrap_or_else(|| unreachable!("every trace got a verdict")))
             .collect()
     }
 
-    /// The derived runs, chunked per binding.
+    /// The derived runs, chunked per binding; a binding's chunks run at most `jobs` at once and
+    /// the bindings follow one another, the model the budget's reserve counts batches by.
     fn validate_derived(
         &self,
         runs: &[(usize, &SpecRun)],
         retain: bool,
+        jobs: usize,
         results: &mut [Option<Validation>],
     ) {
         let mut bindings: Vec<&'static SpecBinding> = Vec::new();
@@ -142,13 +158,23 @@ impl Quint {
             let of_binding: Vec<&(usize, &SpecRun)> =
                 runs.iter().filter(|(_, run)| run.binding() == binding).collect();
             let spec_file = repository_root().join(binding.file);
-            for chunk in of_binding.chunks(MAX_RUNS_PER_CHUNK) {
+            let chunks: Vec<&[&(usize, &SpecRun)]> =
+                of_binding.chunks(MAX_RUNS_PER_CHUNK).collect();
+            let judged_chunks = run_bounded(chunks, jobs, |chunk| {
                 let steps: Vec<&[overdrive_sim::spec::DerivedStep]> =
                     chunk.iter().map(|(_, run)| run.steps()).collect();
-                let judged = self.run_chunk(binding.trace, retain, |directory| {
-                    render_spec_chunk(binding, directory, &spec_file, &steps)
+                // A panicking worker is the chunk's tool error, never a lost verdict.
+                let judged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    self.run_chunk(binding.trace, retain, |directory| {
+                        render_spec_chunk(binding, directory, &spec_file, &steps)
+                    })
+                }))
+                .unwrap_or_else(|payload| {
+                    Err(format!("quint chunk worker panicked: {}", panic_detail(payload.as_ref())))
                 });
-                let validations = validations_of(judged, binding.owner, chunk.len());
+                (chunk, validations_of(judged, binding.owner, chunk.len()))
+            });
+            for (chunk, validations) in judged_chunks {
                 for ((index, _), validation) in chunk.iter().zip(validations) {
                     results[*index] = Some(validation);
                 }
@@ -213,6 +239,34 @@ impl Quint {
     }
 }
 
+/// `work` over every item of `items`, at most `jobs` calls in flight at once, each item once; the
+/// results come back in the order of `items`. A panic in `work` propagates once every call has
+/// ended.
+fn run_bounded<T: Send, R: Send>(
+    items: Vec<T>,
+    jobs: usize,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let workers = jobs.max(1).min(items.len());
+    let mut results: Vec<(usize, R)> = Vec::with_capacity(items.len());
+    let queue = Mutex::new(items.into_iter().enumerate());
+    let finished = Mutex::new(&mut results);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some((index, item)) = next else { break };
+                    let result = work(item);
+                    finished.lock().unwrap_or_else(PoisonError::into_inner).push((index, result));
+                }
+            });
+        }
+    });
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
 /// One chunk's verdicts, and the files kept when a run of it was rejected.
 struct Judged {
     verdicts: Vec<(String, Verdict)>,
@@ -266,6 +320,9 @@ fn spawn_test(file: &Path, module: &str) -> Result<QuintRun, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
+
     use overdrive_sim::{NotValidated, SpecRun};
 
     use super::*;
@@ -310,5 +367,139 @@ mod tests {
                 ),
             }
         }
+    }
+
+    /// Upper bound on any wait inside a test's `work`: a guard against a hang when the helper
+    /// under test runs fewer calls at once than it must. Never an assertion on elapsed time.
+    const HANG_GUARD: Duration = Duration::from_secs(30);
+
+    /// Counts the calls of `work` that are in flight at once. The first `wave` arrivals hold
+    /// inside `work` until all `wave` of them have arrived, so a helper that runs `wave` calls
+    /// concurrently always reaches a peak of `wave`, with no timing assumption.
+    struct Probe {
+        in_flight: AtomicUsize,
+        peak: AtomicUsize,
+        arrivals: Mutex<usize>,
+        arrived: Condvar,
+    }
+
+    impl Probe {
+        fn new() -> Self {
+            Self {
+                in_flight: AtomicUsize::new(0),
+                peak: AtomicUsize::new(0),
+                arrivals: Mutex::new(0),
+                arrived: Condvar::new(),
+            }
+        }
+
+        /// One call of `work`: enter, hold if among the first `wave`, leave. `false` when the
+        /// first wave never gathered (the helper ran fewer calls at once than `wave`).
+        fn call(&self, wave: usize) -> bool {
+            let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(now, Ordering::SeqCst);
+            let mut arrivals = self.arrivals.lock().unwrap();
+            let index = *arrivals;
+            *arrivals += 1;
+            self.arrived.notify_all();
+            let gathered = index >= wave || {
+                let (_guard, timeout) = self
+                    .arrived
+                    .wait_timeout_while(arrivals, HANG_GUARD, |arrived| *arrived < wave)
+                    .unwrap();
+                !timeout.timed_out()
+            };
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            gathered
+        }
+
+        fn peak(&self) -> usize {
+            self.peak.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Contract: at most `jobs` calls of `work` are in flight at once, and the bound is reached
+    /// when there is enough work: `jobs = 1` runs one call at a time, `jobs = 3` over six or more
+    /// items runs exactly three at once, and fewer items than jobs run all of them at once.
+    /// Oracle: the peak of an in-flight counter, with the first `min(jobs, items)` calls held
+    /// until they have all arrived. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn at_most_jobs_calls_are_in_flight_and_the_bound_is_reached_when_there_is_enough_work() {
+        // (jobs, items)
+        let cases: [(usize, usize); 7] = [(1, 1), (1, 6), (3, 6), (3, 20), (4, 9), (8, 2), (2, 0)];
+        for (jobs, items) in cases {
+            let probe = Probe::new();
+            let wave = jobs.min(items);
+
+            let gathered = run_bounded((0..items).collect(), jobs, |_| probe.call(wave));
+
+            assert_eq!(gathered.len(), items, "one result per item at --jobs {jobs}");
+            assert!(
+                gathered.iter().all(|gathered| *gathered),
+                "{wave} calls must be in flight together with {items} items at --jobs {jobs}"
+            );
+            assert_eq!(
+                probe.peak(),
+                wave,
+                "peak in-flight calls for {items} items at --jobs {jobs}"
+            );
+        }
+    }
+
+    /// Contract: every item is processed exactly once, however the items divide among the jobs.
+    /// Oracle: the multiset of items `work` saw. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn every_item_is_processed_exactly_once() {
+        for (jobs, items) in [(1, 7), (3, 6), (4, 25), (8, 3), (5, 0)] {
+            let seen = Mutex::new(Vec::new());
+
+            let _ = run_bounded((0..items).collect(), jobs, |item: usize| {
+                seen.lock().unwrap().push(item);
+            });
+
+            let mut seen = seen.into_inner().unwrap();
+            seen.sort_unstable();
+            assert_eq!(
+                seen,
+                (0..items).collect::<Vec<_>>(),
+                "each of {items} items exactly once at --jobs {jobs}"
+            );
+        }
+    }
+
+    /// Contract: results come back in the order of `items`, even when later items finish first.
+    /// Oracle: item 0 is held until the last item has finished, so with three jobs the last
+    /// finishes first; the returned results must still read item 0 first. Tier 1.
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn results_come_back_in_item_order_even_when_later_items_finish_first() {
+        let items = 6_usize;
+        let last_finished = Mutex::new(false);
+        let finished = Condvar::new();
+        let finish_order = Mutex::new(Vec::new());
+
+        let results = run_bounded((0..items).collect(), 3, |item: usize| {
+            if item == 0 {
+                let held = last_finished.lock().unwrap();
+                let (_held, timeout) =
+                    finished.wait_timeout_while(held, HANG_GUARD, |done| !*done).unwrap();
+                assert!(!timeout.timed_out(), "the last item never finished while item 0 ran");
+            }
+            finish_order.lock().unwrap().push(item);
+            if item == items - 1 {
+                *last_finished.lock().unwrap() = true;
+                finished.notify_all();
+            }
+            item * 10
+        });
+
+        assert_eq!(results, (0..items).map(|item| item * 10).collect::<Vec<_>>());
+        let finish_order = finish_order.into_inner().unwrap();
+        assert_eq!(
+            finish_order.last(),
+            Some(&0),
+            "item 0 finished last, so the results were reordered by input position, not by \
+             completion; finish order {finish_order:?}"
+        );
     }
 }

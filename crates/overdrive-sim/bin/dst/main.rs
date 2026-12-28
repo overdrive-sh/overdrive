@@ -97,7 +97,7 @@ pub fn run(args: &Args) -> Result<Outcome> {
             return Ok(outcome);
         }
     };
-    let mut validation = Validation::new(quint.as_ref(), args.validate_every);
+    let mut validation = Validation::new(quint.as_ref(), args.validate_every, args.worker_jobs());
     if let (Some(path), Some(read)) = (&args.replay, replay) {
         let mut console = Console::stdout_only();
         let mut outcome = run_replay(path, read, started, &mut console, &mut validation);

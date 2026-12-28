@@ -15,14 +15,14 @@ use crate::summary::{
     finish, git_sha, toolchain, write_artifacts,
 };
 use crate::validation::{
-    VALIDATION_ESTIMATE_PER_CHUNK, Validation, validates_fresh_seed, validates_stored_schedule,
-    validation_reserve,
+    Validation, validates_fresh_seed, validates_stored_schedule, validation_reserve,
 };
 use clap::Parser as _;
 use color_eyre::eyre::Result;
+use overdrive_sim::spec::SpecEffect;
 use overdrive_sim::{
-    Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport, ScheduleFile, TraceDigest,
-    TwinMismatch,
+    GatewayEffect, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport, ScheduleFile,
+    SpecBinding, TraceDigest, TwinMismatch, VolumeEffect,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -842,14 +842,94 @@ fn summary_json_carries_the_quint_version_and_validated_count_only_when_validati
     assert_eq!(with["quint"], serde_json::json!({ "version": "0.33.1", "traces_validated": 3 }));
 }
 
-/// Criterion: a budgeted sweep keeps back the time to validate the traces it collected: one
-/// chunk's estimate per ten traces, none when nothing was collected.
+/// The wall one concurrent batch of `binding` is estimated to take: by contract the reserve for a
+/// single derived run with one job is one batch of that binding (`QUINT_BATCH_WALL_ESTIMATE`).
+fn batch_wall(binding: &'static SpecBinding) -> Duration {
+    validation_reserve(&[(binding, 1)], 1)
+}
+
+fn gateway() -> &'static SpecBinding {
+    <GatewayEffect as SpecEffect>::BINDING
+}
+
+fn volume() -> &'static SpecBinding {
+    <VolumeEffect as SpecEffect>::BINDING
+}
+
+/// Criterion (Decision 12): each binding's batch wall estimate is the named constant from the
+/// measured fits for a chunk of twenty runs: the gateway about 4.2 s, the volume about 8.5 s. The
+/// two differ, and the volume's is the longer.
 #[test]
-fn a_budgeted_sweep_reserves_time_for_the_chunks_it_has_collected() {
-    assert_eq!(validation_reserve(0), Duration::ZERO);
-    assert_eq!(validation_reserve(1), VALIDATION_ESTIMATE_PER_CHUNK);
-    assert_eq!(validation_reserve(10), VALIDATION_ESTIMATE_PER_CHUNK);
-    assert_eq!(validation_reserve(11), VALIDATION_ESTIMATE_PER_CHUNK * 2);
+fn each_binding_has_its_own_batch_wall_estimate_from_the_measured_fit() {
+    let (gateway, volume) = (batch_wall(gateway()), batch_wall(volume()));
+
+    assert!(
+        (Duration::from_millis(4_000)..=Duration::from_millis(4_500)).contains(&gateway),
+        "the gateway batch wall is about 4.2 s; got {gateway:?}"
+    );
+    assert!(
+        (Duration::from_millis(8_000)..=Duration::from_millis(9_000)).contains(&volume),
+        "the volume batch wall is about 8.5 s; got {volume:?}"
+    );
+}
+
+/// Criterion (Decision 12): per binding the reserve is `ceil(chunks / jobs)` batches times the
+/// binding's batch wall, with `chunks = ceil(derived / 20)`: below, at and above one batch, and
+/// with one job. Nothing collected reserves nothing.
+#[test]
+fn a_binding_reserves_ceil_chunks_over_jobs_batches_of_its_batch_wall() {
+    // (derived runs, jobs, expected concurrent batches)
+    let cases: [(usize, usize, u32); 12] = [
+        (0, 4, 0),
+        (1, 4, 1),
+        (20, 4, 1),
+        (21, 4, 1),
+        (80, 4, 1),
+        (81, 4, 2),
+        (160, 4, 2),
+        (161, 4, 3),
+        (21, 1, 2),
+        (20, 1, 1),
+        (100, 1, 5),
+        (41, 64, 1),
+    ];
+    for binding in [gateway(), volume()] {
+        for (derived, jobs, batches) in cases {
+            assert_eq!(
+                validation_reserve(&[(binding, derived)], jobs),
+                batch_wall(binding) * batches,
+                "{} derived runs of {} at --jobs {jobs} is {batches} batch(es)",
+                derived,
+                binding.owner
+            );
+        }
+    }
+}
+
+/// Criterion (Decision 12): the reserve of several bindings is the sum of each binding's own
+/// batches at its own batch wall, whatever order the counts are given in; a binding with no
+/// collected derived run holds none.
+#[test]
+fn the_reserve_sums_each_bindings_batches_at_its_own_batch_wall() {
+    let (gateway, volume) = (gateway(), volume());
+
+    // gateway: 21 runs = 2 chunks = 1 batch at 4 jobs; volume: 81 runs = 5 chunks = 2 batches.
+    let expected = batch_wall(gateway) + batch_wall(volume) * 2;
+    assert_eq!(validation_reserve(&[(gateway, 21), (volume, 81)], 4), expected);
+    assert_eq!(validation_reserve(&[(volume, 81), (gateway, 21)], 4), expected);
+
+    // One job: gateway 2 batches, volume 5.
+    assert_eq!(
+        validation_reserve(&[(gateway, 21), (volume, 81)], 1),
+        batch_wall(gateway) * 2 + batch_wall(volume) * 5
+    );
+
+    assert_eq!(
+        validation_reserve(&[(gateway, 0), (volume, 21)], 4),
+        batch_wall(volume),
+        "a binding with no derived run reserves nothing"
+    );
+    assert_eq!(validation_reserve(&[], 4), Duration::ZERO);
 }
 
 /// Serialises env-var mutation across tests in this module — cargo
