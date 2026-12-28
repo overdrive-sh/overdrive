@@ -890,3 +890,857 @@ No deferral or scope limitation is introduced; no GitHub issue is proposed or cr
 - **Alternatives rejected.** (ii) Option F, a `#[cfg(test)]` unit test in `src` driving the real `ServeHandle` through `run_with_adapters` over Sim ports: it starts a real server (listener, stores, supervisor) in a CLI test and induces a shared-network fail-stop inside it, which is what `testing.md` § "Classify external execution before writing it" says CLI tests never do ("never against a started server"); the lint's `tests/` scope does not make a started server in `src` acceptable. The probe-refusal unit test (A6) differs: it refuses before any server starts. A module-private trait on the `pub` `run` trips `private_bounds` under `-D warnings`, and a `pub` trait adds API for no gain. Keeping the four tests booting a server changes the done condition (OQ-7 (c)); moving the logic to the control plane is a production refactor; asserting only `exit_code()` and `FAIL_STOP_OUTER_BOUND` loses precedence, the bound and the no-sleep property (SC1).
 - **Resulting tests (CLI-U, `serve_lifetime.rs`).** Interrupt stops a healthy serve with status 0 and arms no sleep; a fail-stop request wins over a ready signal and exits 1; a fail-stop whose shutdown never ends is abandoned at `FAIL_STOP_OUTER_BOUND` on the injected clock; a shutdown that ends inside the bound is `DrainedBeforeExit` (including a typed error). The server halves (real nft fault) are the control-plane test in the destination table.
 - **DISTILL note: building the typed shutdown error.** The "typed error" test returns `CliError::ServerShutdown { source: Box<ServerShutdownError> }` (`http_client.rs:54`) from the scripted shutdown operation. Its source type is publicly constructible from the CLI crate: `overdrive_control_plane::ServerShutdownError` is a `pub enum` with `pub` variants (`lib.rs:2847-2860`), and its `Mtls` variant wraps `overdrive_worker::mtls_intercept_worker::MtlsInterceptOwnerShutdownError`, a `pub` struct whose only field `failures: Vec<MtlsInterceptStopError>` is `pub` (`mtls_intercept_worker.rs:284-287`; no `non_exhaustive`). So `ServerShutdownError::Mtls(MtlsInterceptOwnerShutdownError { failures: Vec::new() })` builds with no new API. `overdrive-cli` already depends on both crates (`Cargo.toml:77`, `:87`). The private `ServerShutdownError::new` is not needed.
+
+## Wave: DISTILL / [REF] Prior wave reading and reconciliation
+
+Wave: DISTILL (2026-12-28). Mode: infrastructure, brownfield (D1, D2). No `.feature` file is created (`.claude/rules/testing.md` § "Testing"); scenarios below are specifications, executable tests are Rust. Language: Rust (`Cargo.toml`). State-delta port, infrastructure policy file and Python-pilot artifacts do not apply (Rust project, `testing.md` governs).
+
+Read (checklist):
+
+- ✓ `feature-delta.md` DISCUSS sections (inventory, slices, stories US-CTO-1 to 7, DoD, KPIs, OQ-1 to OQ-9, rulings)
+- ✓ `feature-delta.md` DESIGN sections (approvals, reuse analysis, destination table, OQ-4 drop list D1-D29, OQ-5, OQ-7, OQ-8, guidance edits, slice order, validation items, Changed Assumptions, additions A1-A7, Gap 1)
+- ✓ `design/upstream-changes.md`; ✓ `slices/slice-01..10` (briefs read; DESIGN supersedes where they differ, allowlist counts 36 → 33 → 25 → 18 → 17 → 15 → 14 → 11 → 6 → 0)
+- ✓ `.claude/rules/testing.md` (RED scaffolds, test placement, root conformance, DISTILL fault injection, DELIVER cadence, metal grammar); ✓ `.claude/rules/domain-naming.md`; ✓ `.claude/rules/design.md`, `development.md`, `spike.md` (as loaded project rules)
+- ✓ `crates/overdrive-cli/CLAUDE.md`, `tests/conformance/CLAUDE.md` (via the project instruction set; not edited)
+- ⊘ `docs/product/architecture/brief.md`, `docs/product/journeys/*.yaml`, `kpi-contracts.yaml`: not read; DESIGN states the test topology there does not change and D1 makes the feature infrastructure-only. ⊘ `discuss|design|devops/wave-decisions.md`: do not exist for this feature; the wave decisions live in `feature-delta.md` ("Locked decisions", "Changed Assumptions") and `design/upstream-changes.md`. ⊘ `devops/`: absent, default environment (native Metal) applies.
+- ⊘ Final Wave Review Gate (four Haiku reviewers): not run by this agent; the dispatching orchestrator owns it (`design.md` § "Every DESIGN review round" analogues and `development.md` § "Delegate code scrutiny").
+
+**Reconciliation result: passed, 0 contradictions.** Every difference between DISCUSS and DESIGN is recorded in "Changed Assumptions" or `upstream-changes.md` and approved on 2026-12-28 (slice 01 gains file 32; file 7 moves to slice 03; AC3.2 split 4 + 4; AC5.4 four decoder tests; D28/D29 drops; K3 counts the 36; tunnel client in `tests/conformance`; `TeardownBound` and the decoder not promoted). The DESIGN slice table, its "Destination counts" and the DISTILL baseline agree on slice sizes (7, 23, 31, 9, 29, 11, 24, 21, 19 = 174). Two DESIGN statements were checked and found sound, not contradicting: V9 (below) and D26's condition (below).
+
+DESIGN conditions that DISTILL resolves:
+
+- **D26 (conditional drop of the `Memory:` line).** Condition met. The golden-asserting test is `acceptance/render_workload_describe.rs::non_pending_allocations_render_byte_identically` (`:1449`), which compares the render to `ND295_SERVICE_GOLDEN` and `ND295_JOB_GOLDEN`, both of which carry `Memory:        1KiB`. The render path is `writeln!(out, "Memory:        {}", row.resources.memory)` (`render.rs:680`), the same `Display` the dropped assertion read. The drop stands; the golden covers the line's shape for a row, and the 2 GiB literal is not pinned by it (stated, not hidden; no new test proposed).
+- **V9 (CLI wording around `ControlPlaneError`).** The CLI wraps a boot error as `CliError::Transport { endpoint, cause }` whose `Display` is `failed to reach overdrive control plane at {endpoint}: {cause}` plus a fixed hint line (`http_client.rs:72-76`). It adds framing, no VM, probe or Landlock wording. The wording moves with the control-plane tests, asserted on the typed `ControlPlaneError` `Display`; no extra CLI-S assertion is needed.
+
+## Wave: DISTILL / [REF] Baseline accounting (KPI K2)
+
+Oracle: `docs/feature/cli-tests-own-cli-surface/distill/baseline-inventory.md`, pinned from source (no Metal run), cross-checked by two independent counts (an attribute-aware extractor and `grep -cE '#\[(tokio::test|test)'` per file), both **174**.
+
+| Quantity | Value |
+|---|---|
+| Test fns in the 36 allowlisted files | 167 (33 test-bearing files; the three fixtures 9, 18, 28 hold none) |
+| Test fns in the two off-list files (`guest_activation_bound.rs` 2, `nested_virtualization_admission.rs` 5) | 7 |
+| Total baseline | **174** |
+| Per slice | S1 7, S2 23, S3 31, S4 9, S5 29, S6 11, S7 24, S8 21, S9 19 (matches DESIGN) |
+| Unmapped | **0** |
+| Mapped to one destination (whole move) | CONF 82, CP 27, CLI-S 29, CLI-U 6, HOST 5, LIB 5 |
+| Mapped to a split (each assertion in exactly one part, "Split assertion mapping") | 18 |
+| Dropped whole (D4, D28) | 2 |
+| Rows carrying a partial drop | D1-D29 each used by at least one row (D14 by three); every one of the 29 ids appears |
+
+Counts above are first-named destinations per source fn. Destination parts (a split counts once per part) are DESIGN's "Destination counts" table; DISTILL pins part names below, so DELIVER's accounting check is: every baseline row has its named destination in `nextest list` of the destination package, or its drop id.
+
+Observed baseline facts that DESIGN did not state and DELIVER needs:
+
+- The only source test with a pending marker is `scheduled_vm_workload_reaches_running_when_its_first_firing_becomes_due` (`#[should_panic(expected = "RED scaffold")]`, `guest = "cgroup-default"`), which keeps both (AC4.4). No source test carries `#[ignore]`.
+- 115 of the 174 source tests sit behind a `kvm-tests` gate (file-level, plus one fn-level on `a_deployed_volume_workload_launches_through_the_composed_volume_pool`); 81 of them are whole moves to `tests/conformance`, where only `integration-tests` is declared and the guest placement supplies KVM (DESIGN contract on `GuestWorld::boot`). The inventory's `+kvm` marker shows which.
+- `every_d7_decoder_and_oracle_error_fails_closed` is a `proptest!` body (`guest_stack_mtls_egress.rs:2375-2380`); it keeps its case count.
+
+## Wave: DISTILL / [REF] Scenario list, tags and strategy
+
+| Item | Value |
+|---|---|
+| Walking skeleton | None (D2, brownfield, no operator-visible behaviour). Slice 01 is the learning probe for the conformance real-guest lane (`GuestWorld`, kill/reboot); it is not a skeleton |
+| Tags | `@infrastructure` on every slice spec; `@driving_port` (`run_server` through `PublicApi`; a CLI handler for CLI-S; `run_with_adapters` for CLI-U; `placement-lint` for S10); `@real-io` on every guest-placed conformance and control-plane boot test; `@kpi` K1-K5 as measured per slice; `@contract-shape:<shape>` is carried by the source test's `CONTRACT_SHAPE` doc line and is preserved by every move |
+| Error and edge share | The moved suite is 40%+ refusal and fault tests by construction (node-file and probe refusals, tunnel refusals, boot-failure causes, fault matrix, teardown causes); no new happy-path scenarios are added |
+| Tiering | Tier A only (production composition, example-based). No Tier B state machine: the input space is fixed by moved tests |
+| PBT | Unchanged. The one proptest (`every_d7_decoder_and_oracle_error_fails_closed`) stays; layer 3+ sad paths stay example-based |
+| Adapter coverage (Mandate 6) | Every moved real-guest test keeps its real adapters; the new `GuestWorld` runs the production composition over `NodeAdapters::host`. No adapter is added; no adapter loses its only real-I/O test (the CLI-S and CLI-U tests are additions of a scripted layer, the system halves keep their real-I/O tests at the owner) |
+| Driving-adapter coverage | Every CLI entry that source tests drove (`deploy`, `describe`, `stop`, `restart`, `tunnel`, `serve`) keeps at least one CLI test that does not boot a server: deploy/describe/restart/cluster/node/route/render in CLI-S, `serve` refusals and lifetime in CLI-U, `tunnel` refusals/pumps/`ConnectionLost` in CLI-S (S3 and S9) |
+| Scaffolds | None committed. See "RED classification" for why `#[should_panic]` markers are not applicable here and what replaces them |
+
+## Wave: DISTILL / [REF] Per-slice acceptance specifications
+
+Common to every slice (SC1-SC6, DoD 1-9). Observables named once here, used below by name:
+
+- **O-allow** = `grep -cE '^    "crates/overdrive-cli/tests/' xtask/src/placement_lint.rs` over the `CLI_SERVER_BOOT_ALLOWLIST` block (until slice 10 deletes it); equals the stated count.
+- **O-lint** = `cargo xtask metal run -- cargo xtask placement-lint` exits 0 and prints no `unplaced`, `conflict`, `missing-fixture`, `cli-test-starts-server` or `stale-cli-server-boot-allowlist` line. `conformance-lint` and `dst-lint` also exit 0.
+- **O-list(pkg, stem)** = `cargo xtask metal run -- cargo nextest list -p <pkg> --features integration-tests,kvm-tests -E 'test(<stem>)'` names exactly the baseline fns mapped to it (names from `baseline-inventory.md`).
+- **O-gone(path)** = `test ! -f <path>` for a moved file; `grep -n 'mod <stem>;' crates/overdrive-cli/tests/integration.rs` returns nothing.
+- **O-green** = an ordinary native Metal run (`substrate=native`) of the destination test ids passes (`cargo xtask metal run -- cargo nextest run -p <pkg> --features integration-tests,kvm-tests -E 'test(<stem>)'`). Each moved real-guest test is also shown RED once with its stimulus withheld (SC6, AC1.3; shown, not retained).
+- **O-acct** = every `baseline-inventory.md` row of the slice resolves to its destination in O-list or to its drop id; tests lost 0.
+- **O-noboot** = `cargo xtask placement-lint` reports no finding for any file the slice emptied, and `grep -rln 'run_server\|run_with_adapters\|serve::run\|serve_fixture' crates/overdrive-cli/tests/<moved files>` is empty (files gone).
+- **O-wall** = the Metal wall time of `cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests`, recorded in the slice evidence (validation budget).
+
+### Slice 01 — conformance real-guest lane (7 tests; allowlist 36 → 33)
+
+- **Given** `tests/conformance` has `GuestWorld` (boot, `kill`, `reboot`, `shutdown`, `tear_down`) built on the factored `VmLifecycleWorld` boot, and `PublicApi::{alloc_status, restart_workload}` exist and are called by `RouteNode::restart`, the gateway world's `restart_workload` and `VmLifecycleWorld`'s status parsing (no second implementation of either request remains).
+- **When** Marcus runs the conformance package on Metal.
+- **Then** the four `guest_public_dns` tests, the two `nested_virtualization_guest` tests and `a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims` pass under their original names (O-list, O-green); `integration/{guest_public_dns,nested_virtualization_guest,vm_crash_mid_launch}.rs` are gone (O-gone); O-allow = 33; O-lint clean; `tests/conformance/Cargo.toml` has no `overdrive-cli` dependency (`cargo tree -p overdrive-system-conformance | grep overdrive-cli` empty); the crash test's crash is `GuestWorld::kill` and its reboot `GuestWorld::reboot` (no CLI helper); O-wall recorded before the first move and after the last (growth beyond the boot-count arithmetic of DESIGN's validation budget goes to the user).
+- Placement: `#[overdrive_test(guest = "cgroup-default", profile = "nested")]` for the six DNS and nested-virtualization tests; `profile = "nested-launch-rustc"` for the crash test.
+
+### Slice 02 — scripted control plane, CLI surface (23 tests; allowlist 33 → 25)
+
+- **Given** `crates/overdrive-cli/tests/common/scripted_control_plane.rs` exists (shape below), is `#[path]`-included by both `acceptance.rs` and `integration.rs`, and the three inline copies (`route_withdraw_error_mapping.rs`, `workload_delete_stream_end.rs`, `acceptance/service_kind_vm_workloads.rs` twice) use it.
+- **When** the 8 files (1-6, 11, 12) are converted.
+- **Then** each CLI-surface assertion is a host_pure test whose scripted answer is stated in the test (O-list(`overdrive-cli`, stem)); "before any HTTP call" asserts `plane.requests()` is empty; `service_submit_streaming_cli_dispatch` asserts a Stable Service summary with no tolerated-error branch (AC2.5); the system halves exist as named parts: `cluster_status_booted_registry`, `submit_service_vm_driver_intent`, `submit_udp_service_intent` in the control-plane suite (O-list(`overdrive-control-plane`, stem)); no file of the eight starts the server (O-noboot); `serve_fixture` is still imported by other files so it stays; O-allow = 25; the scripted-helper file itself passes `placement-lint` (it spells neither `ServerConfig` nor a boot token); D1-D11 hold (named covering tests exist: `node_health_writer_runs_at_boot`, `submit_round_trip`, `describe_round_trip`, `submit_job_idempotency`).
+- Optional cut by file (DESIGN): 02a = helper + 1, 3, 4, 5, 11, 12 (allowlist 33 → 27); 02b = 2, 6 (27 → 25).
+
+### Slice 03 — server contracts without a guest (31 tests; allowlist 25 → 18)
+
+- **Given** `node_adapters_with_vm(&config, VmPorts)` exists in `crates/overdrive-control-plane/tests/common/node_adapters.rs` and is the one place that replaces `vm.vmm`/`vm.beacon`; the CP-local `boot`/`deploy_job`/`recording_vmm`/`vm_job` module is private to the CP integration binary.
+- **When** files 7, 10, 16, 19, 20, 24, 25 and the two off-list files move.
+- **Then** the four `operator_tunnel_refusals` tests assert status, `error`, message and `field` through a plain reqwest GET with the CA pinned (no `danger_accept_invalid_certs`); the 4 + 4 `node_configuration` split holds (4 boot-fact tests in the control plane under their names, 4 refusal tests in `src/commands/serve.rs` under their names, which are **already authored and green**, see "New tests"); `serve_probe_refusal`'s test is the CLI-U `serve_refuses_to_start_when_cgroup_fs_probe_fails`; the five `nested_virtualization_admission` tests assert the HTTP status and typed body (describe 404 for the refused id); `walking_skeleton` leaves CLI-S whole (D12, D13, D29) except `config_file_remains_on_disk_after_serve_shutdown` in the control plane; O-allow = 18; O-lint clean; `guest_activation_bound` and `nested_virtualization_admission` are gone from the CLI (they were not on the allowlist, so O-gone is their observable, not O-allow).
+- Optional cut: 03a = 10, 16, 24, 25, gab, nva (25 → 20); 03b = 7, 19, 20 (20 → 18).
+
+### Slice 04 — gateway Route surface (9 tests; allowlist 18 → 17)
+
+- **Given** the control-plane suite owns `gateway_status_wire` and `tests/conformance/tests/public_ingress_gateway.rs` holds the gateway-disabled and invalid-id parts.
+- **Then** the nine source tests resolve per the inventory (3 CLI-S whole, 3 splits, 2 CP whole, 1 CONF with a partial drop); the rendered three lines, InvalidSpec (zero requests received) and both stream modes are CLI-S; `public_ingress_gateway.rs` is gone; O-allow = 17; O-lint clean; D15-D18 hold with their named covering tests present.
+
+### Slice 05 — VM run and stop (29 tests; allowlist 17 → 15)
+
+- **Given** (before file 15 leaves) `vm_fixture` carries `stage_rootfs_with_extra_binary[ies]`, `build_spin_binary`/`build_static_binary`, `seal_packet_socket`, `PACKET_SOCKET_SEAL_SETTLE`; `overdrive-testing::vmm_process` carries the `/proc` readers and `vsock_cid`; `shared_staging_root` importers use `default_staging_root()`; the CLI-only TOML helpers (`write_toml`, `config_path`, `vm_job_toml`, `server_tmp_on_staging_root`, `poll_until_*`, `TeardownBound`) have moved into `vsock_support.rs` so no remaining CLI file imports from the files that leave.
+- **Then** `vm_stop_restart_and_vmm_death` (15) and `vm_walking_skeleton` (14) resolve per the inventory: 9 + 9 CONF under their stems with the in-file `GuestControlVmm`/`GuestControlBeacon`/`GuestControlScript`/`LifecycleTraceLayer` doubles moved with them; 4 + 1 HOST (`vmm_launch_confinement`, `vmm_launch_seccomp`); 1 + 3 CP (`vm_start_failure_classification`, `vm_driver_composition_refusals`); 2 CLI-S (D25, D27); both files gone; no copy of a promoted helper remains in the CLI (`grep -rn 'fn stage_rootfs_with_extra_binary\|fn build_spin_binary\|fn proc_status_ids' crates/overdrive-cli` empty); O-allow = 15; O-lint clean; the host tests need `kvm-tests` and run on Metal with that feature.
+- Optional cut: file 14 then file 15.
+
+### Slice 06 — VM reclaim (11 tests; allowlist 15 → 14)
+
+- **Then** the 11 `vm_reclamation_tier3` tests run as `tests/conformance/tests/vm_reclamation.rs` (the one stem rename), the unclean shutdown being `GuestWorld::kill` and the reboot `GuestWorld::reboot`, rows read with `PublicApi::alloc_status`; `vm_reclamation_tier3.rs` is gone; O-allow = 14; O-green.
+
+### Slice 07 — VM boot, sizing, volumes (24 tests; allowlist 14 → 11)
+
+- **Then** `vm_boot_failure_vocabulary` resolves per the inventory (8 CONF incl. 2 partial, 2 CP, the RED scaffold kept with `#[should_panic(expected = "RED scaffold")]` and its guest placement, AC4.4) and the eight render halves are rows of one CLI-S table test `workload_describe_names_each_vm_boot_failure_cause` (D21 drops the `VmKernelNotFound` row); `vm_resources_sizing` (4) and `volume_survives` (9, `profile = "volume-pool"`) are CONF (D23, D26); the three files are gone; O-allow = 11; O-lint clean.
+
+### Slice 08 — vsock and guest stack (21 tests; allowlist 11 → 6)
+
+- **Given** the crafter step "run_with" has landed (ownership split) and `kill_serve_owner` is already gone from tests.
+- **Then** `vsock_fault_matrix` (5), `vsock_density` (2, at 3 VMs under `nested`), `vsock_walking_skeleton` (1) and `guest_stack_mtls_egress` (9: 2 + 1 CONF, 4 decoder tests + 1 harness test in `tests/conformance/src`, 1 dropped) pass at their destinations; `serve_lifetime_fail_stop` resolves to the CP real-nft test and the four CLI-U lifetime tests over `run_with`; the `Kill` path (`ServeSignal::Kill`, its `as_str` arm, `ServeExit::Killed` and its arm, the `Kill` arm of `stop`, `ServeHandle::kill_for_test`) is deleted in one crafter commit with `run_with` (`grep -rn 'ServeSignal::Kill\|ServeExit::Killed\|kill_for_test\|kill_serve' crates/overdrive-cli` empty; `overdrive_control_plane::ServerHandle::kill_for_test` stays); `serve_lifetime_support.rs` is gone; the `vsock-density` benchmark family and its catalogue row exist and its generated smoke test passes in a nested guest within the family's 600 s bound (V10: if it does not fit the nextest budget, DELIVER surfaces it to the user); O-allow = 6; O-lint clean; `conformance-lint` clean.
+
+### Slice 09 — operator tunnel and fixture retirement (19 tests; allowlist 6 → 0)
+
+- **Given** (before files 27 and 29 are deleted) the scripted upgrade route (A1) and the three CLI tunnel tests exist (two pump tests of A2 and the `ConnectionLost` test) and pass, so the CLI's stdin-to-frame translation and the `ConnectionLost` mapping are never untested at any commit.
+- **Then** `operator_tunnel_routing` (6), `operator_tunnel_session` (7), `operator_tunnel_teardown` (6) run through `UpgradeClient` in `tests/conformance`; `a_guest_that_closes_first_is_not_reported_as_a_platform_fault` etc. keep their names; `serve_fixture.rs`, `vsock_support.rs`, `operator_tunnel_support.rs` and the three test files are gone; `grep -rn 'overdrive_cli::commands' tests/conformance` is empty; O-allow = 0 entries (the const may still exist until S10); no CLI test starts the server.
+
+### Slice 10 — close-out (0 tests; allowlist 0 → 0)
+
+- **Then** `CLI_SERVER_BOOT_ALLOWLIST`, the `stale-cli-server-boot-allowlist` rule (both emit sites), the `allowlist` parameter and the three allowlist-only tests are deleted and the three rewritten tests of "New tests" are in place; `cargo xtask metal run -- cargo nextest run -p xtask -E 'test(placement_lint)'` passes including `the_workspace_cli_tests_hold_to_the_rule` in its end shape; the guidance edits 1-7 of DESIGN are applied and `grep -rn "428" crates/overdrive-cli xtask/src/placement_lint.rs .claude/rules` returns nothing that describes a pending migration (AC7.4); the nextest CLI catch-all (`package(overdrive-cli) & binary(integration)`) and the dev-dependencies and `kvm-tests = []` feature no CLI test uses are removed (each decided by compile); `placement-lint` still rejects a CLI test that calls `run_server` (the existing `a_file_that_starts_the_server_is_reported_with_the_rule_and_remedy` and `every_server_boot_surface_is_detected`).
+
+## Wave: DISTILL / [REF] Split assertion mapping
+
+Every split test's assertions, each in exactly one part (AC3.3). Part names are pinned here (DESIGN: "DISTILL pins the exact name of each other part"); the part that carries the dominant assertions keeps the source name. Drops are the approved ids D1-D29 only. Paths: CP = `crates/overdrive-control-plane/tests/integration/`, CLI-S under `crates/overdrive-cli/tests/`.
+
+| Source test | Part (destination::name) | Assertions it carries | Dropped |
+|---|---|---|---|
+| `service_kind_vm_workloads::detached_service_deploy_forwards_vm_driver_without_parallel_request_shape` | CP `submit_service_vm_driver_intent.rs::` same name | persisted `WorkloadIntent::Service.driver == WorkloadDriver::Vm{command,args,kernel,rootfs}` read back from the store | none |
+| | CLI-S `acceptance/service_kind_vm_workloads.rs::detached_service_deploy_with_vm_driver_reports_accepted_and_workload_id` | `output.workload_id`; "Accepted." from a scripted 200 | |
+| `cluster_and_node_commands::cluster_status_against_in_process_server_returns_typed_output_with_reconciler_registry` | CP `cluster_status_booted_registry.rs::` same name | `mode == "single"`, `region == "local"`, broker `queued == 0` and `cancelled == 0` after settle, registry contains `noop-heartbeat`, all from a booted `run_server` | `dispatched >= 1` (D2) |
+| | CLI-S `integration/cluster_and_node_commands.rs::cluster_status_renders_typed_output_from_scripted_cluster_info` | `cluster status` typed output from a scripted `/v1/cluster/info` body | |
+| `deploy_udp_walking_skeleton::deploy_udp_service_is_accepted_and_persisted_intent_carries_proto_udp` | CP `submit_udp_service_intent.rs::` same name | persisted intent has exactly one UDP listener on 5353 and no TCP listener | `Inserted` (D9) |
+| | CLI-S `integration/deploy_udp_walking_skeleton.rs::deploy_udp_service_renders_accepted_with_workload_id` | "Accepted.", `workload_id == "dns-resolver"` | |
+| `operator_tunnel_refusals::an_unknown_service_is_refused_naming_it_and_listing_the_declared_services` (and the other three, whole) | CP `operator_tunnel_refusals.rs::` the four source names | status, `error`, message, `field`; stdout is not a CP concern | none |
+| | CLI-S `acceptance/tunnel_cli_surface.rs::a_scripted_tunnel_refusal_prints_nothing_to_stdout` (new) | a scripted 404 and a scripted 409 give `CliError::Tunnel{Refused{status, body}}` with the message verbatim and empty stdout; carries the empty-stdout assertion of all four source tests | |
+| `public_ingress_gateway::route_deploy_on_a_gateway_disabled_node_is_rejected_before_the_spec_is_parsed` | CONF `public_ingress_gateway.rs::` same name | POST of a valid and of an unparsable Route on a gateway-disabled node: 409 `gateway_disabled`, "public ingress gateway is disabled", no `field`, no route or gateway intent key | none |
+| | CLI-S `integration/public_ingress_gateway.rs::route_deploy_on_a_gateway_disabled_node_maps_409_to_http_status_in_both_stream_modes` | scripted 409 maps to `HttpStatus` in both stream modes | |
+| `public_ingress_gateway::the_operator_client_declares_conflicts_and_rejects_withdraws_and_reads_status` | CLI-S same name | `ApiClient::submit_route`, `withdraw_route`, `gateway_status` map scripted 201, 409, 400, 200 | declare 201, 409 naming both ids, `Withdrawn`/`Unchanged` (D16) |
+| | CONF `public_ingress_gateway.rs::a_route_post_with_an_invalid_id_answers_400_validation_naming_the_id` | 400 `validation` naming `id` | |
+| | CP `gateway_status_wire.rs::the_gateway_status_projects_enabled_and_the_configured_address` | `GET /v1/gateway/status` projects `enabled` and `configured_address 127.172.0.1:443` | |
+| `public_ingress_gateway::a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers` | CP `gateway_status_wire.rs::` same name | after the fault is lifted via `IssueFaultStore`, the next read recovers | redacted-500 body (D17) |
+| | CLI-S `integration/public_ingress_gateway.rs::a_scripted_status_500_maps_to_http_status` | scripted 500 maps to `HttpStatus` | |
+| `vm_boot_failure_vocabulary::{missing_configured_rootfs_is_named_precisely_and_leaks_no_vm_resources, hypervisor_removed_after_composition_names_every_searched_path, guest_that_never_beacons_reports_the_boot_deadline_and_console_tail, guest_that_dies_before_beaconing_reports_the_hypervisor_exit_and_console_tail, kernel_replaced_with_an_incompatible_image_reads_as_a_format_problem, unservable_rootfs_directory_names_the_directory_and_the_clone_requirement}` | CONF `vm_boot_failure_vocabulary.rs::` same names | typed reason in the row plus `assert_no_allocation_scoped_vm_residue` | none |
+| `vm_boot_failure_vocabulary::{unmapped_start_failure_reads_as_unclassified_and_preserves_its_verbatim_cause, absent_vm_capability_names_what_is_missing_not_an_internal_platform_error}` | CP `vm_start_failure_classification.rs::` / `vm_driver_composition_refusals.rs::` same names | typed reason (`SimVmm.inject_persistent_create_failure` for the first; `driver.vm.not_composed` with `PATH` hiding the hypervisor and `#[serial(env)]` for the second) | none |
+| (the eight render halves above) | CLI-S `acceptance/render_workload_describe.rs::workload_describe_names_each_vm_boot_failure_cause` (new, table-driven, one row per source test, in the order of the six + the two CP names) | over a constructed snapshot per cause (`VmRootfsNotFound`, `VmHypervisorAbsent`, `VmBootDeadlineExceeded`, `VmGuestExitUnreported`, `VmKernelFormatUnsupported`, the unclassified label, `DriverInternalError`, and the eighth cause DELIVER reads off `unservable_rootfs_directory_...`): the render contains `reason.human_readable()` and the verbatim detail when not already contained (oracle: `assert_named_cause_is_rendered`, source `:398`) | `VmKernelNotFound` row (D21) |
+| `serve_lifetime_fail_stop::a_shared_network_fail_stop_wins_over_a_ready_interrupt_and_exits_status_one` | CLI-U `serve_lifetime.rs::` same name | internal request wins over a ready SIGINT (signal not consumed), the 10 s outer bound armed exactly once on the injected clock, the request is the delivered one, `DrainedBeforeExit`, exit status 1 | none |
+| | CP `shared_network_fail_stop_real_nft.rs::the_real_nft_loss_reaches_the_shutdown_request_within_the_deadline` | with the real nft fault the typed request `RecoveryDeadlineExceeded` plus `IpRules` appears on `ServerHandle::shutdown_requested()` within the deadline (the first verdict of the 633 and 724 sources, once) | |
+| `serve_lifetime_fail_stop::a_shared_network_fail_stop_shutdown_is_abandoned_when_the_ten_second_bound_elapses` | CLI-U `serve_lifetime.rs::` same name | exactly 10 s armed, abandoned when 10 s pass on the injected clock, `AbandonedAtExit`, exit status 1 | none |
+| | CP `shared_network_fail_stop_real_nft.rs::the_real_nft_loss_reaches_the_shutdown_request_within_the_deadline` | as the row above (one CP test serves both sources) | |
+| `operator_tunnel_teardown::shutting_down_serve_with_a_stalled_operator_drops_the_connection_and_reports_connection_lost` | CONF `operator_tunnel_teardown.rs::` same name | the session reader sees EOF with no `END`; shutdown returns | none |
+| | CLI-S `acceptance/tunnel_cli_surface.rs::a_scripted_upgrade_then_drop_maps_to_connection_lost` (new; needs A1) | `CliError::Tunnel{ConnectionLost}` and empty stdout | |
+
+Whole-test CP/CONF/HOST moves, whole-test CLI-S rewrites and the other partial drops need no mapping row: the inventory names their destination and drop id, and the part list above is exhaustive for splits (18 source tests: 1 + 1 + 1 + 1 + 8 vocabulary + 3 gateway + 2 lifetime + 1 teardown).
+
+One assertion group has no destination under DESIGN (Proposal P2): `a_repaired_shared_network_loss_never_ends_serve` asserts, besides its server verdicts (pending through the window, no fail-stop event, `IpRules` detected, restore after detection, program repaired to the pre-fault identity, all CP), two CLI-owned verdicts: the injected clock arms no bound while the lifetime waits, and a later SIGINT stops the lifetime with exit status 0. The CLI-U `an_operator_interrupt_stops_a_healthy_serve_with_status_zero` asserts the same two observables on a healthy handle. DESIGN's list has no drop id for this; it needs one (D30) or a fifth CLI-U test.
+
+## Wave: DISTILL / [REF] New tests (authored bodies)
+
+"New" means a test with no source twin, or a part whose assertions the source did not isolate. Moves and split parts are the existing bodies, edited by the acceptance designer in DELIVER (they are not repeated here). Authored now, and why each is live, spec-only or derived:
+
+| Test | Where | Status |
+|---|---|---|
+| `serve_refuses_to_start_when_cgroup_fs_probe_fails` | `crates/overdrive-cli/src/commands/serve.rs` `#[cfg(test)] mod refusals_before_the_server_starts` | **Landed, green** (compiles and passes on Metal today; the behaviour exists, so a `should_panic` pending marker would be wrong) |
+| `sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key`, `sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key`, `sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section`, `sad_a_missing_node_file_refuses_boot_naming_the_path` | same module, nested `mod node_file` behind `#[cfg(feature = "integration-tests")]` | **Landed, green** (the four CLI-U node-file refusal tests, names kept, AC3.2) |
+| four serve-lifetime tests | `serve_lifetime.rs` `#[cfg(test)]` | spec-only below: the seam (private `run_with`) does not exist |
+| three scripted tunnel tests plus the refusal-stdout test | `tests/acceptance/tunnel_cli_surface.rs` | spec-only below: the seam (A1 upgrade route in the helper) does not exist |
+| three rewritten lint tests and the end-shape guard | `xtask/src/placement_lint.rs` | spec-only below: the end shape does not compile against today's `scan_cli_sources(&sources, allowlist)` |
+| `vsock_density` at 3 VMs | `tests/conformance/tests/vsock_density.rs` | derived: edit list below (the body is the source body re-parameterised, not new) |
+| `vsock-density` benchmark family and its generated smoke test | `crates/overdrive-bench-families/src/families/vsock_density.rs` | contract pinned below; body not authored (Proposal P3) |
+| `workload_describe_names_each_vm_boot_failure_cause`, the CP parts, the new CONF part `a_route_post_with_an_invalid_id_answers_400_validation_naming_the_id` | see "Split assertion mapping" | derived from moved bodies in DELIVER |
+
+### Landed: CLI-U refusals in `serve.rs`
+
+Both modules call `run_with_adapters` over `SimCgroupFs` and an adapters builder that records that it ran, so no listener, store or guest exists. The probe test arms `inject_round_trip_mismatch`, asserts `CliError::ProbeRefused` (not `Transport`), a `health.startup.refused` event whose `reason` field is `cgroup_fs.probe`, the builder never ran and no trust triple was written. The node-file tests arm the probe to fail as well, so a refusal made after the probe would surface as `ProbeRefused` and fail the `NodeConfiguration` variant check: that is the "refused before probe, store or bind" ordering of `serve.rs:215-256`, asserted by one extra line, not by a separate test. Each node-file test also asserts the source's exact `Display` text (file path, section, key), unchanged. The empty-`data_dir` check of the source probe test is not carried (vacuous under Sim; the builder-never-ran check subsumes it, DESIGN row for file 10).
+
+Placement: the crate default `overdrive_test_default!(host_pure)` (`src/lib.rs:16-20`) places both modules; the node-file module is gated on `integration-tests` because it writes a real node file under a tempdir. They run in a lib test binary, so `placement-lint` needs no extra declaration (verified: clean).
+
+### Spec-only: serve lifetime over `run_with` (`serve_lifetime.rs`, slice 08)
+
+Authored against this call shape, which is the test-facing contract on the crafter's private `run_with` (Gap 1: "internal shape is the crafter's call"): `ServeLifetime::run_with(self, handle: H, requested: <fn(&mut H) -> impl Future<Output = ServeShutdownRequest>>, shutdown: <fn(H) -> impl Future<Output = Result<(), CliError>>>) -> Result<ServeExit, CliError>`, called with method paths so production passes `ServeHandle::shutdown_requested` and `ServeHandle::shutdown` in the same positions. If the crafter's private shape differs, the acceptance designer adapts the one call line per test; the assertions do not change.
+
+```rust
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::doc_markdown,
+    reason = "test code: `expect` names the broken precondition; CONTRACT_SHAPE is the contract-shape tag"
+)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use overdrive_control_plane::ServerShutdownError;
+    use overdrive_core::guest_network::{
+        ServeShutdownRequest, SharedGuestNetworkComponent, SharedGuestNetworkFailStop,
+        SharedGuestNetworkFailStopCause,
+    };
+    use overdrive_worker::mtls_intercept_worker::MtlsInterceptOwnerShutdownError;
+    use tokio::sync::oneshot;
+
+    use super::*;
+    // `DrivenSignals`, `SignalDriver`, `driven_signals`, `RecordingClock` move here UNCHANGED from
+    // `tests/integration/serve_lifetime_support.rs` (that file is deleted in this slice).
+
+    const OBSERVATION_BOUND: Duration = Duration::from_secs(30);
+
+    fn ip_rules_request() -> ServeShutdownRequest {
+        ServeShutdownRequest::SharedGuestNetwork(SharedGuestNetworkFailStop {
+            component: SharedGuestNetworkComponent::IpRules,
+            cause: SharedGuestNetworkFailStopCause::RecoveryDeadlineExceeded,
+            attempts: 3,
+            elapsed: Duration::from_secs(8),
+        })
+    }
+
+    /// How the scripted handle's graceful shutdown ends.
+    enum Ending {
+        Immediately,
+        AfterBoundArmed,
+        TypedErrorAfterBoundArmed,
+        Never,
+    }
+
+    /// The handle's two operations, scripted: the internal request arrives only when the test sends
+    /// it; shutdown ends as `ending` says.
+    struct ScriptedHandle {
+        request: Option<oneshot::Receiver<ServeShutdownRequest>>,
+        ending: Ending,
+        clock: RecordingClock,
+    }
+
+    impl ScriptedHandle {
+        fn new(
+            clock: &RecordingClock,
+            ending: Ending,
+        ) -> (oneshot::Sender<ServeShutdownRequest>, Self) {
+            let (tx, rx) = oneshot::channel();
+            (tx, Self { request: Some(rx), ending, clock: clock.clone() })
+        }
+
+        async fn requested(&mut self) -> ServeShutdownRequest {
+            match self.request.take() {
+                Some(rx) => match rx.await {
+                    Ok(request) => request,
+                    Err(_) => std::future::pending().await,
+                },
+                None => std::future::pending().await,
+            }
+        }
+
+        async fn shutdown(self) -> Result<(), CliError> {
+            match self.ending {
+                Ending::Immediately => Ok(()),
+                Ending::AfterBoundArmed => {
+                    self.clock.wait_armed().await;
+                    Ok(())
+                }
+                Ending::TypedErrorAfterBoundArmed => {
+                    self.clock.wait_armed().await;
+                    Err(CliError::ServerShutdown {
+                        source: Box::new(ServerShutdownError::Mtls(MtlsInterceptOwnerShutdownError {
+                            failures: Vec::new(),
+                        })),
+                    })
+                }
+                Ending::Never => std::future::pending().await,
+            }
+        }
+    }
+
+    /// An operator SIGINT on a healthy serve is the normal graceful shutdown: exit status 0, and
+    /// no fail-stop outer bound is armed.
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn an_operator_interrupt_stops_a_healthy_serve_with_status_zero() {
+        let clock = RecordingClock::new();
+        let (signals, driver) = driven_signals();
+        let (_no_request, handle) = ScriptedHandle::new(&clock, Ending::Immediately);
+        driver.deliver(ServeSignal::Interrupt);
+
+        let exit = tokio::time::timeout(
+            OBSERVATION_BOUND,
+            ServeLifetime::new(signals, Arc::new(clock.clone())).run_with(
+                handle,
+                ScriptedHandle::requested,
+                ScriptedHandle::shutdown,
+            ),
+        )
+        .await
+        .expect("the lifetime ends")
+        .expect("a graceful stop is Ok");
+
+        assert!(
+            matches!(exit, ServeExit::Stopped { signal: ServeSignal::Interrupt }),
+            "an operator SIGINT ends a healthy serve lifetime as Stopped(Interrupt): {exit:?}"
+        );
+        assert_eq!(exit.exit_code(), 0, "a healthy SIGINT shutdown exits with status 0");
+        assert!(clock.armed().is_empty(), "a healthy SIGINT shutdown arms no fail-stop outer bound");
+    }
+
+    /// The internal fail-stop request wins over an operator signal that is ready at the same poll,
+    /// arms the ten-second outer bound once, drains, and maps to exit status 1.
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn a_shared_network_fail_stop_wins_over_a_ready_interrupt_and_exits_status_one() {
+        let clock = RecordingClock::new();
+        let (signals, driver) = driven_signals();
+        let (request_tx, handle) = ScriptedHandle::new(&clock, Ending::AfterBoundArmed);
+        request_tx.send(ip_rules_request()).expect("the handle is alive");
+        driver.deliver(ServeSignal::Interrupt);
+
+        let exit = tokio::time::timeout(
+            OBSERVATION_BOUND,
+            ServeLifetime::new(signals, Arc::new(clock.clone())).run_with(
+                handle,
+                ScriptedHandle::requested,
+                ScriptedHandle::shutdown,
+            ),
+        )
+        .await
+        .expect("the lifetime ends")
+        .expect("a fail-stop is never Err");
+
+        match &exit {
+            ServeExit::SharedGuestNetworkFailStop { request, cleanup } => {
+                assert_eq!(request, &ip_rules_request(), "the delivered request is the outcome's");
+                assert_eq!(*cleanup, FailStopCleanup::DrainedBeforeExit, "an unobstructed shutdown drains");
+            }
+            other => panic!("the internal request must win over the ready SIGINT: {other:?}"),
+        }
+        assert_eq!(driver.consumed(), 0, "the SIGINT ready at the same poll was never consumed");
+        assert_eq!(clock.armed(), vec![FAIL_STOP_OUTER_BOUND], "exactly the ten-second bound is armed");
+        assert_eq!(exit.exit_code(), 1, "a shared-network fail-stop maps to exit status 1");
+    }
+
+    /// When the ten-second outer bound elapses on the injected clock before shutdown completes,
+    /// the lifetime stops waiting, reports the abandonment, and still maps to exit status 1.
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn a_shared_network_fail_stop_shutdown_is_abandoned_when_the_ten_second_bound_elapses() {
+        let clock = RecordingClock::new();
+        let (signals, _driver) = driven_signals();
+        let (request_tx, handle) = ScriptedHandle::new(&clock, Ending::Never);
+        let lifetime = tokio::spawn(
+            ServeLifetime::new(signals, Arc::new(clock.clone())).run_with(
+                handle,
+                ScriptedHandle::requested,
+                ScriptedHandle::shutdown,
+            ),
+        );
+        request_tx.send(ip_rules_request()).expect("the handle is alive");
+
+        tokio::time::timeout(OBSERVATION_BOUND, clock.wait_armed())
+            .await
+            .expect("the lifetime arms the outer bound when shutdown starts");
+        assert_eq!(clock.armed(), vec![FAIL_STOP_OUTER_BOUND]);
+        clock.advance(FAIL_STOP_OUTER_BOUND);
+
+        let exit = tokio::time::timeout(OBSERVATION_BOUND, lifetime)
+            .await
+            .expect("the lifetime ends once the bound elapses")
+            .expect("the lifetime task joins")
+            .expect("a fail-stop is never Err");
+        assert!(
+            matches!(
+                exit,
+                ServeExit::SharedGuestNetworkFailStop { cleanup: FailStopCleanup::AbandonedAtExit, .. }
+            ),
+            "shutdown is abandoned when ten seconds elapse on the injected clock: {exit:?}"
+        );
+        assert_eq!(exit.exit_code(), 1, "an abandoned fail-stop shutdown still maps to exit status 1");
+    }
+
+    /// A fail-stop shutdown that ends inside the bound with a typed error is still
+    /// `DrainedBeforeExit` (the error is logged, never returned) and exits with status 1.
+    /// New observable: the source never drove the error branch of `fail_stop`.
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn a_fail_stop_shutdown_that_ends_with_a_typed_error_is_still_drained_before_exit() {
+        let clock = RecordingClock::new();
+        let (signals, _driver) = driven_signals();
+        let (request_tx, handle) = ScriptedHandle::new(&clock, Ending::TypedErrorAfterBoundArmed);
+        request_tx.send(ip_rules_request()).expect("the handle is alive");
+
+        let exit = tokio::time::timeout(
+            OBSERVATION_BOUND,
+            ServeLifetime::new(signals, Arc::new(clock.clone())).run_with(
+                handle,
+                ScriptedHandle::requested,
+                ScriptedHandle::shutdown,
+            ),
+        )
+        .await
+        .expect("the lifetime ends")
+        .expect("a fail-stop never returns the shutdown error");
+
+        assert!(
+            matches!(
+                exit,
+                ServeExit::SharedGuestNetworkFailStop { cleanup: FailStopCleanup::DrainedBeforeExit, .. }
+            ),
+            "a typed shutdown error inside the bound is DrainedBeforeExit: {exit:?}"
+        );
+        assert_eq!(exit.exit_code(), 1);
+    }
+}
+```
+
+Placement: the crate default host_pure. The typed-error construction `ServerShutdownError::Mtls(MtlsInterceptOwnerShutdownError { failures: Vec::new() })` is public from the CLI crate (DESIGN note, verified against `lib.rs:2847-2860` and `mtls_intercept_worker.rs:284-287`).
+
+### Spec-only: scripted tunnel tests (`acceptance/tunnel_cli_surface.rs`, slices 03 and 09)
+
+The tunnel route is `GET /v1/workloads/:id/tunnel?port=<n>` with the upgrade token (`http_client.rs:299-327`). Bodies use the helper shape pinned in "Test-support shapes". They carry the file's existing host_pure placement and run in the default lane.
+
+```rust
+const BOUND: Duration = Duration::from_secs(30);
+
+fn tunnel_args(plane: &ScriptedControlPlane) -> TunnelArgs {
+    TunnelArgs {
+        workload: WorkloadId::new("herdr-box").expect("valid id"),
+        port: ListenPort::new(22).expect("non-zero port"),
+        alloc: None,
+        config_path: plane.config_path(),
+    }
+}
+
+/// A scripted refusal prints nothing to stdout and carries the server's typed message verbatim.
+/// CONTRACT_SHAPE: bounded-change (one scripted answer; stdout is the observed surface).
+#[tokio::test]
+async fn a_scripted_tunnel_refusal_prints_nothing_to_stdout() {
+    for (status, error, message) in [
+        (404_u16, "not_found", "no workload herdr-box; declared services: web"),
+        (409, "tunnel_port_not_declared", "port 22 is not declared; declared ports: 8080"),
+    ] {
+        let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+        plane.on(
+            "GET",
+            "/v1/workloads/:id/tunnel",
+            Answer::Json {
+                status,
+                body: format!(r#"{{"error":"{error}","message":"{message}","field":null}}"#),
+            },
+        );
+        let (_stdin_peer, stdin) = tokio::io::duplex(64);
+        let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+
+        let result = tokio::time::timeout(BOUND, tunnel(tunnel_args(&plane), stdin, stdout))
+            .await
+            .expect("the tunnel ends");
+
+        match result {
+            Err(CliError::Tunnel { source: TunnelCliError::Refused { status: got, body } }) => {
+                assert_eq!(got, status);
+                assert_eq!(body.message, message, "the server's message is carried verbatim");
+            }
+            other => panic!("expected a refusal before 101 for {status}, got {other:?}"),
+        }
+        let mut printed = Vec::new();
+        stdout_peer.read_to_end(&mut printed).await.expect("stdout closes");
+        assert!(printed.is_empty(), "a refusal prints nothing to stdout: {printed:?}");
+    }
+}
+
+/// A2: end of stdin reaches the connection as one `HALF_CLOSE` after the data.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn end_of_stdin_is_sent_to_the_connection_as_half_close() {
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on(
+        "GET",
+        "/v1/workloads/:id/tunnel",
+        Answer::Upgrade(UpgradeScript::EndAfterHalfClose { end: TunnelEnd::Completed }),
+    );
+    let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+
+    let result = tokio::time::timeout(BOUND, tunnel(tunnel_args(&plane), &b"hello"[..], stdout))
+        .await
+        .expect("the session ends");
+
+    assert!(result.is_ok(), "the session ends END(Completed): {result:?}");
+    assert_eq!(
+        plane.client_tunnel_frames(),
+        vec![TunnelFrame::Data(Bytes::from_static(b"hello")), TunnelFrame::HalfClose],
+        "stdin's bytes, then exactly one HALF_CLOSE at end of input"
+    );
+    let mut printed = Vec::new();
+    stdout_peer.read_to_end(&mut printed).await.expect("stdout closes");
+    assert!(printed.is_empty());
+}
+
+/// A2: the two directions are independent: a stdin that never yields does not stall what the
+/// connection sends to stdout.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn a_silent_stdin_does_not_stall_what_the_connection_sends_to_stdout() {
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on(
+        "GET",
+        "/v1/workloads/:id/tunnel",
+        Answer::Upgrade(UpgradeScript::SendThenEnd {
+            frames: vec![TunnelFrame::Data(Bytes::from_static(b"banner\n"))],
+            end: TunnelEnd::Completed,
+        }),
+    );
+    let (_stdin_peer, stdin) = tokio::io::duplex(64); // never written, never closed
+    let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+
+    let result = tokio::time::timeout(BOUND, tunnel(tunnel_args(&plane), stdin, stdout))
+        .await
+        .expect("the session ends although stdin is silent");
+
+    assert!(result.is_ok(), "the session ends END(Completed): {result:?}");
+    let mut printed = Vec::new();
+    stdout_peer.read_to_end(&mut printed).await.expect("stdout closes");
+    assert_eq!(printed, b"banner\n", "the connection's bytes reach stdout verbatim");
+}
+
+/// A1: a connection that ends after 101 with no `END` is a lost connection, not a clean ending.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn a_scripted_upgrade_then_drop_maps_to_connection_lost() {
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("GET", "/v1/workloads/:id/tunnel", Answer::Upgrade(UpgradeScript::DropAfter101));
+    let (_stdin_peer, stdin) = tokio::io::duplex(64);
+    let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+
+    let result = tokio::time::timeout(BOUND, tunnel(tunnel_args(&plane), stdin, stdout))
+        .await
+        .expect("the session ends");
+
+    assert!(
+        matches!(result, Err(CliError::Tunnel { source: TunnelCliError::ConnectionLost })),
+        "a drop with no END is ConnectionLost: {result:?}"
+    );
+    let mut printed = Vec::new();
+    stdout_peer.read_to_end(&mut printed).await.expect("stdout closes");
+    assert!(printed.is_empty());
+}
+```
+
+`TunnelFrame` derives `Debug, Clone, PartialEq, Eq` (`tunnel/wire.rs:12`), so the `assert_eq!` compiles as written. A2's "stdout empty" in the half-close test is an assertion about the scripted answer, which sends only `END`.
+
+### Spec-only: `placement_lint.rs` end shape (slice 10)
+
+This is the full `#[cfg(test)] mod tests` of the end shape: the three allowlist-only tests and `LISTED` are gone; `scan` takes no allowlist; `scan_cli_sources(&sources)` takes no allowlist; the two rewritten tests assert the stricter outcomes of OQ-8. Tests that already passed `&[]` are listed verbatim minus the argument. The crafter places this text and removes the production code it no longer compiles with; it does not edit the assertions.
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UNLISTED: &str = "crates/overdrive-cli/tests/integration/unlisted.rs";
+
+    const BOOTS: &str = "async fn t() { let _ = run_server(config, adapters).await; }";
+    const SCRIPTED: &str = "// boots nothing; run_server is only named here\n\
+        /// `serve_fixture` in a doc comment\n\
+        mod serve_fixture;\n\
+        async fn t() { let reason = \"run_server\"; scripted_control_plane().await; }";
+
+    fn scan(files: &[(&str, &str)]) -> Vec<String> {
+        let sources: Vec<(String, String)> =
+            files.iter().map(|(path, source)| ((*path).to_owned(), (*source).to_owned())).collect();
+        scan_cli_sources(&sources).expect("sources tokenize")
+    }
+
+    #[test]
+    fn a_file_that_starts_the_server_is_reported_with_the_rule_and_remedy() {
+        let findings = scan(&[(UNLISTED, BOOTS)]);
+
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].starts_with(&format!("cli-test-starts-server {UNLISTED} ")));
+        assert!(findings[0].contains("tests/conformance"));
+    }
+
+    #[test]
+    fn every_server_boot_surface_is_detected() {
+        for boot in [
+            "async fn t() { run_server(config, adapters).await; }",
+            "async fn t() { serve::run(args).await; }",
+            "async fn t() { run_with_adapters(args, fs, build).await; }",
+            "use overdrive_control_plane::ServerConfig;\nfn c() { ServerConfig::new(); }",
+        ] {
+            assert_eq!(scan(&[(UNLISTED, boot)]).len(), 1, "{boot}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_reaches_the_boot_through_a_support_module_is_reported() {
+        let support = "crates/overdrive-cli/tests/integration/lane_support.rs";
+        let user = "use super::lane_support::Lane;\nasync fn t() { Lane::boot().await; }";
+
+        let findings = scan(&[(support, BOOTS), (UNLISTED, user)]);
+
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings.iter().any(|f| f.starts_with(&format!("cli-test-starts-server {support} "))));
+        assert!(findings.iter().any(|f| f.starts_with(&format!("cli-test-starts-server {UNLISTED} "))));
+    }
+
+    #[test]
+    fn a_module_named_like_a_test_but_not_a_support_module_is_not_a_boot_surface() {
+        let booting = "crates/overdrive-cli/tests/integration/deploy.rs";
+        let user =
+            "use overdrive_cli::commands::deploy::deploy;\nasync fn t() { deploy(a).await; }";
+
+        let findings = scan(&[(booting, BOOTS), (UNLISTED, user)]);
+
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].starts_with(&format!("cli-test-starts-server {booting} ")));
+        assert!(!findings.iter().any(|f| f.contains(UNLISTED)), "{findings:?}");
+    }
+
+    #[test]
+    fn a_scripted_control_plane_comments_strings_and_a_module_declaration_pass() {
+        assert_eq!(scan(&[(UNLISTED, SCRIPTED)]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_tls_stacks_own_server_config_is_not_the_servers() {
+        let source = "use rustls::ServerConfig;\nfn c() { ServerConfig::builder(); }";
+
+        assert_eq!(scan(&[(UNLISTED, source)]), Vec::<String>::new());
+    }
+
+    /// The standing guard: no file under `crates/overdrive-cli/tests` starts the server.
+    #[test]
+    fn the_workspace_cli_tests_hold_to_the_rule() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(CLI_TESTS_DIR);
+        let mut sources = Vec::new();
+        read_rust_sources(&dir, &mut sources).expect("the CLI's tests read");
+        let sources: Vec<(String, String)> = sources
+            .into_iter()
+            .map(|(path, source)| {
+                let relative = path
+                    .split_once(CLI_TESTS_DIR)
+                    .map_or_else(|| path.clone(), |(_, rest)| format!("{CLI_TESTS_DIR}{rest}"));
+                (relative, source)
+            })
+            .collect();
+
+        let findings = scan_cli_sources(&sources).expect("tokenizes");
+
+        assert_eq!(findings, Vec::<String>::new());
+    }
+}
+```
+
+Before slice 10 the guard test passes only because the allowlist exempts the remaining files; this end shape is RED against any tree where a CLI test still boots the server, which is exactly its purpose (it reports one finding per CLI file that still boots the server, so it is RED on any tree before slice 09 completes).
+
+### Derived: `vsock_density` at 3 VMs (slice 08)
+
+The two source bodies (`vsock_density.rs:192`, `:269`) are re-pointed, not rewritten. Edit set for the acceptance designer: (1) `ATTACHMENTS = 64` becomes `3` and the 600 s bounds become the bound `vsock_walking_skeleton` carries; (2) `Lane` becomes `GuestWorld` (`kill_serve` becomes `GuestWorld::kill`, the next boot becomes `GuestWorld::reboot`); (3) placement becomes `profile = "nested"`; (4) assertions are kept as written: unique per-VM `workload_addr`, unique CIDs, each tag served once from `node_side_addr`, serve-down dial refused with no host-socket reach before and after `kill`, reboot reclaims every VM and re-places the CID set. A guard that the count is a distinct-path count: the first test asserts `distinct attachments == ATTACHMENTS` and `ATTACHMENTS >= 3` so shrinking it to 2 (a pair, which does not distinguish "unique" from "a pair") fails.
+
+### Contract only: the `vsock-density` benchmark family (slice 08)
+
+Pinned by DESIGN "OQ-5" and not restated. The observables DELIVER checks: `#[overdrive_bench(family = "vsock-density", substrate = native, arms = ["attachments"], replicates = 12, profile(name = "attachments-64", ...), metric(name = "last_deploy_to_last_round_trip_ns", unit = ns, ...), smoke(guest = "cgroup-default", profile = "nested"))]` on `fn vsock_density_attachments(rep: &mut Replicate) -> Result<(), ReplicateFailure>`; a replicate whose distinct observed attachments differ from 64 returns `ReplicateFailure` (never zero-filled); a `benchmarks/catalogue.md` row with the five columns; per-replicate timeout 600 s; no baseline or gate. The metric name is pinned here because DESIGN left it open. The body is not authored in DISTILL (Proposal P3).
+
+## Wave: DISTILL / [REF] Test-support shapes (pinned for DELIVER)
+
+Test-support only; no production API. `tests/conformance` shapes extend what DESIGN pinned (`GuestWorld::{boot, kill, reboot, shutdown}`, `assert_kvm_substrate()` contract, `PublicApi::{alloc_status, restart_workload}`, `UpgradeClient`/`TunnelSession`); the rest are DISTILL's.
+
+**`tests/conformance/src/lib.rs`, `PublicApi` (slice 01).**
+
+```rust
+/// `GET /v1/allocs?job=<job>` decoded; `None` on a transport error, a non-success status or a
+/// decode failure (the same total shape as the private `first_row` it replaces).
+pub async fn alloc_status(&self, job: &str) -> Option<AllocStatusResponse>;
+/// `POST /v1/workloads/<id>/restart` with an empty JSON body; the raw response, no assertion.
+/// Callers assert (the gateway world keeps its own `is_success` assertion; `RouteNode::restart` wraps it in `Reply`).
+pub async fn restart_workload(&self, id: &str) -> reqwest::Response;
+```
+
+**`tests/conformance/src/guest_world.rs` (slice 01).** The boot is factored out of `VmLifecycleWorld::boot` into one fn both worlds call.
+
+```rust
+pub struct GuestWorld { /* root tempdir on the staging filesystem, ServerHandle, config and data dirs, Launcher, TraceHistory, CleanupObservation, PublicApi */ }
+pub struct BootOptions {
+    /// Node configuration file body written to `<root>/node.toml` and applied through `load_node_config` (None = none).
+    pub node_file: Option<String>,
+    /// Receives the host adapters; may replace `vm.vmm` / `vm.beacon` (the doubles of `vm_stop_restart_and_vmm_death`).
+    pub adapters: Option<Box<dyn FnOnce(NodeAdapters) -> NodeAdapters + Send>>,
+}
+impl GuestWorld {
+    /// Calls `assert_kvm_substrate()` and `expect_forwarder_module()` first, so a moved test cannot pass without a guest.
+    pub async fn boot(trace: &TraceHistory) -> Self;
+    pub async fn boot_with(trace: &TraceHistory, options: BootOptions) -> Self;
+    pub fn public_api(&self) -> &PublicApi;
+    pub fn config_path(&self) -> &Path;          // <root>/conf/.overdrive/config
+    pub fn data_dir(&self) -> &Path;
+    /// `ServerHandle::kill_for_test` on the running handle; the retained dirs are untouched.
+    pub async fn kill(&mut self);
+    /// `run_server` again over the retained data and config dirs (after `kill` or `shutdown`).
+    pub async fn reboot(&mut self);
+    /// Graceful `ServerHandle::shutdown(deadline)`; the typed result as text.
+    pub async fn shutdown(&mut self) -> Result<(), String>;
+    /// `shutdown` if running, then `CleanupObservation` restored; the shutdown result.
+    pub async fn tear_down(self) -> Result<(), String>;
+}
+```
+
+**`tests/conformance/src/tunnel_client.rs` (slice 09).** As DESIGN pins it: `UpgradeClient::from_trust_config(&Path) -> Result<Self, String>`; `open(&self, workload: &str, port: u16, alloc: Option<&AllocationId>) -> Result<TunnelSession, Refusal>` with `Refusal { status: u16, body: ErrorBody }`; `TunnelSession` splits into a writer (`send_data(&[u8])` chunked at 64 KiB, `half_close()`) and a reader whose `next()` yields `Option<TunnelFrame>` with EOF-without-`END` distinct from `END`; dropping the session is the vanished operator. DISTILL adds only the reader's method name: `pub async fn next_frame(&mut self) -> Result<Option<TunnelFrame>, String>` (`Ok(None)` = EOF with no `END`).
+
+**`tests/conformance/src/{wire_capture.rs, guest_stack.rs}` (slice 08, slice 09).** Moves, unmodified, of the definitions in `guest_stack_mtls_egress.rs:451-1065` and `vsock_support.rs`; no new public shape. `WireCapture::start` and the guards (`EphemeralRangeGuard`, `UplinkGuard`, `PacketCapture`, `ConsoleCapture`, `V6SpiffeVerifier`) keep their signatures; `UplinkGuard` is rebuilt on `overdrive_testing::{netns::NetNs, cidr_lease::TestCidrLease}` (DESIGN row).
+
+**`crates/overdrive-testing` (slice 05).**
+
+```rust
+// vm_fixture additions (bodies are the five CLI duplicates, unified)
+pub fn stage_rootfs_with_extra_binary(staging: &Path, binary: &Path, guest_path: &str) -> io::Result<PathBuf>;
+pub fn stage_rootfs_with_extra_binaries(staging: &Path, binaries: &[(&Path, &str)]) -> io::Result<PathBuf>;
+pub fn build_spin_binary(out_dir: &Path) -> io::Result<PathBuf>;
+pub fn build_static_binary(out_dir: &Path, name: &str, source: &str) -> io::Result<PathBuf>;
+pub fn seal_packet_socket(/* as the CLI copies */);
+pub const PACKET_SOCKET_SEAL_SETTLE: Duration;
+// new module `vmm_process` (pure /proc readers, read-only universe)
+pub fn proc_status_ids(pid: u32) -> io::Result<ProcStatusIds>;
+pub fn proc_limit(pid: u32, name: &str) -> io::Result<ProcLimit>;
+pub fn proc_cmdline_args(pid: u32) -> io::Result<Vec<String>>;
+pub fn thread_seccomp_mode(pid: u32, tid: u32) -> io::Result<u8>;
+pub fn thread_names(pid: u32) -> io::Result<BTreeMap<u32, String>>;
+pub fn find_cloud_hypervisor_pid() -> Option<u32>;
+pub fn hypervisor_argv_for_alloc(alloc: &str) -> Option<Vec<String>>;
+pub fn vsock_cid(pid: u32) -> Option<u32>;
+pub fn process_alive(pid: u32) -> bool;
+pub async fn wait_process_gone(pid: u32, bound: Duration) -> bool;
+pub fn no_cloud_hypervisor_process_running() -> bool;
+```
+The parameter and return types above are the contract; the exact signatures are the ones the five CLI copies already have, lifted verbatim (DELIVER lifts, does not redesign: where a copy differs, the version `vm_walking_skeleton.rs`/`vsock_support.rs` carries wins).
+
+**`crates/overdrive-control-plane/tests/common/node_adapters.rs` (slice 03).**
+
+```rust
+pub struct VmPorts {
+    pub vmm: Option<Arc<dyn Vmm>>,                  // replaces `vm.vmm`
+    pub beacon: Option<Arc<dyn BeaconIo + Send + Sync>>, // replaces `vm.beacon`
+}
+pub fn node_adapters_with_vm(config: &ServerConfig, ports: VmPorts) -> NodeAdapters;
+/// Applies the node file through the pub `load_node_config`, then `run_server` over `node_adapters` / `node_adapters_with_vm`.
+pub async fn boot_with_node_file(body: &str) -> (Result<ServerHandle, ControlPlaneError>, TempDir, PathBuf);
+```
+`ServerConfig` here is the control plane's own type in a control-plane test file (the lint scans only `crates/overdrive-cli/tests`). The CP-local `boot`, `deploy_job`, `recording_vmm`, `vm_job` module (private to the CP integration binary) calls `node_adapters_with_vm`; there is exactly one place that replaces `vm.vmm`/`vm.beacon`.
+
+**`crates/overdrive-cli/tests/common/scripted_control_plane.rs` (slice 02, extended in slice 09 by A1).** CLI-private, `#[path]`-included by `acceptance.rs` and `integration.rs`.
+
+```rust
+pub enum TrustCa { Matching, Mismatched }          // Mismatched: the trust triple pins a second CA minted by mint_ephemeral_ca
+pub enum Answer {
+    Json { status: u16, body: String },            // content-type application/json
+    Ndjson { lines: Vec<String> },                 // 200, application/x-ndjson, one line per element
+    Upgrade(UpgradeScript),                        // HTTP/1 upgrade answered 101   (A1, slice 09)
+}
+pub enum UpgradeScript {                           // (A1, slice 09)
+    SendThenEnd { frames: Vec<TunnelFrame>, end: TunnelEnd }, // after 101: write the frames, then END(end)
+    EndAfterHalfClose { end: TunnelEnd },          // read client frames; on HALF_CLOSE write END(end)
+    DropAfter101,                                  // close the connection with no END
+}
+pub struct RecordedRequest { pub method: String, pub path: String, pub query: String, pub body: Vec<u8> }
+pub struct ScriptedControlPlane { /* loopback listener task, tempdir holding the trust triple, request log, upgrade frame log */ }
+impl ScriptedControlPlane {
+    pub async fn start(ca: TrustCa) -> Self;
+    /// Registers (or replaces) the answer for `method` + `path`; `:name` segments capture.
+    pub fn on(&self, method: &'static str, path: &'static str, answer: Answer) -> &Self;
+    pub fn config_path(&self) -> PathBuf;          // <tempdir>/.overdrive/config
+    pub fn requests(&self) -> Vec<RecordedRequest>; // every request served, in order
+    pub fn client_tunnel_frames(&self) -> Vec<TunnelFrame>; // frames the upgrade route decoded from the client
+}
+// Drop aborts the listener; no real server state is read by any scripted test.
+```
+Pinned constraints (DESIGN row): the TLS config comes from `load_server_tls_config(&mint_ephemeral_ca())`; the file never spells the identifier `ServerConfig` and names no boot token; the upgrade route goes through the same axum-server stack unless V6 forces a raw tokio-rustls listener (which takes the inferred config and spells no `ServerConfig` either). `placement-lint` on the helper is the check.
+
+## Wave: DISTILL / [REF] Test placement
+
+| Destination | Placement declaration | Gate |
+|---|---|---|
+| CLI-S files in `tests/{acceptance,integration}/` | `placement!(host_pure)` per module (the three scripted files already carry it) | the `integration-tests` file gate only where the file already has it; no `kvm-tests` |
+| CLI-U modules in `src/` | the crate default `overdrive_test_default!(host_pure)` | `cfg(test)`; node-file module also `integration-tests` |
+| Control plane | `#[overdrive_test(guest = "cgroup-default"[, profile = "nested-launch"])]` when the body calls `run_server` over `NodeAdapters::host`; `placement!(host_pure)` for an in-process handler test with no boot | `integration-tests`; `kvm-tests` kept where the source test had it |
+| Host | `#[overdrive_test(guest = "cgroup-default", profile = ...)]` as `vsock_vmm_device.rs:701` | `kvm-tests` |
+| Conformance | `#[overdrive_test(guest = "cgroup-default", profile = "<source profile>")]`, `volume_survives` keeps `volume-pool`, `vsock_density` uses `nested` | `integration-tests` only |
+| Conformance lib (`wire_capture.rs`, `guest_stack.rs` test modules) | `overdrive_test_default!(host_pure)` in `tests/conformance/src/lib.rs` (to be added with the first lib test) | none |
+| Guest placements | never `native_launcher` (SC3); `host_pure` only where the body has no node-global effect |
+
+The `placement-lint` recorded 0 findings on the working tree with the new `serve.rs` modules (Metal run `aa8815cc...`).
+
+## Wave: DISTILL / [REF] DELIVER ownership split
+
+The acceptance designer (`nw-acceptance-designer`) owns every test body, every move, split and rewrite of a test, and all test-support (`overdrive-testing`, `tests/conformance/src`, CP `tests/common`, `crates/overdrive-cli/tests/common`). The software crafter (`nw-software-crafter`) owns production code and config the design names: the Gap 1 `run_with` plus the Kill-path deletion, `xtask/src/placement_lint.rs` allowlist/rule deletions, the CLI `Cargo.toml` pruning and the nextest catch-all removal, the guidance text edits. The crafter never writes, completes or weakens an acceptance body (`testing.md` § "RED acceptance scaffolds and activation").
+
+Cross-cutting rule (Proposal P5): per-slice deletions of **allowlist entries** and of **nextest module filters that name the moved files** ride with the designer's move commit, because they are the move's own test-selection data and the commit is green only with them (`the_workspace_cli_tests_hold_to_the_rule` and the `stale-cli-server-boot-allowlist` rule fail on an entry whose file is gone). The crafter's `placement_lint.rs` work is the end-shape deletion in slice 10.
+
+| Slice | Step | Executor | Work |
+|---|---|---|---|
+| 01 | 01-a | designer | `PublicApi::{alloc_status, restart_workload}`; re-point `RouteNode::restart`, the gateway world's `restart_workload`, `VmLifecycleWorld`'s status parsing; factor the boot; `GuestWorld`; record O-wall before |
+| 01 | 01-b | designer | move files 21, 23, 32; delete the sources, `mod` lines, 3 allowlist entries, matching nextest filters; per-binary `slow-timeout` for any new conformance binary whose bound exceeds the default; record O-wall after; each test RED with its stimulus withheld, then GREEN, on native Metal |
+| 02 | 02-a | designer | `common/scripted_control_plane.rs` (JSON, NDJSON, second CA); re-point the three inline copies; convert files 1, 3, 4, 5, 11, 12; CP parts `submit_service_vm_driver_intent`, `submit_udp_service_intent`; delete sources/entries (33 → 27) |
+| 02 | 02-b | designer | files 2, 6; CP `cluster_status_booted_registry`; (27 → 25) |
+| 03 | 03-a | designer | `node_adapters_with_vm`, CP `boot_with_node_file` and the CP-local `boot`/`deploy_job`/`recording_vmm`/`vm_job` module; files 10 (delete only: the CLI-U test is already landed), 16, 24, 25, `guest_activation_bound`, `nested_virtualization_admission` (25 → 20) |
+| 03 | 03-b | designer | files 7, 19, 20 incl. the CLI-S tunnel refusal test (18) |
+| 04 | 04-a | designer | file 8, the CONF `public_ingress_gateway.rs`, CP `gateway_status_wire.rs` (18 → 17) |
+| 05 | 05-a | designer | promote `vm_fixture` additions and `vmm_process`; re-point `shared_staging_root` importers; relocate the CLI-only helpers into `vsock_support.rs` |
+| 05 | 05-b / 05-c | designer | file 14, then file 15 (17 → 15) |
+| 06 | 06-a | designer | file 13 → `vm_reclamation.rs` (15 → 14) |
+| 07 | 07-a | designer | files 31 (incl. the CLI-S table test), 33, 34 (14 → 11) |
+| 08 | 08-a | designer | move 17, 35 (3 VMs), 36, 22 (+ `wire_capture`/`guest_stack` modules); CP `shared_network_fail_stop_real_nft`; delete `kill_serve_owner` and `Lane::kill_serve` (their only callers have left) |
+| 08 | 08-b | **crafter** | private `ServeLifetime::run_with`; `run` delegates; delete `ServeSignal::Kill` (+ `as_str` arm), `ServeExit::Killed` (+ `exit_code` arm), the `Kill` arm of `stop`, `ServeHandle::kill_for_test`, in one commit; precondition `grep -rn 'ServeSignal::Kill\|ServeExit::Killed\|kill_for_test\|kill_serve' crates/overdrive-cli` shows production uses only; no public item changes, no `cfg` on production code, no new trait in the API |
+| 08 | 08-c | designer | move the doubles into `serve_lifetime.rs`, paste the four CLI-U bodies ("New tests"), delete file 30 and `serve_lifetime_support.rs` (11 → 6) |
+| 08 | 08-d | designer | `vsock-density` family and catalogue row, once Proposal P3 is ruled |
+| 09 | 09-a | designer | A1 upgrade route in the helper; the four scripted tunnel tests; `UpgradeClient`/`TunnelSession` |
+| 09 | 09-b | designer | files 26, 27, 29; delete fixtures 18, 28, 9 with their last importer (6 → 0) |
+| 10 | 10-a | **crafter** | `placement_lint.rs` end shape (the pre-authored test module, verbatim), guidance edits 1-7, the nextest CLI catch-all, CLI `Cargo.toml` dev-dependency and `kvm-tests = []` pruning (each decided by compile) |
+| 10 | 10-b | designer | K1-K5 greps and the accounting check against `baseline-inventory.md` |
+
+DESIGN says the `serve_lifetime_support.rs` deletion rides in the same slice-08 commit as `run_with`; it cannot, because file 30 imports it until 08-c. The Kill-path production deletion is one commit (08-b); the support file leaves in 08-c. Both are inside slice 08 and the slice-08 review round sees both.
+
+## Wave: DISTILL / [REF] RED classification
+
+Detail: `distill/red-classification.md`. Summary: this feature moves tests whose behaviour already exists, so almost no test is RED by assertion on today's tree. DISTILL therefore commits no `#[should_panic]` pending scaffold (it would fail, because the body would pass). The kinds, each with its observable:
+
+| Kind | Tests | Observable |
+|---|---|---|
+| GREEN_ON_ARRIVAL, authored and landed | the 5 CLI-U refusal tests in `serve.rs` | pass on native Metal; the probe test shown to fail with its stimulus withheld |
+| SEAM_ABSENT, spec-only | 4 CLI-U lifetime tests; 4 scripted tunnel tests; the 7 lint tests | they do not compile today (no `run_with`, no upgrade route, `scan_cli_sources` takes an allowlist); the first DELIVER paste is GREEN, with the withheld-stimulus RED shown once (SC6) |
+| DERIVED | moves and split parts | the source body is the oracle; each is RED-then-GREEN on native Metal at its destination before the source is deleted |
+
+Gates run on Metal during DISTILL, all against the working tree with the `serve.rs` additions: `cargo nextest run -p overdrive-cli --features integration-tests -E 'test(/refusals_before_the_server_starts/)'` 5 passed; `cargo clippy -p overdrive-cli --all-targets --features integration-tests,kvm-tests -- -D warnings` clean; `cargo xtask placement-lint` exit 0; `cargo fmt -p overdrive-cli` applied. `conformance-lint` and `dst-lint` were not run: no conformance or `core`-class source changed.
+
+## Wave: DISTILL / [REF] Proposals and open items
+
+Numbered, self-contained, none a blocker. Each needs the user's ruling before DELIVER touches it; none is built.
+
+- **P1. A cheaper cover for A2 and the `ConnectionLost` mapping.** `pump_stdin_to_connection` and `pump_connection_to_stdout` (`commands/tunnel.rs:143`, `:177`) are generic over `AsyncRead`/`AsyncWrite`, and `relay_frames` returns `ConnectionLost` on EOF with no `END` (`:207`). Three in-crate `#[cfg(test)]` tests over `tokio::io::duplex` (end of stdin sends `HALF_CLOSE`; a silent stdin does not stall stdout; EOF with no `END` is `ConnectionLost`) compile against today's code with no helper, no A1 route and no V6 risk. Prevents the same failure A2 names; cost: three default-lane tests, no guest. DESIGN's A1 text says "no cheaper alternative keeps the mapping tested": this is one, but it does not exercise the real client plus 101 upgrade, which the approved A1/A2 route does. DISTILL authored the approved shape; the choice is yours. Recommendation: keep the approved route tests for the end-to-end shape and add nothing, unless V6 forces a raw TLS listener, in which case the in-crate tests are the cheaper cover.
+- **P2. A drop id for two assertions of `a_repaired_shared_network_loss_never_ends_serve`.** Its verdicts "the injected clock arms no fail-stop bound while the lifetime waits" and "a later operator SIGINT stops the serve lifetime with exit status 0" have no destination under DESIGN: the control-plane test cannot run `ServeLifetime`. The CLI-U `an_operator_interrupt_stops_a_healthy_serve_with_status_zero` asserts both observables on a healthy handle. Proposed D30: drop both, covered by that test. Alternative: a fifth CLI-U test (`a_fail_stop_request_that_never_arrives_arms_no_bound_and_a_later_interrupt_exits_zero`) holding them with a handle whose request is pending through an interval; cost: one more default-lane test. Recommendation: D30.
+- **P3. The `vsock-density` family body is neither test-support nor pinned by DESIGN.** The bench crate cannot depend on `tests/conformance`, so `GuestWorld` is unavailable; the existing `vm-lifecycle` family boots through `overdrive_cli::commands::{deploy, serve::run_with_adapters}` and carries ~700 lines of private helpers (image, trace, serve boot). A new family needs those either copied or shared. Options: (a) extract the shared helpers into a `pub(crate)` module used by both families (edits an existing, working family); (b) copy what the new family needs (duplication, no change to the old family); (c) put the 64-VM measurement as a third profile on `vm-lifecycle` (DESIGN A5's rejected alternative). Recommendation: (a). The metric name `last_deploy_to_last_round_trip_ns` is pinned in "New tests".
+- **P4. No `#[should_panic]` pending scaffolds.** The task asks that every pending test be RED by assertion; for a relocation of existing behaviour that is not achievable without writing a failing body for behaviour that works. The substitute is the one the DISCUSS ACs already state (AC1.3, SC6): RED with the stimulus withheld, shown once per moved test, GREEN retained. Recommendation: accept.
+- **P5. Who deletes allowlist entries and nextest filters per slice.** See "DELIVER ownership split": the designer's move commit, so each commit is green. Crafter: slice 10 only.
+- **P6. The `run_with` call-site shape.** The four lifetime tests call `run_with(handle, requested, shutdown)` with method paths. The crafter's private signature is its own call (Gap 1), but the call-site shape above is what the pre-authored bodies assume; if the private shape differs, the designer edits one call line per test. Stated so the crafter is told the shape, not left to guess; it adds no public surface.
+- **V6 remains the one unread validation item** (scripted upgrade over rustls). It does not change a pinned shape; if axum-server cannot answer the upgrade the helper uses a raw tokio-rustls listener. V10 (the 64-VM smoke replicate in the nextest budget) remains for DELIVER to measure.
+
+No contradiction between DISCUSS and DESIGN, no unmapped baseline fn, no untracked deferral or scope limitation was found. No GitHub issue was created.
+
+## Wave: DISTILL / [REF] User rulings on the DISTILL proposals (2026-12-28)
+
+The user approved everything. Each proposal takes its recommendation:
+
+- **P1:** keep the approved route-based A1/A2 tests. The in-crate `duplex` alternative applies only if V6 forces a raw TLS listener.
+- **P2:** add drop **D30**. The CLI-U interrupt test covers both CLI-owned verdicts of `a_repaired_shared_network_loss_never_ends_serve`: no bound is armed while waiting, and a later SIGINT exits 0.
+- **P3:** (a). Extract the shared `vm-lifecycle` helpers so the `vsock-density` family can use them. The metric is `last_deploy_to_last_round_trip_ns`.
+- **P4:** accepted. Moved tests are proven RED once by withholding the stimulus. They carry no `should_panic` scaffold.
+- **P5:** accepted. Each slice deletes its allowlist entries and nextest filters in the move commit itself.
+- **P6:** accepted. The designer adjusts the call line if the crafter's private `run_with` shape differs.

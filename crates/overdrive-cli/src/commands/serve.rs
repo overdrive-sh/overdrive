@@ -324,3 +324,289 @@ fn stripped_server_error(msg: &str) -> String {
     // already in use", "permission denied") is actionable context.
     msg.trim_start_matches("internal: ").to_owned()
 }
+
+/// The refusals `serve` makes before it starts a server. Each test calls
+/// [`run_with_adapters`] over a simulated cgroup filesystem and an adapters
+/// builder that records whether it ran, so no listener, store or guest exists.
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::doc_markdown,
+    reason = "test code: `expect` names the broken precondition; CONTRACT_SHAPE is the contract-shape tag"
+)]
+mod refusals_before_the_server_starts {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use overdrive_sim::SimCgroupFs;
+    use tempfile::TempDir;
+    use tracing::field::{Field, Visit};
+    use tracing::{Event, Subscriber};
+    use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
+    use tracing_subscriber::registry::LookupSpan;
+
+    use super::*;
+
+    /// One structured event: its name and its fields rendered as text.
+    #[derive(Debug, Clone)]
+    struct EventRow {
+        name: String,
+        fields: std::collections::BTreeMap<String, String>,
+    }
+
+    #[derive(Default)]
+    struct FieldText(std::collections::BTreeMap<String, String>);
+
+    impl Visit for FieldText {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_owned(), format!("{value:?}").trim_matches('"').to_owned());
+        }
+        fn record_str(&mut self, field: &Field, value: &str) {
+            self.0.insert(field.name().to_owned(), value.to_owned());
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct EventCollector(Arc<std::sync::Mutex<Vec<EventRow>>>);
+
+    impl EventCollector {
+        fn snapshot(&self) -> Vec<EventRow> {
+            self.0.lock().expect("collector lock").clone()
+        }
+    }
+
+    impl<S> Layer<S> for EventCollector
+    where
+        S: Subscriber + for<'a> LookupSpan<'a>,
+    {
+        fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+            let mut fields = FieldText::default();
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .expect("collector lock")
+                .push(EventRow { name: event.metadata().name().to_owned(), fields: fields.0 });
+        }
+    }
+
+    /// The refusal of a boot that must not succeed.
+    fn refusal(result: Result<ServeHandle, CliError>, what: &str) -> CliError {
+        match result {
+            Err(error) => error,
+            Ok(_) => panic!("{what} must refuse the boot, but it started a server"),
+        }
+    }
+
+    /// Where a refused boot must leave nothing: the operator trust triple is
+    /// written only after the listener binds.
+    fn trust_triple(config_dir: &std::path::Path) -> PathBuf {
+        config_dir.join(".overdrive").join("config")
+    }
+
+    fn args(tmp: &TempDir, node_config: Option<PathBuf>) -> ServeArgs {
+        let data_dir = tmp.path().join("data");
+        let config_dir = tmp.path().join("conf");
+        std::fs::create_dir_all(&data_dir).expect("create data dir");
+        std::fs::create_dir_all(&config_dir).expect("create operator config dir");
+        ServeArgs {
+            bind: "127.0.0.1:0".parse().expect("parse bind"),
+            data_dir,
+            config_dir,
+            node_config,
+            gateway_address: None,
+            gateway_certified_key_id: None,
+            gateway_certificate_chain: None,
+            gateway_private_key: None,
+        }
+    }
+
+    /// Calls `run_with_adapters` with a probe that fails (`probe_fails`) or
+    /// passes, and an adapters builder that records that it ran.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the builder returns the boot's typed `ControlPlaneError` unboxed, as `run_server` does"
+    )]
+    async fn refused_boot(
+        args: ServeArgs,
+        probe_fails: bool,
+    ) -> (Result<ServeHandle, CliError>, bool) {
+        let cgroup_fs = SimCgroupFs::new();
+        if probe_fails {
+            cgroup_fs.inject_round_trip_mismatch();
+        }
+        let builder_ran = Arc::new(AtomicBool::new(false));
+        let ran = Arc::clone(&builder_ran);
+        let result = run_with_adapters(args, Arc::new(cgroup_fs), move |_config, _fs| {
+            ran.store(true, Ordering::SeqCst);
+            Err(ControlPlaneError::internal("the adapters builder must not run", "refused boot"))
+        })
+        .await;
+        (result, builder_ran.load(Ordering::SeqCst))
+    }
+
+    /// `serve` refuses to start when the cgroupfs probe fails: the typed
+    /// `ProbeRefused`, the `health.startup.refused` event naming the probe,
+    /// the adapters builder never called, no trust triple written.
+    /// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data
+    /// and operator-config directories as they were).
+    #[tokio::test(flavor = "current_thread")]
+    async fn serve_refuses_to_start_when_cgroup_fs_probe_fails() {
+        let tmp = TempDir::new().expect("tempdir");
+        let collector = EventCollector::default();
+        let _trace_guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry().with(collector.clone()),
+        );
+        let serve_args = args(&tmp, None);
+        let config_dir = serve_args.config_dir.clone();
+
+        let (result, builder_ran) = refused_boot(serve_args, true).await;
+
+        let error = refusal(result, "a failed cgroupfs probe");
+        assert!(
+            matches!(error, CliError::ProbeRefused { .. }),
+            "a failed cgroupfs probe must refuse the boot with CliError::ProbeRefused, not a \
+             transport error: {error:?}"
+        );
+        let refused: Vec<EventRow> = collector
+            .snapshot()
+            .into_iter()
+            .filter(|e| e.name == "health.startup.refused")
+            .collect();
+        assert!(
+            refused
+                .iter()
+                .any(|e| e.fields.get("reason").map(String::as_str) == Some("cgroup_fs.probe")),
+            "the refusal must emit health.startup.refused with reason cgroup_fs.probe: {refused:?}"
+        );
+        assert!(!builder_ran, "a refused probe must open no store: the adapters builder never ran");
+        assert!(
+            !trust_triple(&config_dir).exists(),
+            "a refused probe must bind nothing: no trust triple was written"
+        );
+    }
+
+    /// The node-file refusals; each refuses before the probe, any store or any
+    /// bind. The probe is armed to fail, so a refusal that came after the probe
+    /// would surface as `ProbeRefused` and fail the variant check.
+    #[cfg(feature = "integration-tests")]
+    mod node_file {
+        use super::*;
+
+        async fn refused_by_node_file(body: &str) -> (CliError, PathBuf, bool, TempDir, PathBuf) {
+            let tmp = TempDir::new().expect("tempdir");
+            let node_file = tmp.path().join("node.toml");
+            std::fs::write(&node_file, body).expect("write the node configuration file");
+            refused_by_named_file(tmp, node_file).await
+        }
+
+        async fn refused_by_named_file(
+            tmp: TempDir,
+            node_file: PathBuf,
+        ) -> (CliError, PathBuf, bool, TempDir, PathBuf) {
+            let serve_args = args(&tmp, Some(node_file.clone()));
+            let config_dir = serve_args.config_dir.clone();
+            let (result, builder_ran) = refused_boot(serve_args, true).await;
+            let error = refusal(result, "the node file");
+            (error, config_dir, builder_ran, tmp, node_file)
+        }
+
+        fn assert_refused_before_anything_started(
+            error: &CliError,
+            config_dir: &std::path::Path,
+            builder_ran: bool,
+            what: &str,
+        ) {
+            assert!(
+                matches!(error, CliError::NodeConfiguration { .. }),
+                "boot must be refused for {what} by the node file, before the probe: {error:?}"
+            );
+            assert!(!builder_ran, "boot must be refused for {what} before the adapters builder");
+            assert!(
+                !trust_triple(config_dir).exists(),
+                "boot must be refused for {what}, binding nothing: no trust triple was written"
+            );
+        }
+
+        /// AC-3 (Sad): a `[vsock]` beacon port in the reserved range refuses
+        /// boot, naming the file, the `[vsock]` section and the `beacon_port` key.
+        /// CONTRACT_SHAPE: unbounded-preservation.
+        #[tokio::test]
+        async fn sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key() {
+            let (error, config_dir, ran, _tmp, node_file) =
+                refused_by_node_file("[vsock]\nbeacon_port = 80\n").await;
+            assert_refused_before_anything_started(
+                &error,
+                &config_dir,
+                ran,
+                "a reserved [vsock] beacon_port",
+            );
+            let text = error.to_string();
+            assert!(
+                text.contains(&format!("node configuration {}", node_file.display()))
+                    && text.contains("invalid [vsock] section, key beacon_port"),
+                "boot must be refused for a reserved [vsock] beacon_port, naming the file, the \
+                 section and the key: {text}"
+            );
+        }
+
+        /// AC-3 (Sad): an invalid `[node] id` refuses boot naming `[node]` and `id`.
+        /// CONTRACT_SHAPE: unbounded-preservation.
+        #[tokio::test]
+        async fn sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key() {
+            let (error, config_dir, ran, _tmp, _file) =
+                refused_by_node_file("[node]\nid = \"edge 1\"\n").await;
+            assert_refused_before_anything_started(
+                &error,
+                &config_dir,
+                ran,
+                "an invalid [node] id",
+            );
+            let text = error.to_string();
+            assert!(
+                text.contains("invalid [node] section, key id"),
+                "boot must be refused for an invalid [node] id, naming the section and key: {text}"
+            );
+        }
+
+        /// AC-3 (Sad): a malformed `[dataplane]` section refuses boot naming `[dataplane]`.
+        /// CONTRACT_SHAPE: unbounded-preservation.
+        #[tokio::test]
+        async fn sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section() {
+            let (error, config_dir, ran, _tmp, _file) =
+                refused_by_node_file("[dataplane]\nclient_iface = \"eth0\"\n").await;
+            assert_refused_before_anything_started(
+                &error,
+                &config_dir,
+                ran,
+                "a [dataplane] section without backend_iface",
+            );
+            assert!(
+                error.to_string().contains("invalid [dataplane] section"),
+                "boot must be refused for a [dataplane] section without backend_iface, naming it: {error}"
+            );
+        }
+
+        /// AC-3 (Sad): a named file that does not exist refuses boot and the
+        /// error names the path, as "cannot be read" (not as a section fault).
+        /// CONTRACT_SHAPE: unbounded-preservation.
+        #[tokio::test]
+        async fn sad_a_missing_node_file_refuses_boot_naming_the_path() {
+            let tmp = TempDir::new().expect("tempdir");
+            let missing = tmp.path().join("missing.toml");
+            let (error, config_dir, ran, _tmp, _file) =
+                refused_by_named_file(tmp, missing.clone()).await;
+            assert_refused_before_anything_started(
+                &error,
+                &config_dir,
+                ran,
+                "a named file that does not exist",
+            );
+            let text = error.to_string();
+            assert!(
+                text.contains(&format!("node configuration {}: cannot be read", missing.display())),
+                "boot must be refused for a named file that does not exist, naming the path: {text}"
+            );
+        }
+    }
+}
