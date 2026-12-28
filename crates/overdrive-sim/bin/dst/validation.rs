@@ -1,6 +1,6 @@
 //! The Quint validation offering by cadence: which traces of which runs are offered, what Quint said, and the refusal when `quint` cannot be probed.
 
-use crate::cli::{Args, Mode};
+use crate::cli::{Args, Limit, Mode};
 use crate::failure::{FailureKind, FailureRecord, reproduce_replay};
 use crate::quint::Quint;
 use crate::quint::Validation as TraceValidation;
@@ -9,14 +9,17 @@ use crate::seed::{SeedRun, reproduce_seed};
 use crate::summary::{Console, Outcome, QuintReport, dst_artifact_dir};
 use color_eyre::eyre::Result;
 use overdrive_sim::{
-    Invariant, InvariantStatus, NotValidated, RootSeed, RunReport, ScheduleFile, ScheduleFileError,
-    SpecCoverage, SpecRun, spec::SpecBinding, spec_coverage,
+    Invariant, InvariantStatus, RootSeed, RunReport, ScheduleFile, ScheduleFileError, SpecCoverage,
+    SpecRun, spec::SpecBinding, spec_coverage,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
+
+/// The reason a fresh trace still queued when the deadline passed is not validated.
+pub const BUDGET_EXHAUSTED: &str = "budget exhausted";
 
 /// Whether the trace of the fresh seed at `index` is validated: every Nth, the first included;
 /// `0` validates none.
@@ -29,40 +32,6 @@ pub const fn validates_stored_schedule(validate_every: u64) -> bool {
     validate_every != 0
 }
 
-/// Wall time one concurrent batch of a binding's chunks of twenty runs is expected to take, for
-/// the budget's reserve. Source: the fits in `spike/findings-quint-chunk-throughput.md` (metal,
-/// quint 0.32.0): gateway 1.11 s + 0.155 s per run (4.2 s at 20 runs), volume 3.36 s + 0.253 s
-/// per run (8.5 s at 20 runs). A binding without an entry has no measurement.
-const QUINT_BATCH_WALL_ESTIMATE: [(&str, Duration); 2] = [
-    ("gateway_application", Duration::from_millis(4_200)),
-    ("node_volume", Duration::from_millis(8_500)),
-];
-
-fn batch_wall_estimate(binding: &SpecBinding) -> Duration {
-    QUINT_BATCH_WALL_ESTIMATE.iter().find(|(owner, _)| *owner == binding.owner).map_or_else(
-        || {
-            unreachable!(
-                "spec {} has no QUINT_BATCH_WALL_ESTIMATE: measure its chunk throughput and add it",
-                binding.owner
-            )
-        },
-        |(_, wall)| *wall,
-    )
-}
-
-/// The wall time a sweep keeps back for validating the derived runs already collected, per
-/// binding: `ceil(chunks / jobs)` concurrent batches at the binding's batch wall, summed over the
-/// bindings. No seed starts once the remaining budget no longer covers it.
-pub fn validation_reserve(derived: &[(&'static SpecBinding, usize)], jobs: usize) -> Duration {
-    derived
-        .iter()
-        .map(|(binding, runs)| {
-            let batches = runs.div_ceil(MAX_RUNS_PER_CHUNK).div_ceil(jobs.max(1));
-            batch_wall_estimate(binding).saturating_mul(u32::try_from(batches).unwrap_or(u32::MAX))
-        })
-        .sum()
-}
-
 /// Where a trace came from, and so how its failure reproduces.
 #[derive(Debug, Clone)]
 pub enum Origin {
@@ -72,11 +41,78 @@ pub enum Origin {
     File(PathBuf),
 }
 
-/// A spec-covered trace of a passing scenario, awaiting its verdict.
+impl Origin {
+    /// Where a trace sorts in a report: files by path, then seeds by `RootSeed` value.
+    fn sort_key(&self) -> (u8, &Path, u64) {
+        match self {
+            Self::File(path) => (0, path, 0),
+            Self::Seed(seed) => (1, Path::new(""), seed.get()),
+        }
+    }
+}
+
+/// A spec-covered trace of a passing scenario: its key, and what Quint said once it has.
 pub struct PendingTrace {
     pub origin: Origin,
     pub scenario: String,
-    pub trace: Result<SpecRun, NotValidated>,
+    verdict: Option<TraceValidation>,
+}
+
+impl PendingTrace {
+    fn sort_key(&self) -> (u8, &Path, u64, &str) {
+        let (kind, path, seed) = self.origin.sort_key();
+        (kind, path, seed, &self.scenario)
+    }
+}
+
+/// A derived run waiting for a chunk. A corpus entry's or replayed file's run is mandatory: no
+/// deadline stops its chunk.
+struct Queued {
+    slot: usize,
+    run: SpecRun,
+    mandatory: bool,
+}
+
+/// A chunk's worth of queued runs: at most `MAX_RUNS_PER_CHUNK`, all of one binding.
+struct Chunk {
+    items: Vec<Queued>,
+}
+
+/// The derived runs not yet in a chunk, one queue per binding, and the verdicts of the chunks that
+/// ran, each under the slot of the trace it judged.
+struct Queue {
+    waiting: Vec<(&'static SpecBinding, Vec<Queued>)>,
+    judged: Vec<(usize, TraceValidation)>,
+    /// The sweep's limit and start, once a sweep runs: after its deadline no chunk starts for a
+    /// fresh trace.
+    pace: Option<(Limit, Instant)>,
+}
+
+impl Queue {
+    /// The next chunk: the first binding with a full chunk of eligible runs, or, in the final
+    /// drain, with any eligible run. A fresh run is eligible only until the sweep's deadline.
+    fn take_chunk(&mut self, drain: bool) -> Option<Chunk> {
+        let fresh_admitted =
+            self.pace.is_none_or(|(limit, started)| limit.chunk_admitted(started.elapsed()));
+        for (_, queued) in &mut self.waiting {
+            let eligible = queued.iter().filter(|item| item.mandatory || fresh_admitted).count();
+            if eligible < MAX_RUNS_PER_CHUNK && !(drain && eligible > 0) {
+                continue;
+            }
+            let mut items = Vec::with_capacity(eligible.min(MAX_RUNS_PER_CHUNK));
+            let mut kept = Vec::with_capacity(queued.len());
+            for item in queued.drain(..) {
+                if items.len() < MAX_RUNS_PER_CHUNK && (item.mandatory || fresh_admitted) {
+                    items.push(item);
+                } else {
+                    kept.push(item);
+                }
+            }
+            *queued = kept;
+            return Some(Chunk { items });
+        }
+        None
+    }
 }
 
 /// The spec binding of a scenario the library binds.
@@ -87,52 +123,104 @@ pub const fn binding_of_scenario(scenario: Invariant) -> Option<&'static SpecBin
     }
 }
 
-/// Quint validation across one invocation: which traces are offered, and what Quint said.
+/// The part of a validation the sweep's workers share with the thread that offers traces.
+struct Shared<'quint> {
+    quint: Option<&'quint Quint>,
+    queue: Mutex<Queue>,
+}
+
+impl Shared<'_> {
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queue a derived run for the next chunk of its binding.
+    fn enqueue(&self, item: Queued) {
+        let binding = item.run.binding();
+        let mut queue = self.queue();
+        match queue.waiting.iter_mut().find(|(bound, _)| *bound == binding) {
+            Some((_, queued)) => queued.push(item),
+            None => queue.waiting.push((binding, vec![item])),
+        }
+    }
+
+    /// Run one queued chunk if there is one to run: a full chunk, or any in the final `drain`.
+    /// `false` when nothing was runnable.
+    fn run_chunk(&self, drain: bool) -> bool {
+        let Some(quint) = self.quint else { return false };
+        let Some(chunk) = self.queue().take_chunk(drain) else { return false };
+        let runs: Vec<&SpecRun> = chunk.items.iter().map(|item| &item.run).collect();
+        let mut verdicts = quint.validate_chunk(&runs, true).into_iter();
+        let mut queue = self.queue();
+        for item in &chunk.items {
+            let verdict = verdicts.next().unwrap_or_else(|| {
+                TraceValidation::ToolError("quint gave no verdict for this run".to_owned())
+            });
+            queue.judged.push((item.slot, verdict));
+        }
+        true
+    }
+}
+
+/// Quint validation across one invocation: which traces are offered, what Quint said, and when
+/// each chunk goes out. Offers queue a trace the moment it is derived; the sweep's workers take a
+/// full chunk when one is queued, and `conclude` drains the rest.
 pub struct Validation<'quint> {
     pub quint: Option<&'quint Quint>,
     pub every: u64,
     pub jobs: usize,
-    pub pending: Vec<PendingTrace>,
+    /// Every offered trace, in hand-off order.
+    slots: Vec<PendingTrace>,
+    shared: Arc<Shared<'quint>>,
 }
 
 impl<'quint> Validation<'quint> {
     /// No validation: nothing is offered and nothing is reported.
     #[cfg(test)]
-    pub const fn off() -> Self {
-        Self { quint: None, every: 0, jobs: 1, pending: Vec::new() }
+    pub fn off() -> Self {
+        Self::new(None, 0, 1)
     }
 
-    pub const fn new(quint: Option<&'quint Quint>, every: u64, jobs: usize) -> Self {
-        Self { quint, every, jobs, pending: Vec::new() }
+    pub fn new(quint: Option<&'quint Quint>, every: u64, jobs: usize) -> Self {
+        let queue = Queue { waiting: Vec::new(), judged: Vec::new(), pace: None };
+        Self {
+            quint,
+            every,
+            jobs,
+            slots: Vec::new(),
+            shared: Arc::new(Shared { quint, queue: Mutex::new(queue) }),
+        }
     }
 
-    /// Offer the traces of the passing, spec-covered scenarios of `report` under `origin`.
-    pub fn offer(&mut self, origin: &Origin, report: &RunReport) {
+    /// A sweep under `limit` that started at `started` is about to run: its deadline now stops
+    /// chunks for fresh traces. The handle is what the sweep's workers run chunks through.
+    pub fn pace_by(&self, limit: Limit, started: Instant) -> ChunkWorker<'quint> {
+        self.shared.queue().pace = Some((limit, started));
+        ChunkWorker(Arc::clone(&self.shared))
+    }
+
+    /// Queue the traces of the passing, spec-covered scenarios of `report` under `origin`.
+    fn offer(&mut self, origin: &Origin, report: &RunReport) {
         if self.quint.is_none() {
             return;
         }
+        let mandatory = matches!(origin, Origin::File(_));
         for result in report.invariants.iter().filter(|r| r.status == InvariantStatus::Pass) {
-            if let Some(trace) = &result.spec_trace {
-                self.pending.push(PendingTrace {
-                    origin: origin.clone(),
-                    scenario: result.name.clone(),
-                    trace: trace.clone(),
-                });
+            let Some(trace) = &result.spec_trace else { continue };
+            let slot = self.slots.len();
+            let mut pending = PendingTrace {
+                origin: origin.clone(),
+                scenario: result.name.clone(),
+                verdict: None,
+            };
+            match trace {
+                Err(reason) => {
+                    pending.verdict = Some(TraceValidation::NotValidated(reason.to_string()));
+                }
+                Ok(run) => self.shared.enqueue(Queued { slot, run: run.clone(), mandatory }),
             }
+            self.slots.push(pending);
         }
-    }
-
-    /// The offered traces that derived a run, counted per binding: only those spawn a `quint`
-    /// run. A trace that did not derive one is counted nowhere.
-    pub fn derived(&self) -> Vec<(&'static SpecBinding, usize)> {
-        let mut counts: Vec<(&'static SpecBinding, usize)> = Vec::new();
-        for run in self.pending.iter().filter_map(|pending| pending.trace.as_ref().ok()) {
-            match counts.iter_mut().find(|(binding, _)| *binding == run.binding()) {
-                Some((_, count)) => *count += 1,
-                None => counts.push((run.binding(), 1)),
-            }
-        }
-        counts
     }
 
     /// Offer a fresh seed's report when its index is scheduled.
@@ -149,44 +237,80 @@ impl<'quint> Validation<'quint> {
         }
     }
 
+    /// Validate what is still queued, on `--jobs` workers: every chunk of at most twenty runs of
+    /// one binding, as many as can start. A fresh trace the deadline holds back stays queued.
+    fn drain(&self) {
+        std::thread::scope(|scope| {
+            for _ in 0..self.jobs.max(1) {
+                scope.spawn(|| while self.shared.run_chunk(true) {});
+            }
+        });
+    }
+
     /// Validate what was offered: print what was not validated, and add the failures and the
     /// `quint` summary entry to `outcome`.
-    pub fn conclude(self, outcome: &mut Outcome, console: &mut Console) {
+    pub fn conclude(mut self, outcome: &mut Outcome, console: &mut Console) {
         let Some(quint) = self.quint else { return };
-        let traces: Vec<Result<SpecRun, NotValidated>> =
-            self.pending.iter().map(|p| p.trace.clone()).collect();
-        let verdicts = quint.validate(&traces, true, self.jobs);
-        let (mut validated, mut not_validated) = (0_usize, 0_usize);
+        self.drain();
+        let judged = std::mem::take(&mut self.shared.queue().judged);
+        for (slot, verdict) in judged {
+            self.slots[slot].verdict = Some(verdict);
+        }
+        // A derived run still unjudged was a fresh one the deadline held back.
+        for pending in &mut self.slots {
+            pending
+                .verdict
+                .get_or_insert_with(|| TraceValidation::NotValidated(BUDGET_EXHAUSTED.to_owned()));
+        }
+        self.slots.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        let mut validated = 0_usize;
+        let mut not_validated: BTreeMap<String, usize> = BTreeMap::new();
         let mut tool_errors: BTreeSet<String> = BTreeSet::new();
-        for (pending, verdict) in self.pending.iter().zip(verdicts) {
-            match verdict {
-                TraceValidation::Validated => validated += 1,
-                TraceValidation::NotValidated(reason) => {
-                    not_validated += 1;
+        for pending in &self.slots {
+            match &pending.verdict {
+                None => unreachable!("every slot got a verdict above"),
+                Some(TraceValidation::Validated) => validated += 1,
+                Some(TraceValidation::NotValidated(reason)) => {
+                    *not_validated.entry(reason.clone()).or_default() += 1;
                     console.line(&format!(
                         "quint: {} {} not validated: {reason}",
                         pending.scenario,
                         pending.origin.describe()
                     ));
                 }
-                TraceValidation::Rejected { spec, run, detail, kept } => {
-                    outcome.failures.push(pending.rejected(spec, &run, &detail, kept.as_ref()));
+                Some(TraceValidation::Rejected { spec, run, detail, kept }) => {
+                    outcome.failures.push(pending.rejected(spec, run, detail, kept.as_ref()));
                 }
-                TraceValidation::ToolError(detail) => {
+                Some(TraceValidation::ToolError(detail)) => {
                     if tool_errors.insert(detail.clone()) {
-                        outcome.failures.push(pending.tool_error(&detail));
+                        outcome.failures.push(pending.tool_error(detail));
                     }
                 }
             }
         }
-        if !self.pending.is_empty() {
+        if !self.slots.is_empty() {
             console.line(&format!(
-                "quint {}: {validated} validated, {not_validated} not validated",
-                quint.version()
+                "quint {}: {validated} validated, {} not validated",
+                quint.version(),
+                not_validated.values().sum::<usize>()
             ));
         }
-        outcome.quint =
-            Some(QuintReport { version: quint.version().to_owned(), traces_validated: validated });
+        outcome.quint = Some(QuintReport {
+            version: quint.version().to_owned(),
+            traces_validated: validated,
+            not_validated,
+        });
+    }
+}
+
+/// What a sweep's worker holds to run the full chunks of a validation: it shares the queue the
+/// offers fill.
+pub struct ChunkWorker<'quint>(Arc<Shared<'quint>>);
+
+impl ChunkWorker<'_> {
+    /// Run one full chunk if one is queued and its deadline allows; `false` when none ran.
+    pub fn run_full_chunk(&self) -> bool {
+        self.0.run_chunk(false)
     }
 }
 

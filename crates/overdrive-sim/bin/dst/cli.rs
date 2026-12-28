@@ -21,16 +21,18 @@ pub struct Args {
     /// Sweep: this many fresh seeds derived from a fresh sweep root seed.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub seeds: Option<u64>,
-    /// Sweep: fresh seeds until this much wall time (`45s`, `10m`, `2h`) is spent. The seed in
-    /// flight finishes and at least one seed runs.
+    /// Sweep: fresh seeds until this much wall time (`45s`, `10m`, `2h`) is spent: one deadline for
+    /// the sweep and its Quint validation. Once it passes no seed and no Quint chunk starts, those
+    /// in flight finish, and a fresh trace still queued is reported "not validated: budget
+    /// exhausted". At least one seed runs; corpus and replayed traces are always validated.
     #[arg(long, value_parser = parse_budget)]
     pub budget: Option<Duration>,
     /// Replay one schedule file; never twinned. Conflicts with `--seed`, `--seeds`, `--budget`
     /// and `--only`.
     #[arg(long, value_name = "FILE")]
     pub replay: Option<PathBuf>,
-    /// Seeds run in parallel, and `quint test` processes at once (default: available
-    /// parallelism).
+    /// One bound on concurrent work: seeds in flight plus `quint test` processes in flight never
+    /// exceed it (default: available parallelism).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub jobs: Option<u64>,
     /// Run only the named scenario (e.g. `sim-observation-lww-converges`).
@@ -47,7 +49,7 @@ pub struct Args {
 }
 
 impl Args {
-    /// `--jobs`, or the available parallelism: seed workers and concurrent `quint test` processes.
+    /// `--jobs`, or the available parallelism: the workers that run seeds or `quint test`.
     pub fn worker_jobs(&self) -> usize {
         self.jobs.map_or_else(
             || std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
@@ -119,6 +121,15 @@ impl Limit {
         match self {
             Self::Count(count) => index < count,
             Self::Budget(budget) => index == 0 || elapsed < budget,
+        }
+    }
+
+    /// Whether a chunk for a fresh trace may start after `elapsed` wall time: a count always,
+    /// a budget iff `elapsed < budget`.
+    pub fn chunk_admitted(self, elapsed: Duration) -> bool {
+        match self {
+            Self::Count(_) => true,
+            Self::Budget(budget) => elapsed < budget,
         }
     }
 }

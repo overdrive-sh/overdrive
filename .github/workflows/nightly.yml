@@ -1,9 +1,12 @@
-# Overdrive nightly — full-workspace mutation testing, trend tracking.
+# Overdrive nightly — the DST exploration sweep on a schedule, plus
+# full-workspace mutation testing (started by hand), trend tracking.
 #
-# Scope: nightly soak; NOT gating PRs. Per-PR mutation testing is
-# diff-scoped in ci.yml. The nightly job exists to catch baseline drift
-# that a diff-scoped run cannot see (e.g. a test refactor that weakens
-# assertions on code outside the current PR).
+# Scope: nightly soak; NOT gating PRs. The `dst` job runs on the schedule: it
+# replays the corpus in full and explores fresh seeds for two hours, validating
+# every trace with Quint (ADR-0400). Per-PR mutation testing is diff-scoped in
+# ci.yml. The mutants job exists to catch baseline drift that a diff-scoped
+# run cannot see (e.g. a test refactor that weakens assertions on code
+# outside the current PR); it runs only when this workflow is started by hand.
 #
 # Baseline lives under `mutants-baseline/main/` and is maintained by the
 # platform team — this workflow compares the nightly run against it.
@@ -25,10 +28,13 @@
 
 name: Nightly
 
-# The schedule is disabled for the same reason as ci.yml: hosted runners
-# cannot provide the kernel, KVM and vhost-vsock the suite needs. This
-# workflow can still be started by hand.
+# The schedule runs the `dst` job only: it needs no kernel feature a hosted
+# runner lacks. The mutants job needs the kernel, KVM and vhost-vsock the hosted
+# runners cannot provide (the reason ci.yml has no automatic runs), so it runs
+# only when this workflow is started by hand.
 on:
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -39,8 +45,197 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  bpf-build:
+    name: bpf-build
+    runs-on: ubuntu-latest
+    # Native cold build (toolchain + LLVM 22 + build-std core +
+    # bpf-linker) is a few minutes; warm cache is under one. 20m is a
+    # generous safety net.
+    timeout-minutes: 20
+    env:
+      OVERDRIVE_BPF_NATIVE: "1"
+      # Non-interactive apt for the LLVM-22 + mold installs below
+      # (apt.llvm.org's llvm.sh drives apt-get) so a debconf/needrestart
+      # TTY prompt cannot hang the step.
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+
+      # The apt calls in this job install LLVM 21/22, mold, and the
+      # C/CO-RE build prerequisites below. Mask apt-daily / free the dpkg
+      # lock up front so they cannot block on GitHub's background
+      # apt-daily — the contention that hung the old Lima QEMU install
+      # and, on 2026-08-19, the mold install. The hardened action (mask
+      # the units, wait for — never SIGKILL — an in-flight transaction,
+      # `dpkg --configure -a`, DPkg::Lock::Timeout) is what makes the
+      # mold install below race-proof. Best-effort; never fails the job.
+      - name: Free apt/dpkg lock (avoid LLVM/mold apt install hang)
+        uses: ./.github/actions/free-apt-lock
+
+      - name: Install pinned BPF nightly toolchain (+ rust-src, clippy)
+        # Keep the toolchain date in lockstep with
+        # xtask::BPF_NIGHTLY_TOOLCHAIN and infra/lima/overdrive-dev.yaml.
+        run: |
+          rustup toolchain install nightly-2026-08-05 \
+            --component rust-src --component clippy --profile minimal
+
+      # mold is the linker per .cargo/config.toml for the host triple
+      # (`-fuse-ld=mold` on x86_64-unknown-linux-gnu). The kernel-side
+      # ELF is linked by bpf-linker, but this job's host-target compiles
+      # — xtask, the aya-ebpf proc-macros, bpf-linker itself — link with
+      # mold, and ubuntu-latest does not ship it. Setting
+      # CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="" does NOT strip
+      # the flag (Cargo ignores an empty-string env override, so the
+      # config-file `-fuse-ld=mold` still reaches the linker and the link
+      # fails with `collect2: cannot find 'ld'`), so mold must be present.
+      # free-apt-lock above makes this install race-proof.
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Cache cargo target + ~/.cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "phase-2-bpf-build"
+
+      # bpf-linker links LLVM and MUST match the pinned nightly's LLVM
+      # major (nightly-2026-08-05 == LLVM 22.1.8). apt.llvm.org's current
+      # stable is LLVM 22 — a dedicated repo, NOT the flaky apt-daily
+      # surface that hung the old QEMU install. free-apt-lock above has
+      # already disabled apt-daily for this job.
+      - name: Install LLVM 22 (bpf-linker link target; matches the nightly)
+        run: |
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo bash /tmp/llvm.sh 22
+
+      - name: Install Clang 21 and C/CO-RE build prerequisites
+        run: |
+          sudo bash /tmp/llvm.sh 21
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-21 libbpf-dev
+          BPFTOOL_CANDIDATE="$(apt-cache policy bpftool | awk '$1 == "Candidate:" {print $2}')"
+          if [ -n "${BPFTOOL_CANDIDATE}" ] && [ "${BPFTOOL_CANDIDATE}" != "(none)" ]; then
+            sudo apt-get install -y --no-install-recommends bpftool
+          else
+            sudo apt-get install -y --no-install-recommends \
+              linux-tools-common linux-tools-generic
+            BPFTOOL_BINARY="$(find /usr/lib -path '/usr/lib/linux-tools-*/bpftool' -type f -executable -print -quit)"
+            if [ -z "${BPFTOOL_BINARY}" ]; then
+              echo "linux-tools-generic did not install an executable bpftool" >&2
+              exit 1
+            fi
+            sudo install -m 0755 "${BPFTOOL_BINARY}" /usr/local/bin/bpftool
+          fi
+          command -v bpftool
+          bpftool version
+
+      - name: Verify bpftool can dump readable target-kernel BTF
+        run: |
+          BTF="${OVERDRIVE_BPF_TARGET_BTF:-/sys/kernel/btf/vmlinux}"
+          test -r "${BTF}"
+          bpftool btf dump file "${BTF}" format c >/dev/null
+
+      - name: Install bpf-linker
+        # Pinned to 0.10.4 — the last release on the `llvm-22` feature
+        # (0.11.0 moved to llvm-23, which skews against the LLVM-22
+        # nightly and fails to build without LLVM 23). `--locked` is
+        # mandatory per ADR-0038 §4. LLVM_PREFIX points bpf-linker's
+        # build at the apt.llvm.org LLVM 22. `~/.cargo/bin` is restored
+        # by rust-cache above, so this is a fast no-op on a warm cache.
+        env:
+          LLVM_PREFIX: /usr/lib/llvm-22
+        run: cargo install --locked --version 0.10.4 bpf-linker
+
+      - name: cargo xtask bpf-clippy
+        # Lints the kernel-side `#![no_std] #![no_main]` bin under
+        # `+nightly-2026-08-05 --target bpfel-unknown-none -Z
+        # build-std=core --features build-bpf-target`. The host workspace
+        # clippy job cannot cover this bin (rustc rejects it on the host
+        # triple). OVERDRIVE_BPF_NATIVE keeps it on the host.
+        run: cargo xtask bpf-clippy
+
+      - name: cargo xtask bpf-build
+        # Cross-compiles crates/overdrive-bpf to bpfel-unknown-none and
+        # copies the ELF to the stable path target/bpf/overdrive_bpf.o
+        # (ADR-0038 §3) that the downstream artifact upload publishes.
+        run: cargo xtask bpf-build
+
+      - name: Upload BPF object artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bpf-object
+          path: |
+            target/bpf/overdrive_bpf.o
+            target/bpf/overdrive_guest_bpf.o
+            target/bpf/overdrive_guest_tcp_correlation_candidate_bpf.o
+          retention-days: 14
+          # if-no-files-found: error is load-bearing — without it a
+          # missing artifact silently no-ops and the downstream job
+          # fails with a confusing surface.
+          if-no-files-found: error
+
+  # DST exploration (ADR-0400, Decisions 13 and 15): the corpus replayed in
+  # full, then fresh seeds for two hours on every core, each trace validated
+  # with Quint. One deadline covers the sweep and its validation; work in
+  # flight when it passes finishes, so the job timeout sits above two hours
+  # by the longest unit (one seed, or one chunk holding a `CpCrash`-then-
+  # `Reclaim` run, 37 to 87 s).
+  dst:
+    name: cargo dst (nightly exploration)
+    runs-on: ubuntu-latest
+    needs: bpf-build
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends mold
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "nightly-dst"
+
+      # After the cache restore, which extracts over `target/bpf/`.
+      - name: Download BPF object artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bpf-object
+          path: target/bpf/
+          if-no-files-found: error
+
+      - name: Allow unprivileged binds from port 443
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+
+      - name: Cache Quint toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/quint-toolchain
+          key: quint-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/provision/install-quint.sh') }}
+
+      - name: Install Quint toolchain
+        run: |
+          bash infra/provision/install-quint.sh "$HOME/.cache/quint-toolchain"
+          echo "$HOME/.cache/quint-toolchain/bin" >> "$GITHUB_PATH"
+
+      - name: cargo dst --budget 2h
+        run: |
+          cargo run -p overdrive-sim --bin dst -- \
+            --budget 2h --jobs "$(nproc)" --twin-every 16 --validate-every 1
+
+      - name: Upload DST artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dst-nightly
+          path: target/dst/
+          retention-days: 30
+          if-no-files-found: warn
+
   mutants-workspace:
     name: cargo mutants (full workspace)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 360  # 6h ceiling; full corpus takes as long as it takes
     steps:

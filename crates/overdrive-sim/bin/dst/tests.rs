@@ -14,9 +14,7 @@ use crate::summary::{
     Console, LOG_FILE, Outcome, QuintReport, build_summary, dst_artifact_dir, failure_block_lines,
     finish, git_sha, toolchain, write_artifacts,
 };
-use crate::validation::{
-    Validation, validates_fresh_seed, validates_stored_schedule, validation_reserve,
-};
+use crate::validation::{Validation, validates_fresh_seed, validates_stored_schedule};
 use clap::Parser as _;
 use color_eyre::eyre::Result;
 use overdrive_sim::spec::SpecEffect;
@@ -827,8 +825,8 @@ fn quint_rejected_quint_error_and_refused_failures_exit_one_under_their_own_kind
     }
 }
 
-/// Criterion: `summary.json` gains `quint: {version, traces_validated}`, absent when no
-/// validation ran.
+/// Criterion: `summary.json` gains `quint: {version, traces_validated, not_validated}`, absent when
+/// no validation ran.
 #[test]
 fn summary_json_carries_the_quint_version_and_validated_count_only_when_validation_ran() {
     let seed = RootSeed::new(4);
@@ -837,15 +835,32 @@ fn summary_json_carries_the_quint_version_and_validated_count_only_when_validati
     let without = serde_json::to_value(build_summary(&outcome)).expect("serialises");
     assert!(without.get("quint").is_none(), "no validation, no quint field: {without}");
 
-    outcome.quint = Some(QuintReport { version: "0.33.1".to_owned(), traces_validated: 3 });
+    outcome.quint = Some(QuintReport {
+        version: "0.33.1".to_owned(),
+        traces_validated: 3,
+        not_validated: BTreeMap::from([("budget exhausted".to_owned(), 2)]),
+    });
     let with = serde_json::to_value(build_summary(&outcome)).expect("serialises");
-    assert_eq!(with["quint"], serde_json::json!({ "version": "0.33.1", "traces_validated": 3 }));
-}
+    assert_eq!(
+        with["quint"],
+        serde_json::json!({
+            "version": "0.33.1",
+            "traces_validated": 3,
+            "not_validated": { "budget exhausted": 2 }
+        })
+    );
 
-/// The wall one concurrent batch of `binding` is estimated to take: by contract the reserve for a
-/// single derived run with one job is one batch of that binding (`QUINT_BATCH_WALL_ESTIMATE`).
-fn batch_wall(binding: &'static SpecBinding) -> Duration {
-    validation_reserve(&[(binding, 1)], 1)
+    outcome.quint = Some(QuintReport {
+        version: "0.33.1".to_owned(),
+        traces_validated: 3,
+        not_validated: BTreeMap::new(),
+    });
+    let none_missing = serde_json::to_value(build_summary(&outcome)).expect("serialises");
+    assert_eq!(
+        none_missing["quint"]["not_validated"],
+        serde_json::json!({}),
+        "`not_validated` is an empty object, not absent, when every trace was validated"
+    );
 }
 
 fn gateway() -> &'static SpecBinding {
@@ -854,82 +869,6 @@ fn gateway() -> &'static SpecBinding {
 
 fn volume() -> &'static SpecBinding {
     <VolumeEffect as SpecEffect>::BINDING
-}
-
-/// Criterion (Decision 12): each binding's batch wall estimate is the named constant from the
-/// measured fits for a chunk of twenty runs: the gateway about 4.2 s, the volume about 8.5 s. The
-/// two differ, and the volume's is the longer.
-#[test]
-fn each_binding_has_its_own_batch_wall_estimate_from_the_measured_fit() {
-    let (gateway, volume) = (batch_wall(gateway()), batch_wall(volume()));
-
-    assert!(
-        (Duration::from_secs(4)..=Duration::from_millis(4_500)).contains(&gateway),
-        "the gateway batch wall is about 4.2 s; got {gateway:?}"
-    );
-    assert!(
-        (Duration::from_secs(8)..=Duration::from_secs(9)).contains(&volume),
-        "the volume batch wall is about 8.5 s; got {volume:?}"
-    );
-}
-
-/// Criterion (Decision 12): per binding the reserve is `ceil(chunks / jobs)` batches times the
-/// binding's batch wall, with `chunks = ceil(derived / 20)`: below, at and above one batch, and
-/// with one job. Nothing collected reserves nothing.
-#[test]
-fn a_binding_reserves_ceil_chunks_over_jobs_batches_of_its_batch_wall() {
-    // (derived runs, jobs, expected concurrent batches)
-    let cases: [(usize, usize, u32); 12] = [
-        (0, 4, 0),
-        (1, 4, 1),
-        (20, 4, 1),
-        (21, 4, 1),
-        (80, 4, 1),
-        (81, 4, 2),
-        (160, 4, 2),
-        (161, 4, 3),
-        (21, 1, 2),
-        (20, 1, 1),
-        (100, 1, 5),
-        (41, 64, 1),
-    ];
-    for binding in [gateway(), volume()] {
-        for (derived, jobs, batches) in cases {
-            assert_eq!(
-                validation_reserve(&[(binding, derived)], jobs),
-                batch_wall(binding) * batches,
-                "{} derived runs of {} at --jobs {jobs} is {batches} batch(es)",
-                derived,
-                binding.owner
-            );
-        }
-    }
-}
-
-/// Criterion (Decision 12): the reserve of several bindings is the sum of each binding's own
-/// batches at its own batch wall, whatever order the counts are given in; a binding with no
-/// collected derived run holds none.
-#[test]
-fn the_reserve_sums_each_bindings_batches_at_its_own_batch_wall() {
-    let (gateway, volume) = (gateway(), volume());
-
-    // gateway: 21 runs = 2 chunks = 1 batch at 4 jobs; volume: 81 runs = 5 chunks = 2 batches.
-    let expected = batch_wall(gateway) + batch_wall(volume) * 2;
-    assert_eq!(validation_reserve(&[(gateway, 21), (volume, 81)], 4), expected);
-    assert_eq!(validation_reserve(&[(volume, 81), (gateway, 21)], 4), expected);
-
-    // One job: gateway 2 batches, volume 5.
-    assert_eq!(
-        validation_reserve(&[(gateway, 21), (volume, 81)], 1),
-        batch_wall(gateway) * 2 + batch_wall(volume) * 5
-    );
-
-    assert_eq!(
-        validation_reserve(&[(gateway, 0), (volume, 21)], 4),
-        batch_wall(volume),
-        "a binding with no derived run reserves nothing"
-    );
-    assert_eq!(validation_reserve(&[], 4), Duration::ZERO);
 }
 
 /// Serialises env-var mutation across tests in this module — cargo
@@ -986,4 +925,880 @@ impl Drop for EnvGuard {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Streaming validation under one deadline (Decisions 16 and 17, feature-delta § "Cadence" →
+// "Streaming validation"). Every test below that drives validation runs a stand-in `quint` found
+// through `PATH`: the dst binary starts a process named `quint`, so the stand-in is the only
+// testability boundary there is. It records when each `quint test` starts and ends, how many seed
+// result lines `output.log` held at that moment, and what the module held, and it answers like
+// `quint test` does (a recorded real output is in `tests/fixtures/quint/`).
+// ---------------------------------------------------------------------------------------------
+
+/// The stand-in `quint`. Knobs, all environment variables the test sets:
+/// `FAKE_QUINT_LOG` (call log), `FAKE_QUINT_SEED_LOG` (the `output.log` whose result lines it
+/// counts), `FAKE_QUINT_HOLD_SECS` (every chunk takes this long), `FAKE_QUINT_HOLD_FIRST` (the first
+/// chunk to start waits until `FAKE_QUINT_RELEASE` exists), `FAKE_QUINT_JITTER` (a chunk's duration
+/// varies with its process id, so completion order differs from start order),
+/// `FAKE_QUINT_REJECT_MOD` (a run whose text, run name excluded, hashes to a multiple of the value
+/// is rejected: a verdict that depends on the trace alone) and `FAKE_QUINT_BREAK_RUNS` (a chunk of
+/// exactly this many runs is a tool failure).
+const STAND_IN_QUINT: &str = r#"#!/bin/sh
+now() { date +%s%N; }
+if [ "$1" = "--version" ]; then echo "0.33.1"; exit 0; fi
+for file; do :; done
+seed_lines() { n=$(grep -c '^invariant:' "$FAKE_QUINT_SEED_LOG" 2>/dev/null); echo "${n:-0}"; }
+runs=$(grep -c '^  run trace_' "$file")
+kind=chunk
+if grep -q '\.expect(false)' "$file"; then kind=canary; fi
+module=$(sed -n 's/^  import \([A-Za-z_0-9]*\)\..*/\1/p' "$file" | head -n 1)
+vol=$(grep -c 't_Declare\|t_Wl\|t_Launch' "$file")
+gw=$(grep -c 't_route_\|t_open_connection' "$file")
+printf 'S %s %s %s %s %s %s %s %s\n' "$$" "$(now)" "$kind" "$runs" "$(seed_lines)" "$module" "$vol" "$gw" >> "$FAKE_QUINT_LOG"
+finish() { printf 'E %s %s %s\n' "$$" "$(now)" "$(seed_lines)" >> "$FAKE_QUINT_LOG"; }
+if [ "$kind" = canary ]; then
+  printf '  m\n    ok trace_1 passed 1 test(s)\n    1) trace_2 failed after 1 test(s)\n\n  1) trace_2:\n       Error [QNT508]: Expect condition does not hold true\n'
+  finish; exit 1
+fi
+if [ -n "$FAKE_QUINT_HOLD_FIRST" ] && mkdir "$FAKE_QUINT_HOLD_FIRST" 2>/dev/null; then
+  : > "$FAKE_QUINT_HOLD_FIRST/started"
+  waited=0
+  while [ ! -e "$FAKE_QUINT_RELEASE" ] && [ "$waited" -lt 2400 ]; do sleep 0.05; waited=$((waited + 1)); done
+fi
+if [ -n "$FAKE_QUINT_HOLD_SECS" ]; then sleep "$FAKE_QUINT_HOLD_SECS"; fi
+if [ -n "$FAKE_QUINT_JITTER" ]; then sleep "0.$(( $$ % 4 ))"; fi
+if [ -n "$FAKE_QUINT_BREAK_RUNS" ] && [ "$runs" = "$FAKE_QUINT_BREAK_RUNS" ]; then
+  echo "fake quint: the tool failed"; finish; exit 2
+fi
+report=$(awk -v mod="${FAKE_QUINT_REJECT_MOD:-0}" '
+BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
+function add(text,   k) { for (k = 1; k <= length(text); k++) h = (h * 31 + ord[substr(text, k, 1)]) % 1000003 }
+function close_run() {
+  if (name == "") return
+  if (mod > 0 && h % mod == 0) { nf++; bad[nf] = name } else { print "    ok " name " passed 1 test(s)" }
+  name = ""
+}
+/^  run trace_[0-9]+ = / { close_run(); name = $2; h = 0; text = $0; sub(/^  run trace_[0-9]+ = /, "", text); add(text); next }
+/^}/ { close_run(); next }
+name != "" { add($0) }
+END {
+  close_run()
+  for (i = 1; i <= nf; i++) print "    " i ") " bad[i] " failed after 1 test(s)"
+  print ""
+  for (i = 1; i <= nf; i++) { print "  " i ") " bad[i] ":"; print "       Error [QNT508]: Expect condition does not hold true" }
+}' "$file")
+printf '%s\n' "$report"
+finish
+case "$report" in *failed*) exit 1;; esac
+exit 0
+"#;
+
+/// A scenario with a Quint spec whose every fresh seed derives one gateway run (measured: 100 of
+/// 100 seeds derive; the volume scenarios derive for 7 to 26 of 100 and give the library's "a
+/// schedule row the spec has no action for" for the rest).
+const DERIVING_SCENARIO: &str = "gateway-application-generation-lifecycle-is-safe";
+
+/// A scenario with a Quint spec of the volume binding.
+const VOLUME_SCENARIO: &str = "volume-single-writer";
+
+/// Seeds of the sweeps that must derive more than twenty runs of one binding: two full chunks of
+/// 20 and a short chunk of 10 in the final drain.
+const SWEEP_SEEDS: u64 = 50;
+
+/// `--jobs` bounds in these tests: a sweep's seeds read the whole machine otherwise.
+fn jobs_arg(jobs: usize) -> String {
+    jobs.to_string()
+}
+
+/// Several `std::env` variables set together for the duration of a test, under the module's
+/// environment lock, and restored on drop.
+struct EnvScope {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl EnvScope {
+    fn set(vars: &[(&'static str, std::ffi::OsString)]) -> Self {
+        let lock = ENV_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let saved = vars.iter().map(|(key, _)| (*key, std::env::var_os(key))).collect();
+        for (key, value) in vars {
+            // SAFETY: `ENV_MUTEX` serialises every environment mutation of this module's tests
+            // (see `EnvGuard::set`); the lock is held until `drop` has restored the variables.
+            unsafe { std::env::set_var(key, value) };
+        }
+        Self { saved, _lock: lock }
+    }
+}
+
+impl Drop for EnvScope {
+    fn drop(&mut self) {
+        for (key, prior) in self.saved.iter().rev() {
+            // SAFETY: see `EnvScope::set`; the lock is still held.
+            unsafe {
+                match prior {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+}
+
+/// One `quint test` process the stand-in recorded.
+#[derive(Debug, Clone)]
+struct ChunkCall {
+    started_ns: u128,
+    ended_ns: Option<u128>,
+    /// Runs the module declared.
+    runs: usize,
+    /// Result lines `output.log` held when the process started and when it ended.
+    seed_lines_at_start: usize,
+    seed_lines_at_end: usize,
+    module: String,
+    volume_actions: usize,
+    gateway_actions: usize,
+}
+
+/// A `quint` on `PATH`, a target directory of its own and the knobs of the stand-in.
+struct StandIn {
+    bin: tempfile::TempDir,
+    target: tempfile::TempDir,
+    knobs: Vec<(&'static str, String)>,
+}
+
+impl StandIn {
+    fn new(knobs: &[(&'static str, &str)]) -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let bin = tempfile::tempdir().expect("tempdir for the stand-in quint");
+        let script = bin.path().join("quint");
+        std::fs::write(&script, STAND_IN_QUINT).expect("write the stand-in quint");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("make the stand-in quint executable");
+        let target = tempfile::tempdir().expect("tempdir for the target directory");
+        let knobs = knobs.iter().map(|(key, value)| (*key, (*value).to_owned())).collect();
+        Self { bin, target, knobs }
+    }
+
+    fn call_log(&self) -> std::path::PathBuf {
+        self.bin.path().join("calls.log")
+    }
+
+    fn artifacts(&self) -> std::path::PathBuf {
+        self.target.path().join("dst")
+    }
+
+    fn output_log(&self) -> std::path::PathBuf {
+        self.artifacts().join(LOG_FILE)
+    }
+
+    /// `PATH` finds the stand-in first, the artifacts go under the stand-in's target directory.
+    fn environment(&self) -> EnvScope {
+        let mut path = std::ffi::OsString::from(self.bin.path());
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        let mut vars: Vec<(&'static str, std::ffi::OsString)> = vec![
+            ("PATH", path),
+            ("CARGO_TARGET_DIR", self.target.path().into()),
+            ("FAKE_QUINT_LOG", self.call_log().into()),
+            ("FAKE_QUINT_SEED_LOG", self.output_log().into()),
+        ];
+        vars.extend(self.knobs.iter().map(|(key, value)| (*key, value.into())));
+        EnvScope::set(&vars)
+    }
+
+    /// The startup probe over `bindings` against the stand-in.
+    fn probe(&self, bindings: &[&'static SpecBinding]) -> quint::Quint {
+        quint::Quint::probe(bindings, &self.artifacts()).expect("the stand-in passes the probe")
+    }
+
+    /// The log lines, in the order the processes wrote them.
+    fn log_lines(&self) -> Vec<String> {
+        std::fs::read_to_string(self.call_log())
+            .map(|text| text.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
+
+    /// The chunks (probe canaries excluded), in start order.
+    fn chunks(&self) -> Vec<ChunkCall> {
+        let mut open: BTreeMap<String, ChunkCall> = BTreeMap::new();
+        let mut done: Vec<(usize, ChunkCall)> = Vec::new();
+        let mut order = 0_usize;
+        let mut starts: BTreeMap<String, usize> = BTreeMap::new();
+        for line in self.log_lines() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words.as_slice() {
+                ["S", pid, ns, "chunk", runs, seeds, module, vol, gw] => {
+                    starts.insert((*pid).to_owned(), order);
+                    order += 1;
+                    open.insert(
+                        (*pid).to_owned(),
+                        ChunkCall {
+                            started_ns: ns.parse().expect("a nanosecond stamp"),
+                            ended_ns: None,
+                            runs: runs.parse().expect("a run count"),
+                            seed_lines_at_start: seeds.parse().expect("a line count"),
+                            seed_lines_at_end: 0,
+                            module: (*module).to_owned(),
+                            volume_actions: vol.parse().expect("a count"),
+                            gateway_actions: gw.parse().expect("a count"),
+                        },
+                    );
+                }
+                ["E", pid, ns, seeds] => {
+                    if let Some(mut call) = open.remove(*pid) {
+                        call.ended_ns = Some(ns.parse().expect("a nanosecond stamp"));
+                        call.seed_lines_at_end = seeds.parse().expect("a line count");
+                        done.push((starts[*pid], call));
+                    }
+                }
+                _ => {}
+            }
+        }
+        done.extend(open.into_iter().map(|(pid, call)| (starts[&pid], call)));
+        done.sort_by_key(|(order, _)| *order);
+        done.into_iter().map(|(_, call)| call).collect()
+    }
+
+    /// The most chunks in flight at once, reading the log in the order it was written.
+    fn peak_chunks_in_flight(&self) -> usize {
+        let (mut now, mut peak) = (0_usize, 0_usize);
+        let mut chunk_pids: BTreeSet<String> = BTreeSet::new();
+        for line in self.log_lines() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words.as_slice() {
+                ["S", pid, _, "chunk", ..] => {
+                    chunk_pids.insert((*pid).to_owned());
+                    now += 1;
+                    peak = peak.max(now);
+                }
+                ["E", pid, ..] if chunk_pids.contains(*pid) => now = now.saturating_sub(1),
+                _ => {}
+            }
+        }
+        peak
+    }
+}
+
+use std::collections::BTreeSet;
+
+/// The result lines (`invariant: …`) a log holds.
+fn seed_lines_in(log: &Path) -> usize {
+    std::fs::read_to_string(log)
+        .map_or(0, |text| text.lines().filter(|line| line.starts_with("invariant:")).count())
+}
+
+/// A run of the volume spec whose text depends on `n`: distinct runs for distinct `n`.
+fn volume_run(n: usize) -> overdrive_sim::SpecRun {
+    use overdrive_sim::{ClaimRead, SpecRun, SpecStep};
+
+    let steps: Vec<SpecStep<VolumeEffect>> = (0..=(n % 3))
+        .map(|step| SpecStep {
+            effects: vec![
+                VolumeEffect::Declared,
+                VolumeEffect::LaunchBegun { alloc: u32::try_from((n / 3 + step) % 5 + 1).unwrap() },
+            ],
+            state: if step % 2 == 0 { ClaimRead::Free } else { ClaimRead::Held },
+        })
+        .collect();
+    SpecRun::derive(steps).expect("a declared volume with launches derives")
+}
+
+/// A run of the gateway spec.
+fn gateway_run() -> overdrive_sim::SpecRun {
+    use overdrive_sim::{ApplicationStatusRead, SpecRun, SpecStep};
+
+    SpecRun::derive(vec![SpecStep {
+        effects: vec![GatewayEffect::RouteDeclared],
+        state: ApplicationStatusRead { staged: None, current: None, draining: Vec::new() },
+    }])
+    .expect("a declared route derives")
+}
+
+/// A passing seed whose one scenario carries `trace`.
+fn seed_with_trace(
+    seed: u64,
+    scenario: &str,
+    trace: Result<overdrive_sim::SpecRun, overdrive_sim::NotValidated>,
+) -> SeedRun {
+    let mut result = passing_result(scenario, digest(1));
+    result.spec_trace = Some(trace);
+    let seed = RootSeed::new(seed);
+    SeedRun::new(seed, report_of(seed, vec![result]), &[])
+}
+
+/// One failure as the report orders them: kind, seed, schedule path, scenario, reproduce line.
+type ReportedFailure = (String, Option<u64>, Option<String>, Option<String>, String);
+
+/// What one validation of offered traces reported, with what must not depend on `--jobs`, on the
+/// order of completion or on which chunk carried a trace.
+#[derive(Debug, PartialEq, Eq)]
+struct Reported {
+    /// `(kind, seed, schedule, invariant, reproduce)` per failure, in report order.
+    failures: Vec<ReportedFailure>,
+    /// The `quint …` console lines, in print order.
+    lines: Vec<String>,
+    traces_validated: usize,
+    not_validated: BTreeMap<String, usize>,
+}
+
+/// Validate the traces `offer` hands to a fresh validation at `jobs`, and report what it said.
+fn validate_offered(
+    stand_in: &StandIn,
+    jobs: usize,
+    offer: impl FnOnce(&mut Validation<'_>),
+) -> Reported {
+    let quint = stand_in.probe(&[volume(), gateway()]);
+    let mut validation = Validation::new(Some(&quint), 1, jobs);
+    offer(&mut validation);
+    let log = stand_in.artifacts().join("conclude.log");
+    let mut console = logging_console(&log);
+    let mut outcome =
+        outcome_of(report_of(RootSeed::new(1), vec![passing_result("scenario-a", digest(1))]));
+    validation.conclude(&mut outcome, &mut console);
+    let lines = std::fs::read_to_string(&log)
+        .expect("read the console log")
+        .lines()
+        .filter(|line| line.starts_with("quint"))
+        .map(str::to_owned)
+        .collect();
+    let report = outcome.quint.clone().expect("validation ran, so the summary carries `quint`");
+    Reported {
+        failures: outcome
+            .failures
+            .iter()
+            .map(|failure| {
+                (
+                    failure.kind.as_str().to_owned(),
+                    failure.seed.map(RootSeed::get),
+                    failure.schedule.as_ref().map(|path| path.display().to_string()),
+                    failure.invariant.clone(),
+                    failure.reproduce.clone(),
+                )
+            })
+            .collect(),
+        lines,
+        traces_validated: report.traces_validated,
+        not_validated: report.not_validated,
+    }
+}
+
+/// Contract (Decisions 16 and 17, "The deadline"): `Limit::chunk_admitted(elapsed)` is the pure
+/// deadline rule for a chunk of fresh traces: a count always admits it, a budget admits it iff
+/// `elapsed < budget`, so a chunk never starts at or after the deadline. Oracle: the verdict of the
+/// rule for elapsed times below, at and above the budget. Tier 1. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn a_chunk_for_a_fresh_trace_starts_only_before_the_deadline() {
+    let budget = Limit::Budget(Duration::from_secs(10));
+    assert!(budget.chunk_admitted(Duration::ZERO), "a chunk may start at once");
+    assert!(budget.chunk_admitted(Duration::from_millis(9_999)), "and just before the deadline");
+    assert!(!budget.chunk_admitted(Duration::from_secs(10)), "not at the deadline");
+    assert!(!budget.chunk_admitted(Duration::from_secs(11)), "not after it");
+    assert!(
+        !Limit::Budget(Duration::ZERO).chunk_admitted(Duration::ZERO),
+        "a deadline that has passed before the sweep started admits no fresh chunk"
+    );
+    for elapsed in [Duration::ZERO, Duration::from_secs(3_600)] {
+        assert!(Limit::Count(32).chunk_admitted(elapsed), "a count has no deadline");
+    }
+}
+
+/// Contract (Decisions 16 and 17, "Hand-off"): a seed's derived trace is handed to validation as
+/// soon as the seed is absorbed, so the first `quint test` chunk starts before the last seed of the
+/// sweep finishes. Oracle: the number of seed result lines `output.log` held when the first chunk
+/// started, recorded by the stand-in, against the seeds the sweep ran; `--jobs 1` leaves no seed in
+/// flight beside a chunk. Fault stimulus: none; the sweep derives more than twenty volume runs.
+/// Tier 3 (the binary's own sweep, a stand-in tool). `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_derived_trace_is_validated_while_the_sweep_is_still_running() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let args = Args::parse_from([
+        "dst",
+        "--seeds",
+        &SWEEP_SEEDS.to_string(),
+        "--jobs",
+        "1",
+        "--only",
+        DERIVING_SCENARIO,
+    ]);
+
+    let outcome = crate::run(&args).expect("the sweep runs");
+
+    assert!(outcome.failures.is_empty(), "the stand-in judges every trace: {:?}", outcome.failures);
+    let seeds = seed_lines_in(&stand_in.output_log());
+    assert_eq!(seeds, usize::try_from(SWEEP_SEEDS).unwrap(), "one result line per seed");
+    let chunks = stand_in.chunks();
+    let first = chunks.first().expect("the sweep derives runs, so at least one chunk is validated");
+    assert!(
+        first.seed_lines_at_start < seeds,
+        "no quint chunk started before the sweep ended: the first of {} chunks started with all \
+         {seeds} seed lines printed",
+        chunks.len()
+    );
+}
+
+/// Contract (Decisions 12 and 16, "Chunk formation"): a chunk holds at most 20 runs, all of one
+/// binding; a full chunk of 20 goes out as soon as 20 runs of its binding are queued, and a shorter
+/// chunk only in the final drain, once no more traces can arrive. Oracle: the run counts, modules
+/// and actions of the chunks the stand-in saw, and the seed result lines printed when each
+/// started. Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_full_chunk_leaves_as_soon_as_twenty_runs_are_queued_and_a_short_one_only_in_the_final_drain() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let args = Args::parse_from([
+        "dst",
+        "--seeds",
+        &SWEEP_SEEDS.to_string(),
+        "--jobs",
+        "2",
+        "--only",
+        DERIVING_SCENARIO,
+    ]);
+
+    let outcome = crate::run(&args).expect("the sweep runs");
+
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    let seeds = seed_lines_in(&stand_in.output_log());
+    let chunks = stand_in.chunks();
+    assert!(!chunks.is_empty(), "the sweep derives gateway runs");
+    for chunk in &chunks {
+        assert!(chunk.runs <= 20, "a chunk holds at most 20 runs; got {}", chunk.runs);
+        assert_eq!(chunk.volume_actions, 0, "a gateway chunk holds no volume action");
+        assert_eq!(chunk.module, chunks[0].module, "every chunk of one binding imports one module");
+    }
+    let total: usize = chunks.iter().map(|chunk| chunk.runs).sum();
+    let short: Vec<&ChunkCall> = chunks.iter().filter(|chunk| chunk.runs < 20).collect();
+    assert_eq!(
+        chunks.len() - short.len(),
+        total / 20,
+        "{total} derived runs make {} full chunks, the rest one short chunk",
+        total / 20
+    );
+    assert!(short.len() <= 1, "one binding leaves at most one short chunk; got {}", short.len());
+    for chunk in short {
+        assert_eq!(
+            chunk.seed_lines_at_start, seeds,
+            "a short chunk leaves only in the final drain, after the last seed"
+        );
+    }
+    let early_full =
+        chunks.iter().filter(|chunk| chunk.runs == 20 && chunk.seed_lines_at_start < seeds).count();
+    assert!(
+        early_full >= 1,
+        "a full chunk of 20 must leave as soon as 20 runs are queued, before the sweep ends; \
+         {} full chunks, none before the {seeds}th seed line",
+        total / 20
+    );
+}
+
+/// Contract (Decision 16, "One bound"): seeds in flight plus `quint test` processes in flight never
+/// exceed `--jobs`. Oracle: the peak of chunks in flight, from the order the stand-in logged its
+/// starts and ends, at `--jobs 1` and `--jobs 3`; at `--jobs 1` every chunk is held for a second, and
+/// no seed is absorbed meanwhile beyond the seeds that were in flight when it started (at most two).
+/// The seeds in flight are not observable from outside; a seed that ran beside the held chunk would
+/// print its result line during the hold. Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn seeds_and_quint_chunks_in_flight_never_exceed_jobs() {
+    const SEEDS_IN_FLIGHT_AT_CHUNK_START: usize = 2;
+    for jobs in [1_usize, 3] {
+        let stand_in = StandIn::new(&[("FAKE_QUINT_HOLD_SECS", "1")]);
+        let _env = stand_in.environment();
+        let args = Args::parse_from([
+            "dst",
+            "--seeds",
+            &SWEEP_SEEDS.to_string(),
+            "--jobs",
+            &jobs_arg(jobs),
+            "--only",
+            DERIVING_SCENARIO,
+        ]);
+
+        let outcome = crate::run(&args).expect("the sweep runs");
+
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        let seeds = seed_lines_in(&stand_in.output_log());
+        let chunks = stand_in.chunks();
+        assert!(
+            chunks.iter().any(|chunk| chunk.seed_lines_at_start < seeds),
+            "a quint chunk must be in flight while seeds are still running (--jobs {jobs}); \
+             {} chunks, every one started after the last of {seeds} seed lines",
+            chunks.len()
+        );
+        assert!(
+            stand_in.peak_chunks_in_flight() <= jobs,
+            "--jobs {jobs}: {} chunks in flight at once",
+            stand_in.peak_chunks_in_flight()
+        );
+        if jobs == 1 {
+            for chunk in &chunks {
+                let absorbed = chunk.seed_lines_at_end - chunk.seed_lines_at_start;
+                assert!(
+                    absorbed <= SEEDS_IN_FLIGHT_AT_CHUNK_START,
+                    "--jobs 1 runs one unit at a time: {absorbed} seeds finished while a chunk \
+                     was in flight"
+                );
+            }
+        }
+    }
+}
+
+/// Contract (Decision 16, "The deadline"): with `--budget B`, once the deadline passes no seed
+/// (after seed 0) and no chunk for a fresh trace starts; seeds and chunks in flight run to
+/// completion and their verdicts are reported; every fresh trace still queued is reported not
+/// validated with the reason `budget exhausted`, counted in `quint.not_validated` and printed.
+/// Oracle: the stand-in holds the first chunk past the deadline (released only once the budget has
+/// elapsed since the chunk started, so the deadline has surely passed); then no chunk starts after
+/// the deadline, no seed result line prints beyond the seeds that were in flight, the held chunk's
+/// 20 verdicts are reported, and every selected trace has one verdict or one counted reason.
+/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn work_in_flight_at_the_deadline_finishes_and_nothing_new_starts_after_it() {
+    const BUDGET: Duration = Duration::from_secs(3);
+    let mut stand_in = StandIn::new(&[]);
+    let hold = stand_in.bin.path().join("hold");
+    let release = stand_in.bin.path().join("release");
+    stand_in.knobs.push(("FAKE_QUINT_HOLD_FIRST", hold.to_str().unwrap().to_owned()));
+    stand_in.knobs.push(("FAKE_QUINT_RELEASE", release.to_str().unwrap().to_owned()));
+    let _env = stand_in.environment();
+    let args =
+        Args::parse_from(["dst", "--budget", "3s", "--jobs", "2", "--only", DERIVING_SCENARIO]);
+    let finished = std::sync::atomic::AtomicBool::new(false);
+    let output_log = stand_in.output_log();
+
+    let (outcome, released) = std::thread::scope(|scope| {
+        let helper = scope.spawn(|| {
+            // Wait for the first chunk to start, then let the whole budget elapse before it ends.
+            while !hold.join("started").exists() {
+                if finished.load(std::sync::atomic::Ordering::SeqCst) {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(BUDGET);
+            let lines = seed_lines_in(&output_log);
+            std::fs::write(&release, "").expect("release the held chunk");
+            Some(lines)
+        });
+        let outcome = crate::run(&args).expect("the budgeted sweep runs");
+        finished.store(true, std::sync::atomic::Ordering::SeqCst);
+        (outcome, helper.join().expect("the helper ends"))
+    });
+
+    let seeds = seed_lines_in(&stand_in.output_log());
+    let chunks = stand_in.chunks();
+    let first = chunks.first().expect("a chunk was validated");
+    assert!(
+        first.runs == 20 && first.seed_lines_at_start < seeds,
+        "the first full chunk must start while seeds are still running: first chunk of {} runs \
+         started with {} of {seeds} seed lines",
+        first.runs,
+        first.seed_lines_at_start
+    );
+    let at_release = released.expect("the first chunk was held and released");
+    assert!(
+        seeds - at_release <= 2,
+        "no seed starts after the deadline: {} result lines printed after the release",
+        seeds - at_release
+    );
+    let deadline_latest_ns = first.started_ns + BUDGET.as_nanos();
+    assert!(
+        chunks.iter().all(|chunk| chunk.started_ns <= deadline_latest_ns),
+        "no chunk starts after the deadline"
+    );
+    assert!(first.ended_ns.is_some(), "the chunk in flight at the deadline ran to completion");
+    let report = outcome.quint.expect("validation ran");
+    assert!(report.traces_validated >= 20, "the held chunk's verdicts are reported");
+    let exhausted = report.not_validated.get("budget exhausted").copied().unwrap_or(0);
+    let other: usize = report.not_validated.values().sum::<usize>() - exhausted;
+    assert_eq!(
+        report.traces_validated + exhausted + other,
+        outcome.seeds_run,
+        "every selected trace has one verdict or one counted reason"
+    );
+    let log = std::fs::read_to_string(stand_in.output_log()).expect("output.log");
+    assert_eq!(
+        log.lines().filter(|line| line.ends_with("not validated: budget exhausted")).count(),
+        exhausted,
+        "each trace not validated for the deadline is printed once"
+    );
+}
+
+/// Contract (Decision 16, "The deadline" and "Mandatory traces"): when the deadline has already
+/// passed before the sweep starts (`--budget 0s`), seed 0 still runs, its fresh trace is reported
+/// not validated for `budget exhausted` (counted in `quint.not_validated`, printed as
+/// `quint: <scenario> <origin> not validated: budget exhausted`), and every corpus entry's trace is
+/// still validated and never reported for the deadline. Oracle: the report and the console lines.
+/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_passed_deadline_leaves_the_fresh_trace_not_validated_and_the_corpus_traces_validated() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let corpus = stand_in.target.path().join("corpus");
+    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
+    let entries = [11_u64, 12, 13, 14];
+    for seed in entries {
+        write_planned(&corpus.join(DERIVING_SCENARIO).join(format!("{seed}.toml")), scenario, seed);
+    }
+    let args =
+        Args::parse_from(["dst", "--budget", "0s", "--jobs", "2", "--only", DERIVING_SCENARIO]);
+    let quint = stand_in.probe(&[gateway()]);
+    let mut validation = Validation::new(Some(&quint), 1, 2);
+    let log = stand_in.target.path().join("sweep.log");
+    let mut console = logging_console(&log);
+    let root = RootSeed::new(5);
+
+    let mut outcome = sweep_with_corpus(
+        &corpus,
+        root,
+        Limit::Budget(Duration::ZERO),
+        &args,
+        Instant::now(),
+        &mut console,
+        &mut validation,
+    );
+    validation.conclude(&mut outcome, &mut console);
+
+    assert_eq!(outcome.seeds_run, 1, "seed 0 always runs and no other seed starts");
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    let report = outcome.quint.expect("validation ran");
+    let lines: Vec<String> =
+        std::fs::read_to_string(&log).expect("the log").lines().map(str::to_owned).collect();
+    let fresh = RootSeed::sweep_seed(root, 0);
+    let expected_line =
+        format!("quint: {DERIVING_SCENARIO} seed={fresh} not validated: budget exhausted");
+    assert!(
+        lines.contains(&expected_line) && report.not_validated.get("budget exhausted") == Some(&1),
+        "a fresh trace queued at the deadline must be reported not validated: budget exhausted; \
+         counted {:?}, lines {:?}",
+        report.not_validated,
+        lines.iter().filter(|line| line.starts_with("quint")).collect::<Vec<_>>()
+    );
+    assert!(
+        lines.iter().all(|line| !(line.contains("file=") && line.contains("budget exhausted"))),
+        "a corpus trace is never reported for the deadline"
+    );
+    let other_reasons: usize = report
+        .not_validated
+        .iter()
+        .filter(|(reason, _)| reason.as_str() != "budget exhausted")
+        .map(|(_, count)| *count)
+        .sum();
+    assert_eq!(
+        report.traces_validated + other_reasons,
+        entries.len(),
+        "every corpus entry's trace is validated or has a library reason, whatever the deadline"
+    );
+}
+
+/// Contract (Decision 16, "Without a budget"; "Results"): with no deadline every offered trace is
+/// validated or has a library not-validated reason before the invocation ends, each receives
+/// exactly one verdict, `quint.not_validated` counts each reason and holds no `budget exhausted`
+/// entry, and the console prints one line per not-validated trace and a closing line counting every
+/// reason. Oracle: the report, from fresh seeds, a replayed or corpus file and library reasons.
+/// Tier 1 (offers into the validation queue, a stand-in tool). `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_full_drain_gives_every_queued_trace_one_verdict_and_counts_each_not_validated_reason() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let reason = "an action argument is above the spec's ordinal bound";
+    let file = std::path::PathBuf::from("/corpus/volume-single-writer/9.toml");
+
+    let reported = validate_offered(&stand_in, 4, |validation| {
+        for n in 0..23_u64 {
+            let run = seed_with_trace(
+                100 + n,
+                VOLUME_SCENARIO,
+                Ok(volume_run(usize::try_from(n).unwrap())),
+            );
+            validation.offer_seed(n, &run);
+        }
+        for n in 0..3_u64 {
+            let run = seed_with_trace(
+                200 + n,
+                VOLUME_SCENARIO,
+                Err(overdrive_sim::NotValidated(
+                    "an action argument is above the spec's ordinal bound",
+                )),
+            );
+            validation.offer_seed(23 + n, &run);
+        }
+        validation
+            .offer_file(&file, &seed_with_trace(1, DERIVING_SCENARIO, Ok(gateway_run())).report);
+    });
+
+    assert_eq!(reported.traces_validated, 24, "every derived trace has a verdict");
+    assert_eq!(
+        reported.not_validated,
+        BTreeMap::from([(reason.to_owned(), 3)]),
+        "quint.not_validated must count every not-validated reason, and hold no `budget exhausted`"
+    );
+    let not_validated_lines =
+        reported.lines.iter().filter(|line| line.contains("not validated:")).count();
+    assert_eq!(
+        not_validated_lines, 3,
+        "one `not validated: <reason>` line per not-validated trace"
+    );
+    assert_eq!(
+        reported.lines.last().map(String::as_str),
+        Some("quint 0.33.1: 24 validated, 3 not validated"),
+        "the closing line counts every reason"
+    );
+    assert!(reported.failures.is_empty(), "{:?}", reported.failures);
+}
+
+/// Contract (Decision 16, "Results and determinism"): the same traces validated with `--jobs 1` and
+/// `--jobs 8`, in a different order of completion and offered in a different order (so chunks hold
+/// different runs), give the same verdict kind per `(origin, scenario)` key, the same console
+/// lines, failure list and not-validated counts, ordered by key: files by path, then seeds by
+/// `RootSeed` value, then scenario name. A rejected trace is rejected whichever chunk carries it.
+/// Oracle: the report of three validations of one set of traces, a stand-in rejecting runs by their
+/// text alone. Tier 1. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn verdicts_and_reports_do_not_depend_on_jobs_completion_order_or_the_chunk_that_carries_a_trace() {
+    // (origin, trace) of every offered trace; seeds descend in value so offer order is not key
+    // order, files descend by path.
+    let off_spec = overdrive_sim::NotValidated("a row the spec has no action for");
+    let offers: Vec<(
+        Result<u64, std::path::PathBuf>,
+        Result<overdrive_sim::SpecRun, overdrive_sim::NotValidated>,
+    )> = {
+        let mut offers = Vec::new();
+        for n in 0..24_usize {
+            offers.push((Ok(9_000 - 37 * n as u64), Ok(volume_run(n))));
+        }
+        for n in 0..4_usize {
+            offers.push((Ok(8_000 - 11 * n as u64), Ok(gateway_run())));
+        }
+        for n in 0..3_u64 {
+            offers.push((Ok(7_000 - 5 * n), Err(off_spec.clone())));
+        }
+        for (n, name) in ["c", "b", "a"].iter().enumerate() {
+            let path = std::path::PathBuf::from(format!("/corpus/{VOLUME_SCENARIO}/{name}.toml"));
+            offers.push((Err(path), Ok(volume_run(40 + n))));
+        }
+        offers
+    };
+    let offer_all = |order: &[usize]| {
+        let offers = &offers;
+        let order = order.to_vec();
+        move |validation: &mut Validation<'_>| {
+            for index in order {
+                let (origin, trace) = &offers[index];
+                match origin {
+                    Ok(seed) => {
+                        let run = seed_with_trace(*seed, VOLUME_SCENARIO, trace.clone());
+                        validation.offer_seed(u64::try_from(index).unwrap(), &run);
+                    }
+                    Err(path) => {
+                        let run = seed_with_trace(1, VOLUME_SCENARIO, trace.clone());
+                        validation.offer_file(path, &run.report);
+                    }
+                }
+            }
+        }
+    };
+    let forward: Vec<usize> = (0..offers.len()).collect();
+    let backward: Vec<usize> = forward.iter().rev().copied().collect();
+    let stand_in = StandIn::new(&[("FAKE_QUINT_REJECT_MOD", "3"), ("FAKE_QUINT_JITTER", "1")]);
+    let _env = stand_in.environment();
+
+    let serial = validate_offered(&stand_in, 1, offer_all(&forward));
+    let wide = validate_offered(&stand_in, 8, offer_all(&forward));
+    let reshuffled = validate_offered(&stand_in, 8, offer_all(&backward));
+
+    let rejected = serial.failures.iter().filter(|failure| failure.0 == "quint-rejected").count();
+    assert!(
+        (3..=offers.len() - 3).contains(&rejected),
+        "the stand-in must reject some traces and judge others: {rejected} rejected"
+    );
+    let keys: Vec<(u8, String, u64)> = serial
+        .failures
+        .iter()
+        .map(|failure| match (&failure.2, failure.1) {
+            (Some(path), _) => (0, path.clone(), 0),
+            (None, Some(seed)) => (1, String::new(), seed),
+            (None, None) => (2, String::new(), 0),
+        })
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(
+        keys, sorted,
+        "the failure list must be ordered by key: files by path, then seeds by RootSeed value"
+    );
+    let line_seeds: Vec<u64> = serial
+        .lines
+        .iter()
+        .filter_map(|line| line.split("seed=").nth(1))
+        .filter_map(|rest| rest.split_whitespace().next()?.parse().ok())
+        .collect();
+    assert!(
+        line_seeds.windows(2).all(|pair| pair[0] < pair[1]) && line_seeds.len() == 3,
+        "the console lines must be ordered by key: files by path, then seeds by RootSeed value; \
+         got {:?}",
+        serial.lines
+    );
+    assert_eq!(serial, wide, "--jobs 1 and --jobs 8 report the same");
+    assert_eq!(serial, reshuffled, "a rejected trace is rejected whichever chunk carries it");
+    for chunk in stand_in.chunks() {
+        assert!(
+            chunk.volume_actions == 0 || chunk.gateway_actions == 0,
+            "a chunk holds the runs of one binding, not both: {chunk:?}"
+        );
+        assert!(chunk.runs <= 20, "a chunk holds at most 20 runs: {chunk:?}");
+    }
+}
+
+/// Contract (Decision 16, "Faults"): a `quint test` tool error is a tool error for every run of
+/// that chunk only, attributed to no seed; the other chunks still produce their verdicts and the
+/// worker goes on. Oracle: `Quint::validate_chunk` over a chunk the stand-in cannot judge and a
+/// chunk it can; then a validation of 25 offered runs, the first chunk of 20 unjudgeable. (A panic in
+/// a chunk worker has no seam: the stand-in cannot make the renderer or the spawn panic.) Tier 3.
+/// `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_chunk_the_tool_cannot_judge_is_a_tool_error_for_its_own_runs_only() {
+    let stand_in = StandIn::new(&[("FAKE_QUINT_BREAK_RUNS", "3")]);
+    let env = stand_in.environment();
+    let quint = stand_in.probe(&[volume()]);
+    let runs: Vec<overdrive_sim::SpecRun> = (0..5).map(volume_run).collect();
+    let broken: Vec<&overdrive_sim::SpecRun> = runs[..3].iter().collect();
+    let sound: Vec<&overdrive_sim::SpecRun> = runs[3..].iter().collect();
+
+    let judged_broken = quint.validate_chunk(&broken, false);
+    let judged_sound = quint.validate_chunk(&sound, false);
+
+    assert_eq!(judged_broken.len(), 3, "one verdict per run of the chunk");
+    assert!(
+        judged_broken.iter().all(|verdict| matches!(verdict, quint::Validation::ToolError(_))),
+        "every run of the chunk the tool failed on is a tool error: {judged_broken:?}"
+    );
+    assert_eq!(
+        judged_sound,
+        vec![quint::Validation::Validated, quint::Validation::Validated],
+        "the other chunk still produces its verdicts"
+    );
+
+    drop(env);
+    let broken_twenty = StandIn::new(&[("FAKE_QUINT_BREAK_RUNS", "20")]);
+    let _env_twenty = broken_twenty.environment();
+    let reported = validate_offered(&broken_twenty, 2, |validation| {
+        for n in 0..25_u64 {
+            let run = seed_with_trace(
+                300 + n,
+                VOLUME_SCENARIO,
+                Ok(volume_run(usize::try_from(n).unwrap())),
+            );
+            validation.offer_seed(n, &run);
+        }
+    });
+    assert_eq!(
+        reported.traces_validated, 5,
+        "the chunk of 5 is judged though the chunk of 20 failed"
+    );
+    assert_eq!(reported.failures.len(), 1, "one tool error, deduplicated: {:?}", reported.failures);
+    assert_eq!(reported.failures[0].0, "quint-error");
+    assert_eq!(reported.failures[0].1, None, "a tool error is attributed to no seed");
 }

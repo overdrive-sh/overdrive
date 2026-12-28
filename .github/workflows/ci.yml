@@ -37,9 +37,8 @@
 #   - brief.md §9  (enforcement tooling surface)
 #   - .claude/rules/testing.md  (Tier 1 CI topology + mandatory mutation
 #                                testing kill-rate gate)
-#   - outcome-kpis.md  (K1: DST wall-clock < 60s; K2: lint gate 100%
-#                       effective, 0 false positives; K3: seed reproduces
-#                       bit-for-bit)
+#   - outcome-kpis.md  (K2: lint gate 100% effective, 0 false positives;
+#                       K3: seed reproduces bit-for-bit)
 
 name: CI
 
@@ -198,9 +197,8 @@ jobs:
   #
   # Default feature set only — slow / real-infra tests gated behind the
   # `integration-tests` feature run in the dedicated `integration` job
-  # below. Splitting keeps this job under the K1 wall-clock budget and
-  # lets the slow lane fail independently without blocking unit
-  # feedback.
+  # below. Splitting lets the slow lane fail independently without
+  # blocking unit feedback.
   #
   # Covers:
   #   - Newtype roundtrip proptest (K5, K6)
@@ -494,15 +492,15 @@ jobs:
   # first line; failure block names invariant/seed/tick/host/reproduce;
   # text log + JSON summary uploaded as artifacts regardless of outcome).
   #
-  # Wall-clock budget: 60s per K1. CI job timeout guards against runaway
-  # runs that exceed the guardrail.
+  # The job sweeps 32 seeds (the sensitivity gate's threshold) and validates
+  # every seed's trace with Quint (`--validate-every 1`, ADR-0400, GH #402).
+  # No per-push run exists; this workflow is dispatched by hand.
   # -------------------------------------------------------------------
   dst:
     name: cargo dst
     runs-on: ubuntu-latest
-    # 10 min ceiling — K1 targets <60s; anything close to the ceiling
-    # means the guardrail is broken and the build should fail loudly.
-    timeout-minutes: 10
+    # The job timeout guards against a hung `quint` or a runaway run.
+    timeout-minutes: 30
     # `cargo dst` resolves to `cargo run -p overdrive-sim --bin dst`.
     # `overdrive-sim` depends on `overdrive-control-plane`, which depends
     # on `overdrive-dataplane` — whose build.rs requires
@@ -575,12 +573,25 @@ jobs:
       - name: Allow unprivileged binds from port 443
         run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
 
+      # The `dst` binary validates each trace with `quint test` and refuses
+      # to run without the pinned Quint (>= 0.32.0).
+      - name: Cache Quint toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/quint-toolchain
+          key: quint-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('infra/provision/install-quint.sh') }}
+
+      - name: Install Quint toolchain
+        run: |
+          bash infra/provision/install-quint.sh "$HOME/.cache/quint-toolchain"
+          echo "$HOME/.cache/quint-toolchain/bin" >> "$GITHUB_PATH"
+
       - name: cargo dst
-        # The xtask wrapper writes:
+        # The binary writes:
         #   target/dst/output.log   — full stdout/stderr
         #   target/dst/summary.json — structured summary
         # per ADR-0006 Decision § "Failure-artifact schema".
-        run: cargo dst
+        run: cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every 1
 
       - name: Upload DST artifacts
         # Always upload — a killed or OOM-killed run still contains the

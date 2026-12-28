@@ -4,18 +4,17 @@ use crate::cli::{Args, Limit, Mode};
 use crate::corpus::panic_detail;
 use crate::failure::{FailureKind, FailureRecord};
 use crate::summary::{Console, Outcome, seed_lines};
-use crate::validation::{Validation, validation_reserve};
+use crate::validation::Validation;
 use color_eyre::eyre::Result;
 use overdrive_sim::{
     Harness, Invariant, InvariantStatus, RootSeed, RunReport, SENSITIVITY_MIN_SEEDS, Sensitivity,
-    SpecBinding, TraceDigest, TwinMismatch, TwinnedReport, sensitivity,
+    TraceDigest, TwinMismatch, TwinnedReport, sensitivity,
 };
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
-use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 /// Stack for a seed worker: the timeline drivers hold large futures on the calling thread, and a
@@ -241,7 +240,9 @@ impl SweepLedger {
 }
 
 /// Run a sweep of fresh seeds `RootSeed::sweep_seed(root, i)` on `--jobs` workers, each seed on
-/// its own runtime, then apply the sensitivity gate.
+/// its own runtime, then apply the sensitivity gate. The same workers run the Quint chunks: each
+/// takes a full chunk when one is queued, otherwise the next seed, so seeds and `quint test`
+/// processes in flight never exceed `--jobs`.
 pub fn run_sweep(
     root: RootSeed,
     limit: Limit,
@@ -252,27 +253,24 @@ pub fn run_sweep(
 ) -> Outcome {
     let jobs = args.worker_jobs();
     let next = AtomicU64::new(0);
-    // The derived traces collected so far, per binding: a budgeted sweep keeps back the time to
-    // validate them.
-    let collected: Mutex<Vec<(&'static SpecBinding, usize)>> = Mutex::new(Vec::new());
     let (sender, receiver) = mpsc::channel::<SeedAnswer>();
     let mut ledger = SweepLedger::default();
+    let chunks = validation.pace_by(limit, started);
 
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             let sender = sender.clone();
             let next = &next;
-            let collected = &collected;
+            let chunks = &chunks;
             std::thread::Builder::new()
                 .stack_size(WORKER_STACK_BYTES)
                 .spawn_scoped(scope, move || {
                     loop {
+                        if chunks.run_full_chunk() {
+                            continue;
+                        }
                         let index = next.fetch_add(1, Ordering::SeqCst);
-                        let reserve = validation_reserve(
-                            &collected.lock().unwrap_or_else(PoisonError::into_inner),
-                            jobs,
-                        );
-                        if !limit.admits(index, started.elapsed() + reserve) {
+                        if !limit.admits(index, started.elapsed()) {
                             break;
                         }
                         let seed = RootSeed::sweep_seed(root, index);
@@ -291,7 +289,6 @@ pub fn run_sweep(
             let (run, failures) = absorb(answer, console);
             if let Some(run) = &run {
                 validation.offer_seed(index, run);
-                *collected.lock().unwrap_or_else(PoisonError::into_inner) = validation.derived();
             }
             ledger.record(index, run, failures);
         }

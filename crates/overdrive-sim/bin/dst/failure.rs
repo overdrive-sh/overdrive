@@ -209,7 +209,7 @@ pub fn shrink_rejected_plan(
             .iter()
             .find(|result| result.name == name && result.status == InvariantStatus::Pass);
         quint_still_rejects(result.and_then(|result| result.spec_trace.as_ref()), |run| {
-            verdict_of(quint.validate(&[Ok(run.clone())], false, 1).remove(0))
+            verdict_of(quint.validate(&[Ok(run.clone())], false).remove(0))
         })
     })
 }
