@@ -907,9 +907,9 @@ impl Drop for EnvGuard {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Streaming validation, sized by seed count (feature-delta § "Cadence" →
-// "Streaming validation": no deadline). Every test below that drives validation runs a stand-in `quint` found
-// through `PATH`: the dst binary starts a process named `quint`, so the stand-in is the only
+// Streaming validation, sized by seed count (feature-delta § "Cadence" → "Streaming validation":
+// a sweep ends once every selected trace has its verdict). Every test below that drives validation
+// runs a stand-in `quint` found through `PATH`: the dst binary starts a process named `quint`, so the stand-in is the only
 // testability boundary there is. It records when each `quint test` starts and ends, how many seed
 // result lines `output.log` held at that moment, and what the module held, and it answers like
 // `quint test` does (a recorded real output is in `tests/fixtures/quint/`).
@@ -917,8 +917,8 @@ impl Drop for EnvGuard {
 
 /// The stand-in `quint`. Knobs, all environment variables the test sets:
 /// `FAKE_QUINT_LOG` (call log), `FAKE_QUINT_SEED_LOG` (the `output.log` whose result lines it
-/// counts), `FAKE_QUINT_HOLD_SECS` (every chunk takes this long), `FAKE_QUINT_JITTER` (a chunk's duration
-/// varies with its process id, so completion order differs from start order),
+/// counts), `FAKE_QUINT_HOLD_SECS` (every chunk takes this long), `FAKE_QUINT_JITTER` (a chunk's
+/// duration varies with its process id, so completion order differs from start order),
 /// `FAKE_QUINT_REJECT_MOD` (a run whose text, run name excluded, hashes to a multiple of the value
 /// is rejected: a verdict that depends on the trace alone) and `FAKE_QUINT_BREAK_RUNS` (a chunk of
 /// exactly this many runs is a tool failure).
@@ -1568,8 +1568,9 @@ fn a_chunk_the_tool_cannot_judge_is_a_tool_error_for_its_own_runs_only() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Exploration sized by seed count, no wall-clock budget (feature-delta § "`cargo dst` command
-// surface" and § "Cadence" → "Streaming validation", "No deadline"; Decision 21).
+// Exploration sized by seed count: N seeds run whatever the host's speed (feature-delta
+// § "`cargo dst` command surface" and § "Cadence" → "Streaming validation", "No deadline";
+// Decision 21).
 // ---------------------------------------------------------------------------------------------
 
 /// Contract (feature-delta § "`cargo dst` command surface"): `--budget` does not exist. Whatever
@@ -1637,10 +1638,15 @@ fn sweep_under(stand_in: &StandIn, seeds: u64, jobs: u64, every: u64) -> Outcome
     crate::run(&args).expect("the sweep runs")
 }
 
-/// Corpus entries of the gateway scenario: each is a mandatory trace of the sweep.
+/// The `.toml` corpus entries of the gateway scenario: the stored traces every sweep replays and
+/// validates beside its fresh seeds.
 fn corpus_traces_of_the_gateway_scenario() -> usize {
-    std::fs::read_dir(crate::corpus::corpus_root().join(DERIVING_SCENARIO))
-        .map_or(0, |entries| entries.filter_map(Result::ok).count())
+    std::fs::read_dir(crate::corpus::corpus_root().join(DERIVING_SCENARIO)).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "toml"))
+            .count()
+    })
 }
 
 /// Contract (feature-delta § "`cargo dst` command surface", `--seeds`; § "Streaming validation",
@@ -1698,8 +1704,9 @@ fn seeds_n_explores_exactly_n_fresh_seeds_and_every_selected_trace_has_one_verdi
 /// that holds every chunk for a second delays the invocation's end and changes no verdict and no
 /// count. Oracle: the same sweep against a stand-in that answers at once and one that holds each
 /// chunk 1 s; the seeds run, traces validated, not-validated reasons and failures are equal, every
-/// held chunk's recorded duration is at least the hold, and the chunks are those of 25 runs (20, then
-/// 5 in the final drain). A recorded duration of the stand-in, not a timing assertion on a real
+/// held chunk's recorded duration is at least the hold, and the chunks of both are the same: every
+/// full chunk holds 20 runs, the final drain the remainder (25 fresh traces and the corpus entries
+/// make 20, then the rest). A recorded duration of the stand-in, not a timing assertion on a real
 /// `quint`. Tier 3. `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn a_quint_that_holds_a_chunk_delays_the_end_and_changes_no_verdict_or_count() {
@@ -1726,8 +1733,21 @@ fn a_quint_that_holds_a_chunk_delays_the_end_and_changes_no_verdict_or_count() {
         "every selected trace is judged however long a chunk takes"
     );
     assert!(slow_report.not_validated.is_empty(), "{:?}", slow_report.not_validated);
+    let total = usize::try_from(SEEDS).unwrap() + corpus_traces_of_the_gateway_scenario();
+    let mut expected_sizes = vec![20; total / 20];
+    if !total.is_multiple_of(20) {
+        expected_sizes.push(total % 20);
+    }
+    for (name, stand_in) in [("prompt", &prompt), ("held", &held)] {
+        let mut sizes: Vec<usize> = stand_in.chunks().iter().map(|chunk| chunk.runs).collect();
+        sizes.sort_unstable();
+        expected_sizes.sort_unstable();
+        assert_eq!(
+            sizes, expected_sizes,
+            "the {name} sweep's chunks: full ones of 20, then a drain"
+        );
+    }
     let chunks = held.chunks();
-    assert!(!chunks.is_empty(), "the held sweep validated chunks");
     for chunk in &chunks {
         let held_for = chunk.ended_ns.expect("every chunk ran to completion") - chunk.started_ns;
         assert!(
@@ -1762,6 +1782,51 @@ fn twenty_two_corpus_traces_make_a_chunk_of_twenty_and_a_chunk_of_two_all_valida
     assert_eq!(reported.traces_validated, 22, "every corpus trace has its verdict");
     assert!(reported.not_validated.is_empty(), "{:?}", reported.not_validated);
     assert!(reported.failures.is_empty(), "{:?}", reported.failures);
+}
+
+/// Contract (feature-delta § "Streaming validation", "Hand-off"): a sweep's corpus replay hands
+/// each entry's trace to validation, so every corpus entry has exactly one verdict before the
+/// invocation ends. Oracle: `sweep_with_corpus` over four planned corpus entries of one binding and
+/// one fresh seed, with a real `Validation` against the stand-in `quint`: the stand-in judges five
+/// runs in all (the entries and the fresh seed's trace), the report counts five verdicts and no
+/// reason, and no failure arises. Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_sweep_hands_each_corpus_entry_s_trace_to_validation_for_one_verdict() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let corpus = stand_in.target.path().join("corpus");
+    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
+    let entries = [11_u64, 12, 13, 14];
+    for seed in entries {
+        write_planned(&corpus.join(DERIVING_SCENARIO).join(format!("{seed}.toml")), scenario, seed);
+    }
+    let args =
+        Args::parse_from(["dst", "--seeds", "1", "--jobs", "2", "--only", DERIVING_SCENARIO]);
+    let quint = stand_in.probe(&[gateway()]);
+    let mut validation = Validation::new(Some(&quint), 1, 2);
+    let mut console = logging_console(&stand_in.target.path().join("sweep.log"));
+
+    let mut outcome = sweep_with_corpus(
+        &corpus,
+        RootSeed::new(5),
+        1,
+        &args,
+        Instant::now(),
+        &mut console,
+        &mut validation,
+    );
+    validation.conclude(&mut outcome, &mut console);
+
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    let judged: usize = stand_in.chunks().iter().map(|chunk| chunk.runs).sum();
+    assert_eq!(
+        judged,
+        entries.len() + 1,
+        "the entries' traces and the fresh seed's reach the tool"
+    );
+    let report = outcome.quint.expect("validation ran");
+    assert_eq!(report.traces_validated, entries.len() + 1, "each trace has one verdict");
+    assert!(report.not_validated.is_empty(), "{:?}", report.not_validated);
 }
 
 /// Contract (feature-delta § "Streaming validation", "No deadline"): `--seed` and `--replay`
