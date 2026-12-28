@@ -104,7 +104,7 @@ Claim correction: the first claim predicted a 404 after the withdraw. That was a
 - **Reviewer verdict:** independent documentation review (`nw-documentarist-reviewer`, 2026-12-28): approved, with non-blocking fixes applied (the concept-page refusal sentence, the blog's run-count sentence, the Quint definition).
 - **Review artifact:** none committed; the review output was conversational.
 - **Closed issues:** #427 is to be closed with a comment linking this record. #355 stays open (verb half delivered, status verb remains).
-- **Metal cleanup: <pending>**
+- **Metal cleanup: after the E25 evidence was pulled back, the box's remote checkouts this feature used were removed on 2026-12-28 (`~/overdrive-worktrees/d9a346cc…`, 116 GB, the workspace checkout with its build output; `~/overdrive-worktrees/ea88baf5…`, 21 GB, a temporary checkout used to confirm the unrelated `vsock_fault_matrix` failure on the pre-slice-2 commit).**
 - **Known-gap records:** `docs/feature/workload-deletion/feature-delta.md` (R3 and the DD-9 admission row) and `docs/feature/gateway-upstream-identity-pinning/feature-delta.md` (the known-gap row) carry a present-tense note that ADR-0424 and ADR-0425 and the withdraw verb close the gap (DISCUSS DoD item 5); the earlier text stays as history. The matching rows in the two earlier evolution records were annotated the same way.
 
 ## Migrated and permanent artifacts
