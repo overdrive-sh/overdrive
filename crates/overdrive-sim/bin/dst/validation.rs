@@ -40,6 +40,21 @@ pub enum Origin {
 }
 
 impl Origin {
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Seed(seed) => format!("seed={seed}"),
+            Self::File(path) => format!("file={}", path.display()),
+        }
+    }
+
+    /// The command that reproduces `scenario`'s run from this origin.
+    fn reproduce(&self, scenario: &str) -> String {
+        match self {
+            Self::Seed(seed) => reproduce_seed(*seed, Some(scenario)),
+            Self::File(path) => reproduce_replay(path),
+        }
+    }
+
     /// Where a trace sorts in a report: files by path, then seeds by `RootSeed` value.
     fn sort_key(&self) -> (u8, &Path, u64) {
         match self {
@@ -154,7 +169,6 @@ impl Shared<'_> {
 /// each chunk goes out. Offers queue a trace the moment it is derived; the sweep's workers take a
 /// full chunk when one is queued, and `conclude` drains the rest.
 pub struct Validation<'quint> {
-    pub quint: Option<&'quint Quint>,
     pub every: u64,
     pub jobs: usize,
     /// Every offered trace, in hand-off order.
@@ -172,7 +186,6 @@ impl<'quint> Validation<'quint> {
     pub fn new(quint: Option<&'quint Quint>, every: u64, jobs: usize) -> Self {
         let queue = Queue { waiting: Vec::new(), judged: Vec::new() };
         Self {
-            quint,
             every,
             jobs,
             slots: Vec::new(),
@@ -187,7 +200,7 @@ impl<'quint> Validation<'quint> {
 
     /// Queue the traces of the passing, spec-covered scenarios of `report` under `origin`.
     fn offer(&mut self, origin: &Origin, report: &RunReport) {
-        if self.quint.is_none() {
+        if self.shared.quint.is_none() {
             return;
         }
         for result in report.invariants.iter().filter(|r| r.status == InvariantStatus::Pass) {
@@ -235,7 +248,7 @@ impl<'quint> Validation<'quint> {
     /// Validate what was offered: print what was not validated, and add the failures and the
     /// `quint` summary entry to `outcome`.
     pub fn conclude(mut self, outcome: &mut Outcome, console: &mut Console) {
-        let Some(quint) = self.quint else { return };
+        let Some(quint) = self.shared.quint else { return };
         self.drain();
         let mut judged = self.shared.queue().settle();
         let mut resolved: Vec<(PendingTrace, TraceValidation)> = std::mem::take(&mut self.slots)
@@ -300,15 +313,6 @@ impl ChunkWorker<'_> {
     }
 }
 
-impl Origin {
-    pub fn describe(&self) -> String {
-        match self {
-            Self::Seed(seed) => format!("seed={seed}"),
-            Self::File(path) => format!("file={}", path.display()),
-        }
-    }
-}
-
 impl PendingTrace {
     /// The failure of a trace Quint rejected.
     pub fn rejected(
@@ -324,10 +328,11 @@ impl PendingTrace {
         if let Some((module, output)) = kept {
             write!(cause, " (module {}, output {})", module.display(), output.display()).ok();
         }
-        let (seed, reproduce, schedule) = match &self.origin {
-            Origin::Seed(seed) => (Some(*seed), reproduce_seed(*seed, Some(&self.scenario)), None),
-            Origin::File(path) => (None, reproduce_replay(path), Some(path.clone())),
+        let (seed, schedule) = match &self.origin {
+            Origin::Seed(seed) => (Some(*seed), None),
+            Origin::File(path) => (None, Some(path.clone())),
         };
+        let reproduce = self.origin.reproduce(&self.scenario);
         FailureRecord {
             invariant: Some(self.scenario.clone()),
             schedule,
@@ -337,15 +342,11 @@ impl PendingTrace {
 
     /// The failure of a chunk Quint could not judge: attributed to no seed.
     pub fn tool_error(&self, detail: &str) -> FailureRecord {
-        let reproduce = match &self.origin {
-            Origin::Seed(seed) => reproduce_seed(*seed, Some(&self.scenario)),
-            Origin::File(path) => reproduce_replay(path),
-        };
         FailureRecord::unplayed(
             FailureKind::QuintError,
             None,
             format!("quint failed: {detail}"),
-            reproduce,
+            self.origin.reproduce(&self.scenario),
         )
     }
 }
