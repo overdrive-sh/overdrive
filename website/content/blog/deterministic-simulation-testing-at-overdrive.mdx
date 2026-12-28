@@ -113,16 +113,18 @@ cargo dst --seed 1234
 cargo dst --seed 1234 --only terminal-contention-converges
 ```
 
-Every pull request runs `cargo dst` once, with a fresh seed drawn from the
-operating system. CI keeps the output and summary for 30 days, so a failing
-seed survives even if nobody looks at the run that day. An integration test
-checks repeatability: two runs with the same seed produce the same invariant
-results, apart from elapsed wall-clock time in the report.
+The `dst` job in `ci.yml` runs a sweep of 32 fresh seeds, but only when someone
+starts it by hand (`workflow_dispatch`). A scheduled nightly job sweeps 5,000
+seeds. CI keeps the output and summary
+for 30 days, so a failing seed survives even if nobody looks at the run that
+day. An integration test checks repeatability: two runs with the same seed
+produce the same invariant results, apart from elapsed wall-clock time in the
+report.
 
 A seed identifies the scenario that failed. It does not prove that every
-schedule passes. One seed per pull request explores one path through each
-invariant's scenario. Coverage comes from many pull requests over time, and we
-have not measured how much of the schedule space that reaches.
+schedule passes. Each seed explores one path through each scenario. Coverage
+comes from the number of seeds the sweeps run, and we have not measured how much
+of the schedule space that reaches.
 
 ## Properties say what counts as correct
 

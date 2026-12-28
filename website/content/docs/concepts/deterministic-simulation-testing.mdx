@@ -1,14 +1,18 @@
 ---
 title: Deterministic Simulation Testing
-description: How Overdrive makes its control plane replayable — the sim/host split, seeded runs, and the lint gate that keeps nondeterminism out of core logic.
+description: How Overdrive explores control-plane timelines from a seed, the sim/host split that makes a run replayable, and how traces are checked against Quint specs.
 ---
 
 Distributed-systems bugs — leader election under partition, races between
 concurrent submissions, convergence after a node rejoins — are hard to
 reproduce because they depend on timing, ordering, and chance. Overdrive's
-answer is **Deterministic Simulation Testing (DST)**: every source of
-nondeterminism in core logic is injectable behind a trait, so a whole control
-plane can be driven by a simulated world and replayed bit-for-bit from a seed.
+answer is **Deterministic Simulation Testing (DST)**. Every source of
+nondeterminism in core logic is injectable behind a trait, so a simulated
+world can drive the real control-plane code and replay a run from one number.
+
+The harness explores. A single root seed decides a scenario's schedule, its
+faults and its workload, and a sweep runs thousands of seeds, so each
+invocation walks timelines no earlier run walked.
 
 ## The sim / host split
 
@@ -34,15 +38,48 @@ The core never picks a side — it is written against the trait surface only.
 	direct system call.
 </Callout>
 
-## Seeds make failures reproducible
+## One seed plans one timeline
 
-Every DST run takes a seed. The simulated clock, network, and RNG are all
-derived from it, so the same seed produces the same trajectory every time. When
-a run fails, the harness prints the seed. Re-running with that seed reproduces
-the failure exactly, which is what makes these bugs debuggable at all.
+A scenario is a simulated world plus a typed schedule of rows. Each row fires
+at a logical offset: a workload operation, an injected fault, or the heal row
+that ends the fault phase. A seed produces the schedule before the run
+starts, so the schedule is plain data that the harness can print, shrink and
+store.
 
-A flaky simulation run is therefore treated as a bug in the simulation layer —
-not something to re-run until it passes.
+The root seed feeds four label-derived random streams per scenario: schedule,
+faults, workload and ids. Every value a run needs is drawn from them at
+planning time and written into the schedule. A run reads nothing else, so a
+stored schedule replays without the seed.
+
+A timeline driver executes the schedule on a single-threaded async runtime
+with a paused clock. For each row it advances the clock to the row's offset,
+lets every runnable task finish, applies the row, lets the tasks finish again,
+records trace events, and runs the scenario's safety checks. Because nothing
+reads real time, two runs of one seed take identical steps. The workspace
+builds with `--cfg tokio_unstable` so the harness can seed the runtime's own
+random number generator as well.
+
+Scenarios may use real I/O, such as loopback sockets and files, where it cannot
+change a seeded outcome. Wall-clock time, OS entropy, and run-specific values
+such as temporary paths or process ids never reach a scenario's trace.
+
+## Faults come from a swarm, then heal
+
+Each scenario declares the fault classes that can affect its property. The
+planner picks a random subset of them per seed, draws how many fault rows each
+chosen class gets, and places the rows inside a bounded fault phase.
+Combinations vary seed to seed, so a failure that needs one fault absent is
+reachable as well as one that needs several present.
+
+The classes cover observation gossip (partition, loss, reorder, stall),
+observation read and write failures, clock steps, driver stop, start and exit
+failures, VMM faults, journal and view-store fsync failures, dataplane update
+failures, volume backing faults, VM host faults, and gateway faults.
+
+After the last fault row, a `heal` row clears every fault that remains. The
+scenario then gets a bounded number of ticks to reach its liveness property.
+"Eventually" is falsifiable only once faults stop, so the bound is part of the
+scenario.
 
 ## Properties, not scripts
 
@@ -52,14 +89,15 @@ families:
 
 <Accordions type="single">
 	<Accordion title="Safety — nothing bad ever happens">
-		For example: at most one leader at any time, and intent never crosses into
-		the observation layer. A passing invariant establishes the property for the
+		For example: at most one writer holds a volume at any time. Safety checks
+		run after every row. A passing invariant establishes the property for the
 		explored trajectories. It does not exhaust every possible implementation
 		schedule.
 	</Accordion>
 	<Accordion title="Liveness — good things eventually happen">
-		For example: a submitted job eventually receives an allocation. Liveness
-		invariants guard against a system that is "safe" only because it never
+		For example: a workload's resources are eventually released after a
+		delete. Liveness checks run only in the heal phase, up to the scenario's
+		bound. They guard against a system that is "safe" only because it never
 		makes progress.
 	</Accordion>
 	<Accordion title="Convergence — reconcilers reach the desired state">
@@ -69,6 +107,62 @@ families:
 	</Accordion>
 </Accordions>
 
+## Two checks keep the harness honest
+
+Every scenario emits an ordered trace of owner status and owner effects, and
+the harness digests it. Two checks read the digests.
+
+The **twin check** plans and runs a seed twice on independent runtimes and
+compares the full traces. A difference is a determinism failure of the
+scenario or the harness, and the harness prints the first diverging event. A
+single seed is always twin-checked. A sweep checks every Nth fresh seed.
+
+The **sensitivity check** counts distinct traces per scenario across a
+sweep's fresh seeds. A scenario that produces one distinct trace over 32 or
+more seeds fails, because a seed that changes nothing explores nothing.
+
+A flaky simulation run is therefore treated as a bug in the simulation layer,
+not something to re-run until it passes.
+
+## A failing seed becomes a regression
+
+A failing seed writes a schedule file: a self-contained TOML file that holds
+the draws and every row. Before writing it, the harness shrinks the schedule.
+It removes rows one at a time and keeps each removal that leaves the same
+scenario failing. The file replays with `cargo dst --replay`.
+
+You promote a schedule file by copying it into the regression corpus, under
+`crates/overdrive-sim/dst-corpus/<scenario>/`. Every sweep replays every
+corpus entry before it explores fresh seeds, and a default test run replays
+them too.
+
+## Traces are checked against Quint specs
+
+A scenario whose production owner has a [Quint](/docs/concepts/quint-modeling)
+spec has its trace validated against that spec. The three volume scenarios
+check against the node-local volume spec, and the gateway generation
+lifecycle scenario checks against the gateway application spec.
+
+The scenario records the effects the owner and its driven ports observed. The
+library derives the spec actions from them, and the `dst` binary renders the
+sequence into a Quint module that imports the spec in place. `quint test` then
+checks, at each step, that the action is enabled, that the state read through
+the owner's accessors equals the spec's state, and that the spec's safety
+invariant holds. A scenario can pass all of its own checks and still take a
+step the spec forbids. Validation catches that.
+
+Validation runs while the sweep runs. The harness groups traces into chunks of
+at most 20 runs of one spec and runs the chunks under the same `--jobs` bound
+as the seeds. A sweep ends only when every selected trace has a verdict.
+
+The planner respects the spec's guards, so most traces validate. A trace whose
+schedule holds a row with no spec action, such as the deliberate second writer
+in the single-writer scenario, is not validated, and the harness counts it
+under its reason in `summary.json`. The scenario's own invariants still judge
+it. A failed validation is an ordinary DST failure: it reports the seed, the
+spec and the run name, writes a shrunk schedule, and keeps the generated
+module and the `quint` output.
+
 ## A lint gate keeps the discipline honest
 
 The split only works if core logic actually stays free of direct
@@ -77,10 +171,36 @@ the core-class crates and rejects direct calls to the wall clock, the OS RNG, or
 raw network APIs. If the gate flags your code, the intended fix is to route the
 need through the relevant trait — not to suppress the gate.
 
+## What the harness does not cover
+
+- **Single-node worlds.** Each scenario builds its own single-node world. A
+  composed multi-node world does not exist, so cross-node interleavings are
+  out of reach. Issue
+  [#401: composed multi-node DST world](https://github.com/overdrive-sh/overdrive/issues/401)
+  tracks it.
+- **Scenarios without specs.** Only the four scenarios whose owner has a Quint
+  spec get trace validation. Issue
+  [#413: Quint specs for DST timeline scenarios that have none](https://github.com/overdrive-sh/overdrive/issues/413)
+  tracks the missing specs.
+- **Network faults on the gateway path.** The gateway scenarios use real
+  loopback sockets, which always deliver. Seeded runs inject no partition, loss,
+  delay or reset between the gateway and its backends. Issue
+  [#420: seeded network faults on the gateway path](https://github.com/overdrive-sh/overdrive/issues/420)
+  tracks it.
+- **Inputs during gateway shutdown.** The gateway shutdown scenario does not
+  drive a Route, key or identity change between the owner's close and its
+  cancellation. Issue
+  [#426: the gateway owner handles inputs between close and cancel](https://github.com/overdrive-sh/overdrive/issues/426)
+  describes that window.
+- **Automatic runs.** No hook runs DST on a push, and the CI workflow runs only
+  when started by hand. Issue
+  [#402: no automated per-push CI gate](https://github.com/overdrive-sh/overdrive/issues/402)
+  tracks it. A scheduled nightly job runs the sweep.
+
 ## Running it
 
 DST is the first of Overdrive's four testing tiers, and it runs in-process with
-the sim traits. To run the harness on a clean checkout, follow
+the sim traits. To run the harness, follow
 [Run the DST harness](/docs/how-to/run-the-dst-harness).
 
 ## Model checking and native tests answer different questions
@@ -93,10 +213,10 @@ state. A conformance failure can reveal an implementation defect, a bad
 projection, or a wrong model assumption.
 
 DST covers the Rust composition, including dispatch, integration, and schedules
-the model abstracts. Native tests establish real kernel and adapter effects.
-For example, the guest-network queued-end audit regression is seeded Rust
-evidence about ownership handoff, not a Quint proof of inventory accounting.
-None of these layers automatically establishes the others.
+the model abstracts. Its trace validation runs the other way round from
+`quint-connect`: the spec judges a trace the owner produced. Native tests
+establish real kernel and adapter effects. None of these layers automatically
+establishes the others.
 
 Use [Check Quint models](/docs/how-to/check-quint-models) for the model runner
 and recorded-evidence workflow. Use the DST harness above for Rust simulation.

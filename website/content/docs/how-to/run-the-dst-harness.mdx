@@ -1,84 +1,206 @@
 ---
 title: Run the DST harness
-description: Run Overdrive's Deterministic Simulation Testing harness on a clean checkout, and reproduce a failing run from its seed.
+description: Run one seed, sweep many seeds, replay a failing schedule, and promote a failure into the regression corpus with cargo dst.
 ---
 
-This guide runs the **Deterministic Simulation Testing** harness — the
-in-process simulation that exercises Overdrive's control plane against the
-simulated `Sim*` traits. If you have not yet read the concept, start with
+This guide runs the **Deterministic Simulation Testing** harness. It plays each
+of its scenarios against the simulated `Sim*` adapters on a schedule drawn from
+a seed, and checks the result. For how it works, read
 [Deterministic Simulation Testing](/docs/concepts/deterministic-simulation-testing).
 
 <Callout title="Prerequisites">
-	A checkout of the Overdrive repository and a working Rust toolchain
-	(`cargo`). The harness runs in-process and needs no real network, kernel, or
-	external services.
+	A Linux host with a checkout of the Overdrive repository and a Rust
+	toolchain. The harness links the dataplane crate, so build the BPF object
+	first with `cargo xtask bpf-build`. Quint 0.32.0 or later must be on your
+	`PATH`, because the harness validates the traces of spec-covered scenarios.
+	Pass `--validate-every 0` to skip validation and the Quint requirement.
 </Callout>
 
 ## Run the harness
 
-The harness is exposed through a workspace cargo alias.
+The harness is exposed through the workspace cargo alias `cargo dst`.
 
 <Steps>
 	<Step>
-		**Run with a fresh seed.** From the repository root:
+		**Run one seed.** To plan and run every scenario once, run this from the
+		repository root:
 
 		```bash
 		cargo dst
 		```
 
-		When no seed is given, the harness draws one from OS entropy and prints it
-		on the first line of its output, so a failing run is always reproducible.
+		With no mode flag, the harness draws a seed from OS entropy and prints it
+		on the first line of output (`seed: <S>`). It runs the seed twice and
+		compares the two traces, so a nondeterminism bug in a scenario fails the
+		run.
 	</Step>
 	<Step>
-		**Reproduce a specific run.** Pass the seed the harness reported to replay
-		the same trajectory bit-for-bit:
+		**Reproduce a run.** To replay the schedule a seed plans, pass the seed
+		the harness printed:
 
 		```bash
 		cargo dst --seed 1234
 		```
+
+		The same seed always plans the same schedule, faults and workload.
 	</Step>
 	<Step>
-		**Focus on one invariant.** To run a single invariant rather than the full
-		catalogue, pass `--only` with its name:
+		**Sweep many seeds.** To explore a number of fresh seeds, pass `--seeds`:
 
 		```bash
-		cargo dst --only single-leader
+		cargo dst --seeds 200
 		```
+
+		The harness draws a sweep root seed from OS entropy, prints it on line 1
+		(`sweep root seed: <R>`), and derives exactly 200 seeds from it. Each
+		invocation explores new seeds. Before the first seed, it replays every
+		entry in the regression corpus.
+	</Step>
+	<Step>
+		**Focus on one scenario.** To run a single scenario instead of all of
+		them, pass `--only` with its name:
+
+		```bash
+		cargo dst --only volume-single-writer
+		```
+
+		An unknown name is a usage error that lists the valid names.
 	</Step>
 </Steps>
 
-The alias above expands to a direct binary invocation. The equivalent command
-without the alias is:
+The alias expands to a direct binary invocation:
 
 ```bash
 cargo run -p overdrive-sim --bin dst -- --seed 1234
 ```
 
+## Choose the flags
+
+`--seed`, `--seeds` and `--replay` are mutually exclusive. Every other flag
+combines with `--seed` or `--seeds`, except that `--only` conflicts with
+`--replay`.
+
+| Flag | Meaning |
+| --- | --- |
+| `--seed S` | One run with this seed, plus its twin check. The corpus is not replayed. |
+| `--seeds N` | A sweep of exactly N fresh seeds. The corpus is replayed first. |
+| `--replay FILE` | Replay one schedule file. A replay is never twin-checked. |
+| `--only NAME` | Run only this scenario, and only its corpus entries. |
+| `--jobs J` | Bound the concurrent work. Seeds in flight plus `quint test` processes in flight never exceed J. The default is the machine's available parallelism. |
+| `--twin-every N` | Twin-check every Nth fresh seed of a sweep. The default is 1, which checks every seed. |
+| `--validate-every N` | Validate the Quint trace of every Nth fresh seed, starting with the first. The default is 1. `0` turns validation off. |
+
+A sweep ends when it has explored N seeds and every selected trace has a
+Quint verdict. No wall-clock limit applies, so the time a sweep takes depends
+on your host, and the amount it explores does not.
+
 ## Read the results
 
-The harness prints a human-readable summary to standard output and also writes
-artifacts under `target/dst/`:
+The harness prints one line per scenario and seed:
+
+```text
+invariant: write-through-ordering seed=7305912846109315872 status=pass tick=1 host=host-0 digest=3fa91c…
+```
+
+A sweep prints `corpus: <path> ok` or `corpus: <path> FAILED` for each corpus
+entry before its seed lines. A passing run ends with a line such as
+`dst: 200 seeds x 19 scenarios passed in <ms> ms (sweep root seed=<R>)`.
+
+The harness writes artifacts under `target/dst/`:
 
 | Artifact | Contents |
 | --- | --- |
-| stdout, line 1 | the seed for this run (survives even a killed run) |
-| `target/dst/output.log` | a mirror of the human-readable output |
-| `target/dst/summary.json` | a structured summary of the run |
+| `output.log` | A mirror of the output. A sweep writes it line by line as it runs. |
+| `summary.json` | The structured result, written when the run ends. |
+| `failures/` | One schedule file per failing seed, and the retained output of any rejected Quint trace. |
+| `quint/` | The generated Quint modules. |
 
-If a run fails, note the seed from line 1 and re-run with `--seed <that seed>` to
-reproduce it exactly — that determinism is the whole point of the harness.
+`summary.json` records the sweep root seed, the number of seeds run, the
+distinct traces per scenario, every failure with its kind and reproduce
+command, and a `quint` entry with the Quint version, the number of traces
+validated, and the traces not validated by reason.
+
+The exit status is `0` when every check passed, `1` for any DST failure, and
+`2` for a usage error.
+
+## Reproduce a failure
+
+A failure prints a block with the seed, scenario, tick, host, cause, and a
+`reproduce` line. The failure kinds are:
+
+| Kind | Meaning |
+| --- | --- |
+| `invariant` | A safety or liveness check failed on a fresh seed. |
+| `corpus` | A corpus entry failed on replay. |
+| `twin-mismatch` | Two runs of one seed produced different traces. The output shows the first diverging event. |
+| `insensitive` | A scenario produced one distinct trace over 32 or more fresh seeds, so its seed changes nothing. |
+| `quint-rejected` | The scenario passed its own checks, but the spec forbids a step of its trace. |
+| `quint-error` | `quint` failed on a chunk of traces. The failure belongs to no seed. |
+| `schedule-file` | A schedule file did not parse. |
+| `harness` | The harness could not compose a scenario. |
+| `refused` | `quint` is missing or older than 0.32.0, or fails its startup check. |
+
+Run the printed `reproduce` command, for example:
+
+```bash
+cargo dst --seed 7305912846109315872 --only volume-single-writer
+```
+
+To replay the shrunk schedule a failing seed wrote, pass its file:
+
+```bash
+cargo dst --replay target/dst/failures/volume-single-writer-7305912846109315872.toml
+```
+
+The harness shrinks a failing schedule before it writes it: it removes rows
+one at a time and keeps each removal that leaves the same scenario failing.
+
+## Add a failure to the regression corpus
+
+To keep a failing schedule as a regression test, copy its file into the
+corpus directory in the commit that fixes the bug:
+
+```bash
+mkdir -p crates/overdrive-sim/dst-corpus/volume-single-writer
+cp target/dst/failures/volume-single-writer-7305912846109315872.toml \
+   crates/overdrive-sim/dst-corpus/volume-single-writer/<descriptive-name>.toml
+```
+
+The directory name must be a scenario name. Every sweep replays every corpus
+entry, and the default `overdrive-sim` test run replays them too. A corpus
+file that does not parse fails the run.
+
+## Where it runs automatically
+
+No hook runs the harness when you push. A scheduled nightly job replays the
+corpus and explores 5000 fresh seeds with:
+
+```bash
+cargo run -p overdrive-sim --bin dst -- --seeds 5000 --jobs "$(nproc)" --twin-every 16 --validate-every 1
+```
+
+The `dst` job in the CI workflow explores 32 seeds, and runs only when you
+start the workflow by hand. Issue
+[#402: no automated per-push CI gate](https://github.com/overdrive-sh/overdrive/issues/402)
+tracks running CI on every push.
+
+<Callout type="warn" title="Do not override RUSTFLAGS">
+	The harness seeds tokio's runtime RNG, which needs `--cfg tokio_unstable`.
+	`.cargo/config.toml` sets it for every unix build. A `RUSTFLAGS` environment
+	variable replaces every configured rustflag and drops it, and the `dst`
+	binary then refuses to compile.
+</Callout>
 
 ## Where DST sits in the wider test strategy
 
-DST is the first of Overdrive's four testing tiers. It catches the class of bugs
-that depend on concurrency, timing, ordering, and partition — precisely the
-risks around the
+DST is the first of Overdrive's four testing tiers. It catches bugs that
+depend on concurrency, timing, ordering and partition, the risks around the
 [intent / observation boundary](/docs/concepts/intent-observation). The other
-tiers cover concerns DST cannot, such as real-kernel behaviour, and are run
-through their own dedicated tooling.
+tiers cover real-kernel behaviour and run through their own tooling.
 
-For a separate protocol specification, follow
+For protocol specifications, follow
 [Check Quint models](/docs/how-to/check-quint-models). That runner searches
-Quint state machines and verifies their recorded evidence. `cargo dst` executes
-the Rust simulation harness. A successful run of either command does not supply
-the other's evidence.
+Quint state machines and verifies their recorded evidence. `cargo dst`
+executes the Rust simulation harness and uses the same specs to judge its
+traces. A successful run of either command does not supply the other's
+evidence.

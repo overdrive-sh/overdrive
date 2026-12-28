@@ -1,0 +1,310 @@
+---
+title: Exploring control-plane timelines from a seed
+description: Our simulation harness ran each scenario once per invocation, so a seed changed data but never the order of events. We rebuilt it so one seed plans the whole timeline, then checked the traces against Quint specs. Here are the alternatives we dropped, the cadence we got wrong twice, and what we have not measured.
+date: 2026-12-28
+author: The Overdrive team
+summary: One root seed now plans a scenario's schedule, faults and workload. A sweep explores thousands of seeds, failing seeds shrink into regression files, and traces of spec-covered scenarios are checked against their Quint specs while the sweep runs. We sized the nightly sweep by seed count after a wall-clock budget made the amount explored depend on host speed.
+---
+
+Overdrive's control plane is tested against a simulated world: simulated time,
+network, randomness and workload drivers. We described that approach in
+[Replaying control-plane races with deterministic simulation](/blog/deterministic-simulation-testing-at-overdrive).
+A run takes a seed, and the same seed replays the same run. The `cargo dst`
+command runs the harness.
+
+That post said what a seed buys: reproduction. It left out what the seed did
+not buy. A seed changed the data a scenario used, and nothing else. This post
+covers how we made the seed drive the order of events, why we check each run's
+trace against a Quint specification (a model of the protocol that a checker
+explores), which alternatives we dropped, and what the work costs.
+
+## One fixed script explores one timeline
+
+Each scenario in the old harness was a function that wrote its own sequence of
+steps. The harness built a world, ran the function once, and checked
+invariants. We read every scenario and found that most ignored the seed or used a
+constant. Where a seed did reach a scenario, it picked values such as ids and
+write payloads. The order of events, the faults and the gaps between them were
+whatever the author had typed.
+
+Take the volume owner. It decides which launch holds the single-writer claim
+on a volume, and it must survive a control-plane crash between launch and
+release. A scenario that scripts "launch, crash, restart, launch" tests that
+sequence. A bug that needs two crashes with a drain between them is never
+reached, and a thousand different seeds do not reach it either.
+
+A harness like that gives reproduction without exploration. We wanted both, so
+the schedule itself had to come from the seed.
+
+## One root seed plans the schedule, the faults and the workload
+
+A scenario is now a simulated world plus a typed schedule of rows. A row fires
+at a logical offset. It is a workload operation, an injected fault, or a `heal`
+row that ends the fault phase.
+
+The root seed feeds four random streams per scenario, named schedule, faults,
+workload and ids. Each stream derives from a SHA-256 hash of the root seed, the
+scenario name and the stream name, so adding a draw in one stream never shifts
+another. The planner draws everything a run needs up front and writes it into
+the schedule file. A run then reads nothing but that file. This is what lets
+us store a failing schedule, shrink it, and replay it without the seed.
+
+Fault selection follows swarm testing. For each seed, the planner picks a
+random subset of the fault classes a scenario declares, draws a weight for
+each, and places that many fault rows in a bounded fault phase. We rejected
+"every applicable fault on every seed" because faults that mask each other
+make a failing combination unreadable, and a bug that appears only when one
+fault is absent would never run. The harness defines 17 fault classes,
+including gossip partition, loss, reorder and stall, fsync failures in the
+journal and view stores, VMM faults, and volume backing faults.
+
+After the last fault row, `heal` clears whatever remains. The scenario then gets
+a bounded number of ticks to reach its liveness property. We added the heal
+phase because "eventually" has no meaning while faults continue.
+
+## We built the timeline driver ourselves
+
+A schedule needs something to execute it. We evaluated three options.
+
+**turmoil.** It simulates hosts and a network. Our scenarios run production
+runtime code, such as the workflow engine and the reconciler runtime, that
+spawns tasks on tokio and reads tokio time. Nothing in our code consumes
+turmoil's host model, so it would have added a dependency without scheduling
+anything we run. We removed it from the workspace.
+
+**madsim.** It replaces tokio with a simulated runtime. We checked whether the
+workspace builds under it, using a copy of the tree. Compiling `overdrive-host`
+failed on `tokio::net::unix::pipe`, the pipe our VMM supervisor reads the VM's
+stderr through, and on `tokio::time::timeout_at`. A shim for the pipe failed
+next: madsim has no file-descriptor reactor, so real fd-based I/O can only be
+replaced, not shimmed. Every `spawn_blocking` call, which includes every redb
+call in our stores, is forbidden under madsim. The same tree built cleanly
+with real tokio, so these errors were madsim's. Getting through them meant
+reshaping production code to suit the simulator, which we do not do, and we
+would still have built the fault hooks, seed streams and schedule files
+ourselves. The compile check stopped at the first failing crates, so we do not
+know how many more errors the rest of the workspace holds.
+
+**Keep the old harness and vary the seed.** This is what we had.
+
+We chose our own driver on tokio's single-threaded runtime with a paused
+clock. For each row the driver advances the paused clock to the row's offset,
+ticks the simulated clock by the same amount, lets every runnable task finish,
+applies the row, lets the tasks finish again, and checks the scenario's safety
+rules. A scenario never reads real time.
+
+Two findings from our experiments shaped the driver. First, the simulated clock read
+the real `SystemTime::now()`, so every journaled deadline differed between
+runs. In 100 paired runs of the real workflow engine, 99 diverged. We fixed
+the clock to start at a constant epoch. Second, tokio's `select!` macro picks
+the starting branch at random when two branches are ready. A control with two
+ready branches diverged between paired runs in 100 of 100 cases on stock tokio.
+Setting `Builder::rng_seed` on the runtime removes that, but it needs
+`--cfg tokio_unstable`. We set the cfg workspace-wide in `.cargo/config.toml`,
+and the `dst` binary refuses to compile without it, because a build that lost
+the cfg would run unseeded and pass.
+
+The seed fixes the coin flip. We also wanted the intended order to be
+deterministic, so the driver runs a settle step after every clock advance and
+every row: a one-nanosecond sleep on the paused clock, which resolves only when
+no task can progress. In the gateway-shaped control, a timer branch and an
+event branch of one `select!` diverged between paired runs in 95 of 100 cases
+without the settle between the tick and the event, and in none with it. These
+experiments ran 100 seeds on one scenario family and one tokio version. The twin
+check below is the standing guard for everything they did not cover.
+
+Real I/O stays where it cannot change a seeded outcome. The gateway scenarios
+use real loopback sockets and real certificate files. An experiment showed
+loopback delivery completes before the syscall returns, so the paused clock
+cannot run past a peer inside the runtime. Forbidding real I/O would have
+needed a new port whose only purpose was to hide a socket, which is production
+code shaped by simulation.
+
+## Two checks keep a seed meaningful
+
+A harness that explores must show that exploring does something. Every
+scenario emits an ordered trace of the status and effects of the production
+component it exercises, its owner, and the harness digests it.
+
+The **twin check** plans and runs a seed twice and compares the digests. It
+catches a seed whose trajectory drifts while every verdict stays "pass", which
+verdict-only comparison cannot see. A single seed is always twin-checked. A
+sweep checks every Nth seed.
+
+The **sensitivity check** counts distinct traces per scenario across a sweep's
+fresh seeds. A scenario with one distinct trace over 32 or more seeds fails.
+Without it, a thousand seeds could be a thousand identical runs.
+
+We also cut the catalogue. Of 46 invariants, 27 left: 24 moved to their
+owning crate's tests or were deleted, and three folded into scenarios. Static
+checks that need no schedule do not belong in a sweep. 19 scenarios remain.
+Extending those scenarios to receive the faults that affect them also raised
+a question about the workflow engine. When a journal append fails, what does an
+observer see? We ruled that a reported terminal outcome never changes, so the
+engine now publishes a workflow's terminal row only from a terminal entry that
+is already durable in the journal.
+
+## Why check the trace against a spec
+
+Scenario invariants say what the author thought of. A Quint spec says what the
+owner may do. [Quint](https://quint-lang.org/) is a specification language. You
+write a protocol as states and actions, and a model checker explores every
+sequence of actions against the properties you state. The owner is the
+production component that holds a protocol's state, such as the volume owner
+that grants the single-writer claim or the gateway application owner. We
+already model-check specs for both, and [quint-connect drivers](/docs/concepts/quint-modeling) replay
+the spec's traces against the production owner. Those traces are the ones the
+spec's generator picks. DST produces the opposite set: traces of the owner under
+schedules and faults the generator never chose. A run can pass every scenario
+check and still take a step the spec forbids.
+
+So the `dst` binary renders a scenario's trace into a Quint module, imports
+the spec in place, and runs `quint test`. At each step the module checks that
+the action is enabled, that the state read through the owner's accessors equals
+the spec's state, and that the spec's safety invariant holds.
+
+We chose trace validation, not only invariants, on evidence. A run that checked
+the spec's invariants alone accepted a mutated trace. State equality rejected
+it. We also found that our own planners were wrong. Before they respected the
+spec's guards, `quint test` rejected 61 and 60 of 100 volume schedules
+and all 30 gateway cases we tried. The volume rejections were launches over an
+allocation that was already pending or running, and the gateway rejections
+were a fourth route declaration against a spec bound of three. A planner that
+tracks the spec's own state and plans a row only when the matching action is
+enabled was accepted in 100 of 100 runs for both specs.
+
+The alternatives:
+
+- **Compile the spec to TLA+ and run TLC.** It worked at several times the cost
+  per trace and needs a JVM. Its one advantage, naming the failing step, is not
+  worth that. A failure here reports the spec and the run, and keeps the
+  generated module so you can read the rest.
+- **Replay DST traces through quint-connect.** quint-connect replays spec
+  traces against a driver. Owner traces would need a second driver per spec.
+- **Validate every scenario.** Not possible, because most scenarios have no
+  spec.
+- **Compare the allocation state too.** We read the owner's accessors from
+  source, and none reports the allocation state correctly in this world. The
+  volume comparison leaves out the allocation, `exhausted` and `booting`
+  variables and compares the volume's active state and its claim. Comparing a
+  projection built from our own bookkeeping would have compared the model with
+  itself.
+
+Validation has a cost, and we measured it on a shared test machine, a physical
+x86_64 server with 64 logical CPUs and Quint 0.32.0. One `quint test` process
+pays a fixed cost plus a per-run cost: about 1.1 s plus 0.155 s per run for a
+gateway chunk, and 3.4 s plus 0.253 s per run for a volume chunk. Chunks of 20
+runs reach most of the amortisation of the fixed cost, and `quint test`
+processes run in parallel: 16 concurrent chunks of 10 ran 12.0 times (gateway)
+and 12.7 times (volume) faster than serially. A volume run in which a control
+plane crash is followed by a reclaim takes 37 to 87 s alone, and 8 of 84 distinct
+volume runs had that shape.
+
+## The cadence we got wrong twice
+
+We designed a per-push run first. It carried a time budget, because a push is
+a place where waiting hurts. We dropped it. Pushes happen between every commit
+on trunk, so any DST step in the push path gates every commit.
+
+Other teams have chosen differently. Antithesis's
+[FAQ](https://antithesis.com/docs/faq/customer_faq/) says most customers run
+tests nightly, and some also run shorter tests of about 30 minutes to an hour on
+commits to the main development branch. FoundationDB's
+[testing page](https://apple.github.io/foundationdb/testing.html) says its
+simulation runs tens of thousands of times every night, and that determinism
+makes a simulated run perfectly repeatable. Our choice rests on our own reason:
+a blocking per-push run would gate each commit. No hook runs `cargo dst`, and
+no workflow runs it on every pull request. A scheduled nightly job explores,
+and the CI job runs only when someone starts it by hand.
+
+The nightly then took a wall-clock budget, `--budget 2h`, so that it would
+finish in a known time. That budget forced two more mechanisms. With validation
+running after the sweep, the budget needed a cost reserve, and a reserve needs
+a prediction. We predicted validation cost from per-spec constants taken from
+our measurements. Those constants depend on the host, its CPU count and the
+Quint version. A run at `--jobs 4 --budget 120s` overran its budget by 63 s.
+
+We replaced the reserve with a deadline. Validation ran while the sweep ran,
+and a trace still queued at the deadline was reported as "not validated:
+budget exhausted". That fixed the overrun in principle, and it introduced a new
+category, mandatory traces that a deadline may not cut versus fresh ones it
+may, and the question of whether to kill a chunk in flight.
+
+Each fix added a rule to answer the question the previous rule raised. The
+root cause was the budget. A wall-clock budget makes the amount explored
+depend on the runner's speed and on how long validation takes. A fast night
+explored more seeds than a slow one, and no two nights were comparable. We
+recorded one before-and-after pair on the test machine: the run before moved
+validation to overlap the sweep explored 325 seeds and ran 91 s past its
+120 s budget, and the run after explored 223 seeds and ran 77 s past it. Each
+arm ran once, with different seeds and no control for other load, so that pair
+supports no claim that overlap helps or hurts.
+
+We deleted the budget. The nightly now runs:
+
+```bash
+cargo run -p overdrive-sim --bin dst -- --seeds 5000 --jobs "$(nproc)" --twin-every 16 --validate-every 1
+```
+
+It explores exactly 5000 fresh seeds on any host, replays the corpus in full,
+and ends when every selected trace has a Quint verdict. The reserve, the
+deadline, the "budget exhausted" outcome and the question of killing a chunk
+no longer exist. Validation still streams: traces go to a queue as seeds finish,
+and one `--jobs` limit covers seeds and `quint test` processes together,
+because both are CPU-bound and two separate limits would run twice the
+processes on the same cores.
+
+A count has a cost of its own. We do not control how long the night takes. If
+5000 is too many for the runner, the job fails at its 170-minute timeout and
+tells us so loudly.
+
+## What the work proves and what it does not
+
+A 16-seed sweep on the test machine ran 304 scenario runs and passed all of
+them. Quint validated 40 traces and rejected none. The other 40 traces were
+volume traces whose schedule holds a row the spec has no action for, such as
+the deliberate second launch in the single-writer scenario. The scenario's own
+invariants judge those traces and Quint never sees them. In two longer sweeps
+under the old budget, roughly half the traces were not validated for that
+reason. Validation covers four of the 19 scenarios.
+
+What we have not measured:
+
+- **The nightly's wall time.** We estimate 54 to 83 minutes on a 4-vCPU runner
+  and 108 to 167 minutes on a 2-vCPU runner at 5000 seeds, from about 2.6 to
+  4.0 worker-seconds per seed on the test machine. The estimate is derived. We
+  have not run the nightly on the hosted runner. 5000 is a starting value, and
+  we will set it from the first scheduled run's reported time.
+- **A chunk of 20 volume runs.** We measured chunks of 10, and the 80 to 180 s
+  figure for a chunk of 20 with two slow runs is derived from per-run costs.
+  Concurrent chunks above 10 and hosts below 64 CPUs are unmeasured.
+- **How many bugs the sweep finds.** The regression corpus holds no entries.
+  The harness has not yet produced a failing seed that we promoted.
+- **Hang diagnosis.** A hung `quint test` runs to the job timeout, because no
+  per-process timeout exists. A hang during validation shows as seed lines
+  followed by nothing, and no chunk is named.
+
+The harness has current boundaries. Every scenario builds a single-node world,
+so cross-node interleavings are out of reach, tracked in
+[#401](https://github.com/overdrive-sh/overdrive/issues/401). Scenarios without
+a spec get no trace validation, tracked in
+[#413](https://github.com/overdrive-sh/overdrive/issues/413). The gateway
+scenarios run on real loopback sockets that always deliver, so seeded runs
+inject no network faults on that path, tracked in
+[#420](https://github.com/overdrive-sh/overdrive/issues/420). The gateway
+shutdown scenario drives no input between the owner's close and its
+cancellation, a window that
+[#426](https://github.com/overdrive-sh/overdrive/issues/426) describes.
+CI runs only when started by hand, tracked in
+[#402](https://github.com/overdrive-sh/overdrive/issues/402).
+
+## What to do with it
+
+The first practical effect is a different question after a failure. A failing
+sweep prints a seed and writes a shrunk schedule file. Replay it, fix the bug,
+and copy the file into the corpus in the same commit, so every later sweep
+replays it first.
+
+To run the harness, follow [Run the DST harness](/docs/how-to/run-the-dst-harness).
+For how the pieces fit together, read
+[Deterministic Simulation Testing](/docs/concepts/deterministic-simulation-testing).
