@@ -60,9 +60,9 @@ The same trace found a separate exposure that this feature does not close: after
 |---|---|
 | [#423](https://github.com/overdrive-sh/overdrive/issues/423) the recycled-VIP Route reach | Closed by this feature at finalize, 2026-12-26 |
 | [#424](https://github.com/overdrive-sh/overdrive/issues/424) stale persisted `service_backends` rows after a restart | Open. Scope widened by a comment on 2026-12-26 to include the exposure found here. ADR-0423 is the proposed direction, not accepted |
-| [#425](https://github.com/overdrive-sh/overdrive/issues/425) the gateway keeps dialling the old VIP after a redeploy; the pin makes it safe, not live | Created by this feature (limitation L1) |
+| [#425](https://github.com/overdrive-sh/overdrive/issues/425) the gateway keeps dialling the old VIP after a redeploy; the pin makes it safe, not live | Created by this feature (limitation L1). Open; the new-VIP case is no longer reachable through an operator delete since ADR-0424 (refuse-delete-of-a-routed-service, 2026-12-28) |
 | [#352](https://github.com/overdrive-sh/overdrive/issues/352) one Route per node | Open limitation (L6) |
-| [#355](https://github.com/overdrive-sh/overdrive/issues/355) no CLI verb to withdraw a dangling Route | Open limitation (L2) |
+| [#355](https://github.com/overdrive-sh/overdrive/issues/355) no CLI verb to withdraw a dangling Route | Open limitation (L2); the no-CLI-verb part is resolved by `overdrive route withdraw` (refuse-delete-of-a-routed-service, 2026-12-28), and #355 stays open only for the gateway status verb |
 | [#81](https://github.com/overdrive-sh/overdrive/issues/81), [#269](https://github.com/overdrive-sh/overdrive/issues/269) operator authorization and tenancy; whoever re-registers a deleted workload id receives the Route's traffic (L7) | Open, related |
 | [#242](https://github.com/overdrive-sh/overdrive/issues/242) east-west intended-peer pinning | Open, out of scope (L4) |
 

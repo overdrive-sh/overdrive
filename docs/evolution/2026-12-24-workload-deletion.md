@@ -82,7 +82,7 @@ Beyond the roadmap steps, DELIVER also produced:
 | Observation rows and Views of deleted workloads are not reclaimed | #320, #337 |
 | One volume per workload erased | #364 |
 | The zero pass holds one convergence slot for its duration; bounding an awaited dispatch | #260 |
-| Withdrawing one public exposure alone (#380); #355 is referenced under the feature's scope limitations in `feature-delta.md` | #380, #355 |
+| Withdrawing one public exposure alone (#380); #355 is referenced under the feature's scope limitations in `feature-delta.md` | #380, #355 (the Route withdraw verb has since landed: ADR-0424/0425, refuse-delete-of-a-routed-service, 2026-12-28; #355 stays open only for the gateway status verb) |
 
 ## Finalization record
 
