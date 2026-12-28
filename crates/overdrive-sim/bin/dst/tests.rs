@@ -22,7 +22,7 @@ use overdrive_sim::{
     GatewayEffect, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport, ScheduleFile,
     SpecBinding, TraceDigest, TwinMismatch, VolumeEffect,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::str::FromStr as _;
 use std::time::Duration;
@@ -315,7 +315,7 @@ fn write_artifacts_writes_log_and_summary_on_green_run() {
     let tmp = tempfile::tempdir().expect("tempdir");
     // Point CARGO_TARGET_DIR at our tempdir so the artifacts land
     // under tmp/dst/.
-    let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+    let guard = EnvGuard::set(&[("CARGO_TARGET_DIR", tmp.path().into())]);
 
     let report = RunReport {
         seed: RootSeed::new(1234),
@@ -356,7 +356,7 @@ fn write_artifacts_writes_log_and_summary_on_green_run() {
 #[test]
 fn write_artifacts_records_failures_on_red_run() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+    let guard = EnvGuard::set(&[("CARGO_TARGET_DIR", tmp.path().into())]);
 
     let report = RunReport {
         seed: RootSeed::new(9),
@@ -531,7 +531,7 @@ fn a_failed_replay_reproduces_by_replaying_its_file() {
 #[test]
 fn a_replayed_file_that_never_parsed_has_no_seed_anywhere() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+    let guard = EnvGuard::set(&[("CARGO_TARGET_DIR", tmp.path().into())]);
     let file = tmp.path().join("garbage.toml");
     std::fs::write(&file, "invariant = [unterminated").expect("write the file");
 
@@ -610,7 +610,7 @@ fn a_structural_corpus_failure_reproduces_by_the_corpus_sweep() {
 #[test]
 fn a_failure_file_write_error_is_its_own_failure_and_the_summary_is_still_written() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+    let guard = EnvGuard::set(&[("CARGO_TARGET_DIR", tmp.path().into())]);
     let dst = tmp.path().join("dst");
     std::fs::create_dir_all(&dst).expect("create the artifact directory");
     std::fs::write(dst.join(FAILURES_DIR), "a file where the directory belongs")
@@ -671,7 +671,7 @@ fn failed_cluster_report(seed: RootSeed) -> RunReport {
 #[test]
 fn a_failing_seed_writes_its_shrunk_schedule_with_the_original_seed() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+    let guard = EnvGuard::set(&[("CARGO_TARGET_DIR", tmp.path().into())]);
     let full = tmp.path().join("full.toml");
     write_ghost_writer_entry(&full, 9);
     let mut outcome = outcome_of(failed_cluster_report(RootSeed::new(9)));
@@ -711,7 +711,7 @@ fn a_failing_seed_writes_its_shrunk_schedule_with_the_original_seed() {
 #[test]
 fn a_twin_mismatch_writes_no_failure_file() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+    let guard = EnvGuard::set(&[("CARGO_TARGET_DIR", tmp.path().into())]);
     let seed = RootSeed::new(9);
     let mismatch = TwinMismatch {
         invariant: CLUSTER.to_owned(),
@@ -880,12 +880,11 @@ fn volume() -> &'static SpecBinding {
 /// read all sit under the same critical section.
 static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// RAII guard that restores (or clears) an env var on drop. Scoped
-/// narrowly to these tests; real DST code reads through the
+/// RAII guard that sets environment variables and restores (or clears) them on drop, under the
+/// module's environment lock. Scoped narrowly to these tests; real DST code reads through the
 /// injected traits, not process env.
 struct EnvGuard {
-    key: &'static str,
-    prior: Option<String>,
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
     // Lock field ordering matters: declared last, dropped first per
     // Rust's field-drop order, so the env-var restore in
     // `Drop for EnvGuard` runs while still holding the lock.
@@ -893,42 +892,43 @@ struct EnvGuard {
 }
 
 impl EnvGuard {
-    fn set(key: &'static str, value: &str) -> Self {
+    fn set(vars: &[(&'static str, std::ffi::OsString)]) -> Self {
         // Acquire the env-mutation lock *before* reading or writing
-        // the env var — a concurrent test might be mid-mutation.
+        // the env vars — a concurrent test might be mid-mutation.
         // `.unwrap_or_else(...)` tolerates poisoning: a previous
         // panicked test is still protected against interleaving,
         // the residual env-var state is restored by this guard
         // anyway, and failing here would cascade unrelated tests.
         let lock = ENV_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let prior = std::env::var(key).ok();
-        // SAFETY: Rust 2024's set_var is unsafe because concurrent
-        // getenv in other threads is UB. `ENV_MUTEX` serialises all
-        // env-var mutation in this module's tests; real DST code
-        // never touches process env (it reads through injected
-        // traits). No other thread in this process reads
-        // `CARGO_TARGET_DIR` concurrently.
-        unsafe {
-            std::env::set_var(key, value);
+        let saved = vars.iter().map(|(key, _)| (*key, std::env::var_os(key))).collect();
+        for (key, value) in vars {
+            // SAFETY: Rust 2024's set_var is unsafe because concurrent
+            // getenv in other threads is UB. `ENV_MUTEX` serialises all
+            // env-var mutation in this module's tests; real DST code
+            // never touches process env (it reads through injected
+            // traits). The lock is held until `drop` has restored the variables.
+            unsafe { std::env::set_var(key, value) };
         }
-        Self { key, prior, _lock: lock }
+        Self { saved, _lock: lock }
     }
 }
 
 impl Drop for EnvGuard {
     fn drop(&mut self) {
-        // SAFETY: see EnvGuard::set — we still hold `_lock`.
-        unsafe {
-            match &self.prior {
-                Some(v) => std::env::set_var(self.key, v),
-                None => std::env::remove_var(self.key),
+        for (key, prior) in self.saved.iter().rev() {
+            // SAFETY: see `EnvGuard::set` — we still hold `_lock`.
+            unsafe {
+                match prior {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Streaming validation under one deadline (Decisions 16 and 17, feature-delta § "Cadence" →
+// Streaming validation under one deadline (feature-delta § "Cadence" →
 // "Streaming validation"). Every test below that drives validation runs a stand-in `quint` found
 // through `PATH`: the dst binary starts a process named `quint`, so the stand-in is the only
 // testability boundary there is. It records when each `quint test` starts and ends, how many seed
@@ -1006,45 +1006,6 @@ const VOLUME_SCENARIO: &str = "volume-single-writer";
 /// 20 and a short chunk of 10 in the final drain.
 const SWEEP_SEEDS: u64 = 50;
 
-/// `--jobs` bounds in these tests: a sweep's seeds read the whole machine otherwise.
-fn jobs_arg(jobs: usize) -> String {
-    jobs.to_string()
-}
-
-/// Several `std::env` variables set together for the duration of a test, under the module's
-/// environment lock, and restored on drop.
-struct EnvScope {
-    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    _lock: std::sync::MutexGuard<'static, ()>,
-}
-
-impl EnvScope {
-    fn set(vars: &[(&'static str, std::ffi::OsString)]) -> Self {
-        let lock = ENV_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let saved = vars.iter().map(|(key, _)| (*key, std::env::var_os(key))).collect();
-        for (key, value) in vars {
-            // SAFETY: `ENV_MUTEX` serialises every environment mutation of this module's tests
-            // (see `EnvGuard::set`); the lock is held until `drop` has restored the variables.
-            unsafe { std::env::set_var(key, value) };
-        }
-        Self { saved, _lock: lock }
-    }
-}
-
-impl Drop for EnvScope {
-    fn drop(&mut self) {
-        for (key, prior) in self.saved.iter().rev() {
-            // SAFETY: see `EnvScope::set`; the lock is still held.
-            unsafe {
-                match prior {
-                    Some(value) => std::env::set_var(key, value),
-                    None => std::env::remove_var(key),
-                }
-            }
-        }
-    }
-}
-
 /// One `quint test` process the stand-in recorded.
 #[derive(Debug, Clone)]
 struct ChunkCall {
@@ -1094,7 +1055,7 @@ impl StandIn {
     }
 
     /// `PATH` finds the stand-in first, the artifacts go under the stand-in's target directory.
-    fn environment(&self) -> EnvScope {
+    fn environment(&self) -> EnvGuard {
         let mut path = std::ffi::OsString::from(self.bin.path());
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap_or_default());
@@ -1105,7 +1066,7 @@ impl StandIn {
             ("FAKE_QUINT_SEED_LOG", self.output_log().into()),
         ];
         vars.extend(self.knobs.iter().map(|(key, value)| (*key, value.into())));
-        EnvScope::set(&vars)
+        EnvGuard::set(&vars)
     }
 
     /// The startup probe over `bindings` against the stand-in.
@@ -1180,8 +1141,6 @@ impl StandIn {
         peak
     }
 }
-
-use std::collections::BTreeSet;
 
 /// The result lines (`invariant: …`) a log holds.
 fn seed_lines_in(log: &Path) -> usize {
@@ -1284,7 +1243,7 @@ fn validate_offered(
     }
 }
 
-/// Contract (Decisions 16 and 17, "The deadline"): `Limit::chunk_admitted(elapsed)` is the pure
+/// Contract (feature-delta § "Streaming validation", "The deadline"): `Limit::chunk_admitted(elapsed)` is the pure
 /// deadline rule for a chunk of fresh traces: a count always admits it, a budget admits it iff
 /// `elapsed < budget`, so a chunk never starts at or after the deadline. Oracle: the verdict of the
 /// rule for elapsed times below, at and above the budget. Tier 1. `CONTRACT_SHAPE`: pure-function.
@@ -1304,7 +1263,7 @@ fn a_chunk_for_a_fresh_trace_starts_only_before_the_deadline() {
     }
 }
 
-/// Contract (Decisions 16 and 17, "Hand-off"): a seed's derived trace is handed to validation as
+/// Contract (feature-delta § "Streaming validation", "Hand-off"): a seed's derived trace is handed to validation as
 /// soon as the seed is absorbed, so the first `quint test` chunk starts before the last seed of the
 /// sweep finishes. Oracle: the number of seed result lines `output.log` held when the first chunk
 /// started, recorded by the stand-in, against the seeds the sweep ran; `--jobs 1` leaves no seed in
@@ -1339,7 +1298,7 @@ fn a_derived_trace_is_validated_while_the_sweep_is_still_running() {
     );
 }
 
-/// Contract (Decisions 12 and 16, "Chunk formation"): a chunk holds at most 20 runs, all of one
+/// Contract (feature-delta § "Cadence" and § "Streaming validation", "Chunk formation"): a chunk holds at most 20 runs, all of one
 /// binding; a full chunk of 20 goes out as soon as 20 runs of its binding are queued, and a shorter
 /// chunk only in the final drain, once no more traces can arrive. Oracle: the run counts, modules
 /// and actions of the chunks the stand-in saw, and the seed result lines printed when each
@@ -1394,7 +1353,7 @@ fn a_full_chunk_leaves_as_soon_as_twenty_runs_are_queued_and_a_short_one_only_in
     );
 }
 
-/// Contract (Decision 16, "One bound"): seeds in flight plus `quint test` processes in flight never
+/// Contract (feature-delta § "Streaming validation", "One bound"): seeds in flight plus `quint test` processes in flight never
 /// exceed `--jobs`. Oracle: the peak of chunks in flight, from the order the stand-in logged its
 /// starts and ends, at `--jobs 1` and `--jobs 3`; at `--jobs 1` every chunk is held for a second, and
 /// no seed is absorbed meanwhile beyond the seeds that were in flight when it started (at most two).
@@ -1411,7 +1370,7 @@ fn seeds_and_quint_chunks_in_flight_never_exceed_jobs() {
             "--seeds",
             &SWEEP_SEEDS.to_string(),
             "--jobs",
-            &jobs_arg(jobs),
+            &jobs.to_string(),
             "--only",
             DERIVING_SCENARIO,
         ]);
@@ -1445,88 +1404,243 @@ fn seeds_and_quint_chunks_in_flight_never_exceed_jobs() {
     }
 }
 
-/// Contract (Decision 16, "The deadline"): with `--budget B`, once the deadline passes no seed
-/// (after seed 0) and no chunk for a fresh trace starts; seeds and chunks in flight run to
-/// completion and their verdicts are reported; every fresh trace still queued is reported not
-/// validated with the reason `budget exhausted`, counted in `quint.not_validated` and printed.
-/// Oracle: the stand-in holds the first chunk past the deadline (released only once the budget has
-/// elapsed since the chunk started, so the deadline has surely passed); then no chunk starts after
-/// the deadline, no seed result line prints beyond the seeds that were in flight, the held chunk's
-/// 20 verdicts are reported, and every selected trace has one verdict or one counted reason.
-/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
+/// What a budgeted sweep over queued fresh traces did.
+struct Swept {
+    outcome: Outcome,
+    /// The console lines of the sweep and of the conclusion.
+    lines: Vec<String>,
+    /// Wall clock from the sweep's start to the end of the conclusion.
+    wall: Duration,
+}
+
+/// A sweep of one worker under `--budget`, over an empty corpus, with `queued` fresh gateway traces
+/// already handed to the validation queue before it starts (so the work waiting at the deadline
+/// does not depend on how fast seeds run), then the conclusion. `watcher` runs beside the sweep and
+/// is told when the invocation has ended.
+fn budgeted_sweep_over_queued_fresh_traces(
+    stand_in: &StandIn,
+    budget: Duration,
+    queued: u64,
+    watcher: impl FnOnce(&std::sync::atomic::AtomicBool) + Send,
+) -> Swept {
+    let quint = stand_in.probe(&[gateway()]);
+    let mut validation = Validation::new(Some(&quint), 1, 1);
+    for n in 0..queued {
+        let run = seed_with_trace(1_000 + n, DERIVING_SCENARIO, Ok(gateway_run()));
+        validation.offer_seed(n, &run);
+    }
+    let args = Args::parse_from(["dst", "--jobs", "1", "--only", DERIVING_SCENARIO]);
+    let log = stand_in.target.path().join("sweep.log");
+    let mut console = logging_console(&log);
+    let finished = std::sync::atomic::AtomicBool::new(false);
+    let started = Instant::now();
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| watcher(&finished));
+        let mut outcome = sweep_with_corpus(
+            &stand_in.target.path().join("no-corpus"),
+            RootSeed::new(5),
+            Limit::Budget(budget),
+            &args,
+            started,
+            &mut console,
+            &mut validation,
+        );
+        validation.conclude(&mut outcome, &mut console);
+        finished.store(true, std::sync::atomic::Ordering::SeqCst);
+        outcome
+    });
+    let wall = started.elapsed();
+    let lines =
+        std::fs::read_to_string(&log).expect("the log").lines().map(str::to_owned).collect();
+    Swept { outcome, lines, wall }
+}
+
+/// Contract (feature-delta § "Streaming validation", "The deadline"): with `--budget B`, once the
+/// deadline passes no seed (after seed 0) and no chunk for a fresh trace starts; a chunk in flight
+/// runs to completion and its verdicts are reported; every fresh trace still queued is reported
+/// not validated with the reason `budget exhausted`, counted in `quint.not_validated` and printed
+/// once. Oracle: 50 fresh traces are queued before a one-worker sweep, whose first chunk the
+/// stand-in holds until the budget has elapsed since the chunk started (so the deadline has surely
+/// passed); then exactly one chunk ever started, it ran past the deadline, its 20 verdicts are
+/// reported, only seed 0 ran, and the other 30 queued traces and seed 0's trace are each counted and
+/// printed as `budget exhausted`. Fault stimulus: a chunk held across the deadline. Tier 3.
+/// `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn work_in_flight_at_the_deadline_finishes_and_nothing_new_starts_after_it() {
-    const BUDGET: Duration = Duration::from_secs(3);
+    const BUDGET: Duration = Duration::from_secs(1);
+    const QUEUED: u64 = 50;
     let mut stand_in = StandIn::new(&[]);
     let hold = stand_in.bin.path().join("hold");
     let release = stand_in.bin.path().join("release");
     stand_in.knobs.push(("FAKE_QUINT_HOLD_FIRST", hold.to_str().unwrap().to_owned()));
     stand_in.knobs.push(("FAKE_QUINT_RELEASE", release.to_str().unwrap().to_owned()));
     let _env = stand_in.environment();
-    let args =
-        Args::parse_from(["dst", "--budget", "3s", "--jobs", "2", "--only", DERIVING_SCENARIO]);
-    let finished = std::sync::atomic::AtomicBool::new(false);
-    let output_log = stand_in.output_log();
 
-    let (outcome, released) = std::thread::scope(|scope| {
-        let helper = scope.spawn(|| {
-            // Wait for the first chunk to start, then let the whole budget elapse before it ends.
-            while !hold.join("started").exists() {
-                if finished.load(std::sync::atomic::Ordering::SeqCst) {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(20));
+    let swept = budgeted_sweep_over_queued_fresh_traces(&stand_in, BUDGET, QUEUED, |finished| {
+        // Wait for the first chunk to start, then let the whole budget elapse before it ends.
+        let give_up = Instant::now() + Duration::from_secs(60);
+        while !hold.join("started").exists() {
+            if finished.load(std::sync::atomic::Ordering::SeqCst) || Instant::now() > give_up {
+                return;
             }
-            std::thread::sleep(BUDGET);
-            let lines = seed_lines_in(&output_log);
-            std::fs::write(&release, "").expect("release the held chunk");
-            Some(lines)
-        });
-        let outcome = crate::run(&args).expect("the budgeted sweep runs");
-        finished.store(true, std::sync::atomic::Ordering::SeqCst);
-        (outcome, helper.join().expect("the helper ends"))
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(BUDGET);
+        std::fs::write(&release, "").expect("release the held chunk");
     });
 
-    let seeds = seed_lines_in(&stand_in.output_log());
     let chunks = stand_in.chunks();
-    let first = chunks.first().expect("a chunk was validated");
-    assert!(
-        first.runs == 20 && first.seed_lines_at_start < seeds,
-        "the first full chunk must start while seeds are still running: first chunk of {} runs \
-         started with {} of {seeds} seed lines",
-        first.runs,
-        first.seed_lines_at_start
-    );
-    let at_release = released.expect("the first chunk was held and released");
-    assert!(
-        seeds - at_release <= 2,
-        "no seed starts after the deadline: {} result lines printed after the release",
-        seeds - at_release
-    );
-    let deadline_latest_ns = first.started_ns + BUDGET.as_nanos();
-    assert!(
-        chunks.iter().all(|chunk| chunk.started_ns <= deadline_latest_ns),
-        "no chunk starts after the deadline"
-    );
-    assert!(first.ended_ns.is_some(), "the chunk in flight at the deadline ran to completion");
-    let report = outcome.quint.expect("validation ran");
-    assert!(report.traces_validated >= 20, "the held chunk's verdicts are reported");
-    let exhausted = report.not_validated.get("budget exhausted").copied().unwrap_or(0);
-    let other: usize = report.not_validated.values().sum::<usize>() - exhausted;
     assert_eq!(
-        report.traces_validated + exhausted + other,
-        outcome.seeds_run,
-        "every selected trace has one verdict or one counted reason"
+        chunks.len(),
+        1,
+        "no chunk starts after the deadline although {} traces were still queued: {chunks:?}",
+        QUEUED - 20
     );
-    let log = std::fs::read_to_string(stand_in.output_log()).expect("output.log");
+    let in_flight = &chunks[0];
+    assert_eq!(in_flight.runs, 20, "the chunk in flight is a full chunk");
+    let held_for =
+        in_flight.ended_ns.expect("the chunk in flight at the deadline ran to completion")
+            - in_flight.started_ns;
+    assert!(
+        held_for >= BUDGET.as_nanos(),
+        "the chunk was still in flight when the deadline passed: held {held_for} ns"
+    );
+    assert_eq!(swept.outcome.seeds_run, 1, "no seed starts after the deadline, seed 0 aside");
+    let report = swept.outcome.quint.expect("validation ran");
+    assert_eq!(report.traces_validated, 20, "the held chunk's verdicts are reported");
+    // The 30 queued traces left after the held chunk, and seed 0's own trace.
+    let held_back = usize::try_from(QUEUED).unwrap() - 20 + swept.outcome.seeds_run;
     assert_eq!(
-        log.lines().filter(|line| line.ends_with("not validated: budget exhausted")).count(),
-        exhausted,
+        report.not_validated,
+        BTreeMap::from([("budget exhausted".to_owned(), held_back)]),
+        "every fresh trace still queued at the deadline is counted, and no other reason arises"
+    );
+    assert_eq!(
+        report.traces_validated + held_back,
+        usize::try_from(QUEUED).unwrap() + swept.outcome.seeds_run,
+        "every offered trace has one verdict or one counted reason"
+    );
+    assert_eq!(
+        swept.lines.iter().filter(|line| line.ends_with("not validated: budget exhausted")).count(),
+        held_back,
         "each trace not validated for the deadline is printed once"
     );
 }
 
-/// Contract (Decision 16, "The deadline" and "Mandatory traces"): when the deadline has already
+/// Contract (feature-delta § "Streaming validation", "The deadline"): the overrun is the longest
+/// unit in flight at the deadline, a seed or one chunk, and the binary waits for nothing else.
+/// Oracle: 160 fresh traces (eight full chunks) are queued before a one-worker sweep under a 1 s
+/// budget, against a stand-in whose every chunk takes exactly 2 s; the invocation, conclusion
+/// included, must end within the budget plus one chunk plus a slack for one seed. A drain that
+/// validated the queue after the deadline would take eight chunks, 16 s, and fail. The slack is
+/// 3 s: it covers seed 0 (a gateway seed with its twin run takes milliseconds) and the stand-in's
+/// process start-up on a loaded machine, and stays far below the 10 s a second chunk would add.
+/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn the_wall_clock_past_the_deadline_is_at_most_the_chunk_in_flight_plus_one_seed() {
+    const BUDGET: Duration = Duration::from_secs(1);
+    const CHUNK: Duration = Duration::from_secs(2);
+    const SLACK_FOR_ONE_SEED: Duration = Duration::from_secs(3);
+    let stand_in = StandIn::new(&[("FAKE_QUINT_HOLD_SECS", "2")]);
+    let _env = stand_in.environment();
+
+    let swept = budgeted_sweep_over_queued_fresh_traces(&stand_in, BUDGET, 160, |_| {});
+
+    assert!(
+        swept.wall <= BUDGET + CHUNK + SLACK_FOR_ONE_SEED,
+        "the invocation took {:?}, past the {BUDGET:?} deadline by more than one {CHUNK:?} chunk \
+         and a seed",
+        swept.wall
+    );
+    assert_eq!(
+        stand_in.chunks().len(),
+        1,
+        "only the chunk started before the deadline ran; the 140 queued traces were not drained"
+    );
+    let report = swept.outcome.quint.expect("validation ran");
+    assert_eq!(report.traces_validated, 20, "the chunk in flight at the deadline is reported");
+    assert_eq!(
+        report.not_validated.get("budget exhausted"),
+        Some(&(140 + swept.outcome.seeds_run)),
+        "the queue left at the deadline is reported, not run"
+    );
+}
+
+/// Contract (feature-delta § "Streaming validation", "Without a budget"): with no deadline,
+/// `--seed` and `--replay` validate every selected trace before the invocation ends, each with one
+/// verdict, and no trace is reported for `budget exhausted`. Oracle: the report of `crate::run`
+/// over `--seed` and over `--replay` of a planned file, against a stand-in that validates every
+/// trace. Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_seed_and_a_replayed_file_each_validate_their_trace_with_no_budget_exhausted() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let file = stand_in.target.path().join("replayed.toml");
+    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
+    write_planned(&file, scenario, 21);
+    let seed_args = Args::parse_from(["dst", "--seed", "7", "--only", DERIVING_SCENARIO]);
+    let replay_args = Args::parse_from(["dst", "--replay", file.to_str().unwrap()]);
+
+    for (entry, args) in [("--seed", seed_args), ("--replay", replay_args)] {
+        let outcome = crate::run(&args).expect("the invocation runs");
+
+        assert!(outcome.failures.is_empty(), "{entry}: {:?}", outcome.failures);
+        let report = outcome.quint.expect("validation ran");
+        assert_eq!(report.traces_validated, 1, "{entry}: the selected trace has its verdict");
+        assert!(
+            report.not_validated.is_empty(),
+            "{entry}: nothing is not validated, `budget exhausted` least of all: {:?}",
+            report.not_validated
+        );
+    }
+}
+
+/// Contract (feature-delta § "Streaming validation", "The deadline" and "Mandatory traces"): a
+/// corpus trace is mandatory, so a full chunk of 20 runs of one binding is validated after the
+/// deadline has passed, and the rest in the drain. Oracle: 22 corpus entries of one binding and a
+/// deadline already passed (`--budget 0s`): the stand-in sees a chunk of 20 and a chunk of 2, every
+/// corpus trace has its verdict, and only seed 0's fresh trace is `budget exhausted`.
+/// Tier 3. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+fn a_full_chunk_of_corpus_traces_is_validated_after_the_deadline_has_passed() {
+    let stand_in = StandIn::new(&[]);
+    let _env = stand_in.environment();
+    let corpus = stand_in.target.path().join("corpus");
+    let scenario: Invariant = DERIVING_SCENARIO.parse().expect("a catalogue scenario");
+    for seed in 100..122_u64 {
+        write_planned(&corpus.join(DERIVING_SCENARIO).join(format!("{seed}.toml")), scenario, seed);
+    }
+    let args =
+        Args::parse_from(["dst", "--budget", "0s", "--jobs", "2", "--only", DERIVING_SCENARIO]);
+    let quint = stand_in.probe(&[gateway()]);
+    let mut validation = Validation::new(Some(&quint), 1, 2);
+    let mut console = logging_console(&stand_in.target.path().join("sweep.log"));
+
+    let mut outcome = sweep_with_corpus(
+        &corpus,
+        RootSeed::new(5),
+        Limit::Budget(Duration::ZERO),
+        &args,
+        Instant::now(),
+        &mut console,
+        &mut validation,
+    );
+    validation.conclude(&mut outcome, &mut console);
+
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    let mut runs: Vec<usize> = stand_in.chunks().iter().map(|chunk| chunk.runs).collect();
+    runs.sort_unstable();
+    assert_eq!(runs, vec![2, 20], "22 mandatory runs make a full chunk and a short one");
+    let report = outcome.quint.expect("validation ran");
+    assert_eq!(report.traces_validated, 22, "every corpus trace has its verdict");
+    assert_eq!(
+        report.not_validated,
+        BTreeMap::from([("budget exhausted".to_owned(), 1)]),
+        "only seed 0's fresh trace is held back by the deadline"
+    );
+}
+
+/// Contract (feature-delta § "Streaming validation", "The deadline" and "Mandatory traces"): when the deadline has already
 /// passed before the sweep starts (`--budget 0s`), seed 0 still runs, its fresh trace is reported
 /// not validated for `budget exhausted` (counted in `quint.not_validated`, printed as
 /// `quint: <scenario> <origin> not validated: budget exhausted`), and every corpus entry's trace is
@@ -1593,7 +1707,7 @@ fn a_passed_deadline_leaves_the_fresh_trace_not_validated_and_the_corpus_traces_
     );
 }
 
-/// Contract (Decision 16, "Without a budget"; "Results"): with no deadline every offered trace is
+/// Contract (feature-delta § "Streaming validation", "Without a budget"; "Results"): with no deadline every offered trace is
 /// validated or has a library not-validated reason before the invocation ends, each receives
 /// exactly one verdict, `quint.not_validated` counts each reason and holds no `budget exhausted`
 /// entry, and the console prints one line per not-validated trace and a closing line counting every
@@ -1649,7 +1763,7 @@ fn a_full_drain_gives_every_queued_trace_one_verdict_and_counts_each_not_validat
     assert!(reported.failures.is_empty(), "{:?}", reported.failures);
 }
 
-/// Contract (Decision 16, "Results and determinism"): the same traces validated with `--jobs 1` and
+/// Contract (feature-delta § "Streaming validation", "Results and determinism"): the same traces validated with `--jobs 1` and
 /// `--jobs 8`, in a different order of completion and offered in a different order (so chunks hold
 /// different runs), give the same verdict kind per `(origin, scenario)` key, the same console
 /// lines, failure list and not-validated counts, ordered by key: files by path, then seeds by
@@ -1752,7 +1866,7 @@ fn verdicts_and_reports_do_not_depend_on_jobs_completion_order_or_the_chunk_that
     }
 }
 
-/// Contract (Decision 16, "Faults"): a `quint test` tool error is a tool error for every run of
+/// Contract (feature-delta § "Streaming validation", "Faults"): a `quint test` tool error is a tool error for every run of
 /// that chunk only, attributed to no seed; the other chunks still produce their verdicts and the
 /// worker goes on. Oracle: `Quint::validate_chunk` over a chunk the stand-in cannot judge and a
 /// chunk it can; then a validation of 25 offered runs, the first chunk of 20 unjudgeable. (A panic in
