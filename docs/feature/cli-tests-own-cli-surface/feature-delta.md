@@ -436,6 +436,19 @@ Process note for the reviewer: Dimension 0 (Elevator Pitch) would block a slice 
 - Options: (a) record in the feature artifacts that D4 waives Dimension 0 for this feature; (b) attach an operator-visible story (none exists; would be invented scope).
 - Recommendation: (a).
 
+## Wave: DISCUSS / [REF] User rulings (2026-12-28)
+
+- **OQ-1:** (a). One feature, ten slices.
+- **OQ-2 to OQ-9:** the recommendation stands for each.
+  - OQ-2 (a): a CLI-private scripted-control-plane helper.
+  - OQ-3 (a)+(c): cross-owner contracts go to conformance and single-owner contracts to the owning crate. Shared helpers go in `overdrive-testing`, and DESIGN lists each addition.
+  - OQ-4 (b): an assertion is dropped only where a named existing test covers it, from a list approved at DESIGN.
+  - OQ-5 (a): a small fixed case goes to conformance, and the 64-VM point goes to a new benchmark family. The borderline single cases stay as they are.
+  - OQ-6 (a): `guest_activation_bound.rs` moves with slice 03. The dead helpers are deleted together with their last importers, and the lint does not change.
+  - OQ-7 (a): DESIGN checks whether a scripted handle can drive the CLI-owned `serve` logic. A need for production surface returns to the user as a design gap.
+  - OQ-8 (b): the allowlist const, the stale rule and the allowlist-only tests are deleted. The workspace guard test stays.
+  - OQ-9 (a): D4 waives the PO-review Dimension 0 for this feature.
+
 ## Wave: DISCUSS / [REF] Out of scope
 
 - Any operator-visible behaviour change; any new production API.
