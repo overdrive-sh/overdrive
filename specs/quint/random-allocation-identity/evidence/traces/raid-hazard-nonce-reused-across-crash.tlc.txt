@@ -12,10 +12,8 @@ State 1: <Initial predicate>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_floor = 0
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_rows = << >>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_down = FALSE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_selOk = TRUE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_dupRow = FALSE
 
-State 2: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Evaluate line 539, col 3 to line 739, col 78 of module raid_bugNonceReusedAcrossCrash>
+State 2: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Evaluate line 500, col 3 to line 676, col 78 of module raid_bugNonceReusedAcrossCrash>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_issued = {1}
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_mintOk = TRUE
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
@@ -29,10 +27,8 @@ State 2: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Evaluate lin
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_floor = 0
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_rows = << >>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_down = TRUE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_selOk = TRUE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_dupRow = FALSE
 
-State 3: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Boot line 218, col 3 to line 260, col 79 of module raid_bugNonceReusedAcrossCrash>
+State 3: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Boot line 206, col 3 to line 244, col 79 of module raid_bugNonceReusedAcrossCrash>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_issued = {1}
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_mintOk = TRUE
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
@@ -46,10 +42,8 @@ State 3: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Boot line 21
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_floor = 0
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_rows = << >>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_down = FALSE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_selOk = TRUE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_dupRow = FALSE
 
-State 4: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Evaluate line 539, col 3 to line 739, col 78 of module raid_bugNonceReusedAcrossCrash>
+State 4: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Evaluate line 500, col 3 to line 676, col 78 of module raid_bugNonceReusedAcrossCrash>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_issued = {1}
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_mintOk = TRUE
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
@@ -63,5 +57,3 @@ State 4: <raid_bugNonceReusedAcrossCrash_random_allocation_identity_Evaluate lin
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_floor = 0
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_rows = <<"Pending">>
 /\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_down = FALSE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_selOk = TRUE
-/\ raid_bugNonceReusedAcrossCrash_random_allocation_identity_dupRow = FALSE

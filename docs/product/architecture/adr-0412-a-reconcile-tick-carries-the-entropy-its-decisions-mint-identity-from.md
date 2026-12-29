@@ -20,6 +20,8 @@ A `TickContext` built outside the runtime's evaluation path (the workflow-emit d
 - **The shim mints and the reconciler observes it back.** Rejected: the budget carried to the successor and the `issued_generation` entry are written under the successor id before dispatch (ADR-0104 D3); an unknown id breaks that ordering and makes `StartAllocation` not self-describing.
 - **A lazily drawn nonce (a callback on `TickContext`).** Rejected: `reconcile` would call an effect, which breaks the twin-invocation purity test and ADR-0035.
 - **Draw only for reconcilers that mint (a trait constant).** Rejected: adds a trait member every reconciler and the type-erasing enum must carry, to save one 16-byte fill per non-minting evaluation. The fill is small against the View write-through fsync every evaluation already pays; the saving is not measured and a benchmark is not requested.
+- **A narrower tick type for the action shim** (so the workflow-emit drain, which forwards an action the shim will never mint from, builds no nonce). Rejected: the shim reads only `tick.tick`, `tick.now` and `tick.now_unix`, but about twenty shim functions and every test that builds a `TickContext` to dispatch would change signature, to save one 16-byte fill on a rare path. One added `Entropy` parameter on the drain's constructor is less surface.
+- **Entropy on `AppState`, drawn by the drain through the state.** Rejected: widens a struct constructed at many sites for one consumer; a parameter on the one function that needs it is narrower.
 - **A separate `Entropy` instance for the runtime.** Rejected: a second seed knob in every simulated composition, and a second instance in the boot adapters, to avoid a one-time regeneration of goldens that print minted ids.
 
 ## Consequences

@@ -1,7 +1,6 @@
 # raid-hazard-floor-ignored-by-mint: counterexample, 7 state(s) (from the TLC trace)
 
 State 1
-  dupRow = FALSE
   kept = 0
   rows = << >>
   down = FALSE
@@ -14,7 +13,6 @@ State 1
   floor = 0
   dupIssue = FALSE
   viewCount = 0
-  selOk = TRUE
   pool = 1..5
 
 State 2 [Evaluate]
@@ -24,11 +22,11 @@ State 2 [Evaluate]
   viewCount = 1
   pool = {2, 3, 4, 5}
 
-State 3 [Launch]
-  rows = <<"Failed">>
-
-State 4 [DeleteBegin]
+State 3 [DeleteBegin]
   phase = "Deleting"
+
+State 4 [Launch]
+  rows = <<"Failed">>
 
 State 5 [DeleteComplete]
   phase = "Deleted"

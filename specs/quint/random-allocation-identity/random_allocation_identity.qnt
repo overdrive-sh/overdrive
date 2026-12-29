@@ -18,7 +18,7 @@
  * Environment actions: Launch (Pending -> Running | Failed), Exit (Running -> Terminated), DeleteBegin (head
  * Deleting), DeleteComplete (head Deleted, floor raised to 1 + the highest in-scope ordinal), Redeclare (Deleted ->
  * Declared, floor carried), Boot (restart after a crash), Idle. No row is ever removed (no retirement in this feature).
- * The ordinal is u32 in the design; overflow is unreachable and MAXORD bounds the model.
+ * The ordinal is u32 in the design; a workload at u32::MAX is refused at hydration and issues nothing, so MAXORD abstracts nothing about it.
  *
  * Held rows are keyed by ORDINAL (ordinals are unique across all held rows of a workload). Ids and nonces are abstract
  * model-only tokens 1..NP and the minted id IS the nonce (the mint is injective). A token drawn leaves the pool.
@@ -30,7 +30,7 @@
  *   floorIgnoredByMint D4: the mint ignores the incarnation floor
  *
  * Projected for conformance (delta 3.7): phase, floor, rows (ordinal -> state), viewCount. Model-only: the id/nonce
- * tokens (`rowId`, `issued`), pool, kept, down, dupIssue, dupRow, dupOrd, mintOk, selOk, conf_step.
+ * tokens (`rowId`, `issued`), pool, kept, down, dupIssue, dupOrd, mintOk, conf_step.
  */
 module raid_conf {
   type ConfStep =
@@ -68,10 +68,8 @@ module random_allocation_identity {
   var down: bool                 // model-only: the process crashed and has not yet rebooted
   var issued: Set[int]           // model-only ghost: every id persisted by an issue decision
   var dupIssue: bool             // model-only ghost: an id was issued twice
-  var dupRow: bool               // model-only ghost: a first row was created for an id that already has a row
   var dupOrd: bool               // model-only ghost: a first row was created at an ordinal that already has a row
   var mintOk: bool               // model-only ghost: every issued ordinal was >= the floor at issue
-  var selOk: bool                // model-only ghost: every Evaluate selected the highest in-scope ordinal as current
   var conf_step: ConfStep
 
   pure def terminal(s: str): bool = s == "Failed" or s == "Terminated"
@@ -88,8 +86,8 @@ module random_allocation_identity {
 
   action init = all {
     phase' = "Declared", floor' = 0, rows' = Map(), viewCount' = 0, rowId' = Map(), pool' = TOKS, kept' = 0,
-    down' = false, issued' = Set(), dupIssue' = false, dupRow' = false, dupOrd' = false, mintOk' = true,
-    selOk' = true, conf_step' = variant("init", ()),
+    down' = false, issued' = Set(), dupIssue' = false, dupOrd' = false, mintOk' = true,
+    conf_step' = variant("init", ()),
   }
 
   // one evaluation of the target; `crash` is the point the process dies at when the evaluation issues
@@ -100,7 +98,6 @@ module random_allocation_identity {
     val ins = inScopeOrds(rows, floor)
     val cur = pickCurrent(rowId, ins, BUG3)
     val top = maxOrdOf(ins)
-    val selNow = if (cur < 0) true else cur == top
     val wants = if (cur < 0) true else terminal(rows.get(cur))
     val act = phase == "Declared" and wants
     val nxt = if (BUG4) top + 1 else max2(floor, top + 1)
@@ -109,7 +106,6 @@ module random_allocation_identity {
       not(down),
       phase' = phase, floor' = floor,
       conf_step' = if (REC) variant("Evaluate", { crash: crash }) else conf_step,
-      selOk' = (selOk and selNow),
       if (act) all {
         nxt <= MAXORD,
         pool' = if (kept > 0) pool else pool.exclude(Set(tok)),
@@ -121,12 +117,11 @@ module random_allocation_identity {
         mintOk' = (mintOk and nxt >= floor),
         rows' = if (crash == "c2") rows else rows.put(nxt, "Pending"),
         rowId' = if (crash == "c2") rowId else rowId.put(nxt, id),
-        dupRow' = (dupRow or (crash != "c2" and rowId.keys().exists(k => rowId.get(k) == id))),
         dupOrd' = (dupOrd or (crash != "c2" and rows.keys().contains(nxt))),
       } else all {
         crash == "none",
         pool' = pool, kept' = kept, down' = down, viewCount' = viewCount, issued' = issued, dupIssue' = dupIssue,
-        mintOk' = mintOk, rows' = rows, rowId' = rowId, dupRow' = dupRow, dupOrd' = dupOrd,
+        mintOk' = mintOk, rows' = rows, rowId' = rowId, dupOrd' = dupOrd,
       },
     }
   }
@@ -137,7 +132,7 @@ module random_allocation_identity {
     down' = false,
     rows' = rows.keys().mapBy(k => if (rows.get(k) == "Pending") "Failed" else rows.get(k)),
     phase' = phase, floor' = floor, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept,
-    issued' = issued, dupIssue' = dupIssue, dupRow' = dupRow, dupOrd' = dupOrd, mintOk' = mintOk, selOk' = selOk,
+    issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
     conf_step' = if (REC) variant("Boot", ()) else conf_step,
   }
 
@@ -147,7 +142,7 @@ module random_allocation_identity {
     rows.get(ord) == "Pending",
     rows' = rows.put(ord, if (ok) "Running" else "Failed"),
     phase' = phase, floor' = floor, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept, down' = down,
-    issued' = issued, dupIssue' = dupIssue, dupRow' = dupRow, dupOrd' = dupOrd, mintOk' = mintOk, selOk' = selOk,
+    issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
     conf_step' = if (REC) variant("Launch", { ord: ord, ok: ok }) else conf_step,
   }
 
@@ -157,7 +152,7 @@ module random_allocation_identity {
     rows.get(ord) == "Running",
     rows' = rows.put(ord, "Terminated"),
     phase' = phase, floor' = floor, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept, down' = down,
-    issued' = issued, dupIssue' = dupIssue, dupRow' = dupRow, dupOrd' = dupOrd, mintOk' = mintOk, selOk' = selOk,
+    issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
     conf_step' = if (REC) variant("Exit", { ord: ord }) else conf_step,
   }
 
@@ -166,7 +161,7 @@ module random_allocation_identity {
     phase == "Declared",
     phase' = "Deleting",
     floor' = floor, rows' = rows, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept, down' = down,
-    issued' = issued, dupIssue' = dupIssue, dupRow' = dupRow, dupOrd' = dupOrd, mintOk' = mintOk, selOk' = selOk,
+    issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
     conf_step' = if (REC) variant("DeleteBegin", ()) else conf_step,
   }
 
@@ -180,7 +175,7 @@ module random_allocation_identity {
       phase' = "Deleted",
       floor' = if (ins.size() == 0) floor else max2(floor, maxOrdOf(ins) + 1),
       rows' = rows, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept, down' = down,
-      issued' = issued, dupIssue' = dupIssue, dupRow' = dupRow, dupOrd' = dupOrd, mintOk' = mintOk, selOk' = selOk,
+      issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
       conf_step' = if (REC) variant("DeleteComplete", ()) else conf_step,
     }
   }
@@ -190,14 +185,14 @@ module random_allocation_identity {
     phase == "Deleted",
     phase' = "Declared",
     floor' = floor, rows' = rows, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept, down' = down,
-    issued' = issued, dupIssue' = dupIssue, dupRow' = dupRow, dupOrd' = dupOrd, mintOk' = mintOk, selOk' = selOk,
+    issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
     conf_step' = if (REC) variant("Redeclare", ()) else conf_step,
   }
 
   action Idle = all {
     phase' = phase, floor' = floor, rows' = rows, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept,
-    down' = down, issued' = issued, dupIssue' = dupIssue, dupRow' = dupRow, dupOrd' = dupOrd, mintOk' = mintOk,
-    selOk' = selOk, conf_step' = if (REC) variant("Idle", ()) else conf_step,
+    down' = down, issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
+    conf_step' = if (REC) variant("Idle", ()) else conf_step,
   }
 
   action step = {
@@ -211,15 +206,14 @@ module random_allocation_identity {
   val inScope: Set[int] = inScopeOrds(rows, floor)
   val curOrd: int = pickCurrent(rowId, inScope, BUG3)
 
-  // D1 (ADR-0411) through D2: no id is issued twice across the run and no two rows share an id
-  val UniqueIds: bool = and { not(dupIssue), not(dupRow) }
-  // D3 (ADR-0413): no first row is created at an ordinal a held row already has (ordinals unique across held rows)
+  // D1 (ADR-0411) through D2: no id is issued twice across the run (every issue lands in `issued`; a row exists only from an issue, so a repeated row id implies a repeated issue)
+  val UniqueIds: bool = not(dupIssue)
+  // D3 (ADR-0413), the model's only collision detector for the ordinal-keyed rows.put (a collision would silently
+  // overwrite a row); its witness is the D4 hazard floorIgnoredByMint, see README: no first row is created at an ordinal a held row already has (ordinals unique across held rows)
   val OrdinalsUniqueInIncarnation: bool = not(dupOrd)
   // D3 (ADR-0413): the selected current allocation is the in-scope row with the highest ordinal
-  val CurrentIsHighestOrdinal: bool = and {
-    selOk,
-    inScope.size() == 0 or curOrd == maxOrdOf(inScope),
-  }
+  // (checked on every reachable state, which includes the pre-state of every Evaluate)
+  val CurrentIsHighestOrdinal: bool = inScope.size() == 0 or curOrd == maxOrdOf(inScope)
   // D4 (ADR-0414): every issued ordinal is at or above the incarnation floor
   val MintAboveFloor: bool = mintOk
 

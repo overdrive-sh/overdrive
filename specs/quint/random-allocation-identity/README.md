@@ -12,7 +12,8 @@ Hazards: `hazard/random_allocation_identity_hazards.qnt`. Checks: `checks.toml`.
 
 One workload. Allocation ids and nonces are abstract model-only tokens `1..5` (`NP`); the mint is injective (id = its
 nonce) and a token drawn leaves the pool. At most 4 allocations exist per run (`MAXORD`, ordinals 1..4); the ordinal is
-`u32` in the design and overflow is unreachable. Held rows are **keyed by ordinal** (unique across all held rows of a
+`u32` in the design; a workload at `u32::MAX` is refused at hydration (`HydrateError::OrdinalExhausted`) and issues
+nothing, so `MAXORD` abstracts nothing about it. Held rows are **keyed by ordinal** (unique across all held rows of a
 workload) and carry a state `Pending | Running | Failed | Terminated` (`Failed`, `Terminated` are terminal). Rows are
 never removed (no retirement in this feature). The workload head is `Declared | Deleting | Deleted` with an ordinal
 floor. `viewCount` is the number of persisted `restart_counts` keys.
@@ -27,7 +28,8 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
   decision is: issue one successor iff the head is `Declared` and no in-scope row exists or the current (highest-ordinal)
   row is terminal; its ordinal is `max(floor, 1 + highest in-scope ordinal)`.
 - Completes asynchronously afterwards (environment actions, one each): `Launch(ord, ok)` (Pending to Running or
-  Failed), `Exit(ord)` (Running to Terminated), `DeleteBegin` (head Deleting), `DeleteComplete` (head Deleted once every
+  Failed; it releases the one launch park every issuing `Evaluate` leaves after the `Pending` row, and **c3** crashes at
+  that same park), `Exit(ord)` (Running to Terminated), `DeleteBegin` (head Deleting), `DeleteComplete` (head Deleted once every
   row is terminal; the floor is raised to 1 + the highest in-scope ordinal), `Redeclare` (Deleted to Declared, floor
   carried), `Boot` (process restart; `close_lost_launches` ends every `Pending` row `Failed`).
 - Crash, as two variants of an `Evaluate` that issues: **c2** after the View write and before the first row (the View
@@ -35,7 +37,10 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
   the View write changes no persisted state (the nonce is discarded) and is not modelled. After a crash only `Boot` is
   enabled.
 - A non-issuing evaluation also draws a nonce in production; it is discarded, unobservable, and not modelled. The
-  restart-budget decision is abstracted to "always restart": the model checks identity and order, not the budget.
+  model's issue predicate is a **superset** of production's (feature-delta section 3.7, "Assumption: the model's issue
+  predicate equals production's under the fixture's conditions"): the restart budget and backoff, an operator stop, a
+  Job's natural exit and placement failure issue nothing in production where the model issues. The model checks
+  identity and order per issue, not the budget.
 
 ## Invariants (named after the decision they defend)
 
@@ -43,9 +48,9 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
 
 | Invariant | Decision | Meaning |
 |---|---|---|
-| `UniqueIds` | D1 via D2 | no id is persisted by an issue twice across the run (ghost `issued`) and no first row is created for an id that already has a row (model-only; the driver asserts id distinctness separately on observed values, delta 3.7) |
-| `OrdinalsUniqueInIncarnation` | D3 | no first row is created at an ordinal a held row already has, so ordinals are unique across held rows and so within an incarnation (ghost `dupOrd`) |
-| `CurrentIsHighestOrdinal` | D3 | every evaluation selects as current the in-scope row with the highest ordinal (ghost `selOk`), and so does the state-level selection |
+| `UniqueIds` | D1 via D2 | no id is persisted by an issue twice across the run (ghost `issued`); a row exists only from an issue, so a repeated row id implies a repeated issue (model-only; the driver asserts id distinctness separately on observed values, delta 3.7) |
+| `OrdinalsUniqueInIncarnation` | D3 | no first row is created at an ordinal a held row already has, so ordinals are unique across held rows and so within an incarnation (ghost `dupOrd`); the model's only collision detector for the ordinal-keyed `rows.put`, which would otherwise overwrite silently. It has no hazard of its own: `floorIgnoredByMint` is its witness (the redeclared mint at ordinal 1 collides with the held row at 1), and it also fires `MintAboveFloor`. Kept rather than removed because feature-delta sections 3.3 and 7 name it |
+| `CurrentIsHighestOrdinal` | D3 | every evaluation selects as current the in-scope row with the highest ordinal (checked on every reachable state, so on the pre-state of every `Evaluate`) |
 | `MintAboveFloor` | D4 | every issued ordinal is at or above the floor at issue (ghost `mintOk`) |
 
 ## Hazards (one per decision that has machinery to weaken, `expect = "violation"`)
@@ -76,6 +81,7 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 | Every first row is written by a creator that carries the action's ordinal, and every other writer supersedes a row | feature-delta V-3 (**Held**, every `build_alloc_status_row` call outside tests read) |
 | A `Pending` row precedes the launch only when the spec carries a guest transport (the production composition: `StartAllocation` always sets `AllocationSpec.transport`); with no transport the first row is the arm's own Running or Failed row. The model's `Pending` first row is the production composition | feature-delta section 3.2; `record_pending_launch` (`action_shim/mod.rs:214`); DISTILL conformance driver composes the production shape |
 | `close_lost_launches` ends every `Pending` row terminal at boot | `vm_reclamation_boot.rs:240` (feature-delta section 3.2); DISTILL conformance driver step `Boot` |
+| The fixture's conditions make the model's issue predicate (a superset) equal production's before every issuing `Evaluate`: Service-kind workload, restart budget not exhausted, `SimClock` past the backoff, `Exit` injected as a crash exit, no operator stop, placement succeeds (feature-delta section 3.7) | the DISTILL conformance driver's precondition assertions on its fixture, checked before each `Evaluate` |
 | An entropy draw never returns a token already drawn (128-bit collisions are unreachable) | ADR-0412 consequences; no spike |
 | The delete stages end every row before the head completes, and no allocation is issued while the head is not `Declared` | ADR-0384/0385 (workload-deletion spec `specs/quint/workload-deletion`) |
 
@@ -89,7 +95,7 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 | `viewCount` | the persisted View: `ViewStoreExt::bulk_load::<WorkloadLifecycleView>("workload-lifecycle")` on the `ViewStore` the runtime was built over, count of `restart_counts` keys, read after `persist_view` |
 | the issued ordinal of an `Evaluate` | `ordinal` of the `Start`/`RestartAllocation` the dispatched actions carry, read through the rows once the dispatch has written them |
 
-Model-only (not projected): the id and nonce tokens (`rowId`, `issued`), `pool`, `kept`, `down`, `dupIssue`, `dupRow`,
-`dupOrd`, `mintOk`, `selOk`, `conf_step`. `UniqueIds` is a model invariant defended by the D2 hazard; the driver asserts
+Model-only (not projected): the id and nonce tokens (`rowId`, `issued`), `pool`, `kept`, `down`, `dupIssue`,
+`dupOrd`, `mintOk`, `conf_step`. `UniqueIds` is a model invariant defended by the D2 hazard; the driver asserts
 id distinctness separately on the observed `alloc_id`s. `conf_step` records the action taken (D-UP-1) on
 `raid_conf_main` only and exposes no nonce.

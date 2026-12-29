@@ -5,11 +5,9 @@ State 1
   viewCount = 0
   dupOrd = FALSE
   floor = 0
-  selOk = TRUE
   dupIssue = FALSE
   pool = 1..5
   kept = 0
-  dupRow = FALSE
   rows = << >>
   down = FALSE
   conf_step = [init |-> [tag |-> "UNIT"]]

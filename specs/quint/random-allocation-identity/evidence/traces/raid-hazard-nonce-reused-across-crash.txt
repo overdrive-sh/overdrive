@@ -14,8 +14,6 @@ State 1
   floor = 0
   rows = << >>
   down = FALSE
-  selOk = TRUE
-  dupRow = FALSE
 
 State 2 [Evaluate]
   issued = {1}
