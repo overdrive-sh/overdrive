@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `random-allocation-identity`). Not accepted until the user approves decision D3. Amends ADR-0073 ("current allocation is the highest attempt suffix") and ADR-0104 D3 ("current and lineage are derived from retained rows by suffix").
+Accepted 2026-12-28 (decision D3 of `random-allocation-identity`, approved by the user). Amends ADR-0073 ("current allocation is the highest attempt suffix") and ADR-0104 D3 ("current and lineage are derived from retained rows by suffix").
 
 ## Context
 

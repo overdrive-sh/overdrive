@@ -1,8 +1,8 @@
 # Feature delta: random allocation identity (prerequisite slice of GH #320)
 
-Wave: DESIGN, propose mode. Status: **PROPOSED, nothing accepted.** Decisions D1-D5 await user approval (`.claude/rules/design.md`). Code anchors are at HEAD `b525ba4f1fd1da32befa7253c7ddef56903c0717`; line numbers drift, names are the stable anchor.
+Wave: DESIGN, propose mode. Status: **ACCEPTED 2026-12-28.** The user approved decisions D1 (ADR-0411), D2 (ADR-0412), D3 (ADR-0413) and D4 (ADR-0414) on 2026-12-28 (`.claude/rules/design.md`). Code anchors are at HEAD `b525ba4f1fd1da32befa7253c7ddef56903c0717`; line numbers drift, names are the stable anchor.
 
-ADRs (one decision each): ADR-0411 (D1 id form), ADR-0412 (D2 randomness source), ADR-0413 (D3 ordinal and current allocation), ADR-0414 (D4 incarnation floor on the ordinal). D5 is a proposal inside ADR-0412 (boot probe). Sibling feature: `docs/feature/terminal-alloc-retirement/feature-delta.md` (builds on this one).
+ADRs (one decision each): ADR-0411 (D1 id form), ADR-0412 (D2 randomness source), ADR-0413 (D3 ordinal and current allocation), ADR-0414 (D4 incarnation floor on the ordinal). Sibling feature: `docs/feature/terminal-alloc-retirement/feature-delta.md` (builds on this one).
 
 Amended accepted ADRs: **0384** (incarnation floor), **0073** (current allocation), **0104** and **0108** (fresh identity and the issued-id ledger). Prose-only touch-ups: 0102, 0311, 0087, 0081 (they mention the suffix; no decision changes).
 
@@ -22,7 +22,7 @@ Why random ids now: retiring rows (sibling feature) lets a counter derived from 
 
 The feature is production-drivable: ids are visible on every `alloc` surface after `deploy` and `restart`.
 
-## 2. Decisions for approval
+## 2. Decisions (approved 2026-12-28)
 
 | Id | Decision | ADR | Amends |
 |---|---|---|---|
@@ -30,7 +30,6 @@ The feature is production-drivable: ids are visible on every `alloc` surface aft
 | D2 | `TickContext` carries a `TickNonce` the runtime draws once per evaluation from the injected `Entropy`; `reconcile` mints from it; the View write-through before dispatch is unchanged | 0412 | 0104 D2, 0108 |
 | D3 | `AllocStatusRow` carries `ordinal: AllocationOrdinal`, assigned by `WorkloadLifecycle` at issue (max in-scope held ordinal plus one, never below the incarnation floor); the current allocation is the highest ordinal; every consumer that picked "the newest" by id order or position selects by ordinal | 0413 | 0073 D-current, 0104 D3 |
 | D4 | The incarnation floor is an ordinal floor: `owns(row)` is `row.ordinal >= floor`; the floor is hydrated into `WorkloadLifecycleState` so the mint respects it | 0414 | 0384 |
-| D5 | **Proposal, user adds:** a boot probe draws two nonces and refuses to start if equal or all-zero | 0412 | none |
 
 ## 3. Interface contracts
 
@@ -130,7 +129,7 @@ Points the model pinned (now contract): an issue happens only when the current r
 
 ## 10. Open risks and decisions
 
-- D1-D4 await approval; D5 is the user's to add.
+- No decision awaits approval: D1-D4 were approved on 2026-12-28.
 - **Ordinal and `restart_counts` are different notions** of "attempt"; the wire gains `ordinal`, the streaming events keep the restart-based number.
 - **V-5** (per-target serialisation) is assumed, not re-read.
 - **Observation-store compatibility:** `AllocStatusRowV2` plus head floor meaning change: discard `observation` and intent redb files on upgrade (greenfield single cut). Dev and CI fixtures that persist old files must be regenerated.

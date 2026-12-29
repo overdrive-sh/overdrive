@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `random-allocation-identity`, prerequisite of GH #320). Not accepted until the user approves decision D1. Amends the "deterministic `alloc-<workload>-<N>`" premise of ADR-0073, ADR-0104 and ADR-0384; no ADR chose that form.
+Accepted 2026-12-28 (decision D1 of `random-allocation-identity`, prerequisite of GH #320, approved by the user). Amends the "deterministic `alloc-<workload>-<N>`" premise of ADR-0073, ADR-0104 and ADR-0384; no ADR chose that form.
 
 ## Context
 

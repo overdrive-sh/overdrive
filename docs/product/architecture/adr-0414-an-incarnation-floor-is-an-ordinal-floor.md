@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `random-allocation-identity`). Not accepted until the user approves decision D4. Amends ADR-0384 (accepted and implemented): the floor stays in the workload head, its unit changes from the id suffix to the row ordinal. Superseded in the sibling feature if ADR-0420 is approved.
+Accepted 2026-12-28 (decision D4 of `random-allocation-identity`, approved by the user). Amends ADR-0384 (accepted and implemented): the floor stays in the workload head, its unit changes from the id suffix to the row ordinal. Superseded in the sibling feature if ADR-0420 is approved.
 
 ## Context
 

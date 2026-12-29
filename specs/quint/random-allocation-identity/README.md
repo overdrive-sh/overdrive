@@ -3,7 +3,7 @@
 Quint model of the allocation-identity protocol of `docs/feature/random-allocation-identity/feature-delta.md`
 (sections 1-3, 7): ADR-0411 (D1, opaque never-reused id), ADR-0412 (D2, a per-evaluation nonce the id is minted
 from), ADR-0413 (D3, the row ordinal and the current allocation), ADR-0414 (D4, the incarnation floor is an ordinal
-floor). All four are PROPOSED; the spec states them as written. D5 (boot probe) has no protocol rule.
+floor). All four were approved on 2026-12-28; the spec states them as written.
 
 Spec: `random_allocation_identity.qnt` (modules `random_allocation_identity`, `raid_main`, `raid_conf_main`).
 Hazards: `hazard/random_allocation_identity_hazards.qnt`. Checks: `checks.toml`.
@@ -73,7 +73,7 @@ variable unchanged.
 | The View is persisted before any action is dispatched | `crates/overdrive-control-plane/src/reconciler_runtime.rs:1652-1667` (ADR-0035 step ordering 7 before 9); the `WriteThroughOrdering` DST invariant |
 | The shim writes the first (`Pending`) row before any launch effect, stamped with the action's ordinal and id | `action_shim/mod.rs:214-257`; feature-delta V-3 (creators traced; `:930`, `:1001` untraced) |
 | `close_lost_launches` ends every `Pending` row terminal at boot | `vm_reclamation_boot.rs:251` (feature-delta section 3.2); DISTILL conformance driver step `Boot` |
-| An entropy draw never returns a token already drawn (128-bit collisions are unreachable) | ADR-0412 consequences; optional D5 boot probe (the user's to add); no spike |
+| An entropy draw never returns a token already drawn (128-bit collisions are unreachable) | ADR-0412 consequences; no spike |
 | The delete stages end every row before the head completes, and no allocation is issued while the head is not `Declared` | ADR-0384/0385 (workload-deletion spec `specs/quint/workload-deletion`) |
 
 ## Conformance projection (the driver reads only these)
