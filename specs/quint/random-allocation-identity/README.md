@@ -81,7 +81,7 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 | Every first row is written by a creator that carries the action's ordinal, and every other writer supersedes a row | feature-delta V-3 (**Held**, every `build_alloc_status_row` call outside tests read) |
 | A `Pending` row precedes the launch only when the spec carries a guest transport (the production composition: `StartAllocation` always sets `AllocationSpec.transport`); with no transport the first row is the arm's own Running or Failed row. The model's `Pending` first row is the production composition | feature-delta section 3.2; `record_pending_launch` (`action_shim/mod.rs:214`); DISTILL conformance driver composes the production shape |
 | `close_lost_launches` ends every `Pending` row terminal at boot | `vm_reclamation_boot.rs:240` (feature-delta section 3.2); DISTILL conformance driver step `Boot` |
-| The fixture's conditions make the model's issue predicate (a superset) equal production's before every issuing `Evaluate`: Service-kind workload, restart budget not exhausted, `SimClock` past the backoff, `Exit` injected as a crash exit, no operator stop, placement succeeds (feature-delta section 3.7) | the DISTILL conformance driver's precondition assertions on its fixture, checked before each `Evaluate` |
+| The fixture's conditions make the model's issue predicate (a superset) equal production's before every issuing `Evaluate`: Service-kind workload, restart budget not exhausted, `SimClock` past the backoff, `Exit` injected as a crash exit, no operator stop, placement succeeds (feature-delta section 3.7). A row closed by `Boot` is an abandoned launch (`Terminated`, `LaunchLostWithControlPlane`): the reconciler treats it as never having run, so no backoff or budget applies and production issues the successor at once under the Service-kind, no-stop and placement conditions | the DISTILL conformance driver's precondition assertions on its fixture, checked before each `Evaluate` |
 | An entropy draw never returns a token already drawn (128-bit collisions are unreachable) | ADR-0412 consequences; no spike |
 | The delete stages end every row before the head completes, and no allocation is issued while the head is not `Declared` | ADR-0384/0385 (workload-deletion spec `specs/quint/workload-deletion`) |
 
@@ -97,5 +97,5 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 
 Model-only (not projected): the id and nonce tokens (`rowId`, `issued`), `pool`, `kept`, `down`, `dupIssue`,
 `dupOrd`, `mintOk`, `conf_step`. `UniqueIds` is a model invariant defended by the D2 hazard; the driver asserts
-id distinctness separately on the observed `alloc_id`s. `conf_step` records the action taken (D-UP-1) on
+id distinctness separately on the observed `alloc_id`s. `conf_step` records the action taken on
 `raid_conf_main` only and exposes no nonce.
