@@ -10,7 +10,7 @@ A crash loop must not grow storage without bound, and must not lose the "how man
 
 ## Decision
 
-1. **A workload retains its newest `TERMINATION_RECORDS_PER_WORKLOAD` termination records, proposed 10, ordered by ordinal.** The write that appends a record deletes, in the same mutation, the oldest records beyond the bound. The deletion is by the record's own writer and never crosses a writer's key, the shape the ADR-0078 research approved.
+1. **A workload retains its newest `TERMINATION_RECORDS_PER_WORKLOAD` termination records, proposed 10, ordered by ordinal.** The write that appends a record deletes, in the same mutation, the oldest records beyond the bound. The deletion is by the record's own writer and never crosses a writer's key, the shape the ADR-0078 research approved. The record being appended is never the one deleted: an allocation ends for the first time while it is the highest allocation of the incarnation (a replacement exists only after its predecessor ended), so its ordinal exceeds every retained ordinal. The newest retained record is therefore the highest ended allocation, which is what the count (ADR-0428) reads.
 2. **A record's `detail` and `stderr_tail` are each truncated to `TERMINATION_TEXT_MAX_BYTES`, proposed 4096, keeping the end, on a character boundary; a flag on the record states that either was truncated.** The row keeps its own text unchanged.
 3. The "how often" signal is the retained records' end times together with the exact count. Nothing is collapsed or merged.
 

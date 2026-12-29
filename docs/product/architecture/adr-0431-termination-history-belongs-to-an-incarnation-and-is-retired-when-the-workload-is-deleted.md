@@ -13,7 +13,7 @@ An incarnation is the interval between a workload's declaration and its deletion
 **The history of a workload is the history of its current incarnation. It resets when the workload is deleted and redeclared, and the records are retired by workload deletion before it completes.**
 
 1. A new teardown stage `RetiringTerminationHistory` follows the existing stages. It is remaining while any termination record of the workload exists. While it remains, `plan_teardown` emits one retire action naming the workload; the store deletes every record of the workload in one mutation; the action is idempotent.
-2. `CompleteWorkloadDeletion` is emitted only when no stage remains, including this one. Allocations have ended before the stage runs (`EndingAllocations` precedes it), so no terminal write can add a record afterwards.
+2. `CompleteWorkloadDeletion` is emitted only when no stage remains, including this one. Allocations have ended before the stage runs (`EndingAllocations` precedes it), and a write that supersedes a row retired in the meantime writes nothing (ADR-0434), so no terminal write can add a record afterwards.
 3. After redeclare the incarnation starts with no records and a count of zero. Deleting a workload discards its history; the history is not kept for audit beyond deletion.
 4. Stage state is not persisted: it is re-decided from observation each tick, as every other stage is, so a control-plane restart mid-deletion resumes correctly.
 
@@ -30,4 +30,4 @@ Positive: deletion leaves no history; redeploy starts clean; one idempotent acti
 
 Negative: deletion gains a store method and a stage with a store read in its hydration; if terminal-alloc-retirement lands first, its retiring stage and this one are two stages that may be adjacent, and DELIVER of the later feature adapts the order; the history of a deleted workload is not recoverable.
 
-Links: `docs/feature/restart-history-across-replacement/feature-delta.md`; ADR-0427, ADR-0428, ADR-0384, ADR-0383; `docs/feature/terminal-alloc-retirement/feature-delta.md`.
+Links: `docs/feature/restart-history-across-replacement/feature-delta.md`; ADR-0427, ADR-0428, ADR-0434, ADR-0384, ADR-0383; `docs/feature/terminal-alloc-retirement/feature-delta.md`.

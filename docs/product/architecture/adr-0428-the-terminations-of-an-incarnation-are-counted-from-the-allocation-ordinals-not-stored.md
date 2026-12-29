@@ -2,21 +2,23 @@
 
 ## Status
 
-**Proposed 2026-12-29, awaiting user approval** (decision D2 of `restart-history-across-replacement`). The recommendation is conditional on validation item V-1 of the feature delta (contract-shaping, to be run before approval): if V-1 is falsified, no evaluated option is free of violations and the decision returns to the user.
+**Proposed 2026-12-29, awaiting user approval** (decision D2 of `restart-history-across-replacement`). Its dependency, validation item V-1 of the feature delta, is Held-conditional: it holds under the accepted random-allocation-identity contract (row-derived mint and ordinal floor), which must land first.
 
 ## Context
 
 The count shown to the operator must be exact however many terminations occurred, while the retained records are bounded (ADR-0430). A stored count needs a writer that increments it; every writer of a terminal row is a different task, and the store merges rows by last-write-wins now and by gossip later.
 
-The workload's allocations are numbered by `AllocationOrdinal` (random-allocation-identity): minted by `WorkloadLifecycle` as the highest held in-scope ordinal plus one, never below the incarnation's first ordinal; a replacement is created only from a terminal predecessor; the current allocation is never retired while the workload is declared. So the allocations of an incarnation are ordinals first, first+1, …, current, and every one below the current has ended.
+The workload's allocations are numbered by `AllocationOrdinal` (random-allocation-identity): minted by `WorkloadLifecycle` as the highest held in-scope ordinal plus one, never below the incarnation's first ordinal; a replacement is created only from a terminal predecessor (ADR-0433 makes that hold for a `Pending` predecessor too); the current allocation is never retired while the workload is declared. So the allocations of an incarnation are ordinals first, first+1, …, latest, and every one below the latest has ended. Every ended allocation has a record (ADR-0427) and the newest records are kept (ADR-0430), so the highest ended ordinal is always the ordinal of a retained record.
+
+Allocation rows are retired at deletion (terminal-alloc-retirement, proposed), and a workload that is `Deleting` can hold no current row. A count read from the current row falls to zero then, while the history it sits beside is still shown.
 
 ## Decision
 
-**The number of terminations of the current incarnation is computed on read from the incarnation's first ordinal and the current allocation. No count is stored.**
+**The number of terminations of the current incarnation is computed on read from the incarnation's first ordinal and the ordinal of the newest retained termination record. No count is stored.**
 
-`terminations = (current.ordinal - first_ordinal) + (1 if current is terminal, else 0)`, where `current` is the in-scope allocation row of the highest ordinal, `first_ordinal` is `max(floor, 1)` of the workload head's floor, and an incarnation with no allocation has zero. `restarts` is `terminations` minus one when the current allocation is terminal: the terminations that a later allocation followed. The operator-facing `Restarts` is `restarts`; the history shows every termination including the current one.
+`terminations = (newest_record - first_ordinal) + 1`, where `newest_record` is the highest ordinal among the workload's retained records and `first_ordinal` is `max(floor, 1)` of the workload head's floor; it is `0` when no record is retained. `restarts` is `terminations` minus one when no allocation followed the newest ended one (the latest in-scope row is not above `newest_record`): the terminations that a later allocation followed. `restarts` is read while the workload is `Declared` and is absent while it is `Deleting`, because it needs the latest allocation row that retirement removes. The operator-facing `Restarts` is `restarts`; the history shows every termination including the newest.
 
-The count is independent of which termination records remain (ADR-0430), of retirement of old rows, and of the writer that ended each allocation.
+The count is independent of how many records are retained (ADR-0430), of retirement of allocation rows, and of the writer that ended each allocation. It reads the same source as the history, so the two cannot disagree: after the history is retired at deletion (ADR-0431) both are empty.
 
 ## Alternatives considered
 
@@ -24,12 +26,13 @@ The count is independent of which termination records remain (ADR-0430), of reti
 - **A sequence number stored on each record, one more than the newest retained record's.** Violates: merge-safety when writers on different nodes assign concurrently (two records can take the same number and the maximum undercounts). Build cost: a field and a chained read in the write.
 - **Count the retained records.** Violates: exact count beyond the retention bound, or the storage bound if nothing is evicted.
 - **Collapse identical repeats into run rows with a repeat count (the EventSeries shape).** Violates: merge-safety (a run row is mutated by every repeat). Build cost: a mutable row plus run-boundary rules.
-- **Derive from ordinals (chosen).** Violations: none, given V-1. Its dependency is stated: the count is exact only while ordinals are dense and every allocation below the current has ended, which is a property of the mint and the replacement fence in random-allocation-identity. A gap or a live lower allocation would make it wrong without any visible error, so the Quint model of this feature includes the mint and fence rules and checks the count against a ghost tally of terminations (hazard: a mint that skips an ordinal).
+- **Derive from the current allocation row and the first ordinal.** Violates: showing the count of the current incarnation while the workload is `Deleting` (retirement removes the current row, so the count falls while the history is still shown); and a late write over a retired row cannot be told from the current. Build cost: none, and it needs no record read.
+- **Derive from the newest retained record's ordinal (chosen).** Violations: none, given V-1. Its dependencies are stated: the count is exact only while ordinals are dense, every allocation below the latest has ended, and the newest ended allocation's record is retained. The first two are properties of the mint and the replacement fence (random-allocation-identity, ADR-0433); the third follows from the atomic record write (ADR-0427) and the newest-kept bound (ADR-0430). A gap or a live lower allocation would make the count wrong without any visible error, so the Quint model of this feature restates the mint and fence and checks the count against a ghost tally of terminations (hazard: a mint that skips an ordinal).
 
 ## Consequences
 
-Positive: no stored state to lose, double count or merge; a crash at any point leaves the count unchanged because it is a pure function of rows that are written atomically.
+Positive: no stored state to lose, double count or merge; a crash at any point leaves the count unchanged because it is a pure function of records that are written atomically with their rows; the count is exact while the workload is `Deleting`.
 
-Negative: the count is coupled to the ordinal's contract. If terminal-alloc-retirement lands its proposed removal of the floor, `first_ordinal` becomes 1 and nothing else changes; if a path ever creates an allocation while a lower one is live, this ADR is reopened. The count excludes launches refused at guest-network admission, which write no allocation (ADR-0338; the feature delta's decision D6).
+Negative: the count is coupled to the ordinal's contract and to the record family. If terminal-alloc-retirement lands its proposed removal of the floor, `first_ordinal` becomes 1 and nothing else changes; if a path ever creates an allocation while a lower one is live, this ADR is reopened. The count excludes launches refused at guest-network admission, which write no allocation (ADR-0338; the feature delta's decision D6). `Restarts` is not shown for a `Deleting` workload.
 
-Links: `docs/feature/restart-history-across-replacement/feature-delta.md`; ADR-0427, ADR-0431, ADR-0338, ADR-0384, ADR-0411; `docs/feature/random-allocation-identity/feature-delta.md`.
+Links: `docs/feature/restart-history-across-replacement/feature-delta.md`; ADR-0427, ADR-0430, ADR-0431, ADR-0433, ADR-0338, ADR-0384, ADR-0411; `docs/feature/random-allocation-identity/feature-delta.md`.
