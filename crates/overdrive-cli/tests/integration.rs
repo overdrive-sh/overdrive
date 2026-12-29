@@ -31,16 +31,8 @@ mod integration {
     #[path = "../../../overdrive-control-plane/tests/common/issue_fault_store.rs"]
     mod issue_fault_store;
 
-    // nested-virtualization-for-vm-workloads: US-NV-0 (the node configuration file) and
-    // US-NV-3 / G-1 (the nested admission gate).
-    mod nested_virtualization_admission;
-    mod nested_virtualization_restart;
-    // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
-    // waiting activation.
-    mod guest_activation_bound;
     // The end read over a real hypervisor with the exit gate closed.
     mod guest_end_observed_real_vmm;
-    mod node_configuration;
 
     mod cluster_and_node_commands;
     mod cluster_init_removed;
@@ -96,13 +88,6 @@ mod integration {
     // step 02-02 acceptance criteria + ADR-0047 §1 / §4.
     mod workload_describe;
 
-    // cgroup-fs-port step 01-06 — E2 walking-skeleton: composition root
-    // probes RealCgroupFs BEFORE worker subsystem startup; on probe
-    // failure emits `health.startup.refused` event and returns
-    // `CliError::ProbeRefused`. Per ADR-0054 § Composition root wiring.
-    mod serve_probe_refusal;
-    // node-local-persistent-volume (GH #348, ADR-0314) — the volume pool boot gate.
-    mod volume_boot_probe;
     // Gated behind `kvm-tests` by the file-level cfg, like its siblings.
     mod volume_survives;
 

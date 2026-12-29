@@ -56,8 +56,12 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use overdrive_control_plane::{BootAdapters, NodeAdapters, ServerConfig};
+use overdrive_control_plane::{
+    BootAdapters, NodeAdapters, ServerConfig, ServerHandle, VmCapability, load_node_config,
+};
 use overdrive_core::guest_transport::NodeVsockPortConfig;
+use overdrive_core::traits::vmm::Vmm;
+use overdrive_core::vm::beacon::BeaconIo;
 use overdrive_host::RealCgroupFs;
 use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::vm_host_state::SimVmHostState;
@@ -163,6 +167,73 @@ pub async fn boot(
 {
     let adapters = node_adapters(&config);
     overdrive_control_plane::run_server(config, adapters).await
+}
+
+/// The VM driver's driven ports a fixture supplies in place of the host pair.
+/// The VMM and its beacon travel together (DG-4): a simulated VMM comes with the
+/// simulated beacon coupled to it. A `None` leaves the host adapter in place.
+pub struct VmPorts {
+    /// Replaces `vm.vmm`.
+    pub vmm: Option<Arc<dyn Vmm>>,
+    /// Replaces `vm.beacon`.
+    pub beacon: Option<Arc<dyn BeaconIo + Send + Sync>>,
+}
+
+/// [`node_adapters`] with the VM driver's driven ports replaced by `ports`
+/// (the one place in this test tree that replaces `vm.vmm` / `vm.beacon`).
+/// A boot whose VMM is a double it constructed requires VM capability, as
+/// `overdrive serve` does not: a failed VMM probe refuses the boot
+/// (`vmm.probe`) instead of composing no `Vm` driver.
+///
+/// # Panics
+///
+/// As [`node_adapters`].
+#[must_use]
+pub fn node_adapters_with_vm(config: &ServerConfig, ports: VmPorts) -> NodeAdapters {
+    let mut adapters = node_adapters(config);
+    let replaced = ports.vmm.is_some() || ports.beacon.is_some();
+    if let Some(vmm) = ports.vmm {
+        adapters.vm.vmm = vmm;
+    }
+    if let Some(beacon) = ports.beacon {
+        adapters.vm.beacon = beacon;
+    }
+    if replaced {
+        adapters.vm.capability = VmCapability::Required;
+    }
+    adapters
+}
+
+/// Writes `body` as the node configuration file under a fresh tempdir, applies
+/// it through the pub `load_node_config` over [`test_config`], then boots
+/// `run_server` over [`node_adapters`]. Returns the boot's result with the
+/// tempdir (`data` and `conf` beneath it) and the node file's path.
+///
+/// # Panics
+///
+/// When the tempdir or the file cannot be written, when the file is refused
+/// by the loader (a boot-fact test supplies a valid file), or as
+/// [`node_adapters`].
+pub async fn boot_with_node_file(
+    body: &str,
+) -> (
+    Result<ServerHandle, overdrive_control_plane::error::ControlPlaneError>,
+    tempfile::TempDir,
+    PathBuf,
+) {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let node_file = tmp.path().join("node.toml");
+    std::fs::write(&node_file, body).expect("write the node configuration file");
+    let data_dir = tmp.path().join("data");
+    let operator_config_dir = tmp.path().join("conf");
+    std::fs::create_dir_all(&data_dir).expect("create the data dir");
+    std::fs::create_dir_all(&operator_config_dir).expect("create the operator config dir");
+    let config = load_node_config(Some(&node_file), test_config(data_dir, operator_config_dir))
+        .await
+        .expect("the node configuration file loads");
+    let adapters = node_adapters(&config);
+    let result = overdrive_control_plane::run_server(config, adapters).await;
+    (result, tmp, node_file)
 }
 
 /// The client the operator config would build: HTTPS, trusting the CA the

@@ -1,7 +1,7 @@
 //! Node-local persistent volume (GH #348, ADR-0313, ADR-0314): the volume pool
-//! boot gate of a real in-process `overdrive serve`, in a guest.
+//! boot gate of a real in-process `run_server`, in a guest.
 //!
-//! Driving path: `serve::run_with_adapters` over the `NodeAdapters` bundle, whose
+//! Driving path: `run_server` over the `NodeAdapters` bundle, whose
 //! `BootAdapters.volume_pool` (the driven probe port) is the only thing a test
 //! replaces. A present-but-broken pool refuses startup whatever the node's VM
 //! capability is (the bundle's `Optional`, as `overdrive serve` runs); a node with
@@ -13,13 +13,22 @@
 
 #![allow(clippy::doc_markdown, reason = "the CONTRACT_SHAPE line is machine-read verbatim")]
 
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "kvm-tests")]
 use std::time::Duration;
 
+use overdrive_control_plane::ServerHandle;
+use overdrive_control_plane::error::ControlPlaneError;
 #[cfg(feature = "kvm-tests")]
-use overdrive_cli::commands::deploy::{DeployArgs, deploy};
+use overdrive_core::aggregate::{
+    DriverInput, JobSpecInput, ResourcesInput, VmInput, VmVolumeInput,
+};
+#[cfg(feature = "kvm-tests")]
+use overdrive_core::api::submit::SubmitSpecInput;
+#[cfg(feature = "kvm-tests")]
+use overdrive_core::byte_size::ByteSize;
+#[cfg(feature = "kvm-tests")]
+use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::testing::volume::volume_size_gib;
 use overdrive_core::traits::volume_backing::{
     VolumePoolProbe, VolumeProbeDetail, VolumeProbeError, VolumeProbeScenario,
@@ -35,6 +44,12 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
+
+#[cfg(feature = "kvm-tests")]
+use super::nested_virtualization_restart::Node;
+#[cfg(feature = "kvm-tests")]
+use super::node_adapters::{VmPorts, node_adapters_with_vm};
+use super::node_adapters::{node_adapters, test_config};
 
 // ---- tracing event capture (local copy of the canonical shape) ----
 
@@ -88,25 +103,22 @@ where
     }
 }
 
-/// Boots `serve` over `probe`; the events are those of this thread's boot.
+/// Boots `run_server` over `probe`; the events are those of this thread's boot.
 async fn boot(
     probe: Arc<dyn VolumePoolProbe>,
-) -> (
-    Result<overdrive_cli::commands::serve::ServeHandle, overdrive_cli::http_client::CliError>,
-    EventCollector,
-    TempDir,
-) {
+) -> (Result<ServerHandle, ControlPlaneError>, EventCollector, TempDir) {
     let tmp = TempDir::new().expect("tempdir");
     let collector = EventCollector::default();
     let subscriber = tracing_subscriber::registry().with(collector.clone());
     let _guard = tracing::subscriber::set_default(subscriber);
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
     let data_dir = tmp.path().join("data");
     let config_dir = tmp.path().join("conf");
     std::fs::create_dir_all(&data_dir).expect("create data dir");
     std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
-    let result = super::serve_fixture::serve_with_volume_pool(args, probe).await;
+    let config = test_config(data_dir, config_dir);
+    let mut adapters = node_adapters(&config);
+    adapters.boot.volume_pool = probe;
+    let result = overdrive_control_plane::run_server(config, adapters).await;
     (result, collector, tmp)
 }
 
@@ -271,7 +283,7 @@ impl overdrive_core::traits::vmm::Vmm for VolumeRecordingVmm {
 /// (`probe_volume_backing`), hands it to the VM driver (`compose_vm_driver`, `VmDriver::new`),
 /// and a launch of a `[vm.volume]` workload ensures its volume through that same pool. Nothing is
 /// installed that production does not install: the pool is the probe's, the workload arrives
-/// through `deploy`. Observed: the VMM's `create` carried the volume attachment, the device the
+/// through the API. Observed: the VMM's `create` carried the volume attachment, the device the
 /// composed backing ensured, with the fixed serial `ovd-volume`.
 /// The pool is the probe's own (simulated), so no LVM pool is needed; the VM fixture needs a
 /// nested-launch guest, so the test is `kvm-tests`-gated like every test that provisions it.
@@ -290,40 +302,49 @@ async fn a_deployed_volume_workload_launches_through_the_composed_volume_pool() 
     let config_dir = tmp.path().join("conf");
     std::fs::create_dir_all(&data_dir).expect("create data dir");
     std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
     let backing = SimVolumeBacking::with_capacity(volume_size_gib(1024));
     let attached = Arc::new(Mutex::new(Vec::new()));
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir.clone());
-    let handle = super::serve_fixture::serve_with_vm_and_volume_pool(
-        args,
-        super::serve_fixture::VmPorts {
-            vmm: Arc::new(VolumeRecordingVmm {
+    let config = test_config(data_dir, config_dir.clone());
+    let mut adapters = node_adapters_with_vm(
+        &config,
+        VmPorts {
+            vmm: Some(Arc::new(VolumeRecordingVmm {
                 inner: SimVmm::new(std::sync::Arc::new(
                     overdrive_sim::adapters::clock::SimClock::new(),
                 )),
                 attached: Arc::clone(&attached),
-            }),
-            beacon: Arc::new(overdrive_host::VsockBeaconIo::new()),
+            })),
+            beacon: Some(Arc::new(overdrive_host::VsockBeaconIo::new())),
         },
-        Arc::new(SimVolumePoolProbe::composed(backing.clone())),
-    )
-    .await
-    .expect("serve must start with a composed volume pool");
+    );
+    adapters.boot.volume_pool = Arc::new(SimVolumePoolProbe::composed(backing.clone()));
+    let handle = overdrive_control_plane::run_server(config, adapters)
+        .await
+        .expect("serve must start with a composed volume pool");
+    let node = Node::attach(handle, &config_dir).await;
 
-    let spec = tmp.path().join("vol-compose.toml");
-    std::fs::write(
-        &spec,
-        format!(
-            "[job]\nid = \"vol-compose\"\n\n[vm]\ncommand = \"/sbin/true\"\nargs = []\nkernel = \"{}\"\nrootfs = \"{}\"\n\n[vm.volume]\nsize = \"1GiB\"\n\n[resources]\ncpu = '500m'\nmemory = '128MiB'\n",
-            fixture.kernel_path.display(),
-            fixture.rootfs_path.display(),
-        ),
-    )
-    .expect("write spec");
-    let cfg = config_dir.join(".overdrive").join("config");
-    deploy(DeployArgs { spec, config_path: cfg }).await.unwrap_or_else(|error| {
-        panic!("a VM workload that declares [vm.volume] must deploy (vol-compose): {error}")
-    });
+    let spec = JobSpecInput {
+        id: "vol-compose".to_owned(),
+        replicas: 1,
+        resources: ResourcesInput {
+            cpu: CpuQuantity::from_millis(500),
+            memory: ByteSize::new(128 * 1024 * 1024),
+        },
+        driver: DriverInput::Vm(VmInput {
+            volume: Some(VmVolumeInput { size: "1GiB".to_owned() }),
+            command: "/sbin/true".to_owned(),
+            args: vec![],
+            kernel: fixture.kernel_path.display().to_string(),
+            rootfs: fixture.rootfs_path.display().to_string(),
+            nested_virtualization: false,
+        }),
+    };
+    let response = node.submit(SubmitSpecInput::Job(spec)).await;
+    assert!(
+        response.status().is_success(),
+        "a VM workload that declares [vm.volume] must deploy (vol-compose): {}",
+        response.status()
+    );
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while attached.lock().expect("attached lock").is_empty() {
@@ -348,5 +369,5 @@ async fn a_deployed_volume_workload_launches_through_the_composed_volume_pool() 
         "the attachment is the ensured volume's device node, got {}",
         volume.device.display()
     );
-    handle.shutdown().await.expect("shutdown");
+    node.shutdown().await.expect("shutdown");
 }

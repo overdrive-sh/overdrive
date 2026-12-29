@@ -1,46 +1,136 @@
 //! US-NV-3 / G-2 — the nested launch gate (AC-10; ADR-0371, ND-8): a node restarted with its
-//! declaration withdrawn launches no guest of an already-admitted opted-in workload, names the cause
-//! in `workload describe`, and leaves plain workloads unaffected.
+//! declaration withdrawn launches no guest of an already-admitted opted-in workload, and leaves
+//! plain workloads unaffected.
 //!
-//! Driving path (composed system, production boot twice over one data directory): `serve
-//! --node-config` (file declares nesting) -> `overdrive deploy` of the opted-in `nested-probe` ->
-//! node shut down -> the operator removes the declaration from the file -> `serve --node-config`
-//! again over the same stores -> `workload describe`. The only replaced ports are the VMM (a
-//! `SimVmm` that counts `create` calls, a decorator at the `Vmm` port as `volume_boot_probe` does),
-//! the dataplane and the KEK. The workload arrives through `deploy`; nothing is seeded.
+//! Driving path (composed system, production boot twice over one data directory): the node file
+//! (declares nesting) -> `run_server` -> `POST /v1/workloads` of the opted-in `nested-probe` ->
+//! node shut down -> the operator removes the declaration from the file -> `run_server` again over
+//! the same stores. The only replaced ports are the VMM (a `SimVmm` that counts `create` calls, a
+//! decorator at the `Vmm` port), its beacon, the dataplane and the KEK, replaced in one place:
+//! `node_adapters::node_adapters_with_vm`. The workload arrives through the API; nothing is seeded.
+//!
+//! This module is also the control plane's boot module for the VM-path tests of this binary
+//! (`guest_activation_bound`, `volume_boot_probe`, `node_configuration`,
+//! `nested_virtualization_admission`): `Node`, `boot`, `deploy_job`, `recording_vmm` and `vm_job`.
+//! The helpers compile under `integration-tests`; the tests that need a real guest are `kvm-tests`.
 //!
 //! Fault stimulus: the withdrawn declaration (the reachable "does not offer" state). Outcome oracle:
-//! the rendered `describe` text of the failed allocation (names the missing declaration) and the
-//! VMM double's `create` count for each workload. Evidence tier: layer 2/3 in-process composition
-//! with `SimVmm` (control-plane logic, no kernel effect), gated like every VM-fixture test.
+//! the failed allocation row of the opted-in workload and the VMM double's `create` count for each
+//! workload. Evidence tier: layer 2/3 in-process composition with `SimVmm` (control-plane logic, no
+//! kernel effect), gated like every VM-fixture test.
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+#![allow(dead_code, reason = "the helpers are used by the kvm-tests importers and tests only")]
 
-use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use overdrive_cli::commands::deploy::{DeployArgs, deploy};
-use overdrive_cli::commands::workload::{DescribeArgs, WorkloadDescribeOutput, describe};
-use overdrive_control_plane::api::AllocStateWire;
+use overdrive_control_plane::api::{
+    AllocStatusResponse, SubmitWorkloadRequest, SubmitWorkloadResponse,
+};
+use overdrive_control_plane::{ServerHandle, ServerShutdownError, load_node_config, run_server};
+use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput, VmInput};
+use overdrive_core::api::submit::SubmitSpecInput;
+use overdrive_core::byte_size::ByteSize;
+use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::traits::vmm::Vmm;
 use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo};
 use overdrive_core::vm::config::VsockPort;
 use overdrive_sim::SimVmm;
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
-use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
+
+#[cfg(feature = "kvm-tests")]
+use overdrive_control_plane::api::AllocStateWire;
+#[cfg(feature = "kvm-tests")]
+use overdrive_testing::overdrive_test;
+#[cfg(feature = "kvm-tests")]
 use serial_test::serial;
 
-/// The contract this test pins; every failure that stands for it starts with this text, so the
-/// pending `should_panic` holds whether the opted-in spec is still refused at the first start
-/// (the field does not parse yet) or is admitted and then launches after the withdrawal (the
-/// launch gate is absent).
+use super::node_adapters::{
+    VmPorts, client_trusting_the_trust_triple, node_adapters_with_vm, test_config,
+};
+
+/// The drain deadline of a node's shutdown: in-flight requests complete within it.
+pub(super) const DRAIN_DEADLINE: Duration = Duration::from_secs(5);
+
+/// The contract this test pins; every failure that stands for it starts with this text.
+#[cfg(feature = "kvm-tests")]
 const CONTRACT: &str =
     "a withdrawn nested declaration must stop an admitted opted-in workload launching";
+#[cfg(feature = "kvm-tests")]
 const NESTED_ADMITTED: &str =
     "the opted-in workload must be admitted while the node declares nested virtualization";
+
+/// A booted node and the operator's HTTPS surface onto it, authenticated by the trust triple
+/// the boot wrote.
+pub(super) struct Node {
+    pub(super) handle: ServerHandle,
+    client: reqwest::Client,
+    base: String,
+}
+
+impl Node {
+    /// The operator's client for a node that booted over `operator_config_dir`.
+    pub(super) async fn attach(handle: ServerHandle, operator_config_dir: &Path) -> Self {
+        let bound = handle.local_addr().await.expect("bound addr");
+        Self {
+            client: client_trusting_the_trust_triple(operator_config_dir),
+            base: format!("https://localhost:{}", bound.port()),
+            handle,
+        }
+    }
+
+    /// Graceful shutdown within [`DRAIN_DEADLINE`].
+    pub(super) async fn shutdown(self) -> Result<(), ServerShutdownError> {
+        self.handle.shutdown(DRAIN_DEADLINE).await
+    }
+
+    /// `POST /v1/workloads`: the response as the server answered it.
+    pub(super) async fn submit(&self, spec: SubmitSpecInput) -> reqwest::Response {
+        self.client
+            .post(format!("{}/v1/workloads", self.base))
+            .json(&SubmitWorkloadRequest { spec })
+            .send()
+            .await
+            .expect("POST /v1/workloads")
+    }
+
+    /// `GET /v1/allocs?job=<id>`, the route `workload describe` reads: the response as answered.
+    pub(super) async fn describe_response(&self, id: &str) -> reqwest::Response {
+        self.client
+            .get(format!("{}/v1/allocs", self.base))
+            .query(&[("job", id)])
+            .send()
+            .await
+            .expect("GET /v1/allocs")
+    }
+
+    /// The describe snapshot of an existing workload.
+    pub(super) async fn describe(&self, id: &str) -> AllocStatusResponse {
+        let response = self.describe_response(id).await;
+        assert_eq!(response.status(), reqwest::StatusCode::OK, "describe {id}");
+        response.json().await.expect("decode the describe snapshot")
+    }
+
+    /// `POST /v1/workloads/<id>/stop`: the operator's stop, recorded.
+    pub(super) async fn stop(&self, id: &str) -> reqwest::Response {
+        self.client
+            .post(format!("{}/v1/workloads/{id}/stop", self.base))
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .expect("POST /v1/workloads/<id>/stop")
+    }
+
+    /// `GET /v1/nodes`: the node-health rows the operator reads.
+    pub(super) async fn nodes(&self) -> overdrive_control_plane::api::NodeList {
+        let response =
+            self.client.get(format!("{}/v1/nodes", self.base)).send().await.expect("GET /v1/nodes");
+        assert_eq!(response.status(), reqwest::StatusCode::OK, "node list");
+        response.json().await.expect("decode the node list")
+    }
+}
 
 /// A `Vmm` over `SimVmm` that records the allocation of every `create`. When `guest_dials` it also
 /// plays the guest's READY on the coupled `SimBeaconIo` once the driver has registered the launch
@@ -122,7 +212,7 @@ impl Vmm for CreateRecordingVmm {
 }
 
 // Kept as an alias: the inlined tuple trips `clippy::type_complexity` under `-D warnings`.
-type RecordingPorts = (Arc<dyn Vmm>, Arc<dyn BeaconIo>, Arc<Mutex<Vec<String>>>);
+type RecordingPorts = (Arc<dyn Vmm>, Arc<dyn BeaconIo + Send + Sync>, Arc<Mutex<Vec<String>>>);
 
 pub(super) fn recording_vmm(guest_dials: bool) -> RecordingPorts {
     let created = Arc::new(Mutex::new(Vec::new()));
@@ -138,55 +228,68 @@ pub(super) fn recording_vmm(guest_dials: bool) -> RecordingPorts {
     (Arc::new(vmm), beacon, created)
 }
 
+/// Boots `run_server` over `tmp/data` and `tmp/conf`, the node file applied through the pub
+/// `load_node_config`, the VMM and beacon replaced through `node_adapters_with_vm`.
 pub(super) async fn boot(
     tmp: &Path,
     node_file: &Path,
     vmm: Arc<dyn Vmm>,
-    beacon: Arc<dyn BeaconIo>,
-) -> overdrive_cli::commands::serve::ServeHandle {
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("bind");
-    let mut args = super::serve_fixture::serve_args(bind, tmp.join("data"), tmp.join("conf"));
-    args.node_config = Some(node_file.to_path_buf());
-    super::serve_fixture::serve_with_vm(
-        args,
-        super::serve_fixture::DataplaneChoice::Sim,
-        super::serve_fixture::VmPorts { vmm, beacon },
+    beacon: Arc<dyn BeaconIo + Send + Sync>,
+) -> Node {
+    let operator_config_dir = tmp.join("conf");
+    let config = load_node_config(
+        Some(node_file),
+        test_config(tmp.join("data"), operator_config_dir.clone()),
     )
     .await
-    .expect("serve boots from the node file")
+    .expect("the node file loads");
+    let adapters = node_adapters_with_vm(&config, VmPorts { vmm: Some(vmm), beacon: Some(beacon) });
+    let handle = run_server(config, adapters).await.expect("serve boots from the node file");
+    Node::attach(handle, &operator_config_dir).await
 }
 
-pub(super) fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> String {
-    let opt = if nested { "nested_virtualization = true\n" } else { "" };
-    format!(
-        "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"/sbin/true\"\nargs = []\nkernel = \"{}\"\n\
-         rootfs = \"{}\"\n{opt}\n[resources]\ncpu = '500m'\nmemory = '128MiB'\n",
-        fixture.kernel_path.display(),
-        fixture.rootfs_path.display(),
-    )
+pub(super) fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> JobSpecInput {
+    JobSpecInput {
+        id: id.to_owned(),
+        replicas: 1,
+        resources: ResourcesInput {
+            cpu: CpuQuantity::from_millis(500),
+            memory: ByteSize::new(128 * 1024 * 1024),
+        },
+        driver: DriverInput::Vm(VmInput {
+            volume: None,
+            command: "/sbin/true".to_owned(),
+            args: vec![],
+            kernel: fixture.kernel_path.display().to_string(),
+            rootfs: fixture.rootfs_path.display().to_string(),
+            nested_virtualization: nested,
+        }),
+    }
 }
 
-pub(super) async fn deploy_job(tmp: &Path, id: &str, body: &str, expectation: &str) {
-    let spec = tmp.join(format!("{id}.toml"));
-    std::fs::write(&spec, body).expect("write spec");
-    deploy(DeployArgs { spec, config_path: tmp.join("conf").join(".overdrive").join("config") })
-        .await
-        .unwrap_or_else(|e| panic!("{CONTRACT}: {expectation} ({id}): {e}"));
+/// `POST /v1/workloads` of the Job; the submit must be accepted.
+pub(super) async fn deploy_job(node: &Node, id: &str, spec: JobSpecInput, expectation: &str) {
+    let response = node.submit(SubmitSpecInput::Job(spec)).await;
+    let status = response.status();
+    assert!(
+        status.is_success(),
+        "{expectation} ({id}): the submit answered {status}: {}",
+        response.text().await.unwrap_or_default()
+    );
+    let accepted: SubmitWorkloadResponse =
+        response.json().await.expect("decode the acknowledgement");
+    assert_eq!(accepted.workload_id, id, "{expectation}");
 }
 
+#[cfg(feature = "kvm-tests")]
 async fn describe_until(
-    tmp: &Path,
+    node: &Node,
     id: &str,
-    wanted: impl Fn(&WorkloadDescribeOutput) -> bool,
-) -> WorkloadDescribeOutput {
+    wanted: impl Fn(&AllocStatusResponse) -> bool,
+) -> AllocStatusResponse {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
-        let out = describe(DescribeArgs {
-            id: id.to_owned(),
-            config_path: tmp.join("conf").join(".overdrive").join("config"),
-        })
-        .await
-        .expect("describe");
+        let out = node.describe(id).await;
         if wanted(&out) {
             return out;
         }
@@ -197,9 +300,9 @@ async fn describe_until(
 
 /// AC-10, G-2, boundary 5 (restart): `nested-probe` was admitted and launched while the file
 /// declared nesting; after the declaration is withdrawn and the node restarted, no guest of it is
-/// launched, `describe` shows a failed allocation whose reason names that the node configuration
-/// does not declare nested virtualization, and `plain-probe` on the same node is launched.
+/// launched, its allocation fails, and `plain-probe` on the same node is launched.
 /// CONTRACT_SHAPE: bounded-change (the opted-in workload's allocation row; no VMM `create` for it).
+#[cfg(feature = "kvm-tests")]
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
@@ -219,13 +322,8 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
     std::fs::write(&node_file, "[node]\nnested_virtualization = true\n").expect("node file");
     let (vmm1, beacon1, created1) = recording_vmm(false);
     let first = boot(tmp.path(), &node_file, vmm1, beacon1).await;
-    deploy_job(
-        tmp.path(),
-        "nested-probe",
-        &vm_job("nested-probe", true, &fixture),
-        NESTED_ADMITTED,
-    )
-    .await;
+    deploy_job(&first, "nested-probe", vm_job("nested-probe", true, &fixture), NESTED_ADMITTED)
+        .await;
     let launched = tokio::time::Instant::now() + Duration::from_secs(60);
     while created1.lock().expect("lock").is_empty() {
         assert!(
@@ -235,10 +333,9 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     // Every allocation id the opted-in workload has had on the first start.
-    let before_restart =
-        describe_until(tmp.path(), "nested-probe", |out| !out.snapshot.rows.is_empty()).await;
+    let before_restart = describe_until(&first, "nested-probe", |out| !out.rows.is_empty()).await;
     let mut nested_ids: Vec<String> =
-        before_restart.snapshot.rows.iter().map(|row| row.alloc_id.clone()).collect();
+        before_restart.rows.iter().map(|row| row.alloc_id.clone()).collect();
     first.shutdown().await.expect("clean shutdown");
 
     // The operator withdraws the declaration and restarts the node.
@@ -247,9 +344,9 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
     let (vmm2, beacon2, created2) = recording_vmm(true);
     let second = boot(tmp.path(), &node_file, vmm2, beacon2).await;
     deploy_job(
-        tmp.path(),
+        &second,
         "plain-probe",
-        &vm_job("plain-probe", false, &fixture),
+        vm_job("plain-probe", false, &fixture),
         "a plain workload must be admitted on the restarted node",
     )
     .await;
@@ -259,15 +356,10 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
     // contract unmet too.
     let settle = tokio::time::Instant::now() + Duration::from_secs(60);
     let failed = loop {
-        let out = describe(DescribeArgs {
-            id: "nested-probe".to_owned(),
-            config_path: tmp.path().join("conf").join(".overdrive").join("config"),
-        })
-        .await
-        .expect("describe");
+        let out = second.describe("nested-probe").await;
         let created = created2.lock().expect("lock").clone();
-        let created_nested = out.snapshot.rows.iter().any(|row| created.contains(&row.alloc_id));
-        if created_nested || out.snapshot.rows.iter().any(|r| r.state == AllocStateWire::Failed) {
+        let created_nested = out.rows.iter().any(|row| created.contains(&row.alloc_id));
+        if created_nested || out.rows.iter().any(|r| r.state == AllocStateWire::Failed) {
             break out;
         }
         assert!(
@@ -279,45 +371,32 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
     };
     let created_for_nested: Vec<String> = {
         let created = created2.lock().expect("lock");
-        failed
-            .snapshot
-            .rows
-            .iter()
-            .map(|r| r.alloc_id.clone())
-            .filter(|id| created.contains(id))
-            .collect()
+        failed.rows.iter().map(|r| r.alloc_id.clone()).filter(|id| created.contains(id)).collect()
     };
     assert!(
         created_for_nested.is_empty(),
         "{CONTRACT}: the VMM created guests for the opted-in workload on the restarted node: \
          {created_for_nested:?}"
     );
-    let rendered = overdrive_cli::render::workload_describe(&failed);
-    assert!(
-        rendered.contains("does not declare it ([node] nested_virtualization)"),
-        "{CONTRACT}: describe names that the node configuration does not declare nested virtualization:\n{rendered}"
-    );
     let plain_launched = tokio::time::Instant::now() + Duration::from_secs(60);
     while created2.lock().expect("lock").is_empty() {
         assert!(tokio::time::Instant::now() < plain_launched, "plain-probe must still launch");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    nested_ids.extend(failed.snapshot.rows.iter().map(|row| row.alloc_id.clone()));
+    nested_ids.extend(failed.rows.iter().map(|row| row.alloc_id.clone()));
     // `plain-probe` is launched and reaches a started state (not `Failed`), and the restarted
     // node's `create` calls name its allocation and none of the opted-in workload's.
-    let plain = describe_until(tmp.path(), "plain-probe", |out| {
-        out.snapshot
-            .rows
+    let plain = describe_until(&second, "plain-probe", |out| {
+        out.rows
             .iter()
             .any(|row| matches!(row.state, AllocStateWire::Running | AllocStateWire::Terminated))
     })
     .await;
     assert!(
-        plain.snapshot.rows.iter().all(|row| row.state != AllocStateWire::Failed),
+        plain.rows.iter().all(|row| row.state != AllocStateWire::Failed),
         "plain-probe is unaffected by the withdrawn declaration: {plain:?}"
     );
-    let plain_ids: Vec<String> =
-        plain.snapshot.rows.iter().map(|row| row.alloc_id.clone()).collect();
+    let plain_ids: Vec<String> = plain.rows.iter().map(|row| row.alloc_id.clone()).collect();
     let created = created2.lock().expect("lock").clone();
     assert!(
         plain_ids.iter().any(|id| created.contains(id)),

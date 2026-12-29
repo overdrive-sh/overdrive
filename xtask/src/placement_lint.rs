@@ -172,11 +172,9 @@ const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     "crates/overdrive-cli/tests/integration/operator_tunnel_refusals.rs",
     "crates/overdrive-cli/tests/integration/public_ingress_gateway.rs",
     "crates/overdrive-cli/tests/integration/serve_fixture.rs",
-    "crates/overdrive-cli/tests/integration/serve_probe_refusal.rs",
     "crates/overdrive-cli/tests/integration/vm_reclamation_tier3.rs",
     "crates/overdrive-cli/tests/integration/vm_stop_restart_and_vmm_death.rs",
     "crates/overdrive-cli/tests/integration/vm_walking_skeleton.rs",
-    "crates/overdrive-cli/tests/integration/volume_boot_probe.rs",
     "crates/overdrive-cli/tests/integration/vsock_fault_matrix.rs",
     "crates/overdrive-cli/tests/integration/vsock_support.rs",
     "crates/overdrive-cli/tests/integration/walking_skeleton.rs",
@@ -184,8 +182,6 @@ const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     // Files that boot the server and are not in GH #428's list. They need the
     // same disposition; the issue's file list is to be extended with them.
     "crates/overdrive-cli/tests/integration/guest_stack_mtls_egress.rs",
-    "crates/overdrive-cli/tests/integration/nested_virtualization_restart.rs",
-    "crates/overdrive-cli/tests/integration/node_configuration.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_support.rs",

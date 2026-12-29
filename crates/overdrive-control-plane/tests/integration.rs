@@ -112,6 +112,21 @@ mod integration {
     #[path = "../common/node_adapters.rs"]
     pub mod node_adapters;
 
+    // cli-tests-own-cli-surface: the control plane's boot module for the VM-path tests of the
+    // node: `Node`, `boot`, `deploy_job`, `recording_vmm` and `vm_job` over `node_adapters_with_vm`.
+    // Its helpers compile under `integration-tests`; the tests that need a real guest carry the
+    // `kvm-tests` cfg on the test fns, so this mod line (and the three below) are ungated.
+    mod nested_virtualization_restart;
+    // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
+    // waiting activation.
+    mod guest_activation_bound;
+    // nested-virtualization-for-vm-workloads: US-NV-0 (the node configuration file's boot facts)
+    // and US-NV-3 / G-1 (the nested admission gate).
+    mod nested_virtualization_admission;
+    mod node_configuration;
+    // node-local-persistent-volume (GH #348, ADR-0314) — the volume pool boot gate.
+    mod volume_boot_probe;
+
     // VM-path dispatch fixture: the action shim driven through the
     // production guest-network seam over a booted `AppState`.
     #[path = "../common/vm_dispatch.rs"]

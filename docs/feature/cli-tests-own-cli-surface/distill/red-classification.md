@@ -128,3 +128,49 @@ All runs on native Metal (`substrate=native`). Each changed assertion was shown 
 B-H1: the first GREEN attempt failed (runs `5afaf2aec6119cb2fdef0c18` and, on the same tree, `de2af0b1cd4f3e2cb1e085bb`): with the error queued straight behind the lines the CLI saw no event (`seen` empty). `NdjsonThenBreak` now sends the lines, waits 100 ms, then fails the connection; the pre-break `Accepted` reaches the CLI before the transport error.
 
 Gates: clippy `-D warnings` `overdrive-cli`, `overdrive-control-plane` (`--all-targets --features integration-tests,kvm-tests`) `215c43d0690358d362b444fe`; `placement-lint` `54caf5adcf2b7766722fcb19`.
+
+## DELIVER: step 03-01 (03-a: volume_boot_probe, nested_virtualization_restart, guest_activation_bound, nested_virtualization_admission, node_configuration, serve_probe_refusal)
+
+Each moved test was shown RED once with its stimulus withheld, then GREEN, on native Metal (`substrate=native`), one RED run and one GREEN run over the same 16-test selection: `-p overdrive-control-plane --features integration-tests,kvm-tests -E 'binary(integration) & test(/^integration::(volume_boot_probe|nested_virtualization_restart|guest_activation_bound|nested_virtualization_admission|node_configuration)::/)'`.
+
+RED run `55a4a316ca311ceee6ed93c4`: 16 run, 0 passed, 16 failed. GREEN run `ef59129328819b4e0516c4fb`: 16 run, 16 passed. Every RED is an assertion on the withheld behaviour (MISSING_FUNCTIONALITY), not a setup error. The stimulus edits were temporary and reverted before GREEN.
+
+| Test (destination `crates/overdrive-control-plane/tests/integration/`) | Stimulus withheld | RED (run `55a4a316ca311ceee6ed93c4`) | Class |
+|---|---|---|---|
+| `volume_boot_probe::sad_a_broken_volume_pool_refuses_startup` | the broken pool (absent probe instead) | `a present but broken volume pool must refuse startup (tools_or_device_mapper_unusable)` | MISSING_FUNCTIONALITY |
+| `volume_boot_probe::a_node_with_no_labelled_partition_boots_and_logs_not_composed` | the absent pool (composed pool instead) | `the boot must log volume_backing.not_composed` | MISSING_FUNCTIONALITY |
+| `volume_boot_probe::guard_a_healthy_pool_boots_without_a_refusal_or_a_not_composed_event` | the healthy pool (absent pool instead) | `events.named("volume_backing.not_composed").is_empty()` fails | MISSING_FUNCTIONALITY |
+| `volume_boot_probe::a_deployed_volume_workload_launches_through_the_composed_volume_pool` | the workload submission | `the launch must create the VMM through the composed pool` | MISSING_FUNCTIONALITY |
+| `nested_virtualization_restart::a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching` | the first boot's nesting declaration | `the opted-in workload must be admitted while the node declares nested virtualization (nested-probe): the submit answered 409 Conflict` | MISSING_FUNCTIONALITY |
+| `guest_activation_bound::a_node_shutdown_during_a_hung_guest_activation_completes_cleanly` | the workload submission | `setup: hung-shutdown never reached Running with its VMM created` | MISSING_FUNCTIONALITY |
+| `guest_activation_bound::a_stop_during_a_hung_guest_activation_takes_effect_before_the_deadline` | the workload submission | `setup: hung-stop never reached Running with its VMM created` | MISSING_FUNCTIONALITY |
+| `nested_virtualization_admission::sad_an_opted_in_job_is_refused_on_a_node_that_does_not_declare_nesting` | the missing declaration (file declares nesting) | `an opted-in deploy on a node that does not declare nesting is a 409` | MISSING_FUNCTIONALITY |
+| `nested_virtualization_admission::sad_an_opted_in_service_is_refused_on_a_node_that_does_not_declare_nesting` | same | same | MISSING_FUNCTIONALITY |
+| `nested_virtualization_admission::sad_an_explicit_false_declaration_refuses_like_an_absent_one` | the `false` declaration (`true` instead) | same | MISSING_FUNCTIONALITY |
+| `nested_virtualization_admission::plain_vms_are_unaffected_on_a_node_that_does_not_declare_nesting` | the missing declaration | same | MISSING_FUNCTIONALITY |
+| `nested_virtualization_admission::an_opted_in_workload_is_admitted_on_a_node_that_declares_nesting` | the declaration (none instead) | `the submit must be admitted: 409 Conflict` | MISSING_FUNCTIONALITY |
+| `node_configuration::the_node_id_and_region_in_the_file_are_the_booted_nodes` | `[node] id` | `the [node] id in the file must be the booted node's id` | MISSING_FUNCTIONALITY |
+| `node_configuration::without_a_node_id_in_the_file_the_nodes_id_is_local` | the absence of `[node] id` (`edge-1` instead) | `with no [node] id the node's id must be "local"` | MISSING_FUNCTIONALITY |
+| `node_configuration::the_vsock_ports_in_the_file_are_the_ports_the_node_bound` | the `[vsock]` section | `the [vsock] flow ports in the file must be the bound ports` | MISSING_FUNCTIONALITY |
+| `node_configuration::a_deployed_workloads_allocation_is_placed_on_the_nodes_configured_id` | `[node] id` | `every allocation must be placed on the configured node id edge-1` (alloc on `local`) | MISSING_FUNCTIONALITY |
+
+**S3 baseline rows.** Each resolves to a destination above or to D22:
+
+- `volume_boot_probe` (4): the four CP tests above, names unchanged.
+- `nested_virtualization_restart` (1): the CP test above. D22 drops the rendered-wording line (`does not declare it ([node] nested_virtualization)`), covered by `crates/overdrive-core/tests/acceptance/driver_start_failure.rs:221-228` with D21's test. Every other assertion is kept.
+- `guest_activation_bound` (2) and `nested_virtualization_admission` (5): CP, names unchanged. The refusal asserts the 409, the typed body (`error`, `field`, message) and the 404 of the describe route (`GET /v1/allocs?job=<id>`); the VIP is read from the describe body.
+- `node_configuration`: the four boot-fact tests are CP under their names. The four refusal tests are the CLI-U tests in `crates/overdrive-cli/src/commands/serve.rs` (landed and green before this step, unchanged).
+- `serve_probe_refusal` (1): the CLI-U `serve_refuses_to_start_when_cgroup_fs_probe_fails` (landed before this step, unchanged). The CLI source file is deleted.
+
+**Gates.** Every gate went through `cargo xtask metal run --`:
+
+- CLI refusal tests, 5 of 5 pass, run `04ccffe49c7adcf1a30732cd`.
+- Compile and clippy `-D warnings`, `--all-targets`:
+  - `overdrive-control-plane` with `integration-tests` only (no `kvm-tests`), run `f93051d3775875f5496e0961`. This is criterion 6.
+  - `overdrive-cli` and `overdrive-control-plane` with `integration-tests,kvm-tests`, run `1f4895a359e6401faa7499a3`.
+  - `xtask`, run `6ab7deeee84f4cd2c3888f6c`.
+- `placement-lint` `b699299e49942d5ed42a1488`, `conformance-lint` `801df06ec96c8902c222d633` and `dst-lint` `4b79e1feb320b35df396302b` exit 0.
+- The `placement_lint` unit tests, including the workspace guard, pass 10 of 10, run `ec9dff4e2f33dfa0b4e0cb50`.
+- The allowlist reads 21.
+
+No nextest filter named any of the six moved files (the CLI catch-all matched them), so no filter was deleted.
