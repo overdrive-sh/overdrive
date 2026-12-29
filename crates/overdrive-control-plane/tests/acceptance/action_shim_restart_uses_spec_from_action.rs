@@ -138,6 +138,7 @@ async fn action_shim_restart_passes_spec_from_action_to_driver_start_unchanged()
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     obs.write_alloc_lifecycle(
         prior_row,
@@ -174,6 +175,7 @@ async fn action_shim_restart_passes_spec_from_action_to_driver_start_unchanged()
         alloc_id,
         spec: restart_spec.clone(),
         kind: overdrive_core::aggregate::WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
 
     let now = Instant::now();
@@ -182,6 +184,7 @@ async fn action_shim_restart_passes_spec_from_action_to_driver_start_unchanged()
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     // Dispatch the action through the production VM guest-network seam.

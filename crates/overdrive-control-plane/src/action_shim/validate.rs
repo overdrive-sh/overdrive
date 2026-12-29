@@ -180,6 +180,7 @@ mod tests {
                     node_id: overdrive_core::id::NodeId::new("nd295-node").expect("node id"),
                     spec: allocation_spec(name),
                     kind: overdrive_core::aggregate::WorkloadKind::Service,
+                    ordinal: overdrive_core::id::AllocationOrdinal::first(),
                 },
             ),
             (
@@ -188,6 +189,7 @@ mod tests {
                     alloc_id: alloc(name),
                     spec: allocation_spec(&format!("{name}-successor")),
                     kind: overdrive_core::aggregate::WorkloadKind::Service,
+                    ordinal: overdrive_core::id::AllocationOrdinal::first(),
                 },
             ),
             (

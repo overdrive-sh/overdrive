@@ -41,7 +41,13 @@ placement!(host_pure);
 /// wall-clock domain pass
 /// `UnixInstant::from_unix_duration(Duration::from_secs(0))`.
 fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
-    TickContext { now, now_unix, tick: 0, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 fn payments_job() -> Job {
@@ -98,6 +104,7 @@ fn happy_path_state() -> WorkloadLifecycleState {
             leases: std::collections::BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     }
 }
 
@@ -138,6 +145,7 @@ fn workload_lifecycle_satisfies_reconciler_is_pure_invariant() {
             leases: std::collections::BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let desired = AnyState::WorkloadLifecycle(desired_inner);
     let actual = AnyState::WorkloadLifecycle(actual_inner);
@@ -191,6 +199,7 @@ fn workload_lifecycle_run_emits_start_allocation_when_no_running_alloc() {
             leases: std::collections::BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let desired = AnyState::WorkloadLifecycle(desired_inner);
     let actual = AnyState::WorkloadLifecycle(actual_inner);

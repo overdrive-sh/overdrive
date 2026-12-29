@@ -80,6 +80,7 @@ async fn emitted(
         now_unix: UnixInstant::from_clock(&*world.clock),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let (actions, _next_view) = reconciler.reconcile(&desired, &actual, &view, &tick);
     assert!(

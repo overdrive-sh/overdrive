@@ -503,6 +503,7 @@ impl ClusterWorld {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         peer.write_alloc_lifecycle(row.clone(), TransitionSource::Reconciler).await.map_err(
             |error| Violation {

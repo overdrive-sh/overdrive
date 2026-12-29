@@ -654,8 +654,11 @@ fn boot_serve(node: &Node) -> Serve {
         assert!(wiring.supervisor().open_after_boot(), "the composition's EXEC gate opens");
         let worker = mtls_worker();
         worker.start_shared_owner().await.expect("the test mTLS owner's start_shared_owner passes");
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(&root)
-            .expect("the reconciler runtime over the node's view store");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            &root,
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("the reconciler runtime over the node's view store");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         let store_path = root.join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("the intent store opens"));

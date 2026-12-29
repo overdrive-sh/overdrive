@@ -65,7 +65,13 @@ fn rname(raw: &str) -> ReconcilerName {
 /// wall-clock domain pass
 /// `UnixInstant::from_unix_duration(Duration::from_secs(0))`.
 fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
-    TickContext { now, now_unix, tick: 0, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 /// Construct the Sim adapters declared in the 04-04 harness spec. The
@@ -77,8 +83,11 @@ fn sim_adapters() -> (SimClock, SimEntropy, SimTransport, SimDataplane) {
 }
 
 fn build_app_state(tmp: &TempDir) -> AppState {
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let obs: Arc<dyn ObservationStore> =
@@ -120,8 +129,11 @@ fn runtime_new_returns_empty_registry_with_canonicalised_data_dir() {
     let _sims = sim_adapters(); // DST-compat proof — constructed, unused.
     let tmp = TempDir::new().expect("tmpdir");
 
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
 
     assert_eq!(runtime.registered(), Vec::<ReconcilerName>::new(), "fresh registry is empty");
 
@@ -143,8 +155,11 @@ async fn register_adds_reconciler_and_provisions_libsql_path() {
     let _sims = sim_adapters();
     let tmp = TempDir::new().expect("tmpdir");
 
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
 
     // Registry contains exactly the one name.
@@ -168,8 +183,11 @@ async fn register_adds_reconciler_and_provisions_libsql_path() {
 #[tokio::test]
 async fn register_duplicate_name_returns_conflict() {
     let tmp = TempDir::new().expect("tmpdir");
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
 
     runtime.register(noop_heartbeat()).await.expect("first register succeeds");
 
@@ -270,8 +288,11 @@ async fn at_least_one_reconciler_registered_invariant_holds_after_boot() {
 
     // Boot 1 — initial register at construction.
     {
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime::new");
         runtime.register(noop_heartbeat()).await.expect("register");
         assert!(
             !runtime.registered().is_empty(),
@@ -281,8 +302,11 @@ async fn at_least_one_reconciler_registered_invariant_holds_after_boot() {
 
     // Boot 2 — rebuild through the same path.
     {
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime::new");
         runtime.register(noop_heartbeat()).await.expect("register");
         assert!(
             !runtime.registered().is_empty(),
@@ -301,8 +325,11 @@ async fn at_least_one_reconciler_registered_invariant_holds_after_boot() {
 #[tokio::test]
 async fn reconciler_is_pure_invariant_holds_for_noop_heartbeat() {
     let tmp = TempDir::new().expect("tmpdir");
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register");
 
     // Per ADR-0021 (step 02-01), `desired`/`actual` are typed
@@ -366,10 +393,16 @@ async fn registered_returns_deterministic_order_across_two_runtimes() {
         let tmp_a = TempDir::new().expect("tmpdir a");
         let tmp_b = TempDir::new().expect("tmpdir b");
 
-        let mut runtime_a = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp_a.path())
-            .expect("runtime_a::new");
-        let mut runtime_b = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp_b.path())
-            .expect("runtime_b::new");
+        let mut runtime_a = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp_a.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime_a::new");
+        let mut runtime_b = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp_b.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime_b::new");
 
         // Same registration sequence into each runtime.
         runtime_a.register(noop_heartbeat()).await.expect("register a");

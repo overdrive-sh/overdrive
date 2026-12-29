@@ -148,6 +148,7 @@ async fn two_crash_cycles_use_fresh_successors_and_preserve_each_terminal() {
             node_id: node_id.clone(),
             spec: crashing_spec(&alloc),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         0,
     )
@@ -202,6 +203,7 @@ async fn two_crash_cycles_use_fresh_successors_and_preserve_each_terminal() {
             alloc_id: alloc.clone(),
             spec: crashing_spec(&successor_one),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         1,
     )
@@ -260,6 +262,7 @@ async fn two_crash_cycles_use_fresh_successors_and_preserve_each_terminal() {
             // assertions.
             spec: long_lived_spec(&successor_two),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         2,
     )
@@ -318,6 +321,7 @@ async fn dispatch_one(fx: &VmDispatchFixture, action: Action, tick_n: u64) {
         )),
         tick: tick_n,
         deadline: now + Duration::from_secs(10),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     fx.dispatch(vec![action], &tick).await.expect("dispatch must succeed");

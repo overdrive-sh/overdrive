@@ -607,8 +607,12 @@ fn compose(node: &Node, boot: u32) -> Composed {
         let config = crate::ServerConfig { data_dir: root.clone(), ..crate::ServerConfig::new() };
         let stores =
             crate::StoreAdapters::open(&config).expect("the node's stores reopen from disk");
-        let mut runtime = ReconcilerRuntime::new(&root, Arc::clone(&stores.views))
-            .expect("the reconciler runtime over the node's view store");
+        let mut runtime = ReconcilerRuntime::new(
+            &root,
+            Arc::clone(&stores.views),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("the reconciler runtime over the node's view store");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         runtime.register(crate::vm_reclamation()).await.expect("register vm-reclamation");
         let reconcilers = Arc::new(runtime);
@@ -1621,8 +1625,11 @@ impl CidLeaseDriver {
         let placeholder = self.node.root().join(format!("down-{}", self.crashes));
         std::fs::create_dir_all(&placeholder).expect("a placeholder view store directory");
         self.reconcilers = Arc::new(
-            ReconcilerRuntime::new_with_redb_view_store_for_test(&placeholder)
-                .expect("a placeholder reconciler runtime"),
+            ReconcilerRuntime::new_with_redb_view_store_for_test(
+                &placeholder,
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("a placeholder reconciler runtime"),
         );
         self.node.host.clear_requests();
         self.placement.clear();
@@ -1830,6 +1837,7 @@ impl CidLeaseDriver {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
             tick: 1,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         let serve = self.serve("LateRelease")?;
         let state = serve.state.clone();

@@ -396,8 +396,11 @@ async fn describe_returns_spec_digest_matching_submit_response() {
 /// VIP `submit_workload` allocates survives into the `describe_workload`
 /// read. Mirrors `vip_allocator_lifecycle.rs::build_state_with_range`.
 fn build_in_process_state(tmp: &TempDir) -> AppState {
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let obs: Arc<dyn ObservationStore> =

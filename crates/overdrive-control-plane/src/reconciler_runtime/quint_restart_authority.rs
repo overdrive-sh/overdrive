@@ -262,8 +262,12 @@ impl RaWorld {
         let view_store: Arc<dyn ViewStore> = Arc::new(
             crate::view_store::redb::RedbViewStore::open(tmp.path()).expect("open the view store"),
         );
-        let mut runtime = ReconcilerRuntime::new(tmp.path(), Arc::clone(&view_store))
-            .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new(
+            tmp.path(),
+            Arc::clone(&view_store),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         runtime.register(crate::service_lifecycle()).await.expect("register service-lifecycle");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
 
@@ -355,8 +359,12 @@ impl RaWorld {
     /// does not use the runtime, so it keeps running.
     async fn restart_control_plane(&mut self) -> std::result::Result<(), DriverError> {
         settle().await;
-        let mut rebuilt = ReconcilerRuntime::new(self.tmp.path(), Arc::clone(&self.view_store))
-            .map_err(|error| DriverError::Tick(error.to_string()))?;
+        let mut rebuilt = ReconcilerRuntime::new(
+            self.tmp.path(),
+            Arc::clone(&self.view_store),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .map_err(|error| DriverError::Tick(error.to_string()))?;
         rebuilt
             .register(crate::service_lifecycle())
             .await
@@ -418,6 +426,7 @@ impl RaWorld {
             now_unix: UnixInstant::from_clock(&*self.state.clock),
             tick: self.tick_n,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         let actions = {
             let reconciler = self

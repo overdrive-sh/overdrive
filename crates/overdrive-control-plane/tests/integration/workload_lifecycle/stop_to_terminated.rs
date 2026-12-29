@@ -38,7 +38,11 @@ use tempfile::TempDir;
 #[tokio::test]
 async fn job_stop_drives_running_to_terminated() {
     let tmp = TempDir::new().expect("tempdir");
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("rt");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("rt");
     runtime.register(noop_heartbeat()).await.expect("register noop");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
 

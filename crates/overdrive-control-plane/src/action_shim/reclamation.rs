@@ -366,6 +366,7 @@ pub(super) async fn execute_reclaim_allocation_with_submission(
         prior_row.kind,
         prior_row.started_at,
         prior_row.workload_addr,
+        prior_row.ordinal,
         Some(&prior_row),
     );
     obs.write_alloc_lifecycle(row.clone(), TransitionSource::Reconciler).await?;
@@ -551,6 +552,7 @@ mod tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -580,6 +582,7 @@ mod tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 

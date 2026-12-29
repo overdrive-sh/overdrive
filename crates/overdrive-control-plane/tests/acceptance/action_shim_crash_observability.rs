@@ -256,6 +256,7 @@ async fn drive_rejected_start(
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
         tick: 0,
         deadline: now + Duration::from_secs(2),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let action = Action::StartAllocation {
         alloc_id: alloc_id(),
@@ -263,6 +264,7 @@ async fn drive_rejected_start(
         node_id: node_id(),
         spec: vm_spec(),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     let mut dispatches = Vec::with_capacity(2);
     // Only the first teardown fails when scripted to; the replay retries.
@@ -385,6 +387,7 @@ fn seeded_failed_row(
         workload_addr: None,
         last_terminated,
         restart_count,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -435,6 +438,7 @@ async fn dispatch_with_driver(
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     fixture.dispatch(vec![action], &tick).await.expect("dispatch must succeed");
@@ -867,6 +871,7 @@ async fn assert_terminal_write_partition(arm: TerminalActionArm, outcome: Termin
             8
         },
         deadline: now + Duration::from_secs(2),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     let dispatch = fixture.dispatch(vec![arm.action(alloc.clone())], &tick);
@@ -1112,6 +1117,7 @@ async fn stop_allocation_rebases_terminal_write_on_exit_observer_winner() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
         tick: 8,
         deadline: now + Duration::from_secs(2),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let terminal = Some(TerminalCondition::Stopped {
         by: overdrive_core::transition_reason::StoppedBy::Operator,
@@ -1322,6 +1328,7 @@ async fn same_job_finalization_is_terminal_and_count_preserving() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     // The pre-final allocation owns one guest-network lease: it is taken the
     // production way, by a dispatched start, and the pre-final row then
@@ -1334,6 +1341,7 @@ async fn same_job_finalization_is_terminal_and_count_preserving() {
                 node_id: node_id(),
                 spec: vm_spec(),
                 kind: WorkloadKind::Service,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             }],
             &tick,
         )

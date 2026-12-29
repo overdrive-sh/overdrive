@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use overdrive_core::SpiffeId;
 use overdrive_core::aggregate::lineage::{
-    DeletionRequest, LifecyclePhase, TeardownStage, WorkloadHead, WorkloadHeadEnvelope,
+    AllocFloor, DeletionRequest, LifecyclePhase, TeardownStage, WorkloadHead, WorkloadHeadEnvelope,
     WorkloadRevisionBody, WorkloadRevisionEnvelope, in_scope_alloc_rows,
 };
 use overdrive_core::aggregate::{
@@ -18,8 +18,8 @@ use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::dataplane::ServiceFrontend;
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
 use overdrive_core::id::{
-    AllocationId, ContentHash, CorrelationKey, MeshServiceName, NodeId, ServiceId, ServiceVip,
-    WorkloadId,
+    AllocationId, AllocationOrdinal, ContentHash, CorrelationKey, MeshServiceName, NodeId,
+    ServiceId, ServiceVip, WorkloadId,
 };
 use overdrive_core::observation::{ProbeIdx, ProbeRole, ProbeStatus};
 use overdrive_core::reconcilers::{HydrateError, HydrationContext};
@@ -873,6 +873,7 @@ async fn hydrate_workload_lifecycle_desired(
         declared_listeners,
         guest_attachments: unobserved_guest_attachments(),
         deletion,
+        ordinal_floor: AllocFloor::ZERO,
     })
 }
 
@@ -894,6 +895,7 @@ async fn hydrate_workload_lifecycle_actual(
     let head = read_head(ctx, workload_id).await?;
     let in_scope: Vec<&AllocStatusRow> =
         head.as_ref().map_or_else(Vec::new, |head| in_scope_alloc_rows(head, workload_id, &rows));
+    let ordinal_floor = head.as_ref().map_or(AllocFloor::ZERO, |head| head.alloc_floor);
     let allocations: BTreeMap<AllocationId, AllocStatusRow> =
         in_scope.into_iter().map(|row| (row.alloc_id.clone(), row.clone())).collect();
     let current_attempt = current_alloc(&allocations.values().collect::<Vec<_>>());
@@ -946,6 +948,7 @@ async fn hydrate_workload_lifecycle_actual(
         declared_listeners: Vec::new(),
         guest_attachments,
         deletion,
+        ordinal_floor,
     })
 }
 
@@ -1314,8 +1317,12 @@ impl WorkloadLifecycle {
         let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
             return (Vec::new(), view.clone());
         };
+        let Some(ordinal) = bridge_ordinal(attempt) else {
+            return (Vec::new(), view.clone());
+        };
         let successor_alloc_id = mint_alloc_id(&job.id, attempt);
-        let action = restart_allocation_action(job, desired, failed, successor_alloc_id.clone());
+        let action =
+            restart_allocation_action(job, desired, failed, successor_alloc_id.clone(), ordinal);
         let mut next_view = view.clone();
         next_view.issued_generation.insert(successor_alloc_id.clone(), desired.generation);
         // RB-13: no row ran → a fresh placement carrying 0 and no seen-at;
@@ -1392,6 +1399,9 @@ impl WorkloadLifecycle {
                 let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
                     return (Vec::new(), view.clone());
                 };
+                let Some(ordinal) = bridge_ordinal(attempt) else {
+                    return (Vec::new(), view.clone());
+                };
                 let alloc_id = mint_alloc_id(&job.id, attempt);
                 let identity = SpiffeId::for_workload(&job.id);
                 // Per ADR-0031 §5 + Amendment 1 + ADR-0083 § D3
@@ -1429,6 +1439,7 @@ impl WorkloadLifecycle {
                         transport: None,
                     },
                     kind: desired.workload_kind,
+                    ordinal,
                 };
                 // backend-instance-replacement step 01-02
                 // (ADR-0073 § 5, R3/R4): a placement tick stamps (the
@@ -1464,6 +1475,13 @@ fn mint_alloc_id(workload_id: &WorkloadId, attempt: u32) -> AllocationId {
     let raw = format!("alloc-{}-{}", workload_id.as_str(), attempt);
     #[allow(clippy::expect_used)]
     AllocationId::new(&raw).expect("derived alloc id format is valid")
+}
+
+/// The ordinal a launch issues while allocation ids are still minted from an
+/// attempt suffix: the attempt number plus one, so ordinal order equals suffix
+/// order. `None` when the number leaves the ordinal range.
+fn bridge_ordinal(attempt: u32) -> Option<AllocationOrdinal> {
+    attempt.checked_add(1)?.to_string().parse().ok()
 }
 
 /// Select the checked successor attempt above every accepted allocation row
@@ -1637,6 +1655,7 @@ fn restart_allocation_action(
     desired: &WorkloadLifecycleState,
     predecessor: &AllocStatusRow,
     successor_alloc_id: AllocationId,
+    ordinal: AllocationOrdinal,
 ) -> Action {
     let identity = SpiffeId::for_workload(&job.id);
     let driver = match &job.driver {
@@ -1654,6 +1673,7 @@ fn restart_allocation_action(
             transport: None,
         },
         kind: desired.workload_kind,
+        ordinal,
     }
 }
 
@@ -2004,6 +2024,7 @@ mod guest_exit_unreported_tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -2199,6 +2220,11 @@ pub struct WorkloadLifecycleState {
     /// Hydrated by `hydrate_desired` only; while it is `Some`, `desired.job` is
     /// `None` so nothing is placed or restarted.
     pub deletion: Option<Deletion>,
+    /// The incarnation floor of the workload head: the lowest allocation
+    /// ordinal the current incarnation owns. Hydrated into `actual` only;
+    /// `AllocFloor::ZERO` (unread) on the desired side, and for a workload with
+    /// no head.
+    pub ordinal_floor: AllocFloor,
 }
 
 /// The deletion a `Deleting` head records, carried from `hydrate_desired` into
@@ -2929,6 +2955,7 @@ mod current_alloc_tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -3063,6 +3090,7 @@ mod is_intentionally_stopped_tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -3172,6 +3200,7 @@ mod eligibility_tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -3213,6 +3242,7 @@ mod eligibility_tests {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -3237,6 +3267,7 @@ mod eligibility_tests {
             now_unix: seen_at,
             tick: 0,
             deadline: Instant::now() + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
 
         assert_eq!(
@@ -3297,6 +3328,7 @@ mod netns_density_lifecycle_fixture {
             now_unix: now,
             tick: 0,
             deadline: monotonic + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         }
     }
 
@@ -3420,6 +3452,7 @@ mod netns_density_lifecycle_fixture {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -3467,6 +3500,7 @@ mod netns_density_lifecycle_fixture {
             declared_listeners: Vec::new(),
             guest_attachments: guest_attachments.clone(),
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -4622,6 +4656,7 @@ mod teardown_planner_properties {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 

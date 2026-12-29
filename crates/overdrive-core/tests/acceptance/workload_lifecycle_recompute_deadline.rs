@@ -130,6 +130,7 @@ fn alloc_with_state(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -157,7 +158,13 @@ fn one_alloc_map(alloc_id: &str, row: AllocStatusRow) -> BTreeMap<AllocationId, 
 /// gate under test — they are populated with sensible defaults.
 fn tick_at(now_unix: UnixInstant, tick: u64) -> TickContext {
     let now = Instant::now();
-    TickContext { now, now_unix, tick, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 /// Build a `WorkloadLifecycleState` (desired,actual) pair where the alloc
@@ -185,6 +192,7 @@ fn failed_alloc_state(state: AllocState) -> (WorkloadLifecycleState, WorkloadLif
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -203,6 +211,7 @@ fn failed_alloc_state(state: AllocState) -> (WorkloadLifecycleState, WorkloadLif
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     (desired, actual)
 }
@@ -344,7 +353,13 @@ fn restart_survival_idempotence() {
     // `now`, same `now_unix`, same `tick`, same `deadline`.
     let now = Instant::now();
     let now_unix = t0 + RESTART_BACKOFF_DURATION + Duration::from_secs(1);
-    let tick = TickContext { now, now_unix, tick: 7, deadline: now + Duration::from_secs(1) };
+    let tick = TickContext {
+        now,
+        now_unix,
+        tick: 7,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    };
 
     let (actions_a, next_view_a) = r.reconcile(&desired, &actual, &view_a, &tick);
 

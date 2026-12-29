@@ -92,8 +92,11 @@ struct Harness {
 }
 
 async fn build_harness(tmp: &TempDir) -> Harness {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime.register(noop_heartbeat()).await.expect("register noop");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
 
@@ -659,8 +662,11 @@ async fn exit_observer_lifecycle_from_reflects_prior_running_state() {
 async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exit() {
     let tmp = TempDir::new().expect("tempdir");
 
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime.register(noop_heartbeat()).await.expect("register noop");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     let runtime = Arc::new(runtime);

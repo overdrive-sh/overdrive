@@ -44,7 +44,6 @@ fn ordinal(n: u32) -> AllocationOrdinal {
 // -----------------------------------------------------------------------------
 
 #[test]
-#[should_panic(expected = "the first ordinal of a workload prints as 1")]
 fn the_first_ordinal_of_a_workload_prints_as_one() {
     assert_eq!(
         AllocationOrdinal::first().to_string(),
@@ -59,7 +58,6 @@ proptest! {
     /// `Display` is base-10 and `FromStr` is its inverse for every ordinal in
     /// `1..=u32::MAX`.
     #[test]
-    #[should_panic(expected = "a decimal ordinal in 1..=u32::MAX parses")]
     fn an_ordinal_round_trips_through_its_decimal_text(n in 1u32..=u32::MAX) {
         let parsed = ordinal(n);
         prop_assert_eq!(parsed.to_string(), ordinal_text(n));
@@ -68,7 +66,6 @@ proptest! {
 
     /// `next` is one more, numerically, below `u32::MAX`.
     #[test]
-    #[should_panic(expected = "a decimal ordinal in 1..=u32::MAX parses")]
     fn the_next_ordinal_is_one_more(n in 1u32..u32::MAX) {
         prop_assert_eq!(
             ordinal(n).next(),
@@ -79,7 +76,6 @@ proptest! {
 
     /// Ordinals order numerically, not lexically: `9 < 10`, `99 < 100`.
     #[test]
-    #[should_panic(expected = "a decimal ordinal in 1..=u32::MAX parses")]
     fn ordinals_order_numerically(a in 1u32..=u32::MAX, b in 1u32..=u32::MAX) {
         prop_assert_eq!(ordinal(a).cmp(&ordinal(b)), a.cmp(&b));
     }
@@ -89,7 +85,6 @@ proptest! {
     /// space, nothing else) and rejects every other string. The oracle is
     /// `u32`'s own decimal round trip.
     #[test]
-    #[should_panic(expected = "FromStr accepts exactly the canonical decimal text")]
     fn the_ordinal_text_grammar_is_strict_base_10(
         raw in prop_oneof![
             any::<u32>().prop_map(|n| n.to_string()),
@@ -109,7 +104,6 @@ proptest! {
 
     /// serde (JSON) carries the `Display` text; the wire form is the string.
     #[test]
-    #[should_panic(expected = "a decimal ordinal in 1..=u32::MAX parses")]
     fn an_ordinal_serialises_as_its_decimal_text(n in 1u32..=u32::MAX) {
         let value = ordinal(n);
         let json = serde_json::to_string(&value).expect("an ordinal serialises");
@@ -122,7 +116,6 @@ proptest! {
     /// rkyv archive, access and deserialise round-trips an ordinal
     /// (mandatory call site: `.claude/rules/testing.md`, rkyv roundtrip).
     #[test]
-    #[should_panic(expected = "a decimal ordinal in 1..=u32::MAX parses")]
     fn an_ordinal_round_trips_through_rkyv(n in 1u32..=u32::MAX) {
         let value = ordinal(n);
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&value).expect("archive an ordinal");
@@ -133,7 +126,6 @@ proptest! {
 }
 
 #[test]
-#[should_panic(expected = "u32::MAX is an ordinal")]
 fn an_ordinal_at_the_limit_has_no_successor_and_the_one_below_has() {
     // Boundary pair (feature-delta 3.1): `next` is `None` at `u32::MAX`
     // (no clamp, no wrap, no reuse, no panic inside the type) and `Some` just
@@ -146,7 +138,6 @@ fn an_ordinal_at_the_limit_has_no_successor_and_the_one_below_has() {
 }
 
 #[test]
-#[should_panic(expected = "the first ordinal has a successor")]
 fn the_first_ordinal_has_a_successor_that_is_the_second() {
     let second = AllocationOrdinal::first().next();
     assert!(second.is_some(), "the first ordinal has a successor");
@@ -199,7 +190,6 @@ impl Entropy for ScriptedEntropy {
 }
 
 #[test]
-#[should_panic(expected = "a nonce is one fill of 16 bytes from the injected entropy")]
 fn a_tick_nonce_is_one_sixteen_byte_fill_from_the_injected_entropy() {
     let pattern: Vec<u8> = (0u8..16).collect();
     let entropy = ScriptedEntropy::new(pattern.clone());
@@ -220,7 +210,6 @@ fn a_tick_nonce_is_one_sixteen_byte_fill_from_the_injected_entropy() {
 }
 
 #[test]
-#[should_panic(expected = "an all-zero draw is a valid nonce and is not redrawn")]
 fn an_all_zero_draw_is_a_valid_nonce_and_is_not_redrawn() {
     let entropy = ScriptedEntropy::new(vec![0u8]);
 
@@ -237,7 +226,6 @@ fn an_all_zero_draw_is_a_valid_nonce_and_is_not_redrawn() {
 }
 
 #[test]
-#[should_panic(expected = "successive draws consume successive bytes and differ")]
 fn successive_tick_nonces_come_from_successive_entropy_bytes() {
     let pattern: Vec<u8> = (0u8..32).collect();
     let entropy = ScriptedEntropy::new(pattern);

@@ -94,8 +94,11 @@ impl Clock for ProbeClock {
 /// `.claude/rules/development.md` § "Port-trait dependencies"), so the
 /// production `SystemClock` cannot silently leak into the test path.
 async fn build_state_with_clock(tmp: &TempDir, clock: Arc<dyn Clock>) -> AppState {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     let store_path = tmp.path().join("intent.redb");

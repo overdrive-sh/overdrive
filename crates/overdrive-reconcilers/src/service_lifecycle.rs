@@ -1323,7 +1323,7 @@ mod tests {
                 now_unix: UnixInstant::from_unix_duration(Duration::from_secs(2)),
                 tick: 2,
                 deadline: Instant::now() + Duration::from_secs(1),
-            };
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]), };
             let startup_rows = [
                 None,
                 Some(ProbeStatus::Pass),
@@ -1459,6 +1459,7 @@ mod tests {
             now_unix,
             tick: 0,
             deadline: Instant::now() + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
 
         assert_eq!(

@@ -182,6 +182,7 @@ fn row_with(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -255,6 +256,7 @@ fn state(
         },
         current_startup_probe,
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     }
 }
 
@@ -277,6 +279,7 @@ fn tick() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(10_000)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 

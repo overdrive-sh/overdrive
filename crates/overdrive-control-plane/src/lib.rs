@@ -4343,7 +4343,11 @@ async fn boot_server(
     // it to the operator via the binary-layer error formatter
     // (`overdrive-cli` logs `health.startup.refused` and exits non-zero).
     let view_store: Arc<dyn view_store::ViewStore> = Arc::clone(&stores.views);
-    let mut runtime = reconciler_runtime::ReconcilerRuntime::new(&config.data_dir, view_store)?;
+    let mut runtime = reconciler_runtime::ReconcilerRuntime::new(
+        &config.data_dir,
+        view_store,
+        Arc::clone(&entropy),
+    )?;
     runtime.register(noop_heartbeat()).await?;
     runtime.register(workload_lifecycle()).await?;
     // ADR-0064 §5 — the pure-sync workflow-lifecycle reconciler. Re-emits
@@ -5224,8 +5228,12 @@ async fn boot_server(
     // idle until an emitting workflow runs; the wiring is what makes the
     // emit path complete end-to-end.
     let emit_drain_shutdown = CancellationToken::new();
-    let emit_drain_task =
-        spawn_workflow_emit_drain(state.clone(), clock.clone(), emit_drain_shutdown.clone());
+    let emit_drain_task = spawn_workflow_emit_drain(
+        state.clone(),
+        clock.clone(),
+        Arc::clone(&entropy),
+        emit_drain_shutdown.clone(),
+    );
 
     // Hold the worker's task tree at the same ownership boundary as the
     // server. The router and convergence tasks also hold AppState clones, but
@@ -5717,10 +5725,11 @@ pub fn spawn_interest_router(
 pub fn spawn_workflow_emit_drain(
     state: AppState,
     clock: Arc<dyn overdrive_core::traits::clock::Clock>,
+    entropy: Arc<dyn overdrive_core::traits::entropy::Entropy>,
     shutdown: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     use overdrive_core::UnixInstant;
-    use overdrive_core::reconcilers::TickContext;
+    use overdrive_core::reconcilers::{TickContext, TickNonce};
     tokio::spawn(async move {
         // Single-shot take of the engine's Action-channel receiver. The
         // engine owns BOTH halves; this is the production consumer taking
@@ -5751,6 +5760,10 @@ pub fn spawn_workflow_emit_drain(
                         now_unix,
                         tick: tick_n,
                         deadline: now + Duration::from_secs(1),
+                        // The shim never mints (it reads `tick.tick`, `tick.now`
+                        // and `tick.now_unix` only); `TickContext` has no
+                        // nonce-less form, so one is drawn per forwarded action.
+                        nonce: TickNonce::draw(&*entropy),
                     };
                     tick_n = tick_n.saturating_add(1);
                     // Forward the emitted Action into the SAME production

@@ -97,6 +97,7 @@ fn make_alloc_row(alloc_id_str: &str) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 

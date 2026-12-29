@@ -450,8 +450,12 @@ struct Fixture {
 impl Fixture {
     async fn compose(seed: u64) -> Self {
         let tmp = TempDir::new().expect("tempdir");
-        let mut runtime = ReconcilerRuntime::new(tmp.path(), Arc::new(SimViewStore::new()))
-            .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new(
+            tmp.path(),
+            Arc::new(SimViewStore::new()),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
@@ -672,6 +676,7 @@ impl Fixture {
             now_unix: self.unix_now(),
             tick: self.tick.fetch_add(1, Ordering::SeqCst),
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         Box::pin(dispatch_with_guest_network_provisioner_for_test(
             actions,
@@ -1014,6 +1019,7 @@ fn filler_action(tag: &str, index: usize) -> Action {
             transport: None,
         },
         kind: WorkloadKind::Job,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 

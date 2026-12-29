@@ -269,8 +269,11 @@ impl LivenessWorld {
         header[..4].copy_from_slice(b"\x7fELF");
         tokio::fs::write(&kernel, &header).await.expect("stage the synthetic kernel image");
 
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-            .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         runtime.register(crate::service_lifecycle()).await.expect("register service-lifecycle");
         if restartable {
             runtime
@@ -480,6 +483,7 @@ impl LivenessWorld {
             WorkloadKind::Service,
             Some(UnixInstant::from_unix_duration(self.clock.unix_now())),
             Some(WORKLOAD_ADDR),
+            overdrive_core::id::AllocationOrdinal::first(),
             None,
         );
         self.obs
@@ -636,12 +640,18 @@ impl LivenessWorld {
     pub(super) async fn restart_control_plane(&mut self) {
         let parked = TempDir::new().expect("tempdir");
         let placeholder = Arc::new(
-            ReconcilerRuntime::new_with_redb_view_store_for_test(parked.path())
-                .expect("placeholder runtime"),
+            ReconcilerRuntime::new_with_redb_view_store_for_test(
+                parked.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("placeholder runtime"),
         );
         drop(std::mem::replace(&mut self.state.runtime, placeholder));
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(self.tmp.path())
-            .expect("reloaded runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            self.tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reloaded runtime");
         runtime.register(crate::service_lifecycle()).await.expect("register service-lifecycle");
         self.state.runtime = Arc::new(runtime);
     }

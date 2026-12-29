@@ -207,8 +207,12 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
         inner: RedbViewStore::open(temp.path()).expect("open durable ViewStore"),
         persisted: Arc::clone(&persisted),
     };
-    let mut runtime =
-        ReconcilerRuntime::new(temp.path(), Arc::new(recording_view)).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new(
+        temp.path(),
+        Arc::new(recording_view),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime.register(workload_lifecycle()).await.expect("register WorkloadLifecycle");
     let allocator = overdrive_control_plane::test_default_allocator(
         Arc::clone(&intent) as Arc<dyn IntentStore>
@@ -275,17 +279,24 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
     .await
     .expect("rejected successor publication fully unwinds without another proposal");
 
-    let placeholder =
-        ReconcilerRuntime::new(&temp.path().join("placeholder"), Arc::new(SimViewStore::new()))
-            .expect("placeholder runtime while closing redb");
+    let placeholder = ReconcilerRuntime::new(
+        &temp.path().join("placeholder"),
+        Arc::new(SimViewStore::new()),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("placeholder runtime while closing redb");
     let closed = std::mem::replace(&mut state.runtime, Arc::new(placeholder));
     drop(closed);
     let reopened_view = RecordingRedbViewStore {
         inner: RedbViewStore::open(temp.path()).expect("reopen durable ViewStore"),
         persisted: Arc::clone(&persisted),
     };
-    let mut reopened =
-        ReconcilerRuntime::new(temp.path(), Arc::new(reopened_view)).expect("reopen runtime");
+    let mut reopened = ReconcilerRuntime::new(
+        temp.path(),
+        Arc::new(reopened_view),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("reopen runtime");
     reopened.register(workload_lifecycle()).await.expect("bulk-load WorkloadLifecycle");
     let restored = reopened.view_for_workload_lifecycle(&target);
     let restored_predecessor = restored.restart_counts.contains_key(&predecessor);
@@ -582,6 +593,7 @@ fn tick() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_284)),
         tick: 284,
         deadline: now + Duration::from_secs(2),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -641,6 +653,7 @@ fn predecessor_row(
         workload_addr: None,
         last_terminated: None,
         restart_count: 6,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -655,8 +668,11 @@ async fn dispatch_one(
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
     let allocator =
         overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-        .expect("reconciler runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("reconciler runtime");
     runtime.register(overdrive_control_plane::noop_heartbeat()).await.expect("register heartbeat");
     let vm = VmComposition::boot().await;
     let driver_dyn: Arc<dyn Driver> = driver;
@@ -729,6 +745,7 @@ async fn accepted_failed_successor_publishes_at_fresh_key_with_zero_history() {
             alloc_id: predecessor.clone(),
             spec: successor_spec(DriverType::Vm, &workload, &successor),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         Arc::clone(&driver),
         Arc::clone(&obs) as Arc<dyn ObservationStore>,

@@ -166,6 +166,7 @@ fn row(suffix: u32, kind: WorkloadKind, class: Class) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -250,6 +251,7 @@ fn evaluate(
         declared_listeners: Vec::new(),
         guest_attachments: observation.clone(),
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -265,6 +267,7 @@ fn evaluate(
         declared_listeners: Vec::new(),
         guest_attachments: observation,
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let now = Instant::now();
     let tick = TickContext {
@@ -272,6 +275,7 @@ fn evaluate(
         now_unix: instant(seconds),
         tick: seconds,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let (actions, view) = WorkloadLifecycle::canonical().reconcile(&desired, &actual, view, &tick);
     Evaluation { actions, view }

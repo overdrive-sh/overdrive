@@ -94,8 +94,11 @@ async fn compose(seed: u64) -> Composition {
     let node = node_id();
     let clock = Arc::new(SimClock::new());
     let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
     let allocator = crate::test_default_allocator(
@@ -161,6 +164,7 @@ fn alloc_row(
         WorkloadKind::Service,
         Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
         None,
+        (attempt + 1).to_string().parse().expect("ordinal"),
         None,
     )
 }

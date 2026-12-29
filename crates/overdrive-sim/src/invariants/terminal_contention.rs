@@ -413,6 +413,7 @@ fn running_row(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -779,6 +780,7 @@ impl TerminalWorld {
             now_unix: UnixInstant::from_unix_duration(clock.unix_now()),
             tick: race.base_counter - 1,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         let state: AppState = self.stack.state.clone();
         let owner = Arc::clone(&self.stack.vm.owner);

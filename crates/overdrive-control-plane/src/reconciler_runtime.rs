@@ -42,9 +42,10 @@ use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::WorkloadKind;
 use overdrive_core::id::AllocationId;
 use overdrive_core::reconcilers::{
-    Action, HydrateError, Reconciler, ReconcilerName, TargetResource, TickContext,
+    Action, HydrateError, Reconciler, ReconcilerName, TargetResource, TickContext, TickNonce,
 };
 use overdrive_core::traits::driver::LaunchSupersession;
+use overdrive_core::traits::entropy::Entropy;
 use overdrive_core::traits::observation_store::AllocStatusRow;
 #[cfg(any(test, feature = "integration-tests"))]
 use overdrive_reconcilers::ServiceMapHydrator;
@@ -228,6 +229,9 @@ pub struct ReconcilerRuntime {
     submitted: tokio::sync::Notify,
     /// Open convergence lanes and the one shutdown token they descend from (ADR-0334).
     lanes: LaneTable,
+    /// The injected entropy source each evaluation draws its [`TickNonce`] from
+    /// (ADR-0412). Required at construction; never defaulted.
+    entropy: Arc<dyn Entropy>,
 }
 
 /// Drain-side access to the runtime's evaluation broker.
@@ -282,9 +286,10 @@ impl ReconcilerRuntime {
     /// ADR-0035 §5.
     ///
     /// Per `.claude/rules/development.md` § Port-trait dependencies the
-    /// `view_store` parameter is mandatory — there is no builder
-    /// override or in-constructor default. Production wires
-    /// `RedbViewStore::open(data_dir)?`; DST tests wire `SimViewStore`.
+    /// `view_store` and `entropy` parameters are mandatory — there is no
+    /// builder override or in-constructor default. Production wires
+    /// `RedbViewStore::open(data_dir)?` and the boot's one `Entropy`; DST tests
+    /// wire `SimViewStore` and a `SimEntropy`.
     ///
     /// # Errors
     ///
@@ -292,7 +297,11 @@ impl ReconcilerRuntime {
     /// be created or canonicalised. Probe failures are deferred to
     /// [`Self::register`] — the constructor itself does no I/O against
     /// the supplied `view_store`.
-    pub fn new(data_dir: &Path, view_store: Arc<dyn ViewStore>) -> Result<Self, ControlPlaneError> {
+    pub fn new(
+        data_dir: &Path,
+        view_store: Arc<dyn ViewStore>,
+        entropy: Arc<dyn Entropy>,
+    ) -> Result<Self, ControlPlaneError> {
         std::fs::create_dir_all(data_dir).map_err(|e| {
             ControlPlaneError::internal(
                 format!("ReconcilerRuntime::new: create_dir_all {} failed", data_dir.display()),
@@ -316,6 +325,7 @@ impl ReconcilerRuntime {
             broker: parking_lot::Mutex::new(EvaluationBroker::new()),
             submitted: tokio::sync::Notify::new(),
             lanes: LaneTable::new(),
+            entropy,
         })
     }
 
@@ -1094,7 +1104,7 @@ impl ReconcilerRuntime {
     /// Test-only convenience: construct a runtime against an in-memory
     /// `RedbViewStore` rooted at `data_dir`. Equivalent to
     /// `ReconcilerRuntime::new(data_dir, Arc::new(RedbViewStore::open(
-    /// data_dir)))`. **Test-only.** Production code in
+    /// data_dir)), entropy)`. **Test-only.** Production code in
     /// `overdrive-cli::commands::serve` calls [`Self::new`] with the
     /// same wiring; this helper exists so existing acceptance /
     /// integration tests that need a runtime+store pair don't have to
@@ -1106,7 +1116,10 @@ impl ReconcilerRuntime {
     /// returns `ControlPlaneError::Internal` when the redb file cannot
     /// be opened (e.g. concurrent open in the same process).
     #[doc(hidden)]
-    pub fn new_with_redb_view_store_for_test(data_dir: &Path) -> Result<Self, ControlPlaneError> {
+    pub fn new_with_redb_view_store_for_test(
+        data_dir: &Path,
+        entropy: Arc<dyn Entropy>,
+    ) -> Result<Self, ControlPlaneError> {
         let store: Arc<dyn ViewStore> =
             Arc::new(crate::view_store::redb::RedbViewStore::open(data_dir).map_err(|e| {
                 ControlPlaneError::from(crate::error::ViewStoreBootError::Open {
@@ -1114,7 +1127,7 @@ impl ReconcilerRuntime {
                     source: e,
                 })
             })?);
-        Self::new(data_dir, store)
+        Self::new(data_dir, store, entropy)
     }
 
     /// Snapshot of the in-memory `WorkloadLifecycleView` map for `name`.
@@ -1593,7 +1606,11 @@ async fn run_convergence_tick_inner(
     // `last_failure_seen_at` per issue #141) read `tick.now_unix`;
     // in-process deadline arithmetic continues to use `tick.now`.
     let now_unix = UnixInstant::from_clock(&*state.clock);
-    let tick = TickContext { now, now_unix, tick: tick_n, deadline };
+    // The nonce is drawn here, synchronously, before the first `.await` of the
+    // evaluation (ADR-0412): the draw order across concurrent evaluations is the
+    // scheduler's polling order, not wall-clock timing.
+    let nonce = TickNonce::draw(&*state.runtime.entropy);
+    let tick = TickContext { now, now_unix, tick: tick_n, deadline, nonce };
 
     // Hydrate desired (intent-side) and actual (observation-side) through the
     // port-driven `AnyReconciler::hydrate_*` dispatch (ADR-0086 S3): lock the two
@@ -1959,6 +1976,7 @@ mod tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -1971,8 +1989,11 @@ mod tests {
         observed_generation: u64,
     ) -> (ReconcilerRuntime, TargetResource) {
         use overdrive_reconcilers::WorkloadLifecycleView;
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         runtime.register(crate::workload_lifecycle()).await.expect("register");
         let target = TargetResource::new("workload/payments").expect("target");
         let mut view = WorkloadLifecycleView::default();
@@ -2210,8 +2231,11 @@ mod tests {
         }
 
         async fn build_state(tmp: &TempDir, intent: Option<WorkloadIntent>) -> AppState {
-            let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-                .expect("runtime new");
+            let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+                tmp.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("runtime new");
             let store_path = tmp.path().join("intent.redb");
             let store =
                 Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
@@ -2314,6 +2338,7 @@ mod tests {
                 workload_addr,
                 last_terminated: None,
                 restart_count: 0,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             };
             state
                 .obs
@@ -2695,6 +2720,7 @@ mod tests {
                 now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_999_999)),
                 tick: 0,
                 deadline: now + Duration::from_secs(1),
+                nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
             };
             let (actions, _) = ServiceLifecycleReconciler::new().reconcile(
                 &desired,
@@ -2890,8 +2916,11 @@ mod tests {
         /// byte-encoded only in the redb backend, so the real store is
         /// what makes the assertion meaningful.
         async fn build_state(tmp: &TempDir, intent: &WorkloadIntent) -> AppState {
-            let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-                .expect("runtime new");
+            let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+                tmp.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("runtime new");
             let store_path = tmp.path().join("intent.redb");
             let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
             let obs: Arc<dyn ObservationStore> = Arc::new(
@@ -2957,6 +2986,7 @@ mod tests {
                 workload_addr: Some(super::running_fixture_addr(2)),
                 last_terminated: None,
                 restart_count: 0,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             };
             state
                 .obs
@@ -3004,6 +3034,7 @@ mod tests {
                 )),
                 tick: counter,
                 deadline: now + Duration::from_secs(1),
+                nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
             }
         }
 
@@ -3300,8 +3331,11 @@ mod tests {
             spec: &WorkflowStart,
             correlation: &CorrelationKey,
         ) -> AppState {
-            let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-                .expect("runtime new");
+            let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+                tmp.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("runtime new");
             let store_path = tmp.path().join("intent.redb");
             let store =
                 Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
@@ -3479,9 +3513,12 @@ mod tests {
         async fn persist_view_elides_fsync_for_unchanged_workflow_view() {
             let tmp = TempDir::new().expect("tmpdir");
             let spy = Arc::new(CountingViewStore::default());
-            let mut runtime =
-                ReconcilerRuntime::new(tmp.path(), Arc::clone(&spy) as Arc<dyn ViewStore>)
-                    .expect("runtime::new");
+            let mut runtime = ReconcilerRuntime::new(
+                tmp.path(),
+                Arc::clone(&spy) as Arc<dyn ViewStore>,
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("runtime::new");
             runtime
                 .register(crate::workflow_lifecycle())
                 .await

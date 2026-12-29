@@ -733,7 +733,7 @@ where
         let mut runtime =
             overdrive_control_plane::reconciler_runtime::ReconcilerRuntime::new_with_redb_view_store_for_test(
                 tmp.path(),
-            )
+             std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)))
             .expect("runtime");
         runtime.register(noop_heartbeat()).await.expect("register reconciler");
         let store_path = tmp.path().join("intent.redb");
@@ -907,6 +907,7 @@ fn start_action(name: &str) -> Action {
         node_id: node_id(),
         spec: spec(name),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -933,6 +934,7 @@ fn tick(counter: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(counter)),
         tick: counter,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 

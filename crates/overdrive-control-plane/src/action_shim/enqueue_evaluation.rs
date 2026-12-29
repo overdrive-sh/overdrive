@@ -89,8 +89,11 @@ mod tests {
 
     fn runtime() -> (tempfile::TempDir, ReconcilerRuntime) {
         let tmp = tempfile::TempDir::new().expect("temporary runtime directory");
-        let runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         (tmp, runtime)
     }
 

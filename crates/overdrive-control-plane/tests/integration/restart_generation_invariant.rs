@@ -574,9 +574,12 @@ impl World {
     async fn boot_node(&self) -> Node {
         let store_path = self.tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("the intent store opens"));
-        let mut runtime =
-            ReconcilerRuntime::new(self.tmp.path(), Arc::clone(&self.views) as Arc<dyn ViewStore>)
-                .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new(
+            self.tmp.path(),
+            Arc::clone(&self.views) as Arc<dyn ViewStore>,
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
         let sim = Arc::new(SimDriver::with_clock(DriverType::Vm, self.clock.clone()));
         let driver = Arc::new(TraceDriver { inner: Arc::clone(&sim), log: Arc::clone(&self.log) });

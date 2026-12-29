@@ -184,8 +184,11 @@ async fn build_state(
     obs: Arc<dyn ObservationStore>,
     identity: Arc<IdentityMgr>,
 ) -> AppState {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(svid_lifecycle()).await.expect("register svid-lifecycle");
     let store_path = tmp.path().join("intent.redb");
@@ -236,6 +239,7 @@ async fn write_running_alloc(state: &AppState, w: &WorkloadId, a: &AllocationId,
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs

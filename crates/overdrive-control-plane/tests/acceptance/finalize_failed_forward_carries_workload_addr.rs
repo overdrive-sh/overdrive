@@ -106,6 +106,7 @@ async fn seed_running_row_with_addr(
         workload_addr: Some(addr),
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     obs.write_alloc_lifecycle(
         row,
@@ -147,6 +148,7 @@ async fn finalize_and_read_successor(
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     fixture

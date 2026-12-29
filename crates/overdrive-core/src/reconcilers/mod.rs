@@ -237,25 +237,25 @@ pub struct TickContext {
     pub tick: u64,
     /// Per-tick deadline (`now + reconcile_budget`).
     pub deadline: Instant,
+    /// The entropy this evaluation mints identity from, drawn once per
+    /// evaluation by the runtime from the injected `Entropy` (ADR-0412).
+    pub nonce: TickNonce,
 }
 
 /// The entropy a reconcile evaluation mints identity from: 16 opaque bytes the
 /// runtime draws once per evaluation from the injected `Entropy` (ADR-0412,
 /// feature `random-allocation-identity` § 3.1). Every 16-byte value, all-zero
 /// included, is a valid nonce; there is no `Default` and no zero constructor.
-///
-/// SCAFFOLD: true. RED scaffold authored by DISTILL with the exact public
-/// shape the design pins. `draw` is deliberately inert (it draws nothing) so
-/// the pre-authored tests fail at their own assertion until DELIVER lands it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TickNonce([u8; 16]);
 
 impl TickNonce {
     /// Fill 16 bytes from `entropy`, exactly once.
     #[must_use]
-    pub fn draw(_entropy: &dyn crate::traits::entropy::Entropy) -> Self {
-        // SCAFFOLD: inert, never reads the port.
-        Self([0; 16])
+    pub fn draw(entropy: &dyn crate::traits::entropy::Entropy) -> Self {
+        let mut bytes = [0u8; 16];
+        entropy.fill(&mut bytes);
+        Self(bytes)
     }
 
     /// A nonce of fixed bytes, for tests that assert a literal id.
@@ -518,6 +518,9 @@ pub enum Action {
         spec: AllocationSpec,
         /// Workload-kind discriminator per ADR-0047 §1.
         kind: WorkloadKind,
+        /// The workload's nth allocation: the ordinal the first row of this
+        /// allocation carries (ADR-0413).
+        ordinal: crate::id::AllocationOrdinal,
     },
 
     /// Stop a Running allocation.
@@ -545,6 +548,9 @@ pub enum Action {
         spec: AllocationSpec,
         /// Workload-kind discriminator per ADR-0047 §1.
         kind: WorkloadKind,
+        /// The ordinal the successor allocation's first row carries
+        /// (ADR-0413).
+        ordinal: crate::id::AllocationOrdinal,
     },
 
     /// Finalize a failed allocation as terminal.

@@ -109,7 +109,13 @@ fn one_node_map(node_id: &str) -> BTreeMap<NodeId, Node> {
 }
 
 fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
-    TickContext { now, now_unix, tick: 0, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 /// A Running alloc row.
@@ -130,6 +136,7 @@ fn alloc_running(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatu
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -152,6 +159,7 @@ fn alloc_operator_stopped(alloc_id: &str, workload_id: &str, node_id: &str) -> A
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -173,6 +181,7 @@ fn alloc_draining(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStat
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -200,6 +209,7 @@ fn alloc_crashed(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatu
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -226,6 +236,7 @@ fn alloc_liveness_terminated(alloc_id: &str, workload_id: &str, node_id: &str) -
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -250,6 +261,7 @@ fn alloc_platform_reclaimed(alloc_id: &str, workload_id: &str, node_id: &str) ->
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -312,6 +324,7 @@ fn states(
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -330,6 +343,7 @@ fn states(
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     (desired, actual)
 }

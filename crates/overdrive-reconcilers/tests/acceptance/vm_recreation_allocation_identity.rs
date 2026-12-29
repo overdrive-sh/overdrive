@@ -90,6 +90,7 @@ fn tick(seconds: u64) -> TickContext {
         now_unix: instant(seconds),
         tick: seconds,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -125,6 +126,7 @@ fn row(workload: &str, suffix: u32, state: AllocState) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 7,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -195,6 +197,7 @@ fn states_for_kind(
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -213,6 +216,7 @@ fn states_for_kind(
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     (desired, actual)
 }

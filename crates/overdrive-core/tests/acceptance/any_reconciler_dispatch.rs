@@ -61,6 +61,7 @@ fn dispatch_routes_noop_heartbeat_unit_triple_to_noop_action() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     let (actions, view) =
@@ -91,6 +92,7 @@ fn dispatch_routes_workload_lifecycle_triple_to_workload_lifecycle_view() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     // Empty desired/actual WorkloadLifecycle states — no allocs, no nodes,
@@ -126,6 +128,7 @@ fn dispatch_routes_workload_lifecycle_triple_to_workload_lifecycle_view() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -144,6 +147,7 @@ fn dispatch_routes_workload_lifecycle_triple_to_workload_lifecycle_view() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = AnyReconcilerView::WorkloadLifecycle(
         overdrive_reconcilers::WorkloadLifecycleView::default(),
@@ -184,6 +188,7 @@ fn dispatch_routes_service_map_hydrator_triple_to_hydrator_view() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     // Empty desired/actual hydrator states — no services. The
@@ -245,6 +250,7 @@ fn dispatch_routes_service_lifecycle_triple_to_service_lifecycle_view() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     // Empty service-lifecycle state — no allocs. The reconciler returns
@@ -319,6 +325,7 @@ fn dispatch_routes_svid_lifecycle_triple_to_svid_lifecycle_view() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     // A `running ∧ ¬held` alloc: `desired` carries the Running alloc, `actual`

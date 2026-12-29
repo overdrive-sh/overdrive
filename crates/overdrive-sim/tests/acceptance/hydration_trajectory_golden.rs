@@ -112,8 +112,11 @@ fn alloc_id(s: &str) -> AllocationId {
 /// `SimObservationStore` gossip seed and the `SimEntropy` serial seed — are
 /// threaded from `TRAJECTORY_SEED`.
 async fn build_seeded_app_state(tmp: &TempDir, obs: Arc<dyn ObservationStore>) -> AppState {
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
@@ -193,6 +196,7 @@ async fn apply_step(state: &AppState, wid: &WorkloadId, step: &Step) {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs
@@ -299,6 +303,7 @@ async fn run_trajectory() -> String {
             )),
             tick: i as u64,
             deadline: now + Duration::from_secs(3600),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
 
         let (actions, next_view) = reconciler.reconcile(&desired, &actual, &view, &tick);

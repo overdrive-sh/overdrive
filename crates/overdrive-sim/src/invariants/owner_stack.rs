@@ -87,8 +87,12 @@ pub fn in_memory_intent_store() -> Result<Arc<LocalIntentStore>, String> {
 pub async fn in_memory_runtime(
     reconcilers: Vec<AnyReconciler>,
 ) -> Result<ReconcilerRuntime, String> {
-    let mut runtime = ReconcilerRuntime::new(&std::env::temp_dir(), Arc::new(SimViewStore::new()))
-        .map_err(|error| format!("runtime: {error:?}"))?;
+    let mut runtime = ReconcilerRuntime::new(
+        &std::env::temp_dir(),
+        Arc::new(SimViewStore::new()),
+        std::sync::Arc::new(crate::adapters::entropy::SimEntropy::new(0)),
+    )
+    .map_err(|error| format!("runtime: {error:?}"))?;
     runtime
         .register(noop_heartbeat())
         .await

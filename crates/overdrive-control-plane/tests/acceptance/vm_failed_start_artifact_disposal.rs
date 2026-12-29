@@ -161,6 +161,7 @@ async fn dispatch(fixture: &VmDispatchFixture, action: Action, tick_number: u64)
                 )),
                 tick: tick_number,
                 deadline: now + Duration::from_secs(2),
+                nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
             },
         )
         .await
@@ -281,6 +282,7 @@ async fn failed_vm_cleanup_hands_only_stranded_vm_artifacts_to_disposal() {
             node_id: node.clone(),
             spec: spec(&alloc, &workload, kernel, master),
             kind: WorkloadKind::Job,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         1,
     )

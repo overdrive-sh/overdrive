@@ -763,11 +763,10 @@ impl From<IssuanceOrdinal> for String {
 /// The workload's nth allocation, numbered from 1 (ADR-0413, feature
 /// `random-allocation-identity` § 3.1).
 ///
-/// SCAFFOLD: true. RED scaffold authored by DISTILL with the exact public
-/// shape the design pins (`first`, `next`, `Display`, `FromStr`, serde and
-/// rkyv). Every behaviour is deliberately inert so the pre-authored
-/// acceptance tests fail at their own assertions until DELIVER replaces the
-/// bodies.
+/// An allocation's ordinal never changes across its rows; the current
+/// allocation of a workload is the one with the greatest ordinal. `Display`
+/// is base-10, `FromStr` is strict base-10 (no sign, no leading zero), serde
+/// carries the same text, and ordering is numeric.
 #[derive(
     Clone,
     Copy,
@@ -795,30 +794,35 @@ impl AllocationOrdinal {
 
     /// One more than `self`; `None` at `u32::MAX` (no clamp, no wrap).
     #[must_use]
-    #[allow(
-        clippy::missing_const_for_fn,
-        clippy::unused_self,
-        reason = "RED scaffold body is replaced in DELIVER"
-    )]
-    pub fn next(self) -> Option<Self> {
-        // SCAFFOLD: inert, never yields a successor.
-        None
+    pub const fn next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(next) => Some(Self(next)),
+            None => None,
+        }
     }
 }
 
 impl Display for AllocationOrdinal {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        // SCAFFOLD: inert, prints a constant.
-        f.write_str("0")
+        Display::fmt(&self.0, f)
     }
 }
 
 impl FromStr for AllocationOrdinal {
     type Err = IdParseError;
 
-    fn from_str(_s: &str) -> Result<Self, Self::Err> {
-        // SCAFFOLD: inert, accepts nothing.
-        Err(IdParseError::Empty { kind: "AllocationOrdinal" })
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        const EXPECTED: &str = "canonical base-10 integer in 1..=4294967295";
+        if s.is_empty() {
+            return Err(IdParseError::Empty { kind: "AllocationOrdinal" });
+        }
+        let invalid =
+            || IdParseError::InvalidFormat { kind: "AllocationOrdinal", expected: EXPECTED };
+        if !s.bytes().all(|b| b.is_ascii_digit()) || s.starts_with('0') {
+            return Err(invalid());
+        }
+        let value = s.parse::<u32>().map_err(|_| invalid())?;
+        NonZeroU32::new(value).map(Self).ok_or_else(invalid)
     }
 }
 

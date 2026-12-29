@@ -305,8 +305,11 @@ mod tests {
         tmp: &TempDir,
         vm_host_state: Arc<dyn overdrive_core::traits::vm_host_state::VmHostState>,
     ) -> AppState {
-        let runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+        let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime::new");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
         let obs: Arc<dyn ObservationStore> =
@@ -464,6 +467,7 @@ mod tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         let claimed_desired = VmReclamationState {
             allocations: BTreeMap::from([(
@@ -501,6 +505,7 @@ mod tests {
                 leases: std::collections::BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let lifecycle_actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -516,6 +521,7 @@ mod tests {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
             tick: 1,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         let lifecycle = WorkloadLifecycle::canonical();
         let (first_actions, next_view) =
@@ -640,6 +646,7 @@ mod tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         state
             .obs
@@ -691,6 +698,7 @@ mod tests {
             )),
             tick: 1,
             deadline: now + std::time::Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         let (first_actions, next_view) =
             lifecycle.reconcile(&lifecycle_desired, &lifecycle_actual, &view, &tick);
@@ -1128,8 +1136,11 @@ pub(crate) mod sim_vm_host {
         let pool =
             Arc::new(GuestAddressPool::new(prefix, GATEWAY, Arc::new(SimEntropy::new(seed))));
 
-        let runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(root).expect("runtime::new");
+        let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            root,
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime::new");
         let store_path = root.join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
         let obs: Arc<dyn ObservationStore> =
@@ -1916,6 +1927,7 @@ mod mid_boot_volume_reclamation {
             workload_addr,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -2145,8 +2157,11 @@ mod launches_lost_with_the_control_plane {
     /// reads `Observed(empty)` and every non-terminal allocation is
     /// unsupervised) and the production guest-address pool.
     fn app_state(tmp: &TempDir, host: &SimVmHostState) -> AppState {
-        let runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
         let obs: Arc<dyn ObservationStore> =
@@ -2228,6 +2243,7 @@ mod launches_lost_with_the_control_plane {
             workload_addr: Some(address),
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         state
             .obs
@@ -2659,8 +2675,11 @@ mod stuck_vm_boot {
     /// a non-VM driver (supervision reads `Observed(empty)`, every non-terminal
     /// allocation is unsupervised) and `clock` as the injected clock.
     async fn app_state(tmp: &TempDir, host: Arc<dyn VmHostState>, clock: &SimClock) -> AppState {
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         runtime.register(crate::vm_reclamation()).await.expect("register vm-reclamation");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
@@ -2742,6 +2761,7 @@ mod stuck_vm_boot {
             workload_addr: address,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         state
             .obs
@@ -2807,6 +2827,7 @@ mod stuck_vm_boot {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
             tick: 1,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         }
     }
 

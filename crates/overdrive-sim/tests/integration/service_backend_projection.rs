@@ -421,6 +421,7 @@ impl World {
             now_unix: overdrive_core::UnixInstant::from_clock(self.clock.as_ref()),
             tick: self.tick + 1,
             deadline: self.clock.now() + Duration::from_secs(30),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         reconciler.reconcile(&desired, &actual, &view, &tick).0
     }
@@ -600,7 +601,12 @@ async fn registered_runtime(
     directory: &std::path::Path,
     views: Arc<RedbViewStore>,
 ) -> ReconcilerRuntime {
-    let mut runtime = ReconcilerRuntime::new(directory, views).unwrap();
+    let mut runtime = ReconcilerRuntime::new(
+        directory,
+        views,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .unwrap();
     runtime.register(workload_lifecycle()).await.unwrap();
     runtime.register(service_lifecycle()).await.unwrap();
     runtime.register(service_map_hydrator()).await.unwrap();

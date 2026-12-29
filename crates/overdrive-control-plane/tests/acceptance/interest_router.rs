@@ -260,6 +260,7 @@ fn alloc_row(alloc: &str, workload: &str, counter: u64) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 

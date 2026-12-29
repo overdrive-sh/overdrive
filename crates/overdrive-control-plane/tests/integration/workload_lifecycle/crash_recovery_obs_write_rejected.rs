@@ -80,8 +80,11 @@ struct Harness {
 }
 
 async fn build_harness(tmp: &TempDir) -> Harness {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime.register(noop_heartbeat()).await.expect("register noop");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
 

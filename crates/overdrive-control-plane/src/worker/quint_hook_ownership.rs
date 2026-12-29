@@ -461,6 +461,7 @@ impl Composition {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000 + tick_no)),
             tick: tick_no,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         dispatch_with_guest_network_provisioner_for_test(
             vec![action],
@@ -533,6 +534,7 @@ impl HookOwnershipDriver {
             let mut runtime =
                 crate::reconciler_runtime::ReconcilerRuntime::new_with_redb_view_store_for_test(
                     tmp.path(),
+                    std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
                 )
                 .expect("runtime");
             runtime.register(crate::noop_heartbeat()).await.expect("register heartbeat");
@@ -669,12 +671,14 @@ impl HookOwnershipDriver {
                 node_id: NodeId::new("node-001").expect("valid node id"),
                 spec: spec_of(&id),
                 kind: WorkloadKind::Service,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             }
         } else {
             Action::RestartAllocation {
                 alloc_id: alloc_of(1),
                 spec: spec_of(&id),
                 kind: WorkloadKind::Service,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             }
         };
         let dispatch = self.spawn(action, vec![Point::StartDone, Point::ReleaseCall]);

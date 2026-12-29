@@ -155,8 +155,11 @@ impl Composed {
         if let GatewayComposition::Enabled(Some(retry)) = gateway {
             gateway::persist_retry(tmp.path(), retry, clock.as_ref()).await;
         }
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-            .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         for reconciler in reconcilers {
             runtime.register(reconciler).await.expect("register reconciler");
         }
@@ -387,6 +390,7 @@ impl Composed {
             workload_addr,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         self.obs
             .write_alloc_lifecycle(row, TransitionSource::Reconciler)

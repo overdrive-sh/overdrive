@@ -541,6 +541,7 @@ impl SvidWorld {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         self.stack.state.obs.write_alloc_lifecycle(row, TransitionSource::Reconciler).await?;
         Ok(())

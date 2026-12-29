@@ -96,7 +96,13 @@ fn one_node_map(node_id: &str) -> BTreeMap<NodeId, Node> {
 }
 
 fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
-    TickContext { now, now_unix, tick: 0, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 /// Construct a terminal alloc row representing the shape the
@@ -121,6 +127,7 @@ fn alloc_clean_exit(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocSt
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -156,6 +163,7 @@ fn alloc_crashed_with_exit(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -202,6 +210,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_completed() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -220,6 +229,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_completed() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -274,6 +284,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_failed() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -292,6 +303,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_failed() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -348,6 +360,7 @@ fn signal_killed_alloc_carries_none_exit_code_in_failed_terminal() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -366,6 +379,7 @@ fn signal_killed_alloc_carries_none_exit_code_in_failed_terminal() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -409,6 +423,7 @@ fn unreported_pre_ready_vmm_exit_finalizes_once_without_restart_or_view_change()
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState { allocations, ..desired.clone() };
     let mut restart_counts = BTreeMap::new();
@@ -490,6 +505,7 @@ fn a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState { allocations, ..desired.clone() };
     let view = WorkloadLifecycleView {
@@ -559,6 +575,7 @@ fn service_kind_failed_alloc_preserves_restart_branch() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -577,6 +594,7 @@ fn service_kind_failed_alloc_preserves_restart_branch() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     // Budget remaining: attempts == 0 < ceiling.
     let mut restart_counts = BTreeMap::new();

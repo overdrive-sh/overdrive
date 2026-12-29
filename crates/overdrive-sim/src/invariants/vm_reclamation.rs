@@ -659,6 +659,7 @@ mod service_vm_boot_redrive {
             workload_addr: Some(old_guest),
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         observations
             .write_alloc_lifecycle(old_row, TransitionSource::Driver(DriverType::Vm))

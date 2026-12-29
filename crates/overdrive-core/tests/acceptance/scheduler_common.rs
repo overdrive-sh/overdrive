@@ -109,6 +109,7 @@ pub fn make_alloc_running(alloc_id: &str, workload_id: &str, target_node: &str) 
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -137,6 +138,7 @@ pub fn make_alloc_terminated(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -268,6 +270,7 @@ pub fn arb_allocs_for_nodes(node_ids: Vec<NodeId>) -> BoxedStrategy<Vec<AllocSta
                         workload_addr: None,
                         last_terminated: None,
                         restart_count: 0,
+                        ordinal: overdrive_core::id::AllocationOrdinal::first(),
                     }
                 })
                 .collect()

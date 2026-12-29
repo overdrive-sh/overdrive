@@ -274,7 +274,11 @@ async fn drive(seed: u64) {
         std::net::Ipv4Addr::new(100, 95, 0, 1),
         Arc::new(SimEntropy::new(0x295)),
     ));
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(temp.path()).unwrap();
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        temp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .unwrap();
     runtime.register(workload_lifecycle()).await.unwrap();
     runtime.register(service_lifecycle()).await.unwrap();
     runtime.register(overdrive_control_plane::vm_reclamation()).await.unwrap();

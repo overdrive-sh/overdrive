@@ -67,6 +67,7 @@ fn row(index: usize, spec: &Spec) -> AllocStatusRow {
             .then(|| Ipv4Addr::new(100, 95, 0, 10 + u8::try_from(index).unwrap_or(0))),
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 

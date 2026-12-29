@@ -223,6 +223,7 @@ fn row(suffix: u32, kind: WorkloadKind, class: Class) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -954,6 +955,7 @@ fn states(
         declared_listeners: Vec::new(),
         guest_attachments: observation.clone(),
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -969,6 +971,7 @@ fn states(
         declared_listeners: Vec::new(),
         guest_attachments: observation.clone(),
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     (desired, actual)
 }
@@ -992,6 +995,7 @@ fn reconcile_start_actions(
         now_unix: instant(100_000),
         tick: 1,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let (actions, _) =
         WorkloadLifecycle::canonical().reconcile(&desired, &actual, &generated.view(), &tick);

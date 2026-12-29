@@ -79,6 +79,7 @@ fn tick_at(now_unix_secs: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(now_unix_secs)),
         tick: now_unix_secs,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -192,6 +193,7 @@ fn terminated_by_liveness(alloc_id: &AllocationId, counter: u64) -> AllocStatusR
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -216,6 +218,7 @@ fn workload_states(row: AllocStatusRow) -> (WorkloadLifecycleState, WorkloadLife
             leases: std::collections::BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let mut actual_allocs = BTreeMap::new();
     actual_allocs.insert(row.alloc_id.clone(), row);

@@ -91,8 +91,11 @@ fn payments_spec() -> JobSpecInput {
 }
 
 fn build_app_state(tmp: &TempDir, clock: Arc<dyn Clock>) -> AppState {
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     build_app_state_with_runtime(tmp, clock, runtime)
 }
 
@@ -217,6 +220,7 @@ async fn write_row(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     obs.write_alloc_lifecycle(
         row,
@@ -993,6 +997,7 @@ async fn s_lt_01_lifecycle_transition_from_reflects_prior_alloc_state() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 1,
         deadline: now + Duration::from_secs(5),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     fixture
@@ -1103,6 +1108,7 @@ async fn s_cp_12_pre_subscribe_terminal_does_not_hang_until_cap() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs
@@ -1358,8 +1364,11 @@ async fn a_job_crash_streams_attempt_failed_that_will_not_restart() {
 async fn stream_job_crash_with_restart_count(restart_count: u32, exit_code: i32) -> Value {
     let tmp = TempDir::new().expect("tmpdir");
     let sim_clock = Arc::new(SimClock::new());
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime
         .register(AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical()))
         .await

@@ -1,5 +1,41 @@
 {
-  "schema_version": "5.0",
+  "schema_version": "3.0",
   "feature_id": "random-allocation-identity",
-  "events": []
+  "events": [
+    {
+      "sid": "01-01",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T15:12:23Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-12-29T15:28:46Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: hydration_trajectory_golden Debug-text shift (StartAllocation ordinal line) needs acceptance-designer fixture edit; not committed",
+      "t": "2026-12-29T15:28:46Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T15:33:42Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T15:33:42Z"
+    }
+  ]
 }

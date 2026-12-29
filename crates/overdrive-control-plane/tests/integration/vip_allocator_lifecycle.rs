@@ -113,8 +113,11 @@ fn build_state_with_range(
     tmp: &TempDir,
     vip_range: VipRange,
 ) -> (AppState, Arc<tokio::sync::Mutex<PersistentServiceVipAllocator>>) {
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let obs: Arc<dyn ObservationStore> =
@@ -267,6 +270,7 @@ async fn dispatch_release(state: &AppState, workload_id: &str, digest_bytes: [u8
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     // The release arm never touches the guest network; a Sim owner is the
@@ -563,8 +567,11 @@ async fn build_state_with_range_and_reconciler(
     tmp: &TempDir,
     vip_range: VipRange,
 ) -> (AppState, Arc<tokio::sync::Mutex<PersistentServiceVipAllocator>>) {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime
         .register(overdrive_control_plane::noop_heartbeat())
         .await
@@ -640,6 +647,7 @@ async fn write_terminal_alloc_row(state: &AppState, workload_id: &str, alloc_id:
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs

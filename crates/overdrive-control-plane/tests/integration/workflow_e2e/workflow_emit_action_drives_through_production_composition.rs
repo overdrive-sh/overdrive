@@ -246,8 +246,11 @@ async fn emitting_workflow_ctx_emit_action_flows_through_production_composition_
     ));
 
     // --- Real reconciler runtime composing the production reconcilers.
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     runtime.register(workflow_lifecycle()).await.expect("register workflow-lifecycle");
@@ -305,8 +308,12 @@ async fn emitting_workflow_ctx_emit_action_flows_through_production_composition_
     //     ONCE and forwards each emitted Action into the SAME
     //     `action_shim` dispatch path (→ Raft). NOT a test-injected drain.
     let drain_shutdown = CancellationToken::new();
-    let drain_task =
-        spawn_workflow_emit_drain(state.clone(), Arc::clone(&clock), drain_shutdown.clone());
+    let drain_task = spawn_workflow_emit_drain(
+        state.clone(),
+        Arc::clone(&clock),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        drain_shutdown.clone(),
+    );
 
     // --- The fixture trigger reconciler emits StartWorkflow for the
     //     EmittingWorkflow. The correlation is derived the same shape a
@@ -331,6 +338,7 @@ async fn emitting_workflow_ctx_emit_action_flows_through_production_composition_
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     overdrive_control_plane::action_shim::dispatch_with_workflow_intent(
         trigger.emit(),

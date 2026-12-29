@@ -107,7 +107,13 @@ fn one_node_map(node_id: &str) -> BTreeMap<NodeId, Node> {
 }
 
 fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
-    TickContext { now, now_unix, tick: 0, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 fn tcp_descriptor(role: ProbeRole, port: u16) -> ProbeDescriptor {
@@ -159,6 +165,7 @@ fn alloc_failed_with_budget(alloc_id: &str, workload_id: &str, node_id: &str) ->
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -195,6 +202,7 @@ fn at_01_service_kind_projects_startup_probes_into_start_allocation_spec() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -213,6 +221,7 @@ fn at_01_service_kind_projects_startup_probes_into_start_allocation_spec() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -287,6 +296,7 @@ fn at_02_job_kind_yields_empty_probe_descriptors_in_start_allocation_spec() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -305,6 +315,7 @@ fn at_02_job_kind_yields_empty_probe_descriptors_in_start_allocation_spec() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -365,6 +376,7 @@ fn at_03_restart_allocation_arm_projects_probe_descriptors_identically() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -383,6 +395,7 @@ fn at_03_restart_allocation_arm_projects_probe_descriptors_identically() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     // Budget remaining + no prior failure timestamp → restart fires
     // immediately on this tick.
@@ -479,6 +492,7 @@ fn at_04_canonical_role_order_startup_readiness_liveness_is_preserved() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -497,6 +511,7 @@ fn at_04_canonical_role_order_startup_readiness_liveness_is_preserved() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));

@@ -82,8 +82,11 @@ async fn build_state(
     clock: Arc<SimClock>,
     obs: Arc<dyn ObservationStore>,
 ) -> AppState {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     runtime.register(service_lifecycle()).await.expect("register service-lifecycle");
     let store_path = tmp.path().join("intent.redb");
@@ -152,6 +155,7 @@ async fn write_running_alloc(state: &AppState, w: &WorkloadId, a: &AllocationId)
         )),
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs

@@ -79,7 +79,10 @@ use tokio::time::timeout;
 
 use crate::UnixInstant;
 use crate::ca::issued_certificate_row::{IssuedCertificateRow, IssuedFor};
-use crate::id::{AllocationId, CertSerial, IssuanceOrdinal, NodeId, Region, SpiffeId, WorkloadId};
+use crate::id::{
+    AllocationId, AllocationOrdinal, CertSerial, IssuanceOrdinal, NodeId, Region, SpiffeId,
+    WorkloadId,
+};
 use crate::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus};
 use crate::traits::observation_store::{
     ALLOC_LIFECYCLE_OCCURRENCES_PER_ALLOC, AllocLifecyclePredecessor, AllocState, AllocStatusRow,
@@ -198,6 +201,7 @@ fn alloc_row(scope: &str, idx: usize, state: AllocState, ts: LogicalTimestamp) -
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: AllocationOrdinal::first(),
     }
 }
 

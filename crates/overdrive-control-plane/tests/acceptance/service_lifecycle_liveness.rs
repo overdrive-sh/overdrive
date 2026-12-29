@@ -123,6 +123,7 @@ fn tick() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(10)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 

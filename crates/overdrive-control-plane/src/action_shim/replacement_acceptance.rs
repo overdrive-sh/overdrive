@@ -339,6 +339,7 @@ fn tick() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_284)),
         tick: 284,
         deadline: now + Duration::from_secs(2),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -399,6 +400,7 @@ fn predecessor_row(
         workload_addr: None,
         last_terminated: None,
         restart_count: 6,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 async fn dispatch_one(
@@ -516,6 +518,7 @@ async fn successor_outcome_precedes_blocked_predecessor_cleanup_for_every_driver
             alloc_id: predecessor.clone(),
             spec: successor_spec(driver_type, &workload, &successor),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
 
         let start_entered = driver.start_entered.notified();
@@ -647,6 +650,7 @@ async fn successor_and_cleanup_outcomes_follow_the_ratified_precedence_table() {
                         alloc_id: predecessor.clone(),
                         spec: successor_spec(driver_type, &workload, &successor),
                         kind: WorkloadKind::Service,
+                        ordinal: overdrive_core::id::AllocationOrdinal::first(),
                     },
                     Arc::clone(&driver),
                     obs.as_ref(),
@@ -960,6 +964,7 @@ async fn rejected_successor_publication_fully_unwinds_without_immediate_second_p
             alloc_id: predecessor.clone(),
             spec: successor_spec(DriverType::Vm, &workload, &successor),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         Arc::clone(&driver),
         &obs,

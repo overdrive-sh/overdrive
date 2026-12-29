@@ -93,8 +93,11 @@ pub(crate) struct Fixture {
 pub(crate) async fn fixture(seed: u64) -> Fixture {
     let c = Arc::new(Composition::booted(seed).await);
     let tmp = tempfile::TempDir::new().expect("tempdir");
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     let node = NodeId::new("tunnel-node").expect("node id");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
@@ -200,6 +203,7 @@ pub(crate) async fn seed_row(
         WorkloadKind::Service,
         Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
         addr,
+        overdrive_core::id::AllocationOrdinal::first(),
         None,
     );
     f.state

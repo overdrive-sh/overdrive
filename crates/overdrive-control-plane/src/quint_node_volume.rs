@@ -519,8 +519,12 @@ pub fn boot_serve(node: &Node, boot: u32) -> (Serve, Arc<ReconcilerRuntime>) {
         let config = crate::ServerConfig { data_dir: root.clone(), ..crate::ServerConfig::new() };
         let stores =
             crate::StoreAdapters::open(&config).expect("the node's stores reopen from disk");
-        let mut runtime = ReconcilerRuntime::new(&root, Arc::clone(&stores.views))
-            .expect("the reconciler runtime over the node's view store");
+        let mut runtime = ReconcilerRuntime::new(
+            &root,
+            Arc::clone(&stores.views),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("the reconciler runtime over the node's view store");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         let reconcilers = Arc::new(runtime);
         let pool = Arc::new(GuestAddressPool::new(
@@ -635,8 +639,11 @@ impl NodeVolumeDriver {
     fn new() -> Self {
         let placeholder = TempDir::new().expect("tmpdir");
         let reconcilers = Arc::new(
-            ReconcilerRuntime::new_with_redb_view_store_for_test(placeholder.path())
-                .expect("a placeholder reconciler runtime"),
+            ReconcilerRuntime::new_with_redb_view_store_for_test(
+                placeholder.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("a placeholder reconciler runtime"),
         );
         Self {
             reconcilers,
@@ -1450,10 +1457,13 @@ impl NodeVolumeDriver {
         let down = self.placeholder.path().join(format!("down-{}", self.boots));
         std::fs::create_dir_all(&down)
             .map_err(|error| DriverError::Production(format!("placeholder view store: {error}")))?;
-        self.reconcilers =
-            Arc::new(ReconcilerRuntime::new_with_redb_view_store_for_test(&down).map_err(
-                |error| DriverError::Production(format!("placeholder runtime: {error}")),
-            )?);
+        self.reconcilers = Arc::new(
+            ReconcilerRuntime::new_with_redb_view_store_for_test(
+                &down,
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .map_err(|error| DriverError::Production(format!("placeholder runtime: {error}")))?,
+        );
         Ok(())
     }
 

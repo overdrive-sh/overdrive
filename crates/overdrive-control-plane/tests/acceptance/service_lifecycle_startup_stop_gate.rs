@@ -121,8 +121,11 @@ fn node(name: &str) -> NodeId {
 }
 
 async fn build_app_state(tmp: &TempDir, obs: Arc<dyn ObservationStore>) -> AppState {
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
@@ -217,6 +220,7 @@ async fn stop_emitted(mechanic: Mechanic, latest: Latest, elapsed_secs: u64) -> 
                 )),
                 last_terminated: None,
                 restart_count: 0,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             },
             TransitionSource::Reconciler,
         )
@@ -256,6 +260,7 @@ async fn stop_emitted(mechanic: Mechanic, latest: Latest, elapsed_secs: u64) -> 
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(STARTED_SECS + elapsed_secs)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let (actions, next_view) = ServiceLifecycleReconciler::new().reconcile(
         &desired as &ServiceLifecycleState,

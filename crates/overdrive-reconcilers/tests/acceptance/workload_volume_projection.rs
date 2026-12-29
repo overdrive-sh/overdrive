@@ -89,6 +89,7 @@ fn state(
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     }
 }
 
@@ -115,6 +116,7 @@ fn failed_predecessor() -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -128,6 +130,7 @@ fn reconcile(job: &Job, kind: WorkloadKind, rows: Vec<AllocStatusRow>) -> Vec<Ac
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(20)),
         tick: 20,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     WorkloadLifecycle::canonical()
         .reconcile(&desired, &actual, &WorkloadLifecycleView::default(), &tick)

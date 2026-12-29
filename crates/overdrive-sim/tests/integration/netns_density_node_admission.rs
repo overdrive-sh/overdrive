@@ -899,9 +899,12 @@ impl SimNode {
     async fn compose(seed: u64, owner: Arc<LeaseLedger>) -> Self {
         let tmp = TempDir::new().expect("tempdir");
         let views = Arc::new(OrderingViewStore::new());
-        let mut runtime =
-            ReconcilerRuntime::new(tmp.path(), Arc::clone(&views) as Arc<dyn ViewStore>)
-                .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new(
+            tmp.path(),
+            Arc::clone(&views) as Arc<dyn ViewStore>,
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));

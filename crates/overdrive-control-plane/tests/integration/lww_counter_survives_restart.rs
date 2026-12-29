@@ -92,6 +92,7 @@ fn surviving_running_row(counter: u64) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -102,6 +103,7 @@ fn tick_at(tick: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
         tick,
         deadline: now + Duration::from_secs(120),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -238,6 +240,7 @@ async fn a_tick_derived_stamp_at_tick_zero_is_still_silently_dropped() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
 
     let outcome = store

@@ -560,8 +560,12 @@ impl Fixture {
     /// This file's seam fixture helper (TS § *Seam fixture*).
     async fn compose(seed: u64) -> Self {
         let tmp = TempDir::new().setup(seed, "tempdir");
-        let mut runtime = ReconcilerRuntime::new(tmp.path(), Arc::new(SimViewStore::new()))
-            .setup(seed, "reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new(
+            tmp.path(),
+            Arc::new(SimViewStore::new()),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .setup(seed, "reconciler runtime");
         runtime.register(workload_lifecycle()).await.setup(seed, "register workload-lifecycle");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).setup(seed, "intent store"));

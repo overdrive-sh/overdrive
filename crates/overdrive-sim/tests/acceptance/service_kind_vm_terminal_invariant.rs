@@ -114,6 +114,7 @@ fn tick(number: u64, seconds: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(seconds)),
         tick: number,
         deadline: Instant::now() + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -574,8 +575,11 @@ async fn seeded_probe_result_wake_converges_vm_readiness_without_restart() {
         probes: probes.clone(),
     });
 
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(temp.path())
-        .expect("production reconciler runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        temp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("production reconciler runtime");
     runtime.register(workload_lifecycle()).await.expect("register workload lifecycle");
     runtime.register(service_lifecycle()).await.expect("register service lifecycle");
     let runtime = Arc::new(runtime);

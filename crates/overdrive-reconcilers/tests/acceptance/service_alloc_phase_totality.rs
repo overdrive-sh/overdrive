@@ -55,6 +55,7 @@ fn row(state: AllocState, workload_addr: Option<Ipv4Addr>) -> AllocStatusRow {
         workload_addr,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 

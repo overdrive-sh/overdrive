@@ -753,6 +753,7 @@ mod tests {
             now_unix: seen_at,
             tick: 0,
             deadline: Instant::now() + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
 
         let reconciler = SvidLifecycle::canonical();

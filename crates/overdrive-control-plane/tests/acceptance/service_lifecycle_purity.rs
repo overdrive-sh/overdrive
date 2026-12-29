@@ -49,6 +49,7 @@ fn reconcile_signature_is_pure_sync() {
         ),
         tick: 0,
         deadline: now + std::time::Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let (actions, _next_view): (Vec<Action>, ServiceLifecycleView) =
         reconciler.reconcile(&desired, &actual, &view, &tick);
@@ -191,6 +192,7 @@ fn any_reconciler_service_lifecycle_dispatch_arms_wired() {
         ),
         tick: 0,
         deadline: now + std::time::Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     let (actions, returned_view) = any.reconcile(&desired, &actual, &view, &tick);
     assert!(

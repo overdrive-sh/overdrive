@@ -67,8 +67,12 @@ async fn runtime_refuses_to_start_when_probe_fails() {
     let sim = Arc::new(SimViewStore::new());
     sim.inject_fsync_failure();
 
-    let mut runtime = ReconcilerRuntime::new(tmp.path(), sim.clone() as Arc<dyn ViewStore>)
-        .expect("constructor must succeed even when probe will fail later");
+    let mut runtime = ReconcilerRuntime::new(
+        tmp.path(),
+        sim.clone() as Arc<dyn ViewStore>,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("constructor must succeed even when probe will fail later");
     let result = runtime.register(AnyReconciler::NoopHeartbeat(NoopHeartbeat::canonical())).await;
 
     let err = result.expect_err("register must propagate probe failure");
@@ -116,8 +120,12 @@ async fn runtime_bulk_loads_views_at_register() {
         .await
         .expect("seed view_b");
 
-    let mut runtime = ReconcilerRuntime::new(tmp.path(), sim.clone() as Arc<dyn ViewStore>)
-        .expect("runtime constructor");
+    let mut runtime = ReconcilerRuntime::new(
+        tmp.path(),
+        sim.clone() as Arc<dyn ViewStore>,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime constructor");
     runtime
         .register(AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical()))
         .await
@@ -147,8 +155,12 @@ async fn runtime_writes_through_before_in_memory_update() {
     original.restart_counts.insert(alloc("alloc-payments-0"), 7);
     sim.write_through(<WorkloadLifecycle as Reconciler>::NAME, &t, &original).await.expect("seed");
 
-    let mut runtime =
-        ReconcilerRuntime::new(tmp.path(), sim.clone() as Arc<dyn ViewStore>).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new(
+        tmp.path(),
+        sim.clone() as Arc<dyn ViewStore>,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime
         .register(AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical()))
         .await
@@ -214,8 +226,12 @@ async fn runtime_skips_write_through_when_next_view_equals_in_memory() {
     let n = name("workload-lifecycle");
     let t = target("workload/payments");
 
-    let mut runtime =
-        ReconcilerRuntime::new(tmp.path(), sim.clone() as Arc<dyn ViewStore>).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new(
+        tmp.path(),
+        sim.clone() as Arc<dyn ViewStore>,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime
         .register(AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical()))
         .await
@@ -307,8 +323,12 @@ async fn runtime_skips_write_through_when_service_map_hydrator_view_equals_in_me
     let n = name("service-map-hydrator");
     let t = target("service/global");
 
-    let mut runtime =
-        ReconcilerRuntime::new(tmp.path(), sim.clone() as Arc<dyn ViewStore>).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new(
+        tmp.path(),
+        sim.clone() as Arc<dyn ViewStore>,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime
         .register(AnyReconciler::ServiceMapHydrator(ServiceMapHydrator::canonical(
             overdrive_control_plane::veth_provisioner::WORKLOAD_SUBNET_BASE,
@@ -397,8 +417,12 @@ async fn runtime_skips_write_through_when_service_lifecycle_view_equals_in_memor
     let n = name("service-lifecycle");
     let t = target("service/payments");
 
-    let mut runtime =
-        ReconcilerRuntime::new(tmp.path(), sim.clone() as Arc<dyn ViewStore>).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new(
+        tmp.path(),
+        sim.clone() as Arc<dyn ViewStore>,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime
         .register(AnyReconciler::ServiceLifecycle(ServiceLifecycleReconciler::new()))
         .await
@@ -490,8 +514,12 @@ async fn runtime_skips_write_through_when_svid_lifecycle_view_equals_in_memory()
     let n = name("svid-lifecycle");
     let t = target("workload/payments");
 
-    let mut runtime =
-        ReconcilerRuntime::new(tmp.path(), sim.clone() as Arc<dyn ViewStore>).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new(
+        tmp.path(),
+        sim.clone() as Arc<dyn ViewStore>,
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime
         .register(overdrive_control_plane::svid_lifecycle())
         .await

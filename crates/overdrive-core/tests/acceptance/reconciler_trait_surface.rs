@@ -549,6 +549,7 @@ fn reconciler_trait_signature_is_synchronous_no_async_no_clock_param() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     // `reconcile` returns `(Vec<Action>, Self::View)` directly — no `.await` needed.
@@ -577,6 +578,7 @@ fn reconciler_twin_invocation_produces_identical_output() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     let (actions_a, next_view_a) = reconciler.reconcile(&desired, &actual, &view, &tick);

@@ -57,6 +57,7 @@ fn make_tick(now_secs: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(now_secs)),
         tick: now_secs,
         deadline: Instant::now() + Duration::from_secs(60),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -837,6 +838,7 @@ fn wl_alloc_running(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 fn wl_tick() -> TickContext {
@@ -846,6 +848,7 @@ fn wl_tick() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -901,6 +904,7 @@ fn start_allocation_transition_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -919,6 +923,7 @@ fn start_allocation_transition_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();
@@ -962,6 +967,7 @@ fn stop_allocation_transition_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -980,6 +986,7 @@ fn stop_allocation_transition_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();
@@ -1023,6 +1030,7 @@ fn finalize_failed_transition_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1041,6 +1049,7 @@ fn finalize_failed_transition_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let mut view = WorkloadLifecycleView::default();
     view.restart_counts.insert(wl_alloc("alloc-payments-0"), RESTART_BACKOFF_CEILING);
@@ -1087,6 +1096,7 @@ fn job_kind_transition_still_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1105,6 +1115,7 @@ fn job_kind_transition_still_enqueues_svid_lifecycle() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();
@@ -1148,6 +1159,7 @@ fn converged_tick_emits_no_svid_enqueue() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1166,6 +1178,7 @@ fn converged_tick_emits_no_svid_enqueue() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();

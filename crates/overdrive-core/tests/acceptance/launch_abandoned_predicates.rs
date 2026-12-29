@@ -48,6 +48,7 @@ fn row(state: AllocState, reason: Option<TransitionReason>) -> AllocStatusRow {
         workload_addr: Some(Ipv4Addr::new(10, 99, 0, 6)),
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 

@@ -25,7 +25,9 @@ use overdrive_core::eval_broker::Evaluation;
 #[cfg(test)]
 use overdrive_core::eval_broker::EvaluationBroker;
 use overdrive_core::eval_broker::EvaluationEligibility;
-use overdrive_core::id::{AllocationId, ContentHash, CorrelationKey, NodeId, SpiffeId, WorkloadId};
+use overdrive_core::id::{
+    AllocationId, AllocationOrdinal, ContentHash, CorrelationKey, NodeId, SpiffeId, WorkloadId,
+};
 use overdrive_core::reconcilers::TargetResource;
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::ca::Ca;
@@ -219,6 +221,7 @@ async fn record_pending_launch(
     node_id: &NodeId,
     kind: overdrive_core::aggregate::WorkloadKind,
     address: Option<std::net::Ipv4Addr>,
+    ordinal: AllocationOrdinal,
     existing: Option<&AllocStatusRow>,
 ) -> Result<Option<AllocStatusRow>, ShimError> {
     let Some(address) = address else {
@@ -252,6 +255,7 @@ async fn record_pending_launch(
         kind,
         None,
         Some(address),
+        ordinal,
         existing,
     );
     obs.write_alloc_lifecycle(row.clone(), TransitionSource::Reconciler).await?;
@@ -281,6 +285,7 @@ fn ended_launch_row(
         pending.kind,
         None,
         pending.workload_addr,
+        pending.ordinal,
         Some(pending),
     )
 }
@@ -604,6 +609,12 @@ pub(crate) fn build_alloc_status_row(
     // a Running row without its address is refused at Service hydration,
     // ADR-0276).
     workload_addr: Option<std::net::Ipv4Addr>,
+    // ADR-0413. REQUIRED, never defaulted and never copied from `prior` by the
+    // builder, so every writer decides it explicitly: the writer of an
+    // allocation's first row stamps the ordinal of the action that created it;
+    // every other writer passes the ordinal of the row it supersedes. An
+    // allocation's ordinal never changes across its rows.
+    ordinal: AllocationOrdinal,
     // ADR-0078 § D2. REQUIRED: the row this write supersedes at this alloc's
     // LWW key (`None` ONLY when genuinely no row exists). The builder derives
     // `last_terminated` and `restart_count` from it via
@@ -674,6 +685,7 @@ pub(crate) fn build_alloc_status_row(
         // two fields as a unit so they cannot drift.
         last_terminated: facts.last_terminated,
         restart_count: facts.restart_count,
+        ordinal,
     }
 }
 
@@ -796,6 +808,9 @@ async fn fail_closed_on_netns_provision(
     kind: overdrive_core::aggregate::WorkloadKind,
     _prior_state: AllocStateWire,
     cause: TransitionReason,
+    // The ordinal of the action that created this allocation: stamped on the
+    // row when `prior` is `None`; a `prior` row's own ordinal is kept.
+    ordinal: AllocationOrdinal,
     // The row currently stored at this alloc's key, or `None` iff none
     // exists. REQUIRED (no default, no builder) so the caller must decide it
     // explicitly — the same discipline `build_alloc_status_row`'s
@@ -829,6 +844,7 @@ async fn fail_closed_on_netns_provision(
         // Pre-Running provision failure — the alloc never reached Running
         // and owns no per-instance address.
         None,
+        prior.map_or(ordinal, |row| row.ordinal),
         // ADR-0078 § D2 site 2: `advance` FORWARDS both crash fields — the
         // prior is `Running` / `Pending` / absent, never terminal, so this
         // pre-Running failure neither snapshots nor increments.
@@ -925,6 +941,7 @@ async fn fail_closed_on_mtls_install_with_guest(
         running_row.kind,
         running_row.started_at,
         running_row.workload_addr,
+        running_row.ordinal,
         Some(running_row),
     );
     let write = obs.write_alloc_lifecycle(failed_row, TransitionSource::Reconciler).await;
@@ -996,6 +1013,7 @@ async fn fail_closed_on_guest_network_activation(
         running_row.kind,
         running_row.started_at,
         running_row.workload_addr,
+        running_row.ordinal,
         Some(running_row),
     );
     let write = obs.write_alloc_lifecycle(failed_row, TransitionSource::Reconciler).await;
@@ -2107,6 +2125,7 @@ async fn dispatch_single(
                 // (ADR-0353): boot reserves a stuck VM's offset from the
                 // newest row, and a terminal row is not a live backend.
                 prior_workload_addr,
+                prior_row.ordinal,
                 // ADR-0078 § D2 site 3: FORWARDS, it does NOT snapshot. The
                 // dominant case is `terminal → terminal` — an already-`Failed`
                 // row re-stamped with a terminal claim while forward-carrying
@@ -2193,7 +2212,7 @@ async fn dispatch_single(
         // Running AllocStatusRow on success. On StartRejected, write
         // a `Failed` row recording the typed cause-class
         // (ADR-0032 §5 + §4 Amendment).
-        Action::StartAllocation { alloc_id, workload_id, node_id, mut spec, kind } => {
+        Action::StartAllocation { alloc_id, workload_id, node_id, mut spec, kind, ordinal } => {
             // Read prior obs row before the driver call so we capture
             // the allocation's state before this transition. For first-
             // seen allocs (no prior row) default to Pending — consistent
@@ -2278,6 +2297,7 @@ async fn dispatch_single(
                         kind,
                         prior_state,
                         cause,
+                        ordinal,
                         prior_row.as_ref(),
                     )
                     .await;
@@ -2324,6 +2344,7 @@ async fn dispatch_single(
                 &node_id,
                 kind,
                 lease_address,
+                ordinal,
                 prior_row.as_ref(),
             )
             .await
@@ -2564,6 +2585,7 @@ async fn dispatch_single(
                 kind,
                 started_at,
                 workload_addr,
+                prior_row.as_ref().map_or(ordinal, |row| row.ordinal),
                 // ADR-0078 § D2 site 4: `(None, 0)` on a genuinely fresh key.
                 // On a re-dispatch against a surviving row it forwards, and on
                 // a `terminal → Running` re-dispatch it snapshots + increments
@@ -2788,7 +2810,7 @@ async fn dispatch_single(
         // of the exact predecessor identity once. Per ADR-0105 the action's
         // alloc_id is the predecessor and spec.alloc is the successor. The
         // existing action and port surfaces remain unchanged.
-        Action::RestartAllocation { alloc_id, mut spec, kind } => {
+        Action::RestartAllocation { alloc_id, mut spec, kind, ordinal } => {
             // Re-read and fence the selected predecessor before any effect.
             let Some(prior_row) = find_prior_alloc_row(obs, &alloc_id).await? else {
                 return Err(ShimError::HandleMissing { alloc_id });
@@ -2862,6 +2884,7 @@ async fn dispatch_single(
                         kind,
                         prior_state,
                         cause,
+                        ordinal,
                         None,
                     )
                     .await;
@@ -2901,6 +2924,7 @@ async fn dispatch_single(
                                 &prior_row.node_id,
                                 kind,
                                 lease_address,
+                                ordinal,
                                 existing.as_ref(),
                             )
                             .await
@@ -3194,6 +3218,7 @@ async fn dispatch_single(
                         kind,
                         started_at,
                         workload_addr,
+                        ordinal,
                         None,
                     );
 
@@ -3547,6 +3572,7 @@ async fn dispatch_single(
                     // offset from the newest row. The backend projection
                     // renders only `state == Running`, so it is not a backend.
                     prior_row.workload_addr,
+                    prior_row.ordinal,
                     // ADR-0078 § D2 site 6: FORWARDS — the stop terminal
                     // derives from the current LWW winner observed after
                     // cleanup. This is normally Running, but can be the exit
@@ -4422,6 +4448,7 @@ mod fail_closed_mtls_tests {
             workload_addr: Some(RUNNING_WORKLOAD_ADDR),
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -4432,6 +4459,7 @@ mod fail_closed_mtls_tests {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(STARTED_AT_SECS + 5)),
             tick: TICK,
             deadline: now + Duration::from_millis(100),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         }
     }
 
@@ -5106,6 +5134,7 @@ mod admission_refusal_acceptance {
             let mut runtime =
                 crate::reconciler_runtime::ReconcilerRuntime::new_with_redb_view_store_for_test(
                     tmp.path(),
+                    std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
                 )
                 .expect("runtime");
             runtime.register(crate::noop_heartbeat()).await.expect("register reconciler");
@@ -5185,6 +5214,7 @@ mod admission_refusal_acceptance {
                 now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
                 tick: 1,
                 deadline: now + Duration::from_secs(1),
+                nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
             };
             Box::pin(dispatch_with_guest_network_provisioner_for_test(
                 vec![action],
@@ -5224,6 +5254,7 @@ mod admission_refusal_acceptance {
                 workload_addr: None,
                 last_terminated: None,
                 restart_count: 0,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             };
             self.state
                 .obs
@@ -5352,6 +5383,7 @@ mod admission_refusal_acceptance {
                 node_id: node_id(),
                 spec: spec(SUCCESSOR),
                 kind: WorkloadKind::Service,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             })
             .await;
 
@@ -5418,6 +5450,7 @@ mod admission_refusal_acceptance {
                 alloc_id: alloc_id(PREDECESSOR),
                 spec: spec(SUCCESSOR),
                 kind: WorkloadKind::Service,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             })
             .await;
 

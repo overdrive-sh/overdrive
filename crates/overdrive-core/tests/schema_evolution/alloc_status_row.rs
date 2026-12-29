@@ -52,6 +52,7 @@ fn canonical_v1_payload() -> AllocStatusRowLatest {
         workload_addr: Some(Ipv4Addr::new(10, 99, 0, 6)),
         last_terminated: None,
         restart_count: 0,
+        ordinal: "2".parse().expect("ordinal"),
     }
 }
 

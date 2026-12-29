@@ -618,6 +618,7 @@ async fn convergence_owner_defers_no_action_retry_before_deadline() {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         overdrive_core::traits::observation_store::TransitionSource::Reconciler,
     )
@@ -1058,7 +1059,12 @@ async fn view_fsync_failure_prevents_dispatch_and_recovers() {
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(SimClock::new());
     let views = Arc::new(SimViewStore::new());
-    let mut runtime = ReconcilerRuntime::new(directory.path(), views.clone()).unwrap();
+    let mut runtime = ReconcilerRuntime::new(
+        directory.path(),
+        views.clone(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .unwrap();
     runtime.register(overdrive_control_plane::workload_lifecycle()).await.unwrap();
     let path = directory.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&path).unwrap());

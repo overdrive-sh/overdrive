@@ -595,6 +595,7 @@ async fn handle_exit_event(
         // transition. `None` only for a row whose originating spec did not
         // pass through the C3 provision seam.
         prior.workload_addr,
+        prior.ordinal,
         // ADR-0078 § D2 site 7: FORWARDS. The crash row this writer produces
         // carries the PREVIOUS terminal's snapshot, per § D1's invariant that
         // `last_terminated` never describes the row that carries it.
@@ -833,6 +834,7 @@ mod terminal_fence_tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         let obs = SimObservationStore::single_peer(node);
         obs.write_alloc_lifecycle(terminal_row.clone(), TransitionSource::Reconciler)

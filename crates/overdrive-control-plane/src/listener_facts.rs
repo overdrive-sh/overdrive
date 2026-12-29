@@ -420,8 +420,11 @@ mod tests {
     // -----------------------------------------------------------------
 
     fn build_app_state(tmp: &TempDir, obs: Arc<dyn ObservationStore>) -> AppState {
-        let runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+        let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime::new");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
         let driver: Arc<dyn overdrive_core::traits::driver::Driver> =

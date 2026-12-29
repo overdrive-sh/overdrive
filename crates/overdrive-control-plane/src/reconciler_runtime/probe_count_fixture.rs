@@ -362,8 +362,11 @@ impl ProbeWorld {
     )]
     async fn compose_with(probes: ProbeSet, with_workload_lifecycle: bool) -> Self {
         let tmp = TempDir::new().expect("tempdir");
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-            .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         runtime.register(crate::service_lifecycle()).await.expect("register service-lifecycle");
         if with_workload_lifecycle {
             runtime
@@ -506,6 +509,7 @@ impl ProbeWorld {
             workload_addr: Some(WORKLOAD_ADDR),
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         self.state
             .obs

@@ -22,8 +22,11 @@ placement!(host_pure);
 #[tokio::test]
 async fn service_backend_publisher_and_hydrator_register_with_canonical_names() {
     let tmp = TempDir::new().expect("tempdir");
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-        .expect("ReconcilerRuntime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("ReconcilerRuntime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     runtime.register(service_map_hydrator()).await.expect("register service-map-hydrator");

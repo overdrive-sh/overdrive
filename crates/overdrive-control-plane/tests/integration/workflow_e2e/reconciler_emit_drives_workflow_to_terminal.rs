@@ -153,8 +153,11 @@ async fn fixture_reconciler_emit_start_workflow_drives_provision_record_to_termi
     // --- Real reconciler runtime composing the production reconcilers,
     //     including the workflow-lifecycle reconciler whose hydrate now
     //     reads real intent + the engine live-task set + terminal rows.
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     runtime.register(workflow_lifecycle()).await.expect("register workflow-lifecycle");
@@ -231,6 +234,7 @@ async fn fixture_reconciler_emit_start_workflow_drives_provision_record_to_termi
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     overdrive_control_plane::action_shim::dispatch_with_workflow_intent(
         trigger.emit(),

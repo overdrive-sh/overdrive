@@ -86,6 +86,7 @@ fn alloc_row() -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: "2".parse().expect("ordinal"),
     }
 }
 

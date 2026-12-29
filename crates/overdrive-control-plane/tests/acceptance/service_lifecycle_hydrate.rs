@@ -101,8 +101,11 @@ fn target_for(wid: &WorkloadId) -> TargetResource {
 }
 
 async fn build_app_state(tmp: &TempDir, obs: Arc<dyn ObservationStore>) -> AppState {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(service_lifecycle_reconciler()).await.expect("register service-lifecycle");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
@@ -223,6 +226,7 @@ fn make_alloc_status_row(
         workload_addr: (state == AllocState::Running).then(|| guest_addr(WORKLOAD_ADDR_OFFSET)),
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -599,6 +603,7 @@ fn gap_1_at_07_reconciler_skips_when_started_at_none_on_failed_alloc() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_999_999)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     let reconciler = ServiceLifecycleReconciler::new();
@@ -687,6 +692,7 @@ fn gap_1_at_08_reconciler_unreachable_when_running_alloc_has_no_started_at() {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_999_999)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
 
     let reconciler = ServiceLifecycleReconciler::new();
@@ -876,6 +882,7 @@ mod backend_address {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_999_999)),
             tick: 0,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         }
     }
 

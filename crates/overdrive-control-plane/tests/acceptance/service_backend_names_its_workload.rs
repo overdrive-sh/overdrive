@@ -66,8 +66,11 @@ const fn published_identity(backend: &Backend) -> &SpiffeId {
 #[tokio::test(flavor = "current_thread")]
 async fn a_running_allocation_is_published_behind_its_workloads_identity() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     runtime.register(service_lifecycle()).await.expect("register service-lifecycle");
     let store = Arc::new(LocalIntentStore::open(tmp.path().join("intent.redb")).expect("store"));

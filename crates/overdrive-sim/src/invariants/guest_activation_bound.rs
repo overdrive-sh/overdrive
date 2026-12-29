@@ -113,8 +113,11 @@ mod tests {
         async fn new() -> Self {
             let tmp = TempDir::new().expect("tempdir");
             let clock = Arc::new(SimClock::new());
-            let mut runtime =
-                ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+            let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+                tmp.path(),
+                std::sync::Arc::new(crate::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("runtime");
             runtime
                 .register(overdrive_control_plane::noop_heartbeat())
                 .await
@@ -209,6 +212,7 @@ mod tests {
                 node_id: node(),
                 spec,
                 kind: WorkloadKind::Service,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             };
             (alloc, action)
         }
@@ -229,6 +233,7 @@ mod tests {
                     now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_200)),
                     tick: 1,
                     deadline: now + Duration::from_secs(1),
+                    nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
                 };
                 dispatch_with_guest_network_provisioner_for_test(
                     vec![action],

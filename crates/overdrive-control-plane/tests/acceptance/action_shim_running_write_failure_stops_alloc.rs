@@ -100,6 +100,7 @@ fn start_action() -> Action {
             transport: None,
         },
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -125,6 +126,7 @@ async fn dispatch_action(
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
         tick: 0,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     };
     fixture.dispatch(vec![action], &tick).await
 }

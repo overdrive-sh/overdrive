@@ -264,6 +264,7 @@ fn make_tick(tick_n: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
         tick: tick_n,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -327,7 +328,7 @@ proptest! {
                     node_id: node_id.clone(),
                     spec,
                     kind: overdrive_core::aggregate::WorkloadKind::Service,
-                });
+                ordinal: overdrive_core::id::AllocationOrdinal::first(), });
             }
 
             let tick = make_tick(0);
@@ -384,6 +385,7 @@ async fn run_classifier_scenario(
         node_id: node_id.clone(),
         spec,
         kind: overdrive_core::aggregate::WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
 
     let tick = make_tick(0);
@@ -437,6 +439,7 @@ async fn dispatch_cleanup_composition_action(
             alloc_id: alloc_id.clone(),
             spec,
             kind: overdrive_core::aggregate::WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     } else {
         Action::StartAllocation {
@@ -445,6 +448,7 @@ async fn dispatch_cleanup_composition_action(
             node_id: fresh_node(),
             spec,
             kind: overdrive_core::aggregate::WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     };
     fixture.dispatch(vec![action], &make_tick(tick)).await
@@ -477,6 +481,7 @@ async fn barriered_starting_and_live_duplicate_actions_preserve_the_real_shim_ro
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     let obs = Arc::new(SimObservationStore::single_peer(fresh_node()));
     obs.write_alloc_lifecycle(
@@ -593,6 +598,7 @@ async fn stop_action_also_broadcasts_lifecycle_event() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     obs.write_alloc_lifecycle(
         prior_row,

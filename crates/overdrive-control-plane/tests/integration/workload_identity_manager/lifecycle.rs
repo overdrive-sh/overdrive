@@ -614,8 +614,11 @@ async fn build_harness_with_ca_and_clock(
     ca: Arc<dyn Ca>,
     sim_clock: Arc<SimClock>,
 ) -> Harness {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime composes");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime composes");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(svid_lifecycle()).await.expect("register svid-lifecycle");
 
@@ -709,6 +712,7 @@ async fn write_alloc_state(h: &Harness, alloc_raw: &str, state: AllocState, coun
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     h.state
         .obs

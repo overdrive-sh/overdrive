@@ -466,9 +466,12 @@ impl WakeWorld {
             inner: RedbViewStore::open(tmp.path()).expect("open the view store"),
             fsync_fails: AtomicBool::new(false),
         });
-        let mut runtime =
-            ReconcilerRuntime::new(tmp.path(), Arc::clone(&view_store) as Arc<dyn ViewStore>)
-                .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new(
+            tmp.path(),
+            Arc::clone(&view_store) as Arc<dyn ViewStore>,
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         register_reconcilers(&mut runtime).await;
 
         let store_path = tmp.path().join("intent.redb");
@@ -694,6 +697,7 @@ impl WakeWorld {
             workload_addr: running.then_some(WORKLOAD_ADDR),
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         self.obs
             .write_alloc_lifecycle(row, TransitionSource::Reconciler)
@@ -931,6 +935,7 @@ impl WakeWorld {
         let mut rebuilt = ReconcilerRuntime::new(
             self.tmp.path(),
             Arc::clone(&self.view_store) as Arc<dyn ViewStore>,
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
         )
         .map_err(|error| DriverError::Rebuild(error.to_string()))?;
         register_reconcilers(&mut rebuilt).await;

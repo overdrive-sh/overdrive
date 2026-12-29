@@ -79,6 +79,7 @@ fn alloc_status(state: AllocState, writer: &NodeId, counter: u64) -> AllocStatus
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -295,6 +296,7 @@ async fn full_row_writes_take_precedence_with_no_partial_merge() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     peer_c
         .write_alloc_lifecycle(

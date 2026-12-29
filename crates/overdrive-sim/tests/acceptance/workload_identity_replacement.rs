@@ -202,6 +202,7 @@ fn make_tick(index: u32) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(u64::from(index) * 60)),
         tick: u64::from(index),
         deadline: Instant::now() + Duration::from_secs(60),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 

@@ -62,7 +62,11 @@ fn running_addr(rows: &[AllocStatusRow], alloc: &AllocationId) -> Ipv4Addr {
 async fn drive(seed: u64) {
     eprintln!("service-backend-address-across-restart seed={seed}");
     let tmp = tempfile::TempDir::new().unwrap();
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).unwrap();
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .unwrap();
     runtime.register(workload_lifecycle()).await.unwrap();
     runtime.register(service_lifecycle()).await.unwrap();
     let store = Arc::new(LocalIntentStore::open(tmp.path().join("intent.redb")).unwrap());

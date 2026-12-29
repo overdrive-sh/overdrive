@@ -376,6 +376,7 @@ impl HydratorWorld {
             now_unix: UnixInstant::from_unix_duration(self.clock.unix_now()),
             tick,
             deadline: now + Duration::from_secs(60),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         }
     }
 
@@ -669,6 +670,7 @@ mod retry_budget_proptest {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(now_secs)),
             tick: now_secs,
             deadline: Instant::now() + Duration::from_secs(60),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         }
     }
 

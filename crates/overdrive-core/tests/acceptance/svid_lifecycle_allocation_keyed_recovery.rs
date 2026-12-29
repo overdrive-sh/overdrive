@@ -44,6 +44,7 @@ fn tick() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(NOW_SECS)),
         tick: NOW_SECS,
         deadline: Instant::now() + Duration::from_secs(60),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 

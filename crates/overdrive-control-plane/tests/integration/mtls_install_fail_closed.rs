@@ -195,6 +195,7 @@ fn tick_now() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
         tick: 0,
         deadline: now + Duration::from_secs(120),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -825,7 +826,7 @@ impl SeamFixture {
         let mut runtime =
             overdrive_control_plane::reconciler_runtime::ReconcilerRuntime::new_with_redb_view_store_for_test(
                 tmp.path(),
-            )
+             std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)))
             .expect("runtime");
         runtime
             .register(overdrive_control_plane::noop_heartbeat())
@@ -967,6 +968,7 @@ async fn seed_restart_predecessor(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     obs.write_alloc_lifecycle(
         row,
@@ -1021,6 +1023,7 @@ async fn drive_running_write_rejection_over_the_seam(arm: Arm) -> LeaseRunningWr
             node_id: node,
             spec: build_spec(&alloc),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         },
         Arm::Restart => {
             seed_restart_predecessor(fixture.obs.as_ref(), &predecessor, &workload, &node).await;
@@ -1028,6 +1031,7 @@ async fn drive_running_write_rejection_over_the_seam(arm: Arm) -> LeaseRunningWr
                 alloc_id: predecessor,
                 spec: build_spec(&successor),
                 kind: WorkloadKind::Service,
+                ordinal: overdrive_core::id::AllocationOrdinal::first(),
             }
         }
     };
@@ -1182,6 +1186,7 @@ async fn tap_activation_occurs_after_intercept_success_and_before_exec_release()
         node_id: NodeId::new("node-001").expect("valid node id"),
         spec: build_spec(&alloc),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
 
     fixture.dispatch(action).await.expect("the activated start completes");
@@ -1239,6 +1244,7 @@ async fn tap_activation_waits_on_a_recovering_exec_gate_and_runs_once_after_reop
         node_id: NodeId::new("node-001").expect("valid node id"),
         spec: build_spec(&alloc),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     let task = {
         let fixture = Arc::clone(&fixture);
@@ -1432,6 +1438,7 @@ async fn cancelling_dispatch_while_the_exec_release_is_held_drops_that_release()
         node_id: NodeId::new("node-001").expect("valid node id"),
         spec: build_spec(&alloc),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
 
     let task = {
@@ -1488,6 +1495,7 @@ async fn drive_refused_activation(
         node_id: NodeId::new("node-001").expect("node id"),
         spec: build_spec(&alloc),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     fixture.dispatch(action).await.expect("the activation refusal is durably projected as Failed");
     (fixture, journal, trace_guard, alloc)
@@ -1777,6 +1785,7 @@ async fn drive_restart_abort(scenario: RestartAbortScenario) -> RestartAbortOutc
             node_id: node.clone(),
             spec: build_spec(&predecessor),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         })
         .await
         .expect("the predecessor starts");
@@ -1810,6 +1819,7 @@ async fn drive_restart_abort(scenario: RestartAbortScenario) -> RestartAbortOutc
             alloc_id: predecessor.clone(),
             spec: build_spec(&successor),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         })
         .await;
 

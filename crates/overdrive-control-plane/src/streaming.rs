@@ -1441,6 +1441,7 @@ mod tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -1456,7 +1457,11 @@ mod tests {
     }
 
     fn make_runtime(tmp: &tempfile::TempDir) -> ReconcilerRuntime {
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime")
+        ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime")
     }
 
     async fn make_runtime_with_restart_count(

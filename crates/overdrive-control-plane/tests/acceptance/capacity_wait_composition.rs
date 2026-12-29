@@ -177,8 +177,11 @@ impl Node {
     /// itself cannot be built (not a contract verdict).
     pub async fn compose() -> Self {
         let tmp = TempDir::new().expect("tempdir");
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
@@ -322,6 +325,7 @@ impl Node {
                     now_unix: UnixInstant::from_clock(clock.as_ref()),
                     tick: tick_n,
                     deadline: now + Duration::from_secs(60),
+                    nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
                 };
                 Box::pin(dispatch_with_guest_network_provisioner_for_test(
                     actions,
@@ -376,6 +380,7 @@ impl Node {
                 }],
             },
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         }
     }
 
@@ -390,6 +395,7 @@ impl Node {
             now_unix: UnixInstant::from_clock(self.clock.as_ref()),
             tick: self.tick.fetch_add(1, Ordering::SeqCst),
             deadline: now + Duration::from_secs(60),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         Box::pin(dispatch_with_guest_network_provisioner_for_test(
             vec![Action::ReclaimAllocationNetwork { alloc_id: alloc.clone() }],

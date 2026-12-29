@@ -74,8 +74,11 @@ async fn settle() {
 /// production convergence loop spawned over a `SimClock`, parked.
 async fn parked_loop() -> Loop {
     let tmp = tempfile::TempDir::new().expect("tempdir");
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     runtime.register(crate::noop_heartbeat()).await.expect("register noop-heartbeat");
     let node = NodeId::new("wake-node").expect("node id");
     let store_path = tmp.path().join("intent.redb");

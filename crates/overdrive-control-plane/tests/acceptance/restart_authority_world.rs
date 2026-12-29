@@ -207,8 +207,11 @@ impl RestartWorld {
             "restart-authority world: seed={SEED} shape={shape:?} (SimClock, SimObservationStore, scripted SimGuestStreamDial)"
         );
         let tmp = TempDir::new().expect("tempdir");
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
         runtime.register(service_lifecycle()).await.expect("register service-lifecycle");
 
@@ -611,12 +614,18 @@ impl RestartWorld {
     pub async fn restart_control_plane(&mut self) {
         let parked = TempDir::new().expect("tempdir");
         let placeholder = Arc::new(
-            ReconcilerRuntime::new_with_redb_view_store_for_test(parked.path())
-                .expect("placeholder runtime"),
+            ReconcilerRuntime::new_with_redb_view_store_for_test(
+                parked.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("placeholder runtime"),
         );
         drop(std::mem::replace(&mut self.state.runtime, placeholder));
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(self.tmp.path())
-            .expect("reloaded runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            self.tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reloaded runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
         runtime.register(service_lifecycle()).await.expect("register service-lifecycle");
         self.state.runtime = Arc::new(runtime);

@@ -37,7 +37,8 @@ use crate::ca::issued_certificate_row::IssuedCertificateRow;
 use crate::codec::{EnvelopeError, VersionedEnvelope};
 use crate::dataplane::backend_key::Proto;
 use crate::id::{
-    AllocationId, CorrelationKey, IssuanceOrdinal, NodeId, Region, ServiceId, WorkloadId,
+    AllocationId, AllocationOrdinal, CorrelationKey, IssuanceOrdinal, NodeId, Region, ServiceId,
+    WorkloadId,
 };
 use crate::observation::ProbeResultRow;
 use crate::public_ingress::{
@@ -989,6 +990,11 @@ pub struct AllocStatusRowV1 {
     /// Monotone count of observed terminal-to-Running transitions at this
     /// allocation key, computed by [`CrashFacts::advance`].
     pub restart_count: u32,
+    /// The workload's nth allocation (ADR-0413). Assigned once, by the
+    /// writer of the allocation's first row from the action that created it;
+    /// every other writer copies it from the row it supersedes. The current
+    /// allocation of a workload is the one with the greatest ordinal.
+    pub ordinal: AllocationOrdinal,
 }
 
 /// Verbatim snapshot of the most recent terminal observation for an
@@ -1285,6 +1291,12 @@ impl VersionedEnvelope for AllocStatusRowEnvelope {
     }
 
     /// Discriminant offset for the current V1 archive, measured from the end.
+    ///
+    /// The root enum sits last in the archive, so the discriminant is
+    /// `size_of::<Archived<AllocStatusRowEnvelope>>()` bytes from the end: 416
+    /// for the layout with `ordinal` (a 4-byte field placed after
+    /// `restart_count`, in the padding that followed it, so the root size did
+    /// not change; measured with `core::mem::size_of` on the archived type).
     fn discriminant_offset_from_end() -> Option<usize> {
         Some(416)
     }

@@ -607,6 +607,7 @@ fn start_action(name: &str, kind: WorkloadKind) -> Action {
         node_id: node_id(),
         spec: spec(name),
         kind,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -615,6 +616,7 @@ fn restart_action(predecessor: &str, successor: &str) -> Action {
         alloc_id: alloc(predecessor),
         spec: spec(successor),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -625,6 +627,7 @@ fn tick_context() -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
         tick: 1,
         deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -668,8 +671,11 @@ impl Rig {
         let exec = wiring.supervisor();
         assert!(exec.open_after_boot(), "the fixture EXEC gate opens once");
 
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-            .expect("reconciler runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("reconciler runtime");
         runtime.register(crate::noop_heartbeat()).await.expect("register heartbeat");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         runtime.register(crate::vm_reclamation()).await.expect("register vm-reclamation");
@@ -831,6 +837,7 @@ impl Rig {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         self.state
             .obs
@@ -870,6 +877,7 @@ impl Rig {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         self.state
             .obs
@@ -903,6 +911,7 @@ impl Rig {
             workload_addr: Some(plan.assignment().workload_addr()),
             last_terminated: None,
             restart_count: 0,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         };
         self.state
             .obs

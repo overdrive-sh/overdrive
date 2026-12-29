@@ -282,8 +282,11 @@ impl Rig {
     async fn new() -> Self {
         let tmp = TempDir::new().expect("tempdir");
         let clock = Arc::new(SimClock::new());
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         runtime
             .register(overdrive_control_plane::workload_lifecycle())
             .await

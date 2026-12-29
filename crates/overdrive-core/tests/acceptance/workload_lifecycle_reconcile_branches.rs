@@ -131,6 +131,7 @@ fn alloc_with_state(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -163,7 +164,13 @@ const fn empty_alloc_map() -> BTreeMap<AllocationId, AllocStatusRow> {
 /// wall-clock domain pass
 /// `UnixInstant::from_unix_duration(Duration::from_secs(0))`.
 fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
-    TickContext { now, now_unix, tick: 0, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 /// Build a `TickContext` at `(now, now_unix)` with an explicit tick
@@ -173,7 +180,13 @@ fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
 /// `fresh_tick`; `tick_at_unix` adds the explicit `tick` counter for
 /// multi-tick test chains where the counter must advance.
 fn tick_at_unix(now: Instant, now_unix: UnixInstant, tick: u64) -> TickContext {
-    TickContext { now, now_unix, tick, deadline: now + Duration::from_secs(1) }
+    TickContext {
+        now,
+        now_unix,
+        tick,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    }
 }
 
 // -------------------------------------------------------------------
@@ -225,6 +238,7 @@ fn stop_branch_skipped_when_stop_intent_set_but_no_job() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -243,6 +257,7 @@ fn stop_branch_skipped_when_stop_intent_set_but_no_job() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -303,6 +318,7 @@ fn stop_branch_skipped_when_job_present_but_no_stop_intent() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -321,6 +337,7 @@ fn stop_branch_skipped_when_job_present_but_no_stop_intent() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -376,6 +393,7 @@ fn stop_branch_emits_one_stop_per_running_alloc_only() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -394,6 +412,7 @@ fn stop_branch_emits_one_stop_per_running_alloc_only() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -459,6 +478,7 @@ fn run_branch_emits_nothing_when_an_alloc_is_already_running() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -477,6 +497,7 @@ fn run_branch_emits_nothing_when_an_alloc_is_already_running() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -514,6 +535,7 @@ fn run_branch_starts_fresh_alloc_when_no_running_no_failed() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -532,6 +554,7 @@ fn run_branch_starts_fresh_alloc_when_no_running_no_failed() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -653,6 +676,7 @@ fn run_with_failed_alloc_and_attempts(attempts: u32) -> Vec<Action> {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -671,6 +695,7 @@ fn run_with_failed_alloc_and_attempts(attempts: u32) -> Vec<Action> {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let mut restart_counts = BTreeMap::new();
     restart_counts.insert(aid("alloc-payments-0"), attempts);
@@ -792,6 +817,7 @@ fn run_with_failed_alloc_and_seen_at(now_unix: UnixInstant, seen_at: UnixInstant
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -810,6 +836,7 @@ fn run_with_failed_alloc_and_seen_at(now_unix: UnixInstant, seen_at: UnixInstant
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let mut last_failure_seen_at = BTreeMap::new();
     last_failure_seen_at.insert(aid("alloc-payments-0"), seen_at);
@@ -880,6 +907,7 @@ fn fresh_failure_writes_seen_at_into_next_view() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -898,6 +926,7 @@ fn fresh_failure_writes_seen_at_into_next_view() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     // view is empty — fresh failure, no prior restart bookkeeping.
     let view = WorkloadLifecycleView::default();
@@ -975,6 +1004,7 @@ fn subsequent_tick_within_backoff_window_emits_nothing() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -993,6 +1023,7 @@ fn subsequent_tick_within_backoff_window_emits_nothing() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
 
     // Tick 1: fresh failure. Capture next_view as the input to tick 2.
@@ -1077,6 +1108,7 @@ fn tick_after_backoff_elapsed_emits_restart_and_advances_seen_at() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1095,6 +1127,7 @@ fn tick_after_backoff_elapsed_emits_restart_and_advances_seen_at() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
 
     // Tick 1: fresh failure.
@@ -1129,7 +1162,7 @@ fn tick_after_backoff_elapsed_emits_restart_and_advances_seen_at() {
         "tick 2 after backoff elapsed must emit one RestartAllocation + service-lifecycle EnqueueEvaluation per GAP-9 + svid-lifecycle EnqueueEvaluation per ADR-0067 D5b (Service-kind restart); got {actions_2:?}",
     );
     match &actions_2[0] {
-        Action::RestartAllocation { alloc_id, spec, kind } => {
+        Action::RestartAllocation { alloc_id, spec, kind, ordinal: _ } => {
             assert_eq!(alloc_id, &aid("alloc-payments-1"));
             assert_eq!(spec.alloc, aid("alloc-payments-2"));
             assert_eq!(*kind, overdrive_core::aggregate::WorkloadKind::Service);
@@ -1219,6 +1252,7 @@ fn stop_branch_clears_last_failure_seen_at_when_no_running_allocs() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1237,6 +1271,7 @@ fn stop_branch_clears_last_failure_seen_at_when_no_running_allocs() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
 
     // Seed the view: restart_counts < CEILING (so
@@ -1328,6 +1363,7 @@ fn run_branch_blocked_when_alloc_has_terminal_operator_stop() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1346,6 +1382,7 @@ fn run_branch_blocked_when_alloc_has_terminal_operator_stop() {
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -1437,6 +1474,7 @@ fn absent_workload_with_running_rows_emits_system_gc_stops() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -1455,6 +1493,7 @@ fn absent_workload_with_running_rows_emits_system_gc_stops() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -1521,6 +1560,7 @@ fn absent_workload_with_no_allocs_clears_view_backoff() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -1539,6 +1579,7 @@ fn absent_workload_with_no_allocs_clears_view_backoff() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
 
         // Seed the view: a stale `last_failure_seen_at` carried over
@@ -1616,6 +1657,7 @@ fn absent_workload_with_only_terminal_allocs_is_idempotent() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -1634,6 +1676,7 @@ fn absent_workload_with_only_terminal_allocs_is_idempotent() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
 
         let now = Instant::now();
@@ -1704,6 +1747,7 @@ fn absent_workload_mixed_states_only_stops_running_rows() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -1722,6 +1766,7 @@ fn absent_workload_mixed_states_only_stops_running_rows() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -1830,6 +1875,7 @@ fn run_branch_with_system_gc_row_only_places_fresh_alloc() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -1848,6 +1894,7 @@ fn run_branch_with_system_gc_row_only_places_fresh_alloc() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -1918,6 +1965,7 @@ fn run_branch_with_operator_stopped_row_short_circuits_to_zero_actions() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -1936,6 +1984,7 @@ fn run_branch_with_operator_stopped_row_short_circuits_to_zero_actions() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -1987,6 +2036,7 @@ fn run_branch_operator_stop_takes_precedence_over_system_gc() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -2005,6 +2055,7 @@ fn run_branch_operator_stop_takes_precedence_over_system_gc() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -2057,6 +2108,7 @@ fn run_branch_system_gc_row_excluded_failed_row_drives_restart() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -2075,6 +2127,7 @@ fn run_branch_system_gc_row_excluded_failed_row_drives_restart() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -2224,6 +2277,7 @@ fn intentional_stop_marker_in_reason_only_filters_row() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -2242,6 +2296,7 @@ fn intentional_stop_marker_in_reason_only_filters_row() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -2354,6 +2409,7 @@ fn intentional_stop_via_reason_only_operator_short_circuits() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -2372,6 +2428,7 @@ fn intentional_stop_via_reason_only_operator_short_circuits() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =
@@ -2455,6 +2512,7 @@ fn pending_row_does_not_trigger_natural_exit_finalize() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -2473,6 +2531,7 @@ fn pending_row_does_not_trigger_natural_exit_finalize() {
                 leases: BTreeMap::new(),
             },
             deletion: None,
+            ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
         };
         let view = WorkloadLifecycleView::default();
         let tick =

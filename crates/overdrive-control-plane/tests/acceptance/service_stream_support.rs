@@ -196,8 +196,11 @@ impl Node {
             )),
             clock.clone(),
         ));
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
         runtime.register(service_lifecycle()).await.expect("register service-lifecycle");
         let store =
@@ -339,6 +342,7 @@ impl Node {
             now_unix: overdrive_core::UnixInstant::from_unix_duration(self.clock.unix_now()),
             tick,
             deadline: now + Duration::from_secs(30),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         overdrive_control_plane::action_shim::dispatch_with_workflow_intent(
             actions,

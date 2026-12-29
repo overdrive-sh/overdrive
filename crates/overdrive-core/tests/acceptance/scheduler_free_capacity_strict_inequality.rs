@@ -110,6 +110,7 @@ fn free_capacity_excludes_pending_allocs_on_same_node() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }];
 
     let result = schedule(&nodes, &job.resources, &allocs, NO_GUEST_ATTACHMENTS);

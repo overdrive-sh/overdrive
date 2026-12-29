@@ -360,8 +360,11 @@ fn build_world() -> std::result::Result<World, DriverError> {
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
             false,
         );
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(&root)
-            .expect("the reconciler runtime over the node's view store");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            &root,
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("the reconciler runtime over the node's view store");
         runtime.register(crate::noop_heartbeat()).await.expect("register a reconciler");
         let pool = Arc::new(GuestAddressPool::new(
             PREFIX.parse().expect("pool prefix"),
@@ -421,6 +424,7 @@ fn build_world() -> std::result::Result<World, DriverError> {
         node_id: NodeId::new("local").expect("valid NodeId"),
         spec: service_spec(&root, &alloc),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     let start: JoinHandle<std::result::Result<(), ShimError>> = {
         let owner = Arc::clone(&owner);
@@ -431,6 +435,7 @@ fn build_world() -> std::result::Result<World, DriverError> {
                 now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_200)),
                 tick: 1,
                 deadline: now + Duration::from_secs(30),
+                nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
             };
             Box::pin(dispatch_with_guest_network_provisioner_for_test(
                 vec![action],

@@ -70,8 +70,11 @@ fn world() -> World {
     let tmp = TempDir::new().expect("tempdir");
     let sim = Arc::new(SimObservationStore::single_peer(node()));
     let faulty = IssueFaultStore::over(Arc::clone(&sim) as Arc<dyn ObservationStore>);
-    let runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
@@ -121,6 +124,7 @@ async fn write_row(world: &World, n: u32, state: AllocState, counter: u64) {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     world
         .state

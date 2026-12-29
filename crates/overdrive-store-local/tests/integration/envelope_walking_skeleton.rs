@@ -105,6 +105,7 @@ async fn operator_restart_observes_yesterday_alloc_status_without_subtree_overru
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
 
     let _guard = set_default(subscriber);

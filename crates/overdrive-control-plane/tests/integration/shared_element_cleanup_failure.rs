@@ -727,6 +727,7 @@ fn tick(counter: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000 + counter)),
         tick: counter,
         deadline: now + Duration::from_secs(120),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -773,6 +774,7 @@ fn start_action(name: &str) -> (AllocationId, Action) {
         node_id: NodeId::new("node-001").expect("node id"),
         spec,
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     (alloc, action)
 }
@@ -836,7 +838,7 @@ impl Harness {
         let mut runtime =
             overdrive_control_plane::reconciler_runtime::ReconcilerRuntime::new_with_redb_view_store_for_test(
                 tmp.path(),
-            )
+             std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)))
             .expect("reconciler runtime");
         runtime
             .register(overdrive_control_plane::noop_heartbeat())

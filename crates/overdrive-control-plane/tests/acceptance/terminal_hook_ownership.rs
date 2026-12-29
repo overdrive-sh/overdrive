@@ -222,6 +222,7 @@ impl Fixture {
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000 + tick_no)),
             tick: tick_no,
             deadline: now + Duration::from_secs(1),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
         };
         self.vm.dispatch(vec![action], &tick).await
     }
@@ -238,6 +239,7 @@ impl Fixture {
             node_id: node(),
             spec,
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         })
         .await
         .expect("StartAllocation dispatches");
@@ -441,6 +443,7 @@ async fn a_restart_leaves_only_the_successor_supervised_without_a_second_hook_ca
             alloc_id: pred.clone(),
             spec: probed_spec(&succ),
             kind: WorkloadKind::Service,
+            ordinal: overdrive_core::id::AllocationOrdinal::first(),
         })
         .await
         .expect("RestartAllocation dispatches");
@@ -575,6 +578,7 @@ async fn a_start_registers_probe_supervision_before_it_releases_the_exit_gate() 
         alloc_id: first.clone(),
         spec: probed_spec(&successor),
         kind: WorkloadKind::Service,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     })
     .await
     .expect("RestartAllocation dispatches");
@@ -842,6 +846,7 @@ async fn a_driver_with_no_probe_runner_takes_the_default_path() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     obs.write_alloc_lifecycle(
         running,

@@ -407,8 +407,11 @@ mod loop_shutdown {
     impl LoopRig {
         async fn new() -> Self {
             let tmp = tempfile::TempDir::new().expect("tempdir");
-            let mut runtime =
-                ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+            let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+                tmp.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("runtime");
             runtime.register(crate::noop_heartbeat()).await.expect("register noop-heartbeat");
             runtime
                 .register(crate::workload_lifecycle())

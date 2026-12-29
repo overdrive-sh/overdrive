@@ -66,8 +66,11 @@ placement!(host_pure);
 /// boot path. The `SimClock` is held by the caller so the test can
 /// advance logical time between ticks.
 async fn build_converged_state(tmp: &TempDir, clock: Arc<SimClock>) -> AppState {
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     let store_path = tmp.path().join("intent.redb");
@@ -186,6 +189,7 @@ async fn noop_heartbeat_against_converged_target_does_not_re_enqueue() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs
@@ -312,8 +316,11 @@ async fn eval_dispatch_runs_only_the_named_reconciler() {
 
     // --- Build a converged AppState (same fixture shape as the test
     //     above; both reconcilers registered).
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
 
@@ -392,6 +399,7 @@ async fn eval_dispatch_runs_only_the_named_reconciler() {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs
@@ -552,8 +560,11 @@ async fn stop_after_failed_alloc_drains_broker() {
     // --- Build AppState. Reject starts so the action shim writes
     //     `AllocState::Failed` and the reconciler enters the
     //     restart-with-backoff branch.
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     let store_path = tmp.path().join("intent.redb");
@@ -874,8 +885,11 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
     //     construction so the test fails to compile if a future refactor
     //     forgets to thread it through (per `.claude/rules/development.md`
     //     § "Port-trait dependencies").
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     let store_path = tmp.path().join("intent.redb");
@@ -1091,6 +1105,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
             leases: std::collections::BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     });
     let actual = AnyState::WorkloadLifecycle(WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1112,6 +1127,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
             leases: std::collections::BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     });
 
     // Single TickContext shared across both reconcile calls — same
@@ -1120,7 +1136,13 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
     // deterministic across the test.
     let now: Instant = sim_clock.now();
     let now_unix = UnixInstant::from_clock(&*sim_clock);
-    let tick = TickContext { now, now_unix, tick: 99, deadline: now + Duration::from_millis(100) };
+    let tick = TickContext {
+        now,
+        now_unix,
+        tick: 99,
+        deadline: now + Duration::from_millis(100),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    };
 
     let reconciler = AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical());
     let view_live = AnyReconcilerView::WorkloadLifecycle(view_pre.clone());
@@ -1231,8 +1253,11 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
     let tmp = TempDir::new().expect("tempdir");
     let sim_clock = Arc::new(SimClock::new());
 
-    let mut runtime =
-        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime::new");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime::new");
     runtime.register(noop_heartbeat()).await.expect("register noop-heartbeat");
     runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
     let store_path = tmp.path().join("intent.redb");
@@ -1334,6 +1359,7 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     };
     state
         .obs

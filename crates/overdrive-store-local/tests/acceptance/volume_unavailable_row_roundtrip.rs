@@ -51,6 +51,7 @@ fn failed_row(index: u32, cause: VolumeUnavailableCause) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 

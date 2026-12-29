@@ -56,7 +56,13 @@ fn tick_context_carries_now_unix_alongside_monotonic_now() {
     // When a `TickContext` is constructed snapshotting both readings.
     let now = clock.now();
     let now_unix = UnixInstant::from_clock(&clock);
-    let tick = TickContext { now, now_unix, tick: 0, deadline: now + Duration::from_secs(1) };
+    let tick = TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    };
 
     // Then `tick.now_unix` equals `clock.unix_now()` taken at the same
     // instant — the wall-clock field is populated from the Clock trait's
@@ -147,7 +153,13 @@ fn tick_context_now_unix_is_independent_of_monotonic_deadline() {
     let now = clock.now();
     let now_unix = UnixInstant::from_clock(&clock);
     let deadline = now + Duration::from_secs(1);
-    let tick = TickContext { now, now_unix, tick: 0, deadline };
+    let tick = TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline,
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    };
 
     // Then the deadline check (monotonic) and the now_unix snapshot
     // (wall-clock) are independent fields — adjusting one does NOT

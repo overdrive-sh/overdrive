@@ -134,8 +134,11 @@ impl ProbeCountDriver {
     fn new() -> Self {
         let views = tempfile::TempDir::new().expect("tempdir");
         let reconcilers = Arc::new(
-            ReconcilerRuntime::new_with_redb_view_store_for_test(views.path())
-                .expect("reconciler runtime"),
+            ReconcilerRuntime::new_with_redb_view_store_for_test(
+                views.path(),
+                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            )
+            .expect("reconciler runtime"),
         );
         Self {
             runtime: tokio::runtime::Builder::new_current_thread()

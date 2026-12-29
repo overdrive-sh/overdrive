@@ -101,8 +101,11 @@ impl VmDispatchFixture {
         let tmp = TempDir::new().expect("tempdir");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
-        let mut runtime =
-            ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+            tmp.path(),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        )
+        .expect("runtime");
         runtime.register(noop_heartbeat()).await.expect("register heartbeat");
         ports.owner.converge_shared().await.expect("the fixture's shared owner converges");
         let wiring = GuestNetworkExecWiring::new(Arc::new(SimClock::new()));

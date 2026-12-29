@@ -47,6 +47,7 @@ fn tick(seconds: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(seconds)),
         tick: seconds,
         deadline: Instant::now() + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
     }
 }
 
@@ -449,6 +450,7 @@ fn liveness_stopped_row(alloc_id: &AllocationId, workload_id: &WorkloadId) -> Al
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
+        ordinal: overdrive_core::id::AllocationOrdinal::first(),
     }
 }
 
@@ -474,6 +476,7 @@ fn workload_states(
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -492,6 +495,7 @@ fn workload_states(
             leases: BTreeMap::new(),
         },
         deletion: None,
+        ordinal_floor: overdrive_core::aggregate::lineage::AllocFloor::ZERO,
     };
     (desired, actual, alloc_id)
 }
@@ -625,6 +629,7 @@ fn workload_lifecycle_alone_decides_restart_after_liveness_stop() {
             alloc_id: action_alloc_id,
             spec,
             kind: WorkloadKind::Service,
+            ordinal: _,
         } if action_alloc_id == &alloc_id && spec.alloc == successor
     )));
     assert!(!restart_actions.iter().any(|action| matches!(
