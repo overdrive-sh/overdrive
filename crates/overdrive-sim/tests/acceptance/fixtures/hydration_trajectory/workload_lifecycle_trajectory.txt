@@ -50,6 +50,9 @@ emitted_actions:
             declared_listeners: [],
         },
         kind: Job,
+        ordinal: AllocationOrdinal(
+            1,
+        ),
     },
     EnqueueEvaluation {
         reconciler: ReconcilerName(

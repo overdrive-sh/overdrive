@@ -13,7 +13,7 @@
 //! `AnyState::Unit` for every reconciler; we test `WorkloadLifecycle`
 //! against its own typed state directly here).
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown)]
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
@@ -221,4 +221,221 @@ fn workload_lifecycle_run_emits_start_allocation_when_no_running_alloc() {
         }
         other => panic!("expected StartAllocation, got {other:?}"),
     }
+}
+
+/// Two ticks built separately from equal inputs, nonce included, give identical output: the
+/// nonce is an input of the pure transition, so equal nonces must not change its answer.
+///
+/// CONTRACT_SHAPE: pure-function.
+#[test]
+fn workload_lifecycle_twin_invocations_with_equal_nonces_are_identical() {
+    use overdrive_core::reconcilers::TickNonce;
+
+    let reconciler = AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical());
+    let desired = AnyState::WorkloadLifecycle(happy_path_state());
+    let actual = AnyState::WorkloadLifecycle(happy_path_state());
+    let view = AnyReconcilerView::WorkloadLifecycle(empty_view());
+    let now = Instant::now();
+    let now_unix = UnixInstant::from_unix_duration(Duration::from_secs(0));
+    let tick_with = |nonce: [u8; 16]| TickContext {
+        now,
+        now_unix,
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: TickNonce::from_bytes(nonce),
+    };
+
+    let nonce = [
+        0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78, 0x87, 0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1,
+        0xf0,
+    ];
+    let first = reconciler.reconcile(&desired, &actual, &view, &tick_with(nonce));
+    let second = reconciler.reconcile(&desired, &actual, &view, &tick_with(nonce));
+
+    assert_eq!(
+        first, second,
+        "equal ticks (equal nonce included) must give bit-identical actions and next View"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The runtime draws the nonce: one 16-byte fill per evaluation from the injected entropy,
+// before the evaluation's first await.
+// ---------------------------------------------------------------------------
+
+/// An `Entropy` that records every call it receives and answers from a seeded `SimEntropy`.
+struct RecordingEntropy {
+    inner: overdrive_sim::adapters::entropy::SimEntropy,
+    fills: parking_lot::Mutex<Vec<usize>>,
+    u64_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl RecordingEntropy {
+    fn new(seed: u64) -> Self {
+        Self {
+            inner: overdrive_sim::adapters::entropy::SimEntropy::new(seed),
+            fills: parking_lot::Mutex::new(Vec::new()),
+            u64_calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn fill_lengths(&self) -> Vec<usize> {
+        self.fills.lock().clone()
+    }
+
+    fn u64_call_count(&self) -> usize {
+        self.u64_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl overdrive_core::traits::entropy::Entropy for RecordingEntropy {
+    fn u64(&self) -> u64 {
+        self.u64_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.u64()
+    }
+
+    fn fill(&self, buf: &mut [u8]) {
+        self.fills.lock().push(buf.len());
+        self.inner.fill(buf);
+    }
+}
+
+/// A runtime over `entropy` with `WorkloadLifecycle` registered, and a declared `payments`
+/// workload, ready to evaluate.
+async fn runtime_state(
+    tmp: &tempfile::TempDir,
+    entropy: std::sync::Arc<RecordingEntropy>,
+) -> (overdrive_control_plane::AppState, overdrive_core::guest_network::GuestNetworkExecWiring) {
+    use std::sync::Arc;
+
+    use overdrive_control_plane::AppState;
+    use overdrive_control_plane::guest_network::SharedGuestNetworkOwner as _;
+    use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
+    use overdrive_core::aggregate::WorkloadIntent;
+    use overdrive_core::id::NodeId;
+    use overdrive_core::testing::workload::declare_workload;
+    use overdrive_core::traits::driver::{Driver, DriverType};
+    use overdrive_core::traits::intent_store::IntentStore;
+    use overdrive_core::traits::observation_store::ObservationStore;
+    use overdrive_sim::adapters::clock::SimClock;
+    use overdrive_sim::adapters::dataplane::SimDataplane;
+    use overdrive_sim::adapters::driver::SimDriver;
+    use overdrive_sim::adapters::observation_store::SimObservationStore;
+    use overdrive_store_local::LocalIntentStore;
+
+    let mut runtime =
+        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path(), entropy).expect("runtime");
+    runtime
+        .register(overdrive_control_plane::workload_lifecycle())
+        .await
+        .expect("register WorkloadLifecycle");
+    let store_path = tmp.path().join("intent.redb");
+    let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
+    let node = NodeId::new("local").expect("node id");
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node));
+    let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
+    let allocator =
+        overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
+    let guest_network =
+        Arc::new(overdrive_sim::adapters::guest_network::SimSharedGuestNetworkOwner::default());
+    guest_network.converge_shared().await.expect("the fixture owner converges");
+    let mtls_worker = crate::acceptance::serve_ports::worker();
+    mtls_worker.start_shared_owner().await.expect("the fixture starts the shared owner");
+    let wiring =
+        overdrive_core::guest_network::GuestNetworkExecWiring::new(Arc::new(SimClock::new()));
+    let state = AppState::new(
+        store,
+        store_path,
+        obs,
+        Arc::new(runtime),
+        driver,
+        Arc::new(SimClock::new()),
+        Arc::new(SimDataplane::new()),
+        Arc::new(overdrive_sim::adapters::ca::SimCa::new(Arc::new(
+            overdrive_sim::adapters::entropy::SimEntropy::new(0),
+        ))),
+        Arc::new(overdrive_control_plane::identity_mgr::IdentityMgr::new(None)),
+        NodeId::new("writer-1").expect("node id"),
+        allocator,
+        overdrive_control_plane::test_empty_listener_facts(),
+        std::net::Ipv4Addr::LOCALHOST,
+        mtls_worker,
+        guest_network as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
+        wiring.gate(),
+        crate::acceptance::serve_ports::pool(),
+        false,
+    );
+    assert!(wiring.supervisor().open_after_boot(), "the EXEC gate opens once");
+    declare_workload(&*state.store, &WorkloadIntent::Job(payments_job())).await;
+    (state, wiring)
+}
+
+fn evaluation_target()
+-> (overdrive_core::reconcilers::ReconcilerName, overdrive_core::reconcilers::TargetResource) {
+    (
+        overdrive_core::reconcilers::ReconcilerName::new("workload-lifecycle").expect("name"),
+        overdrive_core::reconcilers::TargetResource::new("workload/payments").expect("target"),
+    )
+}
+
+/// Each evaluation the runtime runs fills exactly 16 bytes from the injected entropy, and
+/// asks it for nothing else.
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn runtime_draws_one_sixteen_byte_nonce_per_evaluation() {
+    use overdrive_control_plane::reconciler_runtime::run_convergence_tick;
+
+    let tmp = tempfile::TempDir::new().expect("tmpdir");
+    let entropy = std::sync::Arc::new(RecordingEntropy::new(7));
+    let (state, _wiring) = runtime_state(&tmp, std::sync::Arc::clone(&entropy)).await;
+    let (name, target) = evaluation_target();
+    assert!(
+        entropy.fill_lengths().is_empty() && entropy.u64_call_count() == 0,
+        "building the runtime draws nothing"
+    );
+
+    let now = Instant::now();
+    run_convergence_tick(&state, &name, &target, now, 1, now + Duration::from_secs(1))
+        .await
+        .expect("first evaluation");
+    assert_eq!(entropy.fill_lengths(), vec![16], "one 16-byte fill for the first evaluation");
+
+    run_convergence_tick(&state, &name, &target, now, 2, now + Duration::from_secs(1))
+        .await
+        .expect("second evaluation");
+    assert_eq!(
+        entropy.fill_lengths(),
+        vec![16, 16],
+        "one more 16-byte fill, and only that, for the second evaluation"
+    );
+    assert_eq!(entropy.u64_call_count(), 0, "the draw asks for bytes, never for a u64");
+}
+
+/// The draw happens before the evaluation's first await: with the evaluation held at its
+/// first contended lock, the nonce is already drawn.
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn runtime_draws_the_nonce_before_the_evaluation_first_awaits() {
+    use futures::FutureExt as _;
+    use overdrive_control_plane::reconciler_runtime::run_convergence_tick;
+
+    let tmp = tempfile::TempDir::new().expect("tmpdir");
+    let entropy = std::sync::Arc::new(RecordingEntropy::new(7));
+    let (state, _wiring) = runtime_state(&tmp, std::sync::Arc::clone(&entropy)).await;
+    let (name, target) = evaluation_target();
+
+    // Hold the lock the evaluation takes to hydrate, so its first poll cannot get past it.
+    let held = state.allocator.lock().await;
+    let now = Instant::now();
+    let polled = run_convergence_tick(&state, &name, &target, now, 1, now + Duration::from_secs(1))
+        .now_or_never();
+    assert!(polled.is_none(), "the evaluation is parked at the contended lock after one poll");
+    assert_eq!(
+        entropy.fill_lengths(),
+        vec![16],
+        "the nonce is drawn before the evaluation first awaits"
+    );
+    drop(held);
 }
