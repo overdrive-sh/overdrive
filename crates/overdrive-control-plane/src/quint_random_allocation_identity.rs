@@ -1413,7 +1413,6 @@ fn quint_raid_crash_after_first_row_keeps_current() -> impl QuintDriver {
     test = "RedeclareContinuesAboveFloor",
     max_samples = 1
 )]
-#[should_panic(expected = "state divergence: floor: spec 3, production 2")]
 fn quint_raid_redeclare_continues_above_floor() -> impl QuintDriver {
     RaidDriver::new()
 }
