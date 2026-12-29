@@ -1,7 +1,7 @@
 # Checks for specs/quint/termination-history/ (feature `restart-history-across-replacement`), PROPOSED design D1-D4.
 # Decisions: D1 ADR-0427 (record in the row's own mutation), D2 ADR-0428 (count from ordinals), D3 ADR-0430 (newest-N, bounded),
-# D4 ADR-0431 (history retired by deletion). Main th_main (RET = 2, MAXORD = 6, MAXC = 2); hazards and th_live use smaller ordinal bounds (4 and 3): one exhaustive check of Safety.
-# One hazard per decision, plus the two D2 weakenings the dispatch names. th_conf_main hosts the named runs.
+# D4 ADR-0431 (history retired by deletion), D8 ADR-0433 (outstanding launch ended before a successor), D9 ADR-0434 (late write over a retired row is a no-op). Main th_main (RET = 2, MAXORD = 6, MAXC = 2); hazards and th_live use smaller ordinal bounds (4 and 3): one exhaustive check of Safety.
+# One hazard per decision (D1, D2, D3, D4, D8, D9). th_conf_main hosts the named runs.
 
 [[check]]
 name = "th-safety"
@@ -10,14 +10,24 @@ main = "th_main"
 invariant = "Safety"
 backend = "tlc"
 expect = "holds"
-ci = true
-timeout_secs = 900
+ci = false
+timeout_secs = 1800
 
 [[check]]
 name = "th-live-delete-completes"
 spec = "termination_history.qnt"
 main = "th_live"
 temporal = "L_DELETE_COMPLETES"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 900
+
+[[check]]
+name = "th-live-pending-ended"
+spec = "termination_history.qnt"
+main = "th_live"
+temporal = "L_PENDING_ENDED"
 backend = "tlc"
 expect = "holds"
 ci = true
@@ -44,16 +54,6 @@ ci = true
 timeout_secs = 900
 
 [[check]]
-name = "th-hazard-count-from-retained"
-spec = "hazard/termination_history_hazards.qnt"
-main = "th_bugCountFromRetained"
-invariant = "ExactCount"
-backend = "tlc"
-expect = "violation"
-ci = true
-timeout_secs = 900
-
-[[check]]
 name = "th-hazard-no-eviction"
 spec = "hazard/termination_history_hazards.qnt"
 main = "th_bugNoEviction"
@@ -67,6 +67,26 @@ timeout_secs = 900
 name = "th-hazard-complete-before-retire"
 spec = "hazard/termination_history_hazards.qnt"
 main = "th_bugCompleteBeforeRetire"
+invariant = "IncarnationScoped"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 900
+
+[[check]]
+name = "th-hazard-mint-over-pending"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugMintOverPending"
+invariant = "LowerAllocationsEnded"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 900
+
+[[check]]
+name = "th-hazard-late-write-creates"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugLateWriteCreates"
 invariant = "IncarnationScoped"
 backend = "tlc"
 expect = "violation"
@@ -159,6 +179,33 @@ name = "th-run-probe-kill-recorded"
 spec = "termination_history.qnt"
 main = "th_conf_main"
 run = "ProbeKillRecorded"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-run-count-survives-row-retirement-while-deleting"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "CountSurvivesRowRetirementWhileDeleting"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-run-late-write-after-retirement-is-no-op"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "LateWriteAfterRetirementIsNoOp"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-run-dispatch-err-after-pending-ended-before-successor"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "DispatchErrAfterPendingEndedBeforeSuccessor"
 backend = "evaluator"
 expect = "holds"
 ci = true

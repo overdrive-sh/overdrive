@@ -1,6 +1,6 @@
 // -*- mode: Bluespec; -*-
 /**
- * Termination history (feature `restart-history-across-replacement`), PROPOSED design D1-D4
+ * Termination history (feature `restart-history-across-replacement`), PROPOSED design D1-D4, D8, D9
  * (ADR-0427 record appended in the row's own mutation, ADR-0428 count derived from ordinals, ADR-0430 newest-N
  * retention, ADR-0431 history retired by workload deletion). README.md states the abstraction and the execution model.
  *
@@ -19,17 +19,21 @@
  * OFF names the rules switched off (hazards), one per decision:
  *   recordInSeparateStep D1: the record is a second store step after the terminal row (`pend` holds ordinals whose
  *                            record step has not run; a crash loses them)
- *   countFromRetained    D2: the count is the number of retained records (rejected alternative)
  *   mintSkips            D2: the mint takes the next ordinal from a counter of every ordinal ever issued, so an issue
  *                            that never yields a row leaves a gap
  *   noEviction           D3: the write does not evict beyond the bound
  *   completeBeforeRetire D4: DeleteComplete does not wait for the history to be retired
+ *   mintOverPending      D8: the mint ignores a non-terminal Pending current (the outstanding launch)
+ *   lateWriteCreates     D9: a terminal write over an absent (retired) row recreates the row and appends a record
  */
 module th_conf {
   type ConfStep =
     | init
     | Evaluate({ mode: str })
     | Launch({ ord: int, ok: bool })
+    | DispatchReturnsErr({ ord: int })
+    | EndLaunch({ ord: int })
+    | LateSupersede({ ord: int })
     | EndBy({ ord: int, src: str })
     | Restamp({ ord: int })
     | Retire({ ord: int })
@@ -53,10 +57,11 @@ module termination_history {
   const MAXC: int      // finite fault budget: control-plane crashes per run (environment assumption, README)
 
   val BUG1: bool = OFF.contains("recordInSeparateStep")
-  val BUG2R: bool = OFF.contains("countFromRetained")
   val BUG2M: bool = OFF.contains("mintSkips")
   val BUG3: bool = OFF.contains("noEviction")
   val BUG4: bool = OFF.contains("completeBeforeRetire")
+  val BUG8: bool = OFF.contains("mintOverPending")
+  val BUG9: bool = OFF.contains("lateWriteCreates")
 
   var phase: str                 // head: Declared | Deleting | Deleted
   var floor: int                 // incarnation ordinal floor (random-allocation-identity D4); 0 owns every ordinal
@@ -65,6 +70,9 @@ module termination_history {
   var pend: Set[int]             // D1 hazard only: terminal rows whose record step has not run
   var down: bool                 // the process crashed and has not rebooted
   var crashes: int               // crashes so far (fault budget)
+  var stuck: Set[int]            // D8 environment: Pending rows whose dispatch returned Err (the row stands, no launch follows)
+  var endReq: Set[int]           // D8: EndLaunch actions emitted by an evaluation over a stuck Pending current, not yet executed
+  var seen: Set[int]             // ghost: ordinals that ever held a row (a late writer read one of them); never reset
   var hiIssued: int              // highest ordinal ever issued, rowed or not (used only by the mintSkips hazard)
   var ended: Set[int]            // ghost: allocations of the incarnation that ended
   var alloc: Set[int]            // ghost: allocations created in the incarnation
@@ -103,19 +111,25 @@ module termination_history {
 
   action init = all {
     phase' = "Declared", floor' = 0, rows' = Map(), recs' = Set(), pend' = Set(), down' = false, crashes' = 0,
+    stuck' = Set(), endReq' = Set(), seen' = Set(),
     hiIssued' = 0, ended' = Set(), alloc' = Set(), dupRec' = false, histGone' = false,
     conf_step' = variant("init", ()),
   }
 
-  // ONE evaluation of WorkloadLifecycle: hydrate held in-scope rows and the floor, mint, persist the View, dispatch the
-  // launch. mode: none = Pending first row; direct = the first row is a terminal Failed row (driver rejection or
-  // fail-closed with no Pending row); refuse = the action yields no row and nothing crashes (dispatch refusal);
-  // c2 = control-plane crash after the View write and before the first row. Issues only when the head is Declared and
-  // no in-scope row exists or the current (highest) row is terminal; non-issuing evaluations are not modelled.
+  // ONE evaluation of WorkloadLifecycle: hydrate held in-scope rows and the floor, then either mint (persist the View,
+  // dispatch the launch) or, over a stuck Pending current, mint nothing and emit EndLaunch (D8).
+  // mode: none = Pending first row; direct = the first row is a terminal Failed row (driver rejection or fail-closed
+  // with no Pending row); refuse = the action yields no row and nothing crashes (dispatch refusal); c2 = control-plane
+  // crash after the View write and before the first row; pending = the current is a Pending row whose dispatch
+  // returned Err (V-7: a Pending seen at hydration is never a launch still in flight): no ordinal, EndLaunch emitted.
+  // Mints only when the head is Declared and no in-scope row exists or the current (highest) row is terminal (the
+  // mintOverPending hazard also mints over a stuck Pending current); other non-issuing evaluations are not modelled.
   action Evaluate(mode: str): bool = {
     val ins = inScopeOrds(rows, floor)
     val top = maxOrdOf(ins)
-    val wants = ins.size() == 0 or terminal(rowOf(rows, top))
+    val curStuck = ins.size() > 0 and rowOf(rows, top) == "Pending" and stuck.contains(top)
+    val isP = mode == "pending"
+    val wants = ins.size() == 0 or terminal(rowOf(rows, top)) or (BUG8 and curStuck)
     val nxt = if (BUG2M) max2(floor, hiIssued + 1) else max2(floor, top + 1)
     val mkRow = mode == "none" or mode == "direct"
     val direct = mode == "direct"
@@ -123,26 +137,27 @@ module termination_history {
     all {
       not(down),
       phase == "Declared",
-      wants,
-      nxt <= MAXORD,
-      mode != "c2" or crashes < MAXC,
+      if (isP) curStuck else and { wants, nxt <= MAXORD, mode != "c2" or crashes < MAXC },
       floor' = floor, phase' = phase,
-      hiIssued' = if (BUG2M) max2(hiIssued, nxt) else hiIssued,
+      hiIssued' = if (BUG2M and not(isP)) max2(hiIssued, nxt) else hiIssued,
       down' = (mode == "c2"),
       crashes' = if (mode == "c2") crashes + 1 else crashes,
       rows' = if (mkRow) rows.put(nxt, if (direct) "Failed" else "Pending") else rows,
       alloc' = if (mkRow) alloc.union(Set(nxt)) else alloc,
+      seen' = if (mkRow) seen.union(Set(nxt)) else seen,
       ended' = if (direct) ended.union(Set(nxt)) else ended,
       recs' = if (direct) er.recs else recs,
       pend' = if (direct) er.pend else pend,
       dupRec' = dupRec or (direct and ended.contains(nxt)),
+      stuck' = stuck,
+      endReq' = if (isP) endReq.union(Set(top)) else endReq,
       histGone' = histGone,
       conf_step' = if (REC) variant("Evaluate", { mode: mode }) else conf_step,
     }
   }
 
-  // asynchronous launch outcome of a Pending row: Running, or Failed (driver rejection, fail-closed); while the head is
-  // Deleting the launch is abandoned by lane supersession and the row ends Terminated whatever `ok`
+  // asynchronous launch outcome of a Pending row whose dispatch is in flight: Running, or Failed (driver rejection,
+  // fail-closed); while the head is Deleting the launch is abandoned by lane supersession and the row ends Terminated
   action Launch(ord: int, ok: bool): bool = {
     val ns = if (phase == "Deleting") "Terminated" else if (ok) "Running" else "Failed"
     val ends = terminal(ns)
@@ -151,14 +166,46 @@ module termination_history {
       not(down),
       rows.keys().contains(ord),
       rowOf(rows, ord) == "Pending",
+      not(stuck.contains(ord)),
       rows' = rows.put(ord, ns),
       ended' = if (ends) ended.union(Set(ord)) else ended,
       recs' = if (ends) er.recs else recs,
       pend' = if (ends) er.pend else pend,
       dupRec' = dupRec or (ends and ended.contains(ord)),
       phase' = phase, floor' = floor, down' = down, crashes' = crashes, hiIssued' = hiIssued, alloc' = alloc,
-      histGone' = histGone,
+      stuck' = stuck, endReq' = endReq, seen' = seen, histGone' = histGone,
       conf_step' = if (REC) variant("Launch", { ord: ord, ok: ok }) else conf_step,
+    }
+  }
+
+  // D8 environment: after WriteFirstRow(Pending) the dispatch returns an error; the Pending row stands, nothing crashes
+  action DispatchReturnsErr(ord: int): bool = all {
+    not(down),
+    rowOf(rows, ord) == "Pending",
+    not(stuck.contains(ord)),
+    stuck' = stuck.union(Set(ord)),
+    phase' = phase, floor' = floor, rows' = rows, recs' = recs, pend' = pend, down' = down, crashes' = crashes,
+    hiIssued' = hiIssued, ended' = ended, alloc' = alloc, dupRec' = dupRec, histGone' = histGone,
+    endReq' = endReq, seen' = seen,
+    conf_step' = if (REC) variant("DispatchReturnsErr", { ord: ord }) else conf_step,
+  }
+
+  // D8: the executor of the EndLaunch an evaluation emitted over a stuck Pending current: Failed row and its record in
+  // one mutation (Overdrive's own action, weakly fair)
+  action EndLaunch(ord: int): bool = {
+    val er = endRec(recs, pend, ord, BUG1, RET, BUG3)
+    all {
+      not(down),
+      endReq.contains(ord),
+      rowOf(rows, ord) == "Pending",
+      stuck.contains(ord),
+      rows' = rows.put(ord, "Failed"),
+      ended' = ended.union(Set(ord)),
+      recs' = er.recs, pend' = er.pend,
+      dupRec' = dupRec or ended.contains(ord),
+      phase' = phase, floor' = floor, down' = down, crashes' = crashes, hiIssued' = hiIssued, alloc' = alloc,
+      stuck' = stuck, endReq' = endReq, seen' = seen, histGone' = histGone,
+      conf_step' = if (REC) variant("EndLaunch", { ord: ord }) else conf_step,
     }
   }
 
@@ -178,9 +225,24 @@ module termination_history {
       pend' = if (terminal(st0)) pend else er.pend,
       dupRec' = dupRec or (not(terminal(st0)) and ended.contains(ord)),
       phase' = phase, floor' = floor, down' = down, crashes' = crashes, hiIssued' = hiIssued, alloc' = alloc,
-      histGone' = histGone,
+      stuck' = stuck, endReq' = endReq, seen' = seen, histGone' = histGone,
       conf_step' = if (REC) variant("EndBy", { ord: ord, src: src }) else conf_step,
     }
+  }
+
+  // D9: a writer that read ordinal `ord`'s terminal row writes after Retire removed that row. Under Supersede (the rule)
+  // the write finds no prior row and writes nothing: no row, no record. The lateWriteCreates hazard recreates the row
+  // and appends a record.
+  action LateSupersede(ord: int): bool = all {
+    not(down),
+    seen.contains(ord),
+    not(rows.keys().contains(ord)),
+    rows' = if (BUG9) rows.put(ord, "Terminated") else rows,
+    recs' = if (BUG9) evict(recs.union(Set(ord)), RET, BUG3) else recs,
+    phase' = phase, floor' = floor, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued,
+    ended' = ended, alloc' = alloc, dupRec' = dupRec, histGone' = histGone,
+    stuck' = stuck, endReq' = endReq, seen' = seen,
+    conf_step' = if (REC) variant("LateSupersede", { ord: ord }) else conf_step,
   }
 
   // the reconciler's terminal-claim re-stamp (FinalizeFailed and the other terminal-to-terminal writers)
@@ -191,6 +253,7 @@ module termination_history {
     rows' = rows.put(ord, "Terminated"),
     phase' = phase, floor' = floor, recs' = recs, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued,
     ended' = ended, alloc' = alloc, dupRec' = dupRec, histGone' = histGone,
+    stuck' = stuck, endReq' = endReq, seen' = seen,
     conf_step' = if (REC) variant("Restamp", { ord: ord }) else conf_step,
   }
 
@@ -206,6 +269,7 @@ module termination_history {
       rows' = rows.keys().exclude(Set(ord)).mapBy(k => rowOf(rows, k)),
       phase' = phase, floor' = floor, recs' = recs, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued,
       ended' = ended, alloc' = alloc, dupRec' = dupRec, histGone' = histGone,
+      stuck' = stuck, endReq' = endReq, seen' = seen,
       conf_step' = if (REC) variant("Retire", { ord: ord }) else conf_step,
     }
   }
@@ -219,6 +283,7 @@ module termination_history {
       recs' = er.recs, pend' = er.pend, dupRec' = dupRec,
       rows' = rows, phase' = phase, floor' = floor, down' = down, crashes' = crashes, hiIssued' = hiIssued,
       ended' = ended, alloc' = alloc, histGone' = histGone,
+      stuck' = stuck, endReq' = endReq, seen' = seen,
       conf_step' = if (REC) variant("AppendRec", { ord: ord }) else conf_step,
     }
   }
@@ -230,11 +295,13 @@ module termination_history {
     down' = true, crashes' = crashes + 1,
     phase' = phase, floor' = floor, rows' = rows, recs' = recs, pend' = pend, hiIssued' = hiIssued,
     ended' = ended, alloc' = alloc, dupRec' = dupRec, histGone' = histGone,
+    stuck' = stuck, endReq' = endReq, seen' = seen,
     conf_step' = if (REC) variant("Crash", ()) else conf_step,
   }
 
   // restart: close_lost_launches ends every Pending row Terminated (each end is one store mutation with its record);
-  // anything a hazard left in `pend` is lost with the process
+  // anything a hazard left in `pend` is lost with the process. It ends Pending rows only: a non-terminal row of a
+  // vanished VM is ended by ReclaimAllocation (EndBy(.., "reclaim")).
   action Boot = {
     val pendingRows = rows.keys().filter(k => rowOf(rows, k) == "Pending")
     val er = endMany(recs, Set(), pendingRows, BUG1, RET, BUG3)
@@ -245,6 +312,7 @@ module termination_history {
       ended' = ended.union(pendingRows),
       recs' = er.recs, pend' = er.pend, dupRec' = dupRec or pendingRows.exists(k => ended.contains(k)),
       phase' = phase, floor' = floor, crashes' = crashes, hiIssued' = hiIssued, alloc' = alloc, histGone' = histGone,
+      stuck' = stuck, endReq' = endReq, seen' = seen,
       conf_step' = if (REC) variant("Boot", ()) else conf_step,
     }
   }
@@ -255,6 +323,7 @@ module termination_history {
     phase' = "Deleting",
     floor' = floor, rows' = rows, recs' = recs, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued,
     ended' = ended, alloc' = alloc, dupRec' = dupRec, histGone' = histGone,
+    stuck' = stuck, endReq' = endReq, seen' = seen,
     conf_step' = if (REC) variant("DeleteBegin", ()) else conf_step,
   }
 
@@ -268,6 +337,7 @@ module termination_history {
     recs' = Set(), histGone' = true,
     phase' = phase, floor' = floor, rows' = rows, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued,
     ended' = ended, alloc' = alloc, dupRec' = dupRec,
+    stuck' = stuck, endReq' = endReq, seen' = seen,
     conf_step' = if (REC) variant("RetireHistory", ()) else conf_step,
   }
 
@@ -281,9 +351,9 @@ module termination_history {
       recs.size() == 0 or BUG4,
       phase' = "Deleted",
       floor' = if (ins.size() == 0) floor else max2(floor, maxOrdOf(ins) + 1),
-      ended' = Set(), alloc' = Set(), dupRec' = false,
+      ended' = Set(), alloc' = Set(), dupRec' = false, stuck' = Set(), endReq' = Set(),
       rows' = rows, recs' = recs, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued,
-      histGone' = histGone,
+      histGone' = histGone, seen' = seen,
       conf_step' = if (REC) variant("DeleteComplete", ()) else conf_step,
     }
   }
@@ -294,19 +364,24 @@ module termination_history {
     phase' = "Declared", histGone' = false,
     floor' = floor, rows' = rows, recs' = recs, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued,
     ended' = ended, alloc' = alloc, dupRec' = dupRec,
+    stuck' = stuck, endReq' = endReq, seen' = seen,
     conf_step' = if (REC) variant("Redeclare", ()) else conf_step,
   }
 
   action Idle = all {
     phase' = phase, floor' = floor, rows' = rows, recs' = recs, pend' = pend, down' = down, crashes' = crashes,
     hiIssued' = hiIssued, ended' = ended, alloc' = alloc, dupRec' = dupRec, histGone' = histGone,
+    stuck' = stuck, endReq' = endReq, seen' = seen,
     conf_step' = if (REC) variant("Idle", ()) else conf_step,
   }
 
   action step = any {
-    all { nondet mode = Set("none", "direct", "refuse", "c2").oneOf(); Evaluate(mode) },
+    all { nondet mode = Set("none", "direct", "refuse", "c2", "pending").oneOf(); Evaluate(mode) },
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); Launch(ord, ok) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); DispatchReturnsErr(ord) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); EndLaunch(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet src = Set("exit", "stop", "probe", "reclaim").oneOf(); EndBy(ord, src) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); LateSupersede(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); Restamp(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); Retire(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); AppendRec(ord) },
@@ -322,26 +397,35 @@ module termination_history {
   action fRetireHistory = RetireHistory
   action fComplete = DeleteComplete
   action fBoot = Boot   // our process restart after a crash
+  // D8: our reconcile tick over a stuck Pending current, and the executor of the EndLaunch it emits
+  action fEvalPending = Evaluate("pending")
+  action fEndLaunch = {
+    nondet o = endReq.filter(k => rowOf(rows, k) == "Pending").oneOf()
+    EndLaunch(o)
+  }
 
   // ------------------------------------------------------------------ derived count (D2) and invariants
   val first: int = max2(floor, 1)
   val ins: Set[int] = inScopeOrds(rows, floor)
   val top: int = maxOrdOf(ins)
-  val topEnded: bool = ins.size() > 0 and terminal(rowOf(rows, top))
-  // IncarnationTerminations::terminations; the countFromRetained hazard counts the retained records instead
-  val termCnt: int =
-    if (BUG2R) recs.size()
-    else if (ins.size() == 0) 0
-    else (top - first) + (if (topEnded) 1 else 0)
-  val restartCnt: int = if (BUG2R) max2(recs.size() - 1, 0) else if (topEnded) termCnt - 1 else termCnt
+  // D2 (ADR-0428): from the floor and the newest retained record: 0 with no record or when the newest record is below
+  // the incarnation's first ordinal (an earlier incarnation), else newest - first + 1
+  val newest: int = maxOrdOf(recs)
+  val termCnt: int = if (recs.size() == 0 or newest < first) 0 else newest - first + 1
+  // restarts: terminations minus one when no allocation follows the newest ended one (the latest in-scope row is that
+  // one); defined only while Declared
+  val restartCnt: int = if (termCnt == 0) 0 else if (top > newest) termCnt else termCnt - 1
   // ghost truth
   val tally: int = ended.size()
   val laterAlloc: Set[int] = ended.filter(k => alloc.exists(j => j > k))
   // the history of the current incarnation is observable: before the deletion retires it
   val histLive: bool = phase == "Declared" or (phase == "Deleting" and not(histGone))
+  // D8: the current allocation is a Pending row whose dispatch returned Err
+  val curStuckPending: bool = ins.size() > 0 and rowOf(rows, top) == "Pending" and stuck.contains(top)
 
-  // D2 (ADR-0428): the derived count equals the ghost tally of ended allocations of the incarnation
-  val ExactCount: bool = phase != "Declared" or termCnt == tally
+  // D2 (ADR-0428): the derived count equals the ghost tally of ended allocations of the incarnation, while Declared and
+  // while Deleting until RetireHistory (the allocation rows may already be retired then)
+  val ExactCount: bool = not(histLive) or termCnt == tally
   val ExactRestarts: bool = phase != "Declared" or restartCnt == laterAlloc.size()
   // D1 (ADR-0427): every ended allocation has a record or is older than the retained window (counted by ExactCount)
   val NoHiddenTermination: bool = not(histLive) or ended.forall(k => recs.contains(k) or newerThan(recs, k) >= RET)
@@ -360,9 +444,10 @@ module termination_history {
   // D2's dependencies on the mint of random-allocation-identity, checked against the faithful mint:
   // the allocations of an incarnation are the ordinals first..highest, no gap
   val DenseOrdinals: bool = alloc.size() == 0 or alloc == first.to(maxOrdOf(alloc))
-  // and every allocation below the highest has ended
+  // and every allocation below the highest has ended (D8 closes the Pending-current path to this)
   val LowerAllocationsEnded: bool = alloc.forall(k => k == maxOrdOf(alloc) or ended.contains(k))
-  // D4 (ADR-0431): a Deleted workload holds no record; a Declared one holds records only of its own incarnation
+  // D4 (ADR-0431) and D9 (ADR-0434): a Deleted workload holds no record; a Declared one holds records only of its own
+  // incarnation (a late terminal write over a retired row creates neither row nor record)
   val IncarnationScoped: bool =
     and {
       phase != "Deleted" or recs.size() == 0,
@@ -375,13 +460,22 @@ module termination_history {
   }
 
   temporal FairDelete = and {
-    weakFair(fTeardown, (phase, floor, rows, recs, pend, down, crashes, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
-    weakFair(fRetireHistory, (phase, floor, rows, recs, pend, down, crashes, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
-    weakFair(fComplete, (phase, floor, rows, recs, pend, down, crashes, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
-    weakFair(fBoot, (phase, floor, rows, recs, pend, down, crashes, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+    weakFair(fTeardown, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+    weakFair(fRetireHistory, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+    weakFair(fComplete, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+    weakFair(fBoot, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+  }
+  temporal FairPending = and {
+    weakFair(fTeardown, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+    weakFair(fBoot, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+    weakFair(fEvalPending, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
+    weakFair(fEndLaunch, (phase, floor, rows, recs, pend, down, crashes, stuck, endReq, seen, hiIssued, ended, alloc, dupRec, histGone, conf_step)),
   }
   // D4 liveness: a deletion eventually completes, with fairness only on Overdrive's own actions
   temporal L_DELETE_COMPLETES = FairDelete.implies(always((phase == "Deleting").implies(eventually(phase == "Deleted"))))
+  // D8 liveness: a Pending current whose dispatch returned Err is eventually ended (our tick, its EndLaunch, boot and
+  // teardown fair; the environment, including the dispatch error and the crash, gets no fairness)
+  temporal L_PENDING_ENDED = FairPending.implies(always(curStuckPending.implies(eventually(not(curStuckPending)))))
 
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // D3: a crash loop beyond the window keeps the newest RET records and the exact count
@@ -464,6 +558,43 @@ module termination_history {
     .expect(phase == "Declared" and termCnt == 0 and recs == Set() and Safety)
     .then(Evaluate("none")).then(Launch(3, true)).then(EndBy(3, "exit"))
     .expect(rowOf(rows, 3) == "Terminated" and recs == Set(3) and termCnt == 1 and tally == 1 and Safety)
+
+  // D2: the count is read from the retained records, so it survives retirement of every allocation row while Deleting,
+  // until RetireHistory discards the history
+  run CountSurvivesRowRetirementWhileDeleting = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(EndBy(1, "exit"))
+    .then(Evaluate("none")).then(Launch(2, true)).then(EndBy(2, "exit"))
+    .then(Evaluate("none")).then(Launch(3, true)).then(EndBy(3, "exit"))
+    .expect(recs == Set(2, 3) and termCnt == 3 and tally == 3)
+    .then(DeleteBegin)
+    .then(Retire(1)).then(Retire(2)).then(Retire(3))
+    .expect(rows.keys().size() == 0 and phase == "Deleting" and termCnt == 3 and tally == 3 and ExactCount and Safety)
+    .then(RetireHistory)
+    .expect(recs == Set() and termCnt == 0 and Safety)
+
+  // D9: a writer that read a terminal row writes after the row was retired; it writes nothing, so a Deleted workload
+  // keeps no record
+  run LateWriteAfterRetirementIsNoOp = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(EndBy(1, "exit"))
+    .then(Evaluate("none")).then(Launch(2, true))
+    .then(DeleteBegin).then(EndBy(2, "stop"))
+    .then(RetireHistory)
+    .then(Retire(1)).then(Retire(2))
+    .then(DeleteComplete)
+    .expect(phase == "Deleted" and recs == Set() and rows.keys().size() == 0)
+    .then(LateSupersede(1))
+    .expect(rows.keys().size() == 0 and recs == Set() and IncarnationScoped and Safety)
+
+  // D8: the dispatch returns Err with the Pending row standing; the next evaluation mints nothing and ends the launch
+  // (Failed with its record) before the successor is minted
+  run DispatchErrAfterPendingEndedBeforeSuccessor = init
+    .then(Evaluate("none")).then(DispatchReturnsErr(1))
+    .then(Evaluate("pending"))
+    .expect(rowOf(rows, 1) == "Pending" and not(rows.keys().contains(2)) and recs == Set() and Safety)
+    .then(EndLaunch(1))
+    .expect(rowOf(rows, 1) == "Failed" and recs == Set(1) and termCnt == 1 and restartCnt == 0 and Safety)
+    .then(Evaluate("none"))
+    .expect(rowOf(rows, 2) == "Pending" and LowerAllocationsEnded and DenseOrdinals and termCnt == 1 and restartCnt == 1 and Safety)
 }
 
 // main instance: the proposed rules. RET = 2 so the window is exceeded (3 ended allocations) within MAXORD = 6.

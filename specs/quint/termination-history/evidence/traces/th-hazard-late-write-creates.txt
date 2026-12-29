@@ -1,0 +1,48 @@
+# th-hazard-late-write-creates: counterexample, 8 state(s) (from the TLC trace)
+
+State 1
+  rows = << >>
+  down = FALSE
+  endReq = {}
+  histGone = FALSE
+  seen = {}
+  recs = {}
+  crashes = 0
+  ended = {}
+  phase = "Declared"
+  hiIssued = 0
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  pend = {}
+  stuck = {}
+  floor = 0
+  alloc = {}
+  dupRec = FALSE
+
+State 2 [Evaluate]
+  rows = <<"Pending">>
+  seen = {1}
+  alloc = {1}
+
+State 3 [Launch]
+  rows = <<"Failed">>
+  recs = {1}
+  ended = {1}
+
+State 4 [DeleteBegin]
+  phase = "Deleting"
+
+State 5 [Retire]
+  rows = << >>
+
+State 6 [RetireHistory]
+  histGone = TRUE
+  recs = {}
+
+State 7 [DeleteComplete]
+  ended = {}
+  phase = "Deleted"
+  alloc = {}
+
+State 8 [LateSupersede]
+  rows = <<"Terminated">>
+  recs = {1}

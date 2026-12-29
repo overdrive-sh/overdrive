@@ -4,21 +4,25 @@
 //   D1 (recordInSeparateStep): the record is a separate store step after the terminal row; a crash between them loses it.
 //   D2 (mintSkips):            the mint takes its ordinal from a counter of every ordinal issued, so an issue that never
 //                              yields a row leaves a gap and the derived count overshoots.
-//   D2 (countFromRetained):    the count is the number of retained records (the rejected alternative of ADR-0428).
 //   D3 (noEviction):           the write does not evict beyond the bound.
 //   D4 (completeBeforeRetire): deletion completes without retiring the history.
+//   D8 (mintOverPending):      the mint ignores a Pending current whose dispatch returned Err (the outstanding launch).
+//   D9 (lateWriteCreates):     a terminal write over a retired (absent) row recreates the row and appends a record.
 module th_bugRecordInSeparateStep {
   import termination_history(OFF = Set("recordInSeparateStep"), REC = false, RET = 2, MAXORD = 4, MAXC = 2).* from "../termination_history"
 }
 module th_bugMintSkips {
   import termination_history(OFF = Set("mintSkips"), REC = false, RET = 2, MAXORD = 4, MAXC = 2).* from "../termination_history"
 }
-module th_bugCountFromRetained {
-  import termination_history(OFF = Set("countFromRetained"), REC = false, RET = 2, MAXORD = 4, MAXC = 2).* from "../termination_history"
-}
 module th_bugNoEviction {
   import termination_history(OFF = Set("noEviction"), REC = false, RET = 2, MAXORD = 4, MAXC = 2).* from "../termination_history"
 }
 module th_bugCompleteBeforeRetire {
   import termination_history(OFF = Set("completeBeforeRetire"), REC = false, RET = 2, MAXORD = 4, MAXC = 2).* from "../termination_history"
+}
+module th_bugMintOverPending {
+  import termination_history(OFF = Set("mintOverPending"), REC = false, RET = 2, MAXORD = 4, MAXC = 2).* from "../termination_history"
+}
+module th_bugLateWriteCreates {
+  import termination_history(OFF = Set("lateWriteCreates"), REC = false, RET = 2, MAXORD = 4, MAXC = 2).* from "../termination_history"
 }

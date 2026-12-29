@@ -5,12 +5,15 @@ State 1
   crashes = 0
   rows = << >>
   down = FALSE
-  conf_step = [init |-> [tag |-> "UNIT"]]
+  seen = {}
+  endReq = {}
   recs = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
   histGone = FALSE
   ended = {}
   phase = "Declared"
   pend = {}
+  stuck = {}
   floor = 0
   alloc = {}
   hiIssued = 0
@@ -20,5 +23,6 @@ State 2 [Evaluate]
 
 State 3 [Evaluate]
   rows = (2 :> "Pending")
+  seen = {2}
   alloc = {2}
   hiIssued = 2

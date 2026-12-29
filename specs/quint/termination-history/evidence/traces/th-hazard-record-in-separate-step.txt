@@ -3,13 +3,16 @@
 State 1
   pend = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
+  stuck = {}
   floor = 0
   alloc = {}
+  endReq = {}
   histGone = FALSE
   rows = << >>
   down = FALSE
   crashes = 0
   hiIssued = 0
+  seen = {}
   recs = {}
   dupRec = FALSE
   ended = {}
@@ -19,4 +22,5 @@ State 2 [Evaluate]
   pend = {1}
   alloc = {1}
   rows = <<"Failed">>
+  seen = {1}
   ended = {1}
