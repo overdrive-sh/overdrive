@@ -8,8 +8,8 @@
 //! `/dev/vhost-vsock`, as a hypervisor does, and blocks holding the device. The source travels in
 //! this test binary (`include_str!`), so the guest kit needs no new artifact.
 //!
-//! The crash is the serve lifetime port's killed mode (`serve_lifetime_support::kill_serve_owner`,
-//! the one in-process process-loss mechanism): every task, socket and descriptor of the owner is
+//! The crash is `GuestWorld::kill` (`ServerHandle::kill_for_test`, the one in-process process-loss
+//! mechanism) and the second boot is `GuestWorld::reboot`: every task, socket and descriptor of the owner is
 //! released as the kernel releases them at `SIGKILL`, the VMM survives. It is not a process death:
 //! the owner's memory is dropped, not torn away, so a destructor that runs on a real crash-free
 //! path still runs here; what it cannot model is a descriptor leaked to a child.
@@ -25,25 +25,23 @@
 //! The last clause is the one a launch that places the pid after the spawn fails: the process
 //! spends its first instructions outside the scope boot reclamation sweeps.
 
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+#![cfg(feature = "integration-tests")]
 #![allow(clippy::expect_used, clippy::missing_panics_doc, clippy::doc_markdown)]
 
-use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use overdrive_cli::commands::deploy::{DeployArgs, deploy};
-use overdrive_cli::commands::serve::ServeHandle;
+use overdrive_control_plane::node_adapters::VmCapability;
 use overdrive_host::{CloudHypervisorVmm, VsockBeaconIo};
+use overdrive_system_conformance::TraceHistory;
+use overdrive_system_conformance::guest_world::{BootOptions, GuestWorld};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
-use serial_test::serial;
-use tempfile::TempDir;
 
-const STANDIN_SOURCE: &str = include_str!("../fixtures/standin_hypervisor.rs");
+const STANDIN_SOURCE: &str = include_str!("fixtures/standin_hypervisor.rs");
 const RUN_DIR_ROOT: &str = "/run/overdrive/vm";
 const SCOPE_ROOT: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
 
@@ -135,23 +133,23 @@ fn process_alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
-async fn serve_on(server: &TempDir, standin: &Path) -> ServeHandle {
-    let data_dir = server.path().join("data");
-    let config_dir = server.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
-    let vmm = Arc::new(
-        CloudHypervisorVmm::new().with_binary(standin.to_path_buf()).with_image_dir(staging_root()),
-    );
-    super::serve_fixture::serve_with_vm(
-        args,
-        super::serve_fixture::DataplaneChoice::Sim,
-        super::serve_fixture::VmPorts { vmm, beacon: Arc::new(VsockBeaconIo::new()) },
-    )
-    .await
-    .expect("serve boots with the stand-in hypervisor")
+/// Boot options that give the production server the stand-in hypervisor. The adjustment is
+/// applied at every boot of the world, so the second boot runs the same stand-in.
+fn with_standin(standin: &Path) -> BootOptions {
+    let standin = standin.to_path_buf();
+    BootOptions {
+        node_file: None,
+        adapters: Some(Arc::new(move |mut adapters| {
+            adapters.vm.vmm = Arc::new(
+                CloudHypervisorVmm::new()
+                    .with_binary(standin.clone())
+                    .with_image_dir(staging_root()),
+            );
+            adapters.vm.beacon = Arc::new(VsockBeaconIo::new());
+            adapters.vm.capability = VmCapability::Required;
+            adapters
+        })),
+    }
 }
 
 /// A crash just after the VMM was spawned: the second boot reclaims the crashed VM, the workload
@@ -159,15 +157,14 @@ async fn serve_on(server: &TempDir, standin: &Path) -> ServeHandle {
 ///
 /// Contract: ADR-0352 (a VMM is a member of its scope from its first instruction) and ADR-0350 /
 /// ADR-0156 (boot reclamation completes before the first launch of the next boot).
-/// Owner path: `serve` + `deploy`, then `serve` again on the same directories.
-/// Fault stimulus: the serve lifetime port's killed mode with the stand-in held after `exec`.
+/// Owner path: the production server and its public API, then `GuestWorld::reboot` on the same directories.
+/// Fault stimulus: `GuestWorld::kill` with the stand-in held after `exec`.
 /// Oracle: the stand-in's own record of `/proc/self/cgroup` and of its CID claim, `/proc/<pid>`
 /// and the scope directory. The membership assertion is the last, so each assertion before it is
 /// proven to hold today and the first failure reached is the membership one.
 /// CONTRACT_SHAPE: unbounded-preservation.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test]
-#[serial(cgroup)]
 async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims()
 {
     let fixture = VmFixture::provision(&staging_root()).expect("provision the shared VM fixture");
@@ -176,25 +173,26 @@ async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_sc
         .tempdir_in(staging_root())
         .expect("tempdir on the staging root");
     let standin = build_standin(artifacts.path());
-    let server = tempfile::Builder::new()
-        .prefix("vm-crash-serve-")
-        .tempdir_in(staging_root())
-        .expect("server tempdir on the reflink-capable staging root");
-
-    let handle = serve_on(&server, &standin).await;
-    let cfg = server.path().join("conf").join(".overdrive").join("config");
-    let spec = artifacts.path().join("crash-mid-launch.toml");
-    std::fs::write(
-        &spec,
-        format!(
-            "[job]\nid = \"crash-mid-launch\"\n\n[vm]\ncommand = \"/sbin/true\"\nargs = []\n\
-             kernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\ncpu = '500m'\nmemory = '128MiB'\n",
-            fixture.kernel_path.display(),
-            fixture.rootfs_path.display(),
-        ),
-    )
-    .expect("write the VM workload spec");
-    deploy(DeployArgs { spec, config_path: cfg }).await.expect("deploy the VM workload");
+    let trace = TraceHistory::install_global();
+    let mut world = GuestWorld::boot_with(&trace, with_standin(&standin)).await;
+    world
+        .public_api()
+        .submit_workload(
+            "crash-mid-launch",
+            &serde_json::json!({ "spec": {
+                "kind": "job",
+                "id": "crash-mid-launch",
+                "replicas": 1,
+                "resources": { "cpu": "500m", "memory": "128MiB" },
+                "vm": {
+                    "command": "/sbin/true",
+                    "args": [],
+                    "kernel": fixture.kernel_path,
+                    "rootfs": fixture.rootfs_path,
+                },
+            } }),
+        )
+        .await;
 
     // The hypervisor has been spawned and holds its guest address.
     let crashed = wait_for_record_other_than(&[], Duration::from_secs(90)).await;
@@ -202,11 +200,11 @@ async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_sc
     assert!(process_alive(crashed.pid), "the hypervisor is running when serve dies");
 
     // serve dies without a graceful shutdown; the VMM survives it.
-    super::serve_lifetime_support::kill_serve_owner(handle).await.expect("the killed mode");
+    world.kill().await;
     assert!(process_alive(crashed.pid), "the crash leaves the hypervisor running");
 
     // The second boot reclaims it before the first launch of the new boot.
-    let second = serve_on(&server, &standin).await;
+    world.reboot().await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while process_alive(crashed.pid) {
         assert!(
@@ -234,7 +232,7 @@ async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_sc
     );
     assert_ne!(relaunched.pid, crashed.pid, "the relaunch is a new process");
 
-    second.shutdown().await.expect("graceful shutdown of the second serve");
+    world.shutdown().await.expect("graceful shutdown of the second serve");
     if process_alive(relaunched.pid) {
         let _ = Command::new("kill").args(["-KILL", &relaunched.pid.to_string()]).status();
     }

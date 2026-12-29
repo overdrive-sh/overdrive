@@ -191,9 +191,7 @@ const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     "crates/overdrive-cli/tests/integration/workload_restart.rs",
     // Files that boot the server and are not in GH #428's list. They need the
     // same disposition; the issue's file list is to be extended with them.
-    "crates/overdrive-cli/tests/integration/guest_public_dns.rs",
     "crates/overdrive-cli/tests/integration/guest_stack_mtls_egress.rs",
-    "crates/overdrive-cli/tests/integration/nested_virtualization_guest.rs",
     "crates/overdrive-cli/tests/integration/nested_virtualization_restart.rs",
     "crates/overdrive-cli/tests/integration/node_configuration.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
@@ -202,7 +200,6 @@ const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
     "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs",
     "crates/overdrive-cli/tests/integration/vm_boot_failure_vocabulary.rs",
-    "crates/overdrive-cli/tests/integration/vm_crash_mid_launch.rs",
     "crates/overdrive-cli/tests/integration/vm_resources_sizing.rs",
     "crates/overdrive-cli/tests/integration/volume_survives.rs",
     "crates/overdrive-cli/tests/integration/vsock_density.rs",

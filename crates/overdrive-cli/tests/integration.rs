@@ -29,7 +29,6 @@ mod integration {
     // nested-virtualization-for-vm-workloads: US-NV-0 (the node configuration file) and
     // US-NV-3 / G-1 (the nested admission gate).
     mod nested_virtualization_admission;
-    mod nested_virtualization_guest;
     mod nested_virtualization_restart;
     // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
     // waiting activation.
@@ -152,8 +151,6 @@ mod integration {
     //     composition, a guest that never beacons, and a kernel replaced
     //     with an image the host cannot load.
     mod vm_boot_failure_vocabulary;
-    // GH #348: a serve crash just after the VMM is spawned (stand-in hypervisor, serve lifetime killed mode).
-    mod vm_crash_mid_launch;
 
     // microvm-driver-cloud-hypervisor step 02-03 (ADR-0083 §D7, brief.md
     // §105a, GH #42) — the Tier-3 suite for the `VmReclamation`
@@ -206,7 +203,6 @@ mod integration {
     // fault matrix (P6-S14, 14-02) and the density / fail-closed cells
     // (P6-S15, 14-05). Each file carries its own
     // `#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]`.
-    mod guest_public_dns;
     mod vsock_density;
     mod vsock_fault_matrix;
     mod vsock_support;

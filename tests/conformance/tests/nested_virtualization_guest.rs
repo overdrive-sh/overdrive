@@ -2,8 +2,8 @@
 //! does not (AC-4 probe half, AC-5; ADR-0364, ADR-0365, ADR-0068 § 8).
 //!
 //! Driving path (the production composition, nothing hand-installed): the test guest (profile
-//! `nested`: one nesting level for `serve`'s own VMM) runs `serve --node-config` whose file declares
-//! nested virtualization; `overdrive deploy` submits the opted-in `nested-probe` (the guest program
+//! `nested`: one nesting level for `serve`'s own VMM) runs the production server whose node file declares
+//! nested virtualization; the public API accepts the opted-in `nested-probe` (the guest program
 //! `kvm-probe`, run as the workload's operator command) and a plain `plain-probe` beside it; the
 //! outcome is read through `workload describe` (the allocation's state) and the guest console.
 //! The VMM's `--cpus ...,nested=on` is the production launcher's, not a test shim.
@@ -15,17 +15,19 @@
 //! native-metal EDD expectation carries the create-VM claim at DELIVER.
 //!
 //! Evidence tier: layer 4/5 real guest, example-only; the sad contrast is its own named test.
-#![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+#![allow(
+    clippy::doc_markdown,
+    clippy::expect_used,
+    reason = "kernel and protocol names in prose; fail-fast conformance assertions"
+)]
+#![cfg(feature = "integration-tests")]
 
 use std::time::Duration;
 
 use overdrive_control_plane::api::AllocStateWire;
+use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, console_of};
 use overdrive_testing::guest_app::{CPU_FLAGS_LINE_PREFIX, KVM_PROBE_OK_LINE, subcommand};
 use overdrive_testing::overdrive_test;
-use serial_test::serial;
-
-use super::vsock_support::{Lane, alloc_of, console_of};
 
 const DECLARED: &str = "[node]\nnested_virtualization = true\n";
 
@@ -33,7 +35,7 @@ const DECLARED: &str = "[node]\nnested_virtualization = true\n";
 const CONTRACT: &str =
     "an opted-in guest on a node that declares nested virtualization must create a VM";
 
-async fn end_of(lane: &Lane, workload: &str) -> (AllocStateWire, String) {
+async fn end_of(lane: &GuestLane, workload: &str) -> (AllocStateWire, String) {
     let rows = lane
         .wait_rows(workload, Duration::from_secs(120), "a terminal allocation", |rows| {
             rows.first().is_some_and(|r| {
@@ -52,9 +54,8 @@ async fn end_of(lane: &Lane, workload: &str) -> (AllocStateWire, String) {
 /// CONTRACT_SHAPE: bounded-change (each guest's own CPU flags and exit; the other guest's are unchanged).
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_cannot() {
-    let lane = Lane::boot_with_node_file("nv-ws", Some(DECLARED)).await;
+    let lane = GuestLane::boot_with_node_file("nv-ws", Some(DECLARED)).await;
 
     let nested = lane
         .try_deploy_nested_job("nested-probe", &[subcommand::KVM_PROBE])
@@ -97,9 +98,8 @@ async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_canno
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn sad_a_plain_guest_on_an_undeclared_node_has_no_virtualization_flag_and_does_not_hang() {
-    let lane = Lane::boot("nv-plain").await;
+    let lane = GuestLane::boot("nv-plain").await;
     let plain = lane.deploy_job("plain-probe", &[subcommand::KVM_PROBE]).await;
     let (state, console) = end_of(&lane, &plain).await;
     assert_ne!(

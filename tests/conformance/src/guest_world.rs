@@ -46,9 +46,14 @@ pub struct BootOptions {
     /// Node configuration file body written to `<root>/node.toml` and applied
     /// through `load_node_config` (`None` = none).
     pub node_file: Option<String>,
-    /// Receives the host adapters; may replace `vm.vmm` / `vm.beacon`.
-    pub adapters: Option<Box<dyn FnOnce(NodeAdapters) -> NodeAdapters + Send>>,
+    /// Receives the host adapters; may replace `vm.vmm` / `vm.beacon`. The
+    /// world keeps it and applies it again on every [`GuestWorld::reboot`], so
+    /// a replacement server is composed over the same driven ports.
+    pub adapters: Option<AdapterAdjust>,
 }
+
+/// An adjustment applied to the host adapters at every boot of one world.
+pub type AdapterAdjust = Arc<dyn Fn(NodeAdapters) -> NodeAdapters + Send + Sync>;
 
 /// One production composition inside a guest, with its retained directories.
 pub struct GuestWorld {
@@ -57,6 +62,7 @@ pub struct GuestWorld {
     config_dir: PathBuf,
     data_dir: PathBuf,
     node_file: Option<PathBuf>,
+    adjust: Option<AdapterAdjust>,
     api: PublicApi,
     cleanup: CleanupObservation,
 }
@@ -111,11 +117,12 @@ impl GuestWorld {
             &clone_staging_dir(&data_dir),
             &clone_index_dir(&data_dir),
         ]);
+        let adjust = options.adapters;
         let handle =
-            start_server(&data_dir, &config_dir, node_file.as_deref(), options.adapters).await;
+            start_server(&data_dir, &config_dir, node_file.as_deref(), adjust.clone()).await;
         let api = PublicApi::from_trust_config(&config_dir.join(".overdrive/config"))
             .expect("load the server trust triple");
-        Self { root, handle: Some(handle), config_dir, data_dir, node_file, api, cleanup }
+        Self { root, handle: Some(handle), config_dir, data_dir, node_file, adjust, api, cleanup }
     }
 
     /// The public API of the running server.
@@ -155,8 +162,13 @@ impl GuestWorld {
     /// fresh trust triple, so the public API is rebuilt from it.
     pub async fn reboot(&mut self) {
         assert!(self.handle.is_none(), "reboot follows kill or shutdown");
-        let handle =
-            start_server(&self.data_dir, &self.config_dir, self.node_file.as_deref(), None).await;
+        let handle = start_server(
+            &self.data_dir,
+            &self.config_dir,
+            self.node_file.as_deref(),
+            self.adjust.clone(),
+        )
+        .await;
         self.api = PublicApi::from_trust_config(&self.config_dir.join(".overdrive/config"))
             .expect("load the replacement server trust triple");
         self.handle = Some(handle);
@@ -220,7 +232,7 @@ async fn start_server(
     data_dir: &Path,
     config_dir: &Path,
     node_file: Option<&Path>,
-    adapters: Option<Box<dyn FnOnce(NodeAdapters) -> NodeAdapters + Send>>,
+    adapters: Option<AdapterAdjust>,
 ) -> ServerHandle {
     let base = ServerConfig {
         bind: "127.0.0.1:0".parse().expect("loopback bind"),

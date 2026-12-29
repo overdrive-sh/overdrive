@@ -51,3 +51,23 @@ All 174 baseline tests, grouped in `baseline-inventory.md`. The three CP and two
 - Baseline of the 174 source tests on Metal: not run (the inventory was pinned from source by instruction; the source tests are unchanged by DISTILL).
 - `conformance-lint`, `dst-lint`: not run; no conformance or `core`-class source changed.
 - The full suite of `overdrive-cli`: not run (DISTILL changed one file's test module; the slice-cadence rule runs the full suite per slice in DELIVER).
+
+## DELIVER: step 01-02 (guest_public_dns, nested_virtualization_guest, vm_crash_mid_launch)
+
+Each moved test was shown RED once with its stimulus withheld, then GREEN, on native Metal (`substrate=native`).
+
+| Test | Stimulus withheld | RED (run `2a9f1f9d6a2fe9d8cd1c2680`) | Class |
+|---|---|---|---|
+| `a_vm_guest_resolves_a_public_name_through_its_default_resolver_and_connects` | the workload submission | `workload gpd-ws: a terminal allocation not reached within 120s; rows: []` | MISSING_FUNCTIONALITY |
+| `the_dev_boxs_usual_names_resolve_and_a_nonexistent_name_fails_definitely_and_promptly` | same | same message, `gpd-names` | MISSING_FUNCTIONALITY |
+| `an_upstream_answer_in_the_mesh_frontend_range_never_reaches_the_guest` | same | same message, `gpd-owned` | MISSING_FUNCTIONALITY |
+| `with_the_upstream_unreachable_the_guest_lookup_ends_with_a_definite_error` | same | same message, `gpd-down` | MISSING_FUNCTIONALITY |
+| `an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_cannot` | same | same message, `nested-probe` | MISSING_FUNCTIONALITY |
+| `sad_a_plain_guest_on_an_undeclared_node_has_no_virtualization_flag_and_does_not_hang` | same | same message, `plain-probe` | MISSING_FUNCTIONALITY |
+| `a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims` | `GuestWorld::kill` | panic at the `reboot follows kill or shutdown` precondition (`guest_world.rs`), then the test timed out at 600 s in teardown | MISSING_FUNCTIONALITY (the crash never happened) |
+
+GREEN: all seven pass, Metal run `98b2bd9203d5bf138164144c` (7 passed, 19.0 s); full conformance package `66f8ba62debe82a5e50ed8ca` (50 passed).
+
+Notes:
+- The step's criterion filter `test(guest_public_dns) | ...` matches test names, not binaries, and selects nothing; the runs above use `binary(guest_public_dns) | binary(nested_virtualization_guest) | binary(vm_crash_mid_launch)`.
+- The temporary edits that withheld the stimuli were reverted before GREEN.

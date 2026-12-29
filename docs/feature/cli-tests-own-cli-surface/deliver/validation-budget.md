@@ -20,3 +20,14 @@ For comparison, the same suite after slice 01-01's test-support changes
 changed tree failed a single test, a gateway shutdown 2 s drain timeout in
 `a_route_naming_a_declared_service_and_its_listener_is_accepted`; the test
 passed alone and in the next full run.
+
+## O-wall after step 01-02 (guest_public_dns, nested_virtualization_guest, vm_crash_mid_launch moved)
+
+| Field | O-wall before | O-wall after 01-02 |
+|---|---|---|
+| Command | `cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests` | same |
+| Host | native x86_64/KVM, guest kernel 7.0.0-48-generic | same |
+| Tests | 43 run, 43 passed | 50 run, 50 passed (3 slow) |
+| nextest run time | 544.072 s | 555.530 s (Metal run `66f8ba62debe82a5e50ed8ca`) |
+
+Growth is +11.5 s over the before figure (+9.4 s over the post-01-01 figure of 546.145 s) for seven added tests, each in its own guest. The seven moved tests alone run in 19.0 s wall (run `98b2bd9203d5bf138164144c`), so the growth is the boot-count arithmetic (seven extra guest boots, mostly overlapped by the parallel scheduler) and nothing beyond it. Nothing to flag for the user.

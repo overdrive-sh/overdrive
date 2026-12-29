@@ -894,6 +894,15 @@ filter = 'package(overdrive-system-conformance) & binary(vm_lifecycle_completion
 test-group = 'host-kernel-shared'
 slow-timeout = { period = "60s", terminate-after = 15 }
 
+# Guest-placed system tests moved from overdrive-cli (cli-tests-own-cli-surface). Each
+# body runs in its own disposable guest, so the guest is the isolation boundary and the
+# binaries join no test group. Bounds: a guest boot, then one or more waits of up to
+# 120 s on a terminal allocation (guest_public_dns, nested_virtualization_guest) or
+# 90 s + 60 s + 90 s (vm_crash_mid_launch); 10 x 60 s covers each with its boot.
+[[profile.default.overrides]]
+filter = 'package(overdrive-system-conformance) & (binary(guest_public_dns) | binary(nested_virtualization_guest) | binary(vm_crash_mid_launch))'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # Node-local persistent volume journeys (GH #348, `volume_survives.rs`): each test boots
 # the volume-pool guest, then `serve`, deploys a VM workload and drives one or more
 # restarts, each waiting for a nested guest boot (up to 120 s) beside an 8 s settle or a

@@ -1,7 +1,7 @@
 //! Guest public DNS resolution through `overdrive serve` + `overdrive deploy`
 //! (GH #382, US-GPD-1..3; ADR-0356..ADR-0362), on native metal.
 //!
-//! A VM guest is deployed through the operator's verb against a real `serve`.
+//! A VM guest is deployed through the public API against the production server.
 //! Its program calls `getaddrinfo` through the guest's default resolver (one
 //! nameserver, the guest gateway, ADR-0154) and connects. The node's upstream
 //! resolver is the host's own resolver file naming a scripted upstream that
@@ -22,24 +22,26 @@
 //! The first three pin forwarding; the last pins the guest-side outcome when
 //! no upstream answers.
 //!
-//! Lane: `integration-tests,kvm-tests`, `cargo xtask metal run --`.
+//! Lane: `integration-tests`, `cargo xtask metal run --`; each body runs in its
+//! own disposable guest.
 
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
-#![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
+#![cfg(feature = "integration-tests")]
+#![allow(
+    clippy::doc_markdown,
+    clippy::expect_used,
+    reason = "kernel and protocol names in prose; fail-fast conformance assertions"
+)]
 
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use overdrive_control_plane::api::AllocStateWire;
+use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, console_of};
 use overdrive_testing::dns_upstream::{Behaviour, HostResolverFile, ScriptedDnsUpstream};
 use overdrive_testing::guest_app::{
     RESOLVE_CONNECT_OK_LINE, RESOLVE_LINE_PREFIX, RemotePeer, subcommand,
 };
 use overdrive_testing::overdrive_test;
-use serial_test::serial;
-
-use super::vm_walking_skeleton::TeardownBound;
-use super::vsock_support::{Lane, alloc_of, console_of};
 
 /// The scripted upstream's address: the host resolver file names it.
 const UPSTREAM: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
@@ -47,7 +49,7 @@ const UPSTREAM: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 const PROMPT_MS: u128 = 1_000;
 
 struct Node {
-    lane: Lane,
+    lane: GuestLane,
     upstream: Option<ScriptedDnsUpstream>,
     _resolver_file: HostResolverFile,
 }
@@ -56,7 +58,7 @@ impl Node {
     /// `serve` first (the node's responder owns `:53`), then the upstream, then
     /// the host resolver file naming it.
     async fn boot(name: &str) -> Self {
-        let lane = Lane::boot(name).await;
+        let lane = GuestLane::boot(name).await;
         let upstream = ScriptedDnsUpstream::start(UPSTREAM).expect("the scripted upstream binds");
         let resolver_file = HostResolverFile::take();
         resolver_file.names(UPSTREAM);
@@ -101,9 +103,7 @@ async fn run_job(node: &Node, id: &str, args: &[&str]) -> (AllocStateWire, Strin
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn a_vm_guest_resolves_a_public_name_through_its_default_resolver_and_connects() {
-    let _bound = TeardownBound::arm();
     let peer = RemotePeer::start("gpd-ws", 0).expect("precondition: the remote peer starts");
     let node = Node::boot("gpd-ws").await;
     node.upstream().script("github.com", Behaviour::Answer(vec![*peer.tcp_addr().ip()]));
@@ -139,9 +139,7 @@ async fn a_vm_guest_resolves_a_public_name_through_its_default_resolver_and_conn
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn the_dev_boxs_usual_names_resolve_and_a_nonexistent_name_fails_definitely_and_promptly() {
-    let _bound = TeardownBound::arm();
     let node = Node::boot("gpd-names").await;
     let usual = ["api.anthropic.com", "github.com", "crates.io", "example.com"];
     for name in usual {
@@ -176,9 +174,7 @@ async fn the_dev_boxs_usual_names_resolve_and_a_nonexistent_name_fails_definitel
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn an_upstream_answer_in_the_mesh_frontend_range_never_reaches_the_guest() {
-    let _bound = TeardownBound::arm();
     let node = Node::boot("gpd-owned").await;
     node.upstream()
         .script("build-cache.corp.example", Behaviour::Answer(vec![Ipv4Addr::new(10, 98, 0, 7)]));
@@ -219,9 +215,7 @@ async fn an_upstream_answer_in_the_mesh_frontend_range_never_reaches_the_guest()
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn with_the_upstream_unreachable_the_guest_lookup_ends_with_a_definite_error() {
-    let _bound = TeardownBound::arm();
     let mut node = Node::boot("gpd-down").await;
     // The upstream goes away: its address now reaches the node itself, which
     // drops what is not addressed to the gateway, so the forward times out.
