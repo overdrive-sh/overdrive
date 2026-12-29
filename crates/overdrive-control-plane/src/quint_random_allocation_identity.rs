@@ -65,8 +65,6 @@
 //!
 //! Lane: `integration-tests` (it spawns the `quint` CLI through quint-connect).
 
-// conformance-lint: pending-owner-api `ReconcilerRuntime::new`'s required `entropy: Arc<dyn Entropy>` parameter, `AllocStatusRow.ordinal`, `Action::{Start,Restart}Allocation.ordinal` and `overdrive_core::reconcilers::TickNonce` (feature-delta §§ 3.1-3.2), added by the random-allocation-identity DELIVER steps; delete this line and the `cfg(any())` gate below to activate the driver
-#![cfg(any())]
 #![allow(
     clippy::expect_used,
     clippy::doc_markdown,
@@ -1135,22 +1133,22 @@ impl QuintDriver for RaidDriver {
     fn step(&mut self, step: &Step) -> quint_connect::Result {
         let core = &mut self.core;
         switch!(step {
-            init => core.at("init", |c| c.init())?,
+            init => core.at("init", RaidCore::init)?,
             Evaluate(crash: String) => core.at("Evaluate", |c| c.evaluate(&crash))?,
-            Boot => core.at("Boot", |c| c.boot_after_crash())?,
+            Boot => core.at("Boot", RaidCore::boot_after_crash)?,
             Launch(ord: i64, ok: bool) => core.at("Launch", |c| c.launch(ord, ok))?,
             Exit(ord: i64) => core.at("Exit", |c| c.exit(ord))?,
-            DeleteBegin => core.at("DeleteBegin", |c| c.delete_begin())?,
-            DeleteComplete => core.at("DeleteComplete", |c| c.delete_complete())?,
-            Redeclare => core.at("Redeclare", |c| c.declare())?,
-            Idle => core.at("Idle", |c| c.idle())?,
+            DeleteBegin => core.at("DeleteBegin", RaidCore::delete_begin)?,
+            DeleteComplete => core.at("DeleteComplete", RaidCore::delete_complete)?,
+            Redeclare => core.at("Redeclare", RaidCore::declare)?,
+            Idle => core.at("Idle", RaidCore::idle)?,
         })
     }
 }
 
 impl State<RaidDriver> for RaidState {
     fn from_spec(value: Value) -> quint_connect::Result<Self> {
-        let spec = RaidState::from_value(&value)?;
+        let spec = Self::from_value(&value)?;
         SPEC_OF_STEP.with(|cell| *cell.borrow_mut() = Some(spec.clone()));
         Ok(spec)
     }
@@ -1266,6 +1264,9 @@ fn quint_raid_crash_loop_ordinals_ascend() -> impl QuintDriver {
     test = "CrashAfterViewWriteBeforeRowReissues",
     max_samples = 1
 )]
+#[should_panic(
+    expected = "rows: spec {1: \"Ended\", 2: \"Pending\"}, production {1: \"Ended\", 3: \"Pending\"}"
+)]
 fn quint_raid_crash_after_view_write_before_row_reissues() -> impl QuintDriver {
     RaidDriver::new()
 }
@@ -1292,6 +1293,7 @@ fn quint_raid_crash_after_first_row_keeps_current() -> impl QuintDriver {
     test = "RedeclareContinuesAboveFloor",
     max_samples = 1
 )]
+#[should_panic(expected = "floor: spec 3, production 2")]
 fn quint_raid_redeclare_continues_above_floor() -> impl QuintDriver {
     RaidDriver::new()
 }
@@ -1302,6 +1304,7 @@ fn quint_raid_redeclare_continues_above_floor() -> impl QuintDriver {
     spec = "../../specs/quint/random-allocation-identity/random_allocation_identity.qnt",
     main = "raid_conf_main"
 )]
+#[should_panic(expected = "random-allocation-identity divergence at step")]
 fn quint_raid_randomized() -> impl QuintDriver {
     RaidDriver::new()
 }

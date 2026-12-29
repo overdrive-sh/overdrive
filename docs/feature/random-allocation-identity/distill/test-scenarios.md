@@ -57,7 +57,7 @@ Each pending test's `should_panic` expected text is the designer-authored assert
 
 ### Per-driver checklist (testing.md items 1-7), file `crates/overdrive-control-plane/src/quint_random_allocation_identity.rs`
 
-1. Gate: yes. Only gate is `#![cfg(any())]` (line 69) carrying the `// conformance-lint: pending-owner-api` marker (line 68); `integration-tests` is on the `mod` line in `lib.rs`. The port is not yet present, so no `#[should_panic]` form exists; `conformance-lint` is clean.
+1. Gate: `integration-tests` on the `mod` line in `lib.rs` only; the always-false cfg and its `pending-owner-api` marker are removed.
 2. Owner as field: yes. `RaidCore` holds `Node` and `Serve` (`AppState`); the View is read through the node's `Arc<RedbViewStore>`.
 3. Every action mapped: yes, 9 actions in the `switch!` at line 1137, no `_` arm, no empty handler. `Idle` is the model's stutter step: its handler reads the owner's accessors and fails if any observable moved (`observe`, line 728); flagged for confirmation under Blockers.
 4. Fields to accessors: yes. rows: `alloc_status_rows` (line 665); phase and floor: `handlers::read_head` (line 676); view: `ViewStoreExt::bulk_load::<WorkloadLifecycleView>` (line 699).
@@ -123,6 +123,9 @@ PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalati
 PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_over_an_absent_row_escalates_under_the_unknown_job_sentinel | 04-01
 PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_and_a_failing_row_read_escalate_under_the_unknown_job_sentinel | 04-01
 PENDING | crates/overdrive-control-plane/tests/integration/random_allocation_identity.rs | allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_and_redeploy | 04-03
+PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_crash_after_view_write_before_row_reissues | 03-01
+PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_redeclare_continues_above_floor | 03-01
+PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_randomized | UNASSIGNED (blocker: the spec's non-issuing Evaluate under Deleting leaves the head Deleting; production's evaluation completes the deletion)
 ```
 
 ### Existing-test rewrite inventory (step that rewrote the tests the behaviour steps would break)

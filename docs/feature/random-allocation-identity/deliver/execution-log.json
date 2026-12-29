@@ -120,6 +120,34 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-29T18:54:59Z"
+    },
+    {
+      "sid": "01-05",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "CHECKPOINT_PENDING: gate removed, measuring",
+      "t": "2026-12-29T18:56:34Z"
+    },
+    {
+      "sid": "01-05",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T19:02:45Z"
+    },
+    {
+      "sid": "01-05",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T19:17:12Z"
+    },
+    {
+      "sid": "01-05",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T19:17:12Z"
     }
   ]
 }
