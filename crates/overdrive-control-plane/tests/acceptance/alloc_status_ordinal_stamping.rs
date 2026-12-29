@@ -3,7 +3,8 @@
 //! supersedes.
 //!
 //! Each test drives one row writer through its production seam (the action shim's dispatch, the
-//! exit observer, the reclamation executor, boot reclamation) against the simulation adapters
+//! exit observer, the reclamation executor, boot reclamation; the writer that ends a launch whose
+//! interception could not be installed is exercised in the action shim's own unit tests) against the simulation adapters
 //! and reads every row the observation store accepted. The first row of an allocation carries a
 //! distinctive action ordinal (7); a seeded prior row carries a different one (3), so a writer
 //! that fabricates the ordinal, defaults it, or takes it from the wrong source is caught.
@@ -256,6 +257,38 @@ async fn start_stamps_the_actions_ordinal_on_its_first_row_and_its_running_row()
     let written = rows.drain(ALLOC);
     assert_eq!(written.last().map(|r| r.state), Some(AllocState::Running));
     assert_all_numbered(&written, action_ordinal(), "start");
+}
+
+/// `StartAllocation` for an allocation whose key already holds a launch record (a `Pending` row
+/// numbered otherwise than the action): the Running row takes the record's ordinal, not the
+/// action's.
+#[tokio::test]
+async fn start_over_an_existing_launch_record_takes_the_records_ordinal() {
+    let rig = Rig::new(StartOutcome::Accept).await;
+    seed(rig.obs.as_ref(), seeded_row(ALLOC, AllocState::Pending)).await;
+    let mut rows = Rows::watch(rig.obs.as_ref()).await;
+
+    rig.dispatch(start_action(ALLOC)).await;
+
+    let written = rows.drain(ALLOC);
+    assert_eq!(written.last().map(|r| r.state), Some(AllocState::Running));
+    assert_all_numbered(&written, prior_ordinal(), "start over an existing launch record");
+}
+
+/// `StartAllocation` refused at network provisioning while the key holds a launch record: the
+/// fail-closed row takes the record's ordinal, not the action's.
+#[tokio::test]
+async fn a_start_refused_at_network_provisioning_over_a_launch_record_takes_the_records_ordinal() {
+    let rig = Rig::new(StartOutcome::Accept).await;
+    seed(rig.obs.as_ref(), seeded_row(ALLOC, AllocState::Pending)).await;
+    rig.owner.script_provision_failure(true);
+    let mut rows = Rows::watch(rig.obs.as_ref()).await;
+
+    rig.dispatch(start_action(ALLOC)).await;
+
+    let written = rows.drain(ALLOC);
+    assert_eq!(written.last().map(|r| r.state), Some(AllocState::Failed));
+    assert_all_numbered(&written, prior_ordinal(), "provisioning refusal over a launch record");
 }
 
 /// `StartAllocation` refused at network provisioning: the fail-closed row of an allocation with

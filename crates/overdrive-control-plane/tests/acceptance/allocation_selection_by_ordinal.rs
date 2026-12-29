@@ -219,7 +219,7 @@ fn decode_lines(lines: &[Result<Bytes, std::io::Error>]) -> Vec<JobSubmitEvent> 
 /// Two instances of one workload are Running on the node with an identical `updated_at`; the
 /// older instance holds the greater id text. The tunnel dials the newer one.
 ///
-/// Pending-RED until the tie-break reads ordinals (activating step: 02-02): today an identical
+/// Pending-RED until the tie-break reads ordinals: today an identical
 /// timestamp falls to the greater id text.
 #[test]
 #[should_panic(expected = "the tunnel must dial the Running instance with the greatest ordinal")]
@@ -244,7 +244,7 @@ fn the_tunnel_dials_the_greatest_ordinal_when_timestamps_tie() {
 /// The workload's allocations all hold a terminal claim; the older one was stamped last. The
 /// stream's pre-subscribe snapshot ends with the newest allocation's claim and attempt count.
 ///
-/// Pending-RED until the snapshot read selects by ordinal (activating step: 02-02): today it
+/// Pending-RED until the snapshot read selects by ordinal: today it
 /// takes the row with the greatest `updated_at` counter.
 #[tokio::test]
 #[should_panic(expected = "the snapshot terminal must come from the newest allocation")]
@@ -301,8 +301,8 @@ async fn the_snapshot_terminal_comes_from_the_newest_allocation() {
 /// No terminal claim exists and the stream reaches its cap: the attempt count it reports is the
 /// newest allocation's, although the older one was stamped last.
 ///
-/// Pending-RED until the attempt count reads the newest allocation by ordinal (activating step:
-/// 02-02): today it takes the row with the greatest `updated_at` counter.
+/// Pending-RED until the attempt count reads the newest allocation by ordinal: today it takes the row with the
+/// greatest `updated_at` counter.
 #[tokio::test]
 #[should_panic(expected = "the best-effort attempt count must be the newest allocation's")]
 async fn the_best_effort_attempt_count_is_the_newest_allocations() {
@@ -344,7 +344,7 @@ async fn the_best_effort_attempt_count_is_the_newest_allocations() {
 /// claim is the second; the oldest also holds one and sorts before it. The restart budget the
 /// operator reads is the newest claim's.
 ///
-/// Pending-RED until the restart budget scans by ordinal (activating step: 02-02): today it
+/// Pending-RED until the restart budget scans by ordinal: today it
 /// scans the rows in id-text order and finds the oldest allocation's claim first.
 #[tokio::test]
 #[should_panic(

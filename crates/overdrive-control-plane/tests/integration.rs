@@ -122,9 +122,9 @@ mod integration {
     pub mod node;
 
     // The scoped-fault, status-read-counting observation store the gateway status wire tests boot over.
+    mod gateway_status_wire;
     #[path = "../common/issue_fault_store.rs"]
     pub mod issue_fault_store;
-    mod gateway_status_wire;
     // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
     // waiting activation.
     mod guest_activation_bound;

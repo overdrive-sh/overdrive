@@ -231,7 +231,7 @@ proptest! {
     /// With allocations held, the ordinal a reconcile issues is one above the greatest in-scope
     /// ordinal, or the incarnation floor when that is higher.
     ///
-    /// Pending-RED until the issue rule reads ordinals (activating step: 03-01): today the
+    /// Pending-RED until the issue rule reads ordinals: today the
     /// ordinal is derived from the id's text, which an opaque id does not carry.
     #[test]
     #[should_panic(expected = "the issued ordinal must be max(floor, 1 + greatest in-scope ordinal)")]
@@ -261,7 +261,7 @@ proptest! {
     /// The first allocation of an empty in-scope set is numbered `max(floor, 1)`: a redeclared
     /// workload continues from its floor, never from 1.
     ///
-    /// Pending-RED until the issue rule reads the floor (activating step: 03-01): today a
+    /// Pending-RED until the issue rule reads the floor: today a
     /// workload with no rows is always numbered 1.
     #[test]
     #[should_panic(expected = "the first ordinal of an empty scope must be max(floor, 1)")]
@@ -327,7 +327,7 @@ proptest! {
     /// `current_alloc` picks the row with the greatest ordinal, whatever the order of the slice
     /// and whatever the ids' text and the LWW counters say.
     ///
-    /// Pending-RED until selection reads ordinals (activating step: 02-01): today it parses the
+    /// Pending-RED until selection reads ordinals: today it parses the
     /// id's attempt suffix, which an opaque id does not carry.
     #[test]
     #[should_panic(expected = "current_alloc must pick the greatest ordinal")]
@@ -397,7 +397,7 @@ proptest! {
 /// newer generation pending, so the reconciler ends the Running instance it finds: the one it
 /// finds is the highest-ordinal Running row, never the first by id text.
 ///
-/// Pending-RED until selection reads ordinals (activating step: 02-01): today the current row of
+/// Pending-RED until selection reads ordinals: today the current row of
 /// an opaque id is unknown and the Running row found is the lexically first.
 #[test]
 #[should_panic(expected = "the highest-ordinal Running allocation must be the one ended")]
@@ -429,7 +429,7 @@ fn the_highest_ordinal_running_allocation_decides() {
 /// lexically first id. The reconciler finalises the Job on the exit it finds: the
 /// highest-ordinal one.
 ///
-/// Pending-RED until selection reads ordinals (activating step: 02-01): today the exit found is
+/// Pending-RED until selection reads ordinals: today the exit found is
 /// the lexically first.
 #[test]
 #[should_panic(expected = "the highest-ordinal natural exit must be the one finalised")]

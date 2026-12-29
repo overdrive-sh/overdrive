@@ -120,8 +120,8 @@ use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::dataplane::service_frontend::ServiceFrontend;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::id::{
-    AllocationId, ContentHash, CorrelationKey, IssuanceOrdinal, MeshServiceName, NodeId,
-    ServiceId, WorkloadId,
+    AllocationId, ContentHash, CorrelationKey, IssuanceOrdinal, MeshServiceName, NodeId, ServiceId,
+    WorkloadId,
 };
 use overdrive_core::observation::ProbeResultRow;
 use overdrive_core::public_ingress::{
@@ -129,7 +129,6 @@ use overdrive_core::public_ingress::{
 };
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::traits::ca::Ca;
-use overdrive_dataplane::allocators::{PersistentServiceVipAllocator, VipRange};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType, ExitKind};
 use overdrive_core::traits::entropy::Entropy;
@@ -140,6 +139,7 @@ use overdrive_core::traits::observation_store::{
     WorkloadSvidIssueStatusRowV1,
 };
 use overdrive_core::workflow::{SignalKey, SignalValue, WorkflowStatus};
+use overdrive_dataplane::allocators::{PersistentServiceVipAllocator, VipRange};
 use overdrive_reconcilers::{AnyState, RESTART_BACKOFF_CEILING, WorkloadLifecycleView};
 use overdrive_sim::adapters::ca::SimCa;
 use overdrive_sim::adapters::clock::SimClock;
@@ -157,13 +157,12 @@ use tokio::runtime::Runtime;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::{AppState, HydrationReadPorts};
 use crate::api::{DeleteWorkloadQuery, SubmitWorkloadRequest};
-use crate::guest_network::quint_itf::{self, ItfError, Qualified};
 use crate::dns_responder::boot_rebuild::rebuild_frontend_addrs_from_intent;
-use crate::listener_facts::ListenerFactStore;
+use crate::guest_network::quint_itf::{self, ItfError, Qualified};
 use crate::guest_network::{GuestAddressPool, SharedGuestNetworkOwner as _};
 use crate::handlers::{delete_workload, read_head, submit_workload};
+use crate::listener_facts::ListenerFactStore;
 use crate::reconciler_runtime::{
     ConvergenceError, ReconcilerRuntime, hydrate_desired_for_test,
     run_convergence_tick_with_guest_network_provisioner_for_test,
@@ -175,6 +174,7 @@ use crate::view_store::ViewStore;
 use crate::view_store::ViewStoreExt as _;
 use crate::view_store::redb::RedbViewStore;
 use crate::vm_reclamation_boot::{ConvergeError, converge};
+use crate::{AppState, HydrationReadPorts};
 
 placement!(host_pure);
 
@@ -202,6 +202,8 @@ enum RaidError {
     Step { step: u64, action: &'static str, why: String },
     #[error("random-allocation-identity divergence at step {step} projection: {why}")]
     Projection { step: u64, why: String },
+    #[error("random-allocation-identity state divergence: {why} (step {step})")]
+    Divergence { step: u64, why: String },
     #[error("ITF: {0}")]
     Itf(#[from] ItfError),
 }
@@ -1158,9 +1160,7 @@ impl RaidCore {
             .map(|row| row.state);
         match (row_state, ok) {
             (Some(AllocState::Terminated), _) if deleting => Ok(()),
-            (Some(AllocState::Running), true) | (Some(AllocState::Failed), false)
-                if !deleting =>
-            {
+            (Some(AllocState::Running), true) | (Some(AllocState::Failed), false) if !deleting => {
                 Ok(())
             }
             (other, _) => Err(why(format!(
@@ -1280,7 +1280,7 @@ impl State<RaidDriver> for RaidState {
         // variable is named here.
         let spec = SPEC_OF_STEP.with(|cell| cell.borrow().clone());
         if let Some(text) = spec.and_then(|spec| spec.divergence(&projected)) {
-            return Err(RaidError::Projection { step, why: text }.into());
+            return Err(RaidError::Divergence { step, why: text }.into());
         }
         Ok(projected)
     }
@@ -1413,21 +1413,22 @@ fn quint_raid_crash_after_first_row_keeps_current() -> impl QuintDriver {
     test = "RedeclareContinuesAboveFloor",
     max_samples = 1
 )]
-#[should_panic(expected = "projection: floor: spec 3, production 2")]
+#[should_panic(expected = "state divergence: floor: spec 3, production 2")]
 fn quint_raid_redeclare_continues_above_floor() -> impl QuintDriver {
     RaidDriver::new()
 }
 
-/// Randomized `raid_conf_main` traces (seed printed on failure). Pending for step 03-01: the
-/// first divergence a seed reaches is a bridge one (production's ordinal or floor differs from the
-/// spec's), and the class varies by seed: `floor: spec N, production M` or
-/// `rows: spec {..}, production {..}`. The pinned substring is their common prefix.
+/// Randomized `raid_conf_main` traces (seed printed on failure). Pending until ordinals are
+/// issued by the floor rule and the transitional bridge is gone: the first divergence a seed
+/// reaches is a bridge one (production's ordinal or floor differs from the spec's), and its class
+/// varies by seed: `floor: spec N, production M` or `rows: spec {..}, production {..}`. Every such
+/// divergence carries the fixed `state divergence` prefix, which is the pinned substring.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(
     spec = "../../specs/quint/random-allocation-identity/random_allocation_identity.qnt",
     main = "raid_conf_main"
 )]
-#[should_panic(expected = " projection: ")]
+#[should_panic(expected = "random-allocation-identity state divergence: ")]
 fn quint_raid_randomized() -> impl QuintDriver {
     RaidDriver::new()
 }

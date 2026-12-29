@@ -289,6 +289,8 @@ enum StepError {
     NoPreImage(String),
     #[error("a production call failed: {0}")]
     Production(String),
+    #[error("projection divergence: {0}")]
+    Divergence(String),
     #[error("ITF: {0}")]
     Itf(#[from] ItfError),
 }
@@ -2615,7 +2617,7 @@ impl Driver for WdDriver {
 // ----- the compared state ------------------------------------------------------------
 
 /// The compared `wd_conf` variables, each read through its pinned accessor.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools, reason = "one field per compared spec variable")]
 struct WdState {
     /// Head phase: 0 none, 1 Declared, 2 Deleting, 3 Deleted (`IntentStore::get(for_workload_head)`).
@@ -2719,9 +2721,43 @@ impl WdState {
     }
 }
 
+impl WdState {
+    /// The first variable on which the spec and production differ, named as
+    /// `<variable>: spec <x>, production <y>`; `None` when they agree.
+    fn divergence(&self, production: &Self) -> Option<String> {
+        macro_rules! compare {
+            ($($field:ident => $name:literal),+ $(,)?) => {
+                $(
+                    if self.$field != production.$field {
+                        return Some(format!(
+                            "{}: spec {:?}, production {:?}",
+                            $name, self.$field, production.$field
+                        ));
+                    }
+                )+
+            };
+        }
+        compare!(
+            ph => "ph", floor => "floor", body => "body", stop_flag => "stopF", row => "row",
+            vol => "vol", claimed => "claimed", fr => "fr", vip => "vip", facts => "facts",
+            backends => "backends", prog => "prog",
+        );
+        None
+    }
+}
+
+thread_local! {
+    /// The spec state of the step being checked: quint-connect derives it (`from_spec`) immediately
+    /// before the driver's (`from_driver`) on one thread, and `from_driver` names the divergence
+    /// (quint-connect reports any state difference as one generic message).
+    static SPEC_OF_STEP: std::cell::RefCell<Option<WdState>> = const { std::cell::RefCell::new(None) };
+}
+
 impl State<WdDriver> for WdState {
     fn from_spec(value: Value) -> Result<Self> {
-        Ok(Self::from_value(&value)?)
+        let spec = Self::from_value(&value)?;
+        SPEC_OF_STEP.with(|cell| *cell.borrow_mut() = Some(spec.clone()));
+        Ok(spec)
     }
 
     fn from_driver(driver: &WdDriver) -> Result<Self> {
@@ -2833,7 +2869,7 @@ impl State<WdDriver> for WdState {
                     Some(baseline) => Self::check_parked_create(*baseline, live)?,
                     None => live,
                 };
-            Ok(Self {
+            let projected = Self {
                 ph,
                 floor,
                 body,
@@ -2846,10 +2882,17 @@ impl State<WdDriver> for WdState {
                 facts,
                 backends,
                 prog,
-            })
+            };
+            let spec = SPEC_OF_STEP.with(|cell| cell.borrow().clone());
+            spec.and_then(|spec| spec.divergence(&projected))
+                .map_or_else(|| Ok(projected), |text| Err(StepError::Divergence(text)))
         })();
-        Ok(projected
-            .map_err(|error| StepError::Production(format!("[run {}] {error}", driver.run)))?)
+        Ok(projected.map_err(|error| match error {
+            StepError::Divergence(text) => {
+                StepError::Divergence(format!("[run {}] {text}", driver.run))
+            }
+            other => StepError::Production(format!("[run {}] {other}", driver.run)),
+        })?)
     }
 }
 
@@ -2858,8 +2901,8 @@ impl State<WdDriver> for WdState {
 // Every run completes a deletion over at least one allocation row, so each projects the head's
 // floor as one above the greatest ordinal the head scoped (the model's index is the ordinal).
 // Pending until the completion raises the floor over ordinals instead of attempt numbers (one
-// lower today): the replay diverges at the completion step and quint-connect fails the test
-// with its one message, `State invariant failed` (activating step: 02-01).
+// lower today): the replay diverges at the completion step, where the projection names
+// `floor: spec 2, production 1` and the run that stopped. Each pending run pins that message.
 
 /// Named run `delete_volume_less_job` of `workload_deletion.qnt`. Invariants it asserts:
 /// `Safety` (I_COMPLETE_LAST, I_NO_STRAY_STOP, I_FRESH_INCARNATION) at each `expect`.
@@ -2870,7 +2913,9 @@ impl State<WdDriver> for WdState {
     test = "delete_volume_less_job",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run delete_volume_less_job] floor: spec 2, production 1"
+)]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
 }
@@ -2884,7 +2929,9 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     test = "delete_service_with_volume",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run delete_service_with_volume] floor: spec 2, production 1"
+)]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
 }
@@ -2898,7 +2945,9 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     test = "delete_during_launch_supersedes",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run delete_during_launch_supersedes] floor: spec 2, production 1"
+)]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
 }
@@ -2913,7 +2962,9 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     test = "crash_at_each_stage_resumes",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run crash_at_each_stage_resumes] floor: spec 2, production 1"
+)]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
 }
@@ -2926,7 +2977,9 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     test = "redeploy_refused_then_fresh",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run redeploy_refused_then_fresh] floor: spec 2, production 1"
+)]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
 }
@@ -2940,7 +2993,9 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     test = "release_failure_retried_until_free",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run release_failure_retried_until_free] floor: spec 2, production 1"
+)]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
 }
@@ -2953,7 +3008,9 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     test = "stop_racing_delete_conflicts",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run stop_racing_delete_conflicts] floor: spec 2, production 1"
+)]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
 }
@@ -2967,7 +3024,9 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     test = "present_inactive_volume_reclaimed",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run present_inactive_volume_reclaimed] floor: spec 2, production 1"
+)]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
 }
@@ -2981,7 +3040,9 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     test = "volume_held_by_draining_vmm_waits",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "projection divergence: [run volume_held_by_draining_vmm_waits] floor: spec 2, production 1"
+)]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
 }
@@ -2994,7 +3055,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     main = "wd_conf",
     seed = "1"
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(expected = "projection divergence: [run randomized] floor: spec 2, production 1")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }

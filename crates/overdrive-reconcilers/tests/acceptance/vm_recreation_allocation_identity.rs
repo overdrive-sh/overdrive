@@ -513,7 +513,7 @@ fn retry_deadline_is_derived_only_from_numeric_current_accepted_candidate() {
 /// CONTRACT_SHAPE: pure-function.
 ///
 /// Pending: today an id with no parseable attempt suffix takes no part in selection, so the
-/// row is skipped and a fresh placement is issued (activating step: 02-01).
+/// row is skipped and a fresh placement is issued.
 #[test]
 #[should_panic(
     expected = "an allocation whose id carries no attempt suffix must still be the current allocation by ordinal"
@@ -546,7 +546,7 @@ fn an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal() {
 ///
 /// Pending: today the issued ordinal is the attempt number plus one, so the last attempt
 /// number has no ordinal and nothing is issued; once the ordinal is read from the held rows
-/// the id space is the only limit this test exercises (activating step: 03-01).
+/// the id space is the only limit this test exercises.
 #[test]
 #[should_panic(expected = "exactly one allocation action")]
 fn allocator_issues_final_u32_identity_once_then_stops_without_wrap() {

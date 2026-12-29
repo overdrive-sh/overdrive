@@ -197,8 +197,7 @@ proptest! {
     ///      owned.
     ///
     /// Pending: today the scope reads the attempt number the id carries, which
-    /// is one below the ordinal, so the row at the floor is out of scope
-    /// (activating step: 02-01).
+    /// is one below the ordinal, so the row at the floor is out of scope.
     #[test]
     #[should_panic(expected = "a floor must scope exactly the rows whose ordinal is at or above it")]
     fn a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it(
@@ -539,7 +538,7 @@ proptest! {
     ///
     /// Pending: today the scope reads the attempt number the id carries, so a
     /// row whose id has no attempt number is out of scope and the ordinal is
-    /// never read (activating step: 02-01).
+    /// never read.
     #[test]
     #[should_panic(
         expected = "in_scope_alloc_rows must return exactly the workload's rows whose ordinal is at or above the floor, in input order"

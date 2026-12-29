@@ -499,8 +499,8 @@ mod acceptance {
     // observer's escalation workload come from rows, never from the id text; an exhausted
     // ordinal space is refused at hydration.
     mod alloc_status_creation_order;
-    mod allocation_selection_by_ordinal;
     mod alloc_status_ordinal_stamping;
+    mod allocation_selection_by_ordinal;
     mod completion_executor_late_success; // workload-deletion: late success on a non-Deleting head
     mod exit_observer_escalation_workload;
     mod progress_deadline_derivation;

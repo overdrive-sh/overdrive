@@ -100,7 +100,7 @@ async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
 ///
 /// Pending: today the completion raises the floor to the greatest attempt number the
 /// ids carry plus one, which equals the greatest ordinal, so the deleted incarnation's
-/// last row is not below the floor (activating step: 02-01).
+/// last row is not below the floor.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(expected = "completion raises the floor above every row of the deleted incarnation")]

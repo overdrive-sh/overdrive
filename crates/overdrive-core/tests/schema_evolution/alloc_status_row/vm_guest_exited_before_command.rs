@@ -3,7 +3,7 @@
 //!
 //! The variant is tail-appended with a payload (4 bytes) smaller than the largest existing
 //! variant's, so the enum's archived size and the envelope discriminant offset are unchanged and
-//! no envelope version and no new `FIXTURE_V<N>` exist: the existing `FIXTURE_V1` tests and
+//! no envelope version and no new golden exist: the existing `CURRENT_LAYOUT_*` tests and
 //! `alloc_status_row_discriminant_offset_triangulation` stay untouched and must keep passing.
 //! What this test adds: the new variant round-trips through the current envelope with a nonzero,
 //! non-trivial `guest_exit_code`, and its archived row has the same length as a row carrying the

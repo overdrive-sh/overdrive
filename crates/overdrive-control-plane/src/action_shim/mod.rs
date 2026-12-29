@@ -4448,7 +4448,8 @@ mod fail_closed_mtls_tests {
             workload_addr: Some(RUNNING_WORKLOAD_ADDR),
             last_terminated: None,
             restart_count: 0,
-            ordinal: overdrive_core::id::AllocationOrdinal::first(),
+            // Distinctive, so a fail-closed row that fabricates or defaults its ordinal is caught.
+            ordinal: "5".parse().expect("an ordinal"),
         }
     }
 
@@ -4686,6 +4687,12 @@ mod fail_closed_mtls_tests {
             row.detail.as_deref(),
             Some(expected_detail),
             "[{label}] the detail column must carry the verbatim cause Display"
+        );
+
+        // The allocation's ordinal never changes: the Failed row carries the Running row's.
+        assert_eq!(
+            row.ordinal, seeded.ordinal,
+            "[{label}] the superseding Failed row must carry the Running row's ordinal"
         );
 
         // A-4 — the Failed row carries the Running row's per-instance address

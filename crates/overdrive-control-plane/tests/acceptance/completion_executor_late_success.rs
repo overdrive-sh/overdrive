@@ -310,7 +310,7 @@ proptest! {
     ///      is in scope.
     ///
     /// Pending: today the floor is one above the greatest attempt number the ids
-    /// carry, which is one below the greatest ordinal (activating step: 02-01).
+    /// carry, which is one below the greatest ordinal.
     #[test]
     #[should_panic(
         expected = "completion must put the floor one above the greatest ordinal of the deleted incarnation"
