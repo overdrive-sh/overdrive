@@ -14,7 +14,7 @@
 //! the owner's memory is dropped, not torn away, so a destructor that runs on a real crash-free
 //! path still runs here; what it cannot model is a descriptor leaked to a child.
 //!
-//! Scenario map (CONTRACT_SHAPE: unbounded-preservation):
+//! Scenario map (`CONTRACT_SHAPE`: unbounded-preservation):
 //! ```gherkin
 //! Given a VM workload whose hypervisor has just been spawned and has claimed its guest address
 //! When serve dies without a graceful shutdown and a second serve boots on the same directories

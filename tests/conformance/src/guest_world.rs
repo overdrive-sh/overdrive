@@ -6,7 +6,7 @@
 //! in-process `serve` fixture of this repository does. The boot asserts the KVM
 //! substrate and the forwarder module first, so a test moved onto this world
 //! cannot pass without a guest. The world keeps its data and config directories
-//! across [`GuestWorld::kill`] and [`GuestWorld::shutdown`], so
+//! across `GuestWorld::kill` and [`GuestWorld::shutdown`], so
 //! [`GuestWorld::reboot`] starts a replacement server over the same persisted
 //! state.
 
@@ -149,7 +149,9 @@ impl GuestWorld {
     }
 
     /// `ServerHandle::kill_for_test` on the running handle; the retained
-    /// directories are untouched.
+    /// directories are untouched. `kill_for_test` exists only under the
+    /// control plane's `integration-tests` feature, so this does too.
+    #[cfg(feature = "integration-tests")]
     pub async fn kill(&mut self) {
         let handle = self.handle.take().expect("a running server to kill");
         // Killed mode leaves workloads and kernel state as after SIGKILL; the
@@ -158,7 +160,7 @@ impl GuestWorld {
     }
 
     /// `run_server` again over the retained data and config directories (after
-    /// [`Self::kill`] or [`Self::shutdown`]). The replacement server writes a
+    /// `Self::kill` or [`Self::shutdown`]). The replacement server writes a
     /// fresh trust triple, so the public API is rebuilt from it.
     pub async fn reboot(&mut self) {
         assert!(self.handle.is_none(), "reboot follows kill or shutdown");
