@@ -1,0 +1,431 @@
+{
+  "roadmap": {
+    "project_id": "random-allocation-identity",
+    "created_at": "2026-12-29T00:00:00Z",
+    "total_steps": 13,
+    "phases": 4
+  },
+  "implementation_scope": {
+    "source_directories": [
+      "crates/overdrive-core",
+      "crates/overdrive-reconcilers",
+      "crates/overdrive-control-plane",
+      "crates/overdrive-store-local",
+      "crates/overdrive-sim",
+      "crates/overdrive-cli",
+      "tests/conformance"
+    ]
+  },
+  "test_paradigm": "Rust, per .claude/rules/testing.md. Feature-delta.md (accepted DESIGN, section 3 contracts, section 11 test obligations) and distill/test-scenarios.md are the authority; no .feature files, no Hypothesis. The software crafter (nw-software-crafter) owns production code and config the design names and builds only the API the design pins (CLAUDE.md 'Implement to the design': a missing shape is a blocker returned to the orchestrator, never invented). The acceptance designer (nw-acceptance-designer) owns every test body, fixture, golden-bytes hex and conformance driver; the crafter removes only a pending marker (#[should_panic(expected = ...)]) after confirming the semantic RED, never writes, completes or weakens a body. A step's executor is the `executor` field. Pending tests already authored in DISTILL are proven RED on every run; a behaviour step's RED to GREEN is the activation of the named pending tests. ORDERING RULE: every existing test a crafter step would break is rewritten by an acceptance-designer step that runs EARLIER (pending-RED with a should_panic expected string where the rewritten test asserts behaviour the crafter step has not yet delivered; GREEN where the behaviour is unchanged), so a crafter step only removes markers and never edits a test body. The rewrites are made against surfaces whose signatures do not change at the crafter step (in_scope_alloc_rows, the handlers, the complete-deletion executor's head write, the reconciler's reconcile), so they compile before and after; direct unit tests of AllocFloor::owns and raised_above, whose signatures change in 02-01, are replaced by equivalent properties through in_scope_alloc_rows and the head the completion executor writes, each old test accounted by name. Single cut, no dual paths: the suffix-based identity (attempt_index, mint_alloc_id, next_allocation_attempt, extract_job_id_or_unknown, suffix parsers) is deleted by the end of the feature; the single transitional bridge (step 01-01 derives an issued ordinal from the old attempt number so the shape cut stays behaviour-equivalent) is deleted in 03-01 and is the only intentionally temporary path. NARROW EXCEPTION to the crafter-owns-no-test-body rule, 01-01 only: the crafter may insert compiler-forced NEW fields and arguments at existing test-side literal sites and nothing else, namely AllocStatusRow.ordinal, TickContext.nonce, Action::{Start,Restart}Allocation.ordinal, the ReconcilerRuntime::new entropy argument and the build_alloc_status_row ordinal argument, using values consistent with the bridge (ordinal = the site's old attempt number + 1; nonce via the test-gated TickNonce::from_bytes or a seeded SimEntropy). It must not change, add or delete any assertion or any test logic. In 01-01 ids are still minted from the suffix through the bridge, so no assertion changes. A site that cannot compile without an assertion change stops 01-01 and is returned as a blocker (it cannot be left uncompiled); it is never patched by the crafter. KNOWN RED WINDOWS ON main (the only ones): (a) 01-01 to 01-02: the AllocStatusRow golden-bytes test and the discriminant probe are red; (b) 04-03 to 04-04: the DST trajectory and conformance goldens that print ids are red. The orchestrator lands each window's two steps back-to-back (no other work and no push in between beyond the pair) so main is never left red across other work. Per-step cadence (testing.md 'DELIVER test cadence'): only the step's own tests run (cargo xtask metal run -- cargo nextest run -p <pkg> --features integration-tests[,kvm-tests] -E 'test(<stem>)'; kvm-tests only for packages that declare it; never Lima, never --exclusive), then cargo fmt on touched crates, clippy -D warnings --all-targets --features integration-tests[,kvm-tests] on them, cargo xtask placement-lint, conformance-lint and dst-lint, all via cargo xtask metal run --; commit with des-commit under LEFTHOOK=0 passing the step's owned paths and the DES log and progress files; then git fetch origin && git rebase origin/main && git push --no-verify origin HEAD:main, re-running the affected tests on metal after any conflict resolution. Each phase is one slice and ends with the slice gate in its `slice_gate` field (not a step): full suites of every touched crate with --features integration-tests,kvm-tests --no-fail-fast, the activation-check lane, workspace cargo check and clippy -D warnings (all-targets, same features), doctests of touched crates, then the five-lens code review round (adversarial, subtractive, bug hunter, security, performance; each model sonnet) before the next slice. Mutation testing is DISABLED. No GitHub issue is created by any step. No roadmap step id appears in any new identifier, filename, comment or log message (.claude/rules/domain-naming.md). Validator length warnings are cosmetic. Resolved DISTILL blockers (distill/test-scenarios.md): Blocker 1 (the shape cut) is 01-01; Blocker 2 (sort-key wording) is already corrected in feature-delta.md section 11, which now reads 'one workload whose ids disagree with its creation order lists its rows by ordinal, and a second workload sharing the ordinals never appears in that response' (corrected 2026-12-29); Blocker 3 (Launch while the workload is Deleting) is pinned in feature-delta.md section 3.7 (the released launch writes the abandoned Terminated row) and in the Quint spec; Blockers 4 (the Idle stutter maps to a no-change assertion) and 5 (the driver is host_pure, mirroring quint_restart_generation) are accepted as DISTILL proposed. Cut-versus-fold ruling: the shape cut is its own step (01-01) rather than folded into the first behavioural slice, because (1) the cut is compiler-driven and mechanical across roughly 275 AllocStatusRow, 177 TickContext and 147 Start/RestartAllocation literal sites plus 27 ReconcilerRuntime::new sites, and a shape-only diff is the one a reviewer can verify as behaviour-equivalent; folding it into a behavioural step would bury D2/D3 semantics inside a several-hundred-file diff; (2) the acceptance designer needs the pinned shapes to compile before S12-S15 bodies and the regenerated FIXTURE_V1 can exist; (3) it lets the behavioural steps each be a small RED to GREEN on already-authored tests. The price is one transitional bridge (ordinal = old attempt number + 1), removed in 03-01. Sizing: steps tagged @sizing-review-needed (01-01, 01-02, 01-04, 04-02, 04-03) are large by nature (compiler-enumerated fallout or one atomic single cut); the former 01-02 is already split into 01-02..01-05 and the former 04-03 golden regeneration is split out as 04-04.",
+  "phases": [
+    {
+      "id": "01",
+      "name": "Shape cut and the unauthored test bodies (slice 01)",
+      "slice_gate": "After 01-05: full suites of overdrive-core, overdrive-reconcilers, overdrive-store-local, overdrive-sim, overdrive-control-plane and overdrive-cli with --features integration-tests,kvm-tests (kvm-tests only where declared) --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; every test green or pending-RED for its stated semantic reason; conformance-lint clean with the driver compiled and no always-false cfg; then the five-lens review round.",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Cut the pinned shapes through the workspace with behaviour unchanged",
+          "tags": [
+            "@sizing-review-needed"
+          ],
+          "executor": "nw-software-crafter",
+          "description": "Crafter, mechanical single-cut of every shape feature-delta.md section 3 pins, behaviour equivalent, no behavioural change. Production: make the SCAFFOLD AllocationOrdinal (first, next -> None at u32::MAX, strict base-10 Display/FromStr, serde and rkyv equal to the text, numeric Ord) and TickNonce (draw: one 16-byte fill, all-zero valid; from_bytes test-gated; no Default) real; add AllocStatusRow.ordinal in place in AllocStatusRowV1 (no V2, no From, no suffix parsing) and re-pin the envelope's discriminant_offset_from_end for the new layout (this constant is PRODUCTION code owned by this crafter step; only the FIXTURE_V1 golden hex is the acceptance designer's, regenerated in 01-02); add TickContext.nonce; add Action::{Start,Restart}Allocation.ordinal; make ReconcilerRuntime::new take a required entropy: Arc<dyn Entropy> (no default, no builder) and pass the composition root's one boot entropy (the same Arc given to the certificate authority); the runtime builds TickContext with nonce: TickNonce::draw(&*entropy) synchronously before the first await of the evaluation; spawn_workflow_emit_drain takes the boot entropy and draws one nonce per forwarded action; build_alloc_status_row takes ordinal as a required parameter and EVERY writer in section 3.4 stamps it by the pinned source (first-row creators the action's ordinal, every other writer the superseded row's), so the first-row stamping and forwarding obligations (S14) are all satisfied at this commit; WorkloadLifecycleState gains ordinal_floor: AllocFloor hydrated from the head read_head already reads (carried, not yet consumed). Behaviour equivalence bridge (TRANSITIONAL, deleted in 03-01): WorkloadLifecycle stamps the issued ordinal as the old minted attempt number plus one, so ordinal order equals suffix order and every consumer still selecting by id behaves as before; ids are still minted from the suffix by mint_alloc_id and next_allocation_attempt, untouched here. Existing tests: the crafter works under the narrow exception recorded in test_paradigm: at test-side literal sites it inserts only the compiler-forced new fields and arguments (ordinal = old attempt + 1; nonce from TickNonce::from_bytes or a seeded SimEntropy) and changes no assertion and no test logic; because ids remain suffix-minted through the bridge, no assertion needs to change. A site that cannot compile without an assertion change is impossible to defer (an uncompiled site breaks the build): it STOPS this step and is returned to the orchestrator as a blocker, never patched by the crafter and never left uncompiled. The only tests expected red at this commit are the AllocStatusRow golden-bytes test and the discriminant probe that pin the old layout; 01-02 repairs them inside the same slice (named in the commit). Activates the pending core acceptance tests of S1-S3.",
+          "criteria": [
+            "The pending tests of S1-S3 in crates/overdrive-core/tests/acceptance/allocation_identity.rs run with their should_panic markers removed and pass: the_first_ordinal_of_a_workload_prints_as_one, an_ordinal_round_trips_through_its_decimal_text, the_next_ordinal_is_one_more, ordinals_order_numerically, the_first_ordinal_has_a_successor_that_is_the_second, the_ordinal_text_grammar_is_strict_base_10, an_ordinal_serialises_as_its_decimal_text, an_ordinal_round_trips_through_rkyv, an_ordinal_at_the_limit_has_no_successor_and_the_one_below_has, a_tick_nonce_is_one_sixteen_byte_fill_from_the_injected_entropy, an_all_zero_draw_is_a_valid_nonce_and_is_not_redrawn, successive_tick_nonces_come_from_successive_entropy_bytes; each confirmed RED for its stated reason before the marker comes off",
+            "The shapes exist exactly as pinned and nothing else is added: AllocStatusRow.ordinal, TickContext.nonce, Action::{Start,Restart}Allocation.ordinal, ReconcilerRuntime::new(.., entropy: Arc<dyn Entropy>), required ordinal on build_alloc_status_row, spawn_workflow_emit_drain entropy parameter, WorkloadLifecycleState.ordinal_floor; grep of ReconcilerRuntime::new( shows every call site passing an entropy and the composition root passing the boot's one Arc shared with the CA",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests and clippy -D warnings exit 0; every pre-existing test passes except the AllocStatusRow golden-bytes test and the discriminant probe, named in the commit",
+            "Test-side edits are only compiler-forced new fields and arguments with bridge-consistent values (git diff of tests/ and test-only modules shows no changed, added or deleted assert, no changed test logic); no site needed an assertion change (one that did stopped the step as a blocker; none is committed)",
+            "Every writer in the feature-delta.md section 3.4 table stamps or forwards the ordinal by its pinned source (all of them, so the S14 tests authored in 01-02 are GREEN on arrival); the builder has no ordinal default and does not copy it from prior",
+            "The discriminant_offset_from_end constant for the new AllocStatusRow layout is re-pinned in production code by this step, computed from the new archived layout (the crafter derives it from rkyv's archived size of the V1 payload and records the derivation in the commit). It cannot be verified green in this step because the probe and golden-bytes tests are red until 01-02 by design; the check is 01-02's regenerated FIXTURE_V1 run (which exercises the constant), and if that run disagrees with the constant 01-02 returns a blocker to the orchestrator for a 01-01 correction instead of editing production code",
+            "No consumer behaviour changes: current_alloc, in_scope_alloc_rows, AllocFloor, next_allocation_attempt and mint_alloc_id are untouched; the DST corpus replays unchanged with NO entropy-stream shift: hard check, evidence from the code read at roadmap time: the only seeded golden that pins entropy-derived values is crates/overdrive-sim/tests/acceptance/hydration_trajectory_golden.rs (certificate serials from SimCa over SimEntropy(TRAJECTORY_SEED)); it builds its runtime through ReconcilerRuntime::new_with_redb_view_store_for_test, a separate object from the CA's entropy Arc, and the workflow engine's own SimEntropy(0x5eed) instances in the workflow_* tests are likewise separate from any runtime. The only place the runtime and CA share one Arc is the run_server composition root, whose production entropy is OsEntropy (nothing pins it) and no test replaces BootAdapters.entropy by struct update. Therefore every test-side and test-helper ReconcilerRuntime::new / spawn_workflow_emit_drain entropy argument added here is a FRESH SimEntropy owned by that runtime or drain alone, never an Arc shared with a SimCa, a workflow engine or any other drawer; a site that can only compile by sharing such an Arc stops 01-01 and is returned as a blocker. Because of this, no golden, DST expectation or CA-derived value shifts at 01-01 (the golden and the DST corpus are re-run and unchanged; any shift is a blocker); the 04-03 id-text shifts are regenerated in 04-04",
+            "placement-lint, conformance-lint and dst-lint exit 0 via cargo xtask metal run --"
+          ],
+          "test_file": "crates/overdrive-core/tests/acceptance/allocation_identity.rs",
+          "scenario_name": "S1-S3: the_first_ordinal_of_a_workload_prints_as_one, the_ordinal_text_grammar_is_strict_base_10, an_ordinal_round_trips_through_rkyv, an_ordinal_at_the_limit_has_no_successor_and_the_one_below_has, a_tick_nonce_is_one_sixteen_byte_fill_from_the_injected_entropy (and the seven siblings listed in criteria)",
+          "files_to_modify": [
+            "crates/overdrive-core/src/id.rs",
+            "crates/overdrive-core/src/reconcilers/mod.rs",
+            "crates/overdrive-core/src/reconcilers/hydration.rs",
+            "crates/overdrive-core/src/traits/observation_store.rs",
+            "crates/overdrive-core/src/testing/observation_store.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/src/reconciler_runtime.rs",
+            "crates/overdrive-control-plane/src/lib.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/action_shim/reclamation.rs",
+            "crates/overdrive-control-plane/src/vm_reclamation_boot.rs",
+            "crates/overdrive-control-plane/src/worker/exit_observer.rs",
+            "crates/overdrive-store-local/src",
+            "crates/overdrive-sim/src",
+            "crates/overdrive-core/tests/acceptance/allocation_identity.rs",
+            "every AllocStatusRow, TickContext, Start/RestartAllocation literal site and ReconcilerRuntime::new call site in src/ and tests/ across the workspace (compiler-enumerated; test-side edits limited to the narrow exception)"
+          ],
+          "depends_on": [],
+          "effort_hours": 16
+        },
+        {
+          "id": "01-02",
+          "name": "Regenerate the row golden bytes and author the shape-side test bodies",
+          "tags": [
+            "@sizing-review-needed"
+          ],
+          "executor": "nw-acceptance-designer",
+          "description": "Acceptance designer, test authoring only, no production code (a shape found missing is returned as a blocker). Against the shapes that exist after 01-01: (S15) regenerate FIXTURE_V1 of AllocStatusRow for the new layout, written as an explicit Envelope::V1 payload (never through latest() or an alias), the expected projection hand-written, proven by a temporary break (the discriminant_offset_from_end constant is already re-pinned in production by 01-01; the designer owns only the fixture hex and the test); the persisted-row-at-u32::MAX half of the exhaustion obligation next to S7 (pending-RED until 03-02). (S12) the runtime draws one 16-byte nonce per evaluation from the injected SimEntropy before the first await and reconcile receives it, plus the twin-invocation extension to equal nonces in crates/overdrive-sim/tests/acceptance/reconciler_is_pure_with_workload_lifecycle.rs; GREEN on arrival because 01-01 already draws; the RED is shown by a TEMPORARY break (the draw withheld locally) that is reverted and never committed. (S14) first-row stamping and forwarding for every writer of feature-delta.md 3.4 (Pending row, netns fail-closed, Start and Restart arms, ended and abandoned launch, mTLS and guest-activation fail-closed, FinalizeFailed, StopAllocation, exit observer, reclamation) asserting the first row carries the action's ordinal and every successor its prior's; because 01-01 stamps every section 3.4 writer, every S14 test is GREEN on arrival and none is pending.",
+          "criteria": [
+            "AllocStatusRow golden-bytes test passes with the regenerated FIXTURE_V1 and the 01-01 discriminant offset: cargo xtask metal run -- cargo nextest run -p overdrive-core -E 'test(alloc_status_row)'; the failing pair named by 01-01 is green; the hand-written expectation is shown to bite by a temporary break that is reverted, not committed",
+            "The S12 runtime-draw tests and the extended twin-invocation test pass: cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(reconciler_is_pure_with_workload_lifecycle)'; the nonce-draw test asserts exactly 16 bytes filled per evaluation; RED shown once by a temporary, reverted break (not committed)",
+            "Every S14 test in crates/overdrive-control-plane/tests/acceptance/alloc_status_ordinal_stamping.rs is GREEN on arrival, one per section 3.4 writer, with no should_panic marker",
+            "The persisted-row-at-u32::MAX exhaustion half is pending-RED with a should_panic expected string naming its assertion, proven RED on metal for that reason; the commit lists 03-02 as its activating step",
+            "placement-lint exits 0 (every new test placed); no test, lane, feature or xtask command beyond feature-delta.md section 11 and test-scenarios.md is added; proposed extras are listed in the report, not authored",
+            "No production file changes"
+          ],
+          "test_file": "crates/overdrive-core/tests/schema_evolution/alloc_status_row.rs",
+          "scenario_name": "S12 runtime draws one nonce per evaluation; S14 first-row stamping and forwarding per writer; S15 regenerated FIXTURE_V1 and the persisted-row exhaustion half",
+          "files_to_modify": [
+            "crates/overdrive-core/tests/schema_evolution/alloc_status_row.rs",
+            "crates/overdrive-sim/tests/acceptance/reconciler_is_pure_with_workload_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/acceptance/alloc_status_ordinal_stamping.rs (create)",
+            "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs",
+            "crates/overdrive-control-plane/tests/acceptance.rs",
+            "docs/feature/random-allocation-identity/distill/test-scenarios.md"
+          ],
+          "depends_on": [
+            "01-01"
+          ],
+          "effort_hours": 8
+        },
+        {
+          "id": "01-03",
+          "name": "Author the behaviour-side test bodies for the ordinal rule and selection by ordinal",
+          "executor": "nw-acceptance-designer",
+          "description": "Acceptance designer, test authoring only, no production code. (S13) a proptest over (desired, actual, view, tick) in the reconciler crate: the issued ordinal equals max(floor, 1 + greatest in-scope ordinal), the first of an empty in-scope set is max(floor, 1), actions of one reconcile name at most one allocation id absent from actual.allocations, current_alloc picks the greatest ordinal; pending-RED until 02-01 and 03-01 as stated per test. Selection tests, each with allocation ids that DISAGREE with the ordinals: current_alloc, start_rules (the highest-ordinal Running or natural-exit match decides), streaming terminal-from-snapshot and best-effort attempt selection, tunnel select tie-break, restart_budget_from_rows (pending-RED until 02-01 or 02-02 as stated per test). Redeclare-collision property (H3): while ids are still suffix-minted (through 04-03), a redeclare after a completed deletion mints an id that differs from every id of every earlier incarnation, because next_allocation_attempt chains every restart_counts key of the View (not floor-scoped) and every accepted row above the greatest suffix; the property drives reconcile over (in-scope rows empty, restart_counts populated with earlier incarnations' ids, floor raised) and asserts the minted id is outside the earlier set; GREEN on arrival and kept GREEN by 02-01, 03-01 and 04-03 (it holds under opaque ids by nonce distinctness); if the View is found to be cleared on completion so the property fails, that is a design gap returned as a blocker, not decided here.",
+          "criteria": [
+            "Each S13 and selection test is run on metal BEFORE it is committed and its RED is measured, not assumed; the should_panic expected substring is set to the measured semantic failure text (the designer-authored assertion message that fired). A test found GREEN on arrival (for example the at-most-one-id property, which may already hold today under the bridge) is committed GREEN with no marker and is recorded as 'GREEN on arrival, no activator'; a test whose measured failure is for an unrelated reason (fixture error, compile-level panic) is fixed until it fails for its stated reason",
+            "The S13 proptests that are RED carry should_panic expected strings naming the measured failing assertion; the commit lists, per test, the measured RED text and the activating step (02-01 for current_alloc and the floor cases, 03-01 for the issue rule; at-most-one-id-absent-from-actual only if measured RED)",
+            "The selection tests exist with ids that disagree with ordinals; each is pending-RED for its measured reason or recorded GREEN on arrival; the commit lists the activating step per RED test (02-01: current_alloc and start_rules; 02-02: streaming snapshot selection, best-effort attempt, tunnel select, restart_budget_from_rows)",
+            "The redeclare-collision property exists, passes on arrival, and names the restart_counts chain as its reason",
+            "placement-lint exits 0; no test, lane or feature beyond feature-delta.md section 11 and test-scenarios.md is added",
+            "No production file changes"
+          ],
+          "test_file": "crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs",
+          "scenario_name": "S13 ordinal rule and at-most-one-id; selection by ordinal with ids disagreeing; redeclare cannot collide with an earlier incarnation's id",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs (create)",
+            "crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs (create)",
+            "crates/overdrive-control-plane/tests/acceptance.rs",
+            "docs/feature/random-allocation-identity/distill/test-scenarios.md"
+          ],
+          "depends_on": [
+            "01-02"
+          ],
+          "effort_hours": 10
+        },
+        {
+          "id": "01-04",
+          "name": "Rewrite the existing tests that the behaviour steps would break, ahead of those steps",
+          "tags": [
+            "@sizing-review-needed"
+          ],
+          "executor": "nw-acceptance-designer",
+          "description": "Acceptance designer, test-support and bodies only, no production code. The inventory is made by grep (owns(, raised_above, alloc_floor, current_alloc, in_scope_alloc_rows, restart_budget_from_rows, attempt_index, mint_alloc_id, next_allocation_attempt, extract_job_id_or_unknown, floor numerics, id-order assertions) and recorded in the commit; every site below is rewritten so it compiles before and after the crafter step it protects, GREEN where behaviour is unchanged and pending-RED (should_panic expected) where it asserts behaviour the crafter step delivers. Protects 02-01 (AllocFloor::owns and raised_above take rows, floor numerics shift to one above the greatest ordinal, current_alloc and start_rules by ordinal): crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs (the owns and raised_above property tests and the in_scope_alloc_rows oracle that calls head.alloc_floor.owns(&row.alloc_id) are replaced by equivalent properties through in_scope_alloc_rows and the head the completion executor writes, each old test accounted by name; the current_alloc and attempt_index-selection tests become ordinal-selection tests), crates/overdrive-core/tests/acceptance/workload_lifecycle_reconcile_branches.rs, crates/overdrive-core/src/testing/observation_store.rs and workload.rs, crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs and the complete_workload_deletion and handlers floor-carrying tests, crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs and head_transitions.rs (floor numerics), crates/overdrive-control-plane/src/quint_workload_deletion.rs (the floor projection 'alloc_floor + 1' model index shifts with the new floor meaning), crates/overdrive-control-plane/tests/integration/restart_generation_invariant.rs and crates/overdrive-control-plane/src/quint_restart_generation.rs and reconciler_runtime/quint_restart_authority.rs (selection and floor). Protects 02-02 (listing, restart budget, streaming, tunnel select and CLI by ordinal): the GET /v1/allocs listing, restart-budget, streaming_submit.rs, quint_stream_conformance/stream_snapshot.rs, tunnel select and CLI render tests that assert id order or the updated_at counter pick. Protects 03-01 (the issued ordinal is max(floor, 1 + greatest in-scope ordinal)): crates/overdrive-reconcilers/tests/acceptance/{launch_abandoned_count,restart_generation_reconcile,workload_volume_projection,service_kind_vm_workloads}.rs and reconcile-branch tests that rely on the bridge value (ordinal = attempt + 1). Protects 03-02 (hydration refusal at u32::MAX): inventory records none expected (no existing test drives an ordinal at the limit). Protects 04-01 (escalation workload from the row): existing exit-observer and sim exit_event_observable_outcome tests whose row workload and id-parsed workload could disagree. 04-02 keeps only what the 04-03 mint breaks (literal minted ids, id parsing, deletion of the attempt_index tests).",
+          "criteria": [
+            "The commit records the grep inventory and, per crafter step 02-01, 02-02, 03-01, 03-02 and 04-01, the existing tests it would break and the rewritten body or pending-RED test that replaces each; for 03-02 and any step with none, the commit states 'none found' with the grep evidence",
+            "After this step every pre-existing suite of the touched crates compiles and passes except tests pending-RED with a should_panic expected string naming the failing assertion, each proven RED on metal for that reason; the commit records, per pending test, its file, name and its ONE activating step (02-01, 02-02, 03-01, 03-02 or 04-01) in a machine-greppable list that the activating crafter step reads",
+            "Tests lost 0: every removed direct owns/raised_above test is mapped by name to its replacing property",
+            "The sites that read or assert floor numerics are rewritten to the new meaning (one above the greatest ordinal); those that cannot pass until 02-01 are pending-RED",
+            "placement-lint and conformance-lint exit 0; no new test beyond replacement of an existing one; no production file changes"
+          ],
+          "test_file": "crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs",
+          "scenario_name": "Existing floor, selection, ordering and bridge-dependent tests are rewritten to the ordinal contract before the crafter steps that change it",
+          "files_to_modify": [
+            "crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs",
+            "crates/overdrive-core/tests/acceptance/workload_lifecycle_reconcile_branches.rs",
+            "crates/overdrive-core/src/testing/observation_store.rs",
+            "crates/overdrive-core/src/testing/workload.rs",
+            "crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs",
+            "crates/overdrive-control-plane/tests/acceptance/streaming_submit.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs",
+            "crates/overdrive-control-plane/tests/integration/restart_generation_invariant.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs",
+            "crates/overdrive-control-plane/src/quint_restart_generation.rs",
+            "crates/overdrive-control-plane/src/reconciler_runtime/quint_restart_authority.rs",
+            "crates/overdrive-control-plane/src/quint_stream_conformance/stream_snapshot.rs",
+            "crates/overdrive-reconcilers/tests/acceptance (launch_abandoned_count, restart_generation_reconcile, workload_volume_projection, service_kind_vm_workloads)",
+            "the remaining sites the inventory finds"
+          ],
+          "depends_on": [
+            "01-03"
+          ],
+          "effort_hours": 12
+        },
+        {
+          "id": "01-05",
+          "name": "Un-gate the conformance driver and assign each driver test its semantic RED",
+          "executor": "nw-acceptance-designer",
+          "description": "Acceptance designer. Un-gate crates/overdrive-control-plane/src/quint_random_allocation_identity.rs by removing #![cfg(any())] and its pending-owner-api marker now that the owner API exists (S11). Predicted per-test state at arrival; the designer measures each on metal before committing and sets each expected substring to the measured semantic failure (a measured GREEN is recorded GREEN with no activator; a differing RED text replaces the predicted string; a failure for an unrelated reason is a blocker returned, not patched): quint_raid_crash_loop_ordinals_ascend GREEN on arrival under the bridge (ordinal order equals suffix order); quint_raid_crash_after_first_row_keeps_current #[should_panic(expected = \"current allocation is not the greatest ordinal\")], made pass by 02-01 (current_alloc by ordinal); quint_raid_crash_after_view_write_before_row_reissues #[should_panic(expected = \"reissue named more than one allocation id absent from the rows\")], made pass by 03-01 (at most one id absent from actual); quint_raid_redeclare_continues_above_floor #[should_panic(expected = \"redeclared ordinal is not above the incarnation floor\")], made pass by 03-01 (the issue rule with the 02-01 floor); quint_raid_randomized (#[quint_run]) #[should_panic(expected = \"quint trace diverged\")], made pass by 03-01 once every named behaviour holds, including the Launch-while-Deleting abandoned row pinned in feature-delta.md section 3.7 and the spec (Blocker 3). The Idle stutter maps to a no-change assertion and the driver is host_pure (Blockers 4 and 5, accepted as DISTILL proposed). Per-test Contract Shape and placement declarations are kept.",
+          "criteria": [
+            "The driver compiles with no always-false cfg and no pending-owner-api marker: cargo xtask metal run -- cargo xtask conformance-lint exits 0",
+            "Each of the four #[quint_test] pins and the #[quint_run] is run on metal before commit and its outcome measured; a test that passes carries no marker and is recorded GREEN on arrival with no activator; a test that fails carries #[should_panic(expected)] set to the MEASURED semantic failure (the table's strings in the description are predictions: quint_raid_crash_after_view_write_before_row_reissues in particular may fail as an ordinal mismatch under the bridge rather than 'more than one allocation id', in which case its expected string names the measured mismatch); a measured failure whose cause is not the stated behaviour gap is returned as a blocker; the commit lists the measured text and the activating step per RED test (predicted 02-01, 03-01, 03-01, 03-01)",
+            "The driver holds the production owner, every handler calls a driving port, State is projected from the pinned accessors only (conformance-lint items 1, 3, 5, 6, 7)",
+            "placement-lint exits 0; no production file changes"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/quint_random_allocation_identity.rs",
+          "scenario_name": "S11: the four named runs and the randomized run replay against production",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/quint_random_allocation_identity.rs"
+          ],
+          "depends_on": [
+            "01-01"
+          ],
+          "effort_hours": 6
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Current allocation, incarnation scope and every consumer select by ordinal (slice 02; D3 consumers, D4 floor)",
+      "slice_gate": "After 02-02: full suites of overdrive-core, overdrive-reconcilers, overdrive-control-plane and overdrive-cli with --features integration-tests,kvm-tests --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates, then the five-lens review round.",
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "Incarnation floor, in-scope rows, current allocation and start rules select by ordinal",
+          "executor": "nw-software-crafter",
+          "description": "Crafter. AllocFloor::owns takes the row and tests row.ordinal >= floor; raised_above takes rows and returns one above the greatest ordinal (still saturating); in_scope_alloc_rows keeps its signature; current_alloc selects the greatest ordinal (no tie-break, ties unreachable per 3.3); start_rules iterate rows by ordinal descending so the highest-ordinal Running or natural-exit match decides; complete_workload_deletion raises the floor to max in-scope ordinal plus one over the rows it reads; the lineage and handlers floor-carrying paths use the new meaning. Suffix parsing in these readers (attempt_index calls in lineage.rs and current_alloc) is removed here; the function itself is deleted in 04-03. next_allocation_attempt is untouched and keeps chaining restart_counts keys and accepted rows, so a redeclare cannot mint an id colliding with an earlier incarnation's while ids are still suffix-minted (the redeclare-collision property of 01-03 stays GREEN). Every existing test this step would break was rewritten ahead of it in 01-04 (the floor numerics, owns/raised_above properties via in_scope_alloc_rows and the completion executor, selection tests); this step edits no test body and only removes markers. Because the 01-01 bridge makes ordinal order equal suffix order, the rest of observable behaviour is preserved.",
+          "criteria": [
+            "The pending selection tests authored in 01-03 and 01-04 for current_alloc, start_rules and the incarnation floor (allocation_selection_by_ordinal; the current_alloc and floor cases of workload_lifecycle_ordinal_rule; the floor-numeric rewrites) run with their markers removed and pass; each confirmed RED for its stated reason first",
+            "The driver test quint_raid_crash_after_first_row_keeps_current in crates/overdrive-control-plane/src/quint_random_allocation_identity.rs has its should_panic marker removed and passes; confirmed RED first",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-core -E 'test(workload_lineage_contract)' passes with the bodies authored in 01-04 only; no test body is edited by the crafter",
+            "The redeclare-collision property of 01-03 stays green (a redeclare after completed deletion mints an id outside every earlier incarnation's ids, because next_allocation_attempt chains every restart_counts key and accepted row)",
+            "grep -nw 'attempt_index' crates/overdrive-core/src/aggregate/lineage.rs crates/overdrive-reconcilers/src/workload_lifecycle.rs shows only next_allocation_attempt's use (word-boundary match; ReconcilerRuntime::attempt_index_for_alloc is a different identifier and is exempt, feature-delta.md section 3.5); owns and current_alloc contain no id parsing",
+            "Every 01-04 pending test whose recorded activating step is 02-01 is GREEN with its marker removed (marker removal only; includes the rewritten floor-numeric, lineage, completion-executor, workload_deletion and restart_generation tests in the 01-04 files listed below)",
+            "No API is added beyond owns(&AllocStatusRow) and the row-taking raised_above of feature-delta.md 3.5",
+            "Quality gate per phase cadence exits 0 via cargo xtask metal run --"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs",
+          "scenario_name": "current_alloc picks the greatest ordinal when ids disagree; start_rules newest matching row decides; the floor is one above the greatest ordinal; driver run CrashAfterFirstRowKeepsCurrent (exact fn names fixed in 01-03 and 01-04)",
+          "files_to_modify": [
+            "crates/overdrive-core/src/aggregate/lineage.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/src/action_shim/complete_workload_deletion.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs (marker removal only)",
+            "crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs (marker removal only)",
+            "crates/overdrive-control-plane/src/quint_random_allocation_identity.rs (marker removal only)",
+            "every 01-04 file holding a pending test that names 02-01 as activator (marker removal only): crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs, crates/overdrive-core/tests/acceptance/workload_lifecycle_reconcile_branches.rs, crates/overdrive-core/src/testing/observation_store.rs, crates/overdrive-core/src/testing/workload.rs, crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs, crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs, crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs, crates/overdrive-control-plane/src/quint_workload_deletion.rs, crates/overdrive-control-plane/tests/integration/restart_generation_invariant.rs, crates/overdrive-control-plane/src/quint_restart_generation.rs, crates/overdrive-control-plane/src/reconciler_runtime/quint_restart_authority.rs"
+          ],
+          "depends_on": [
+            "01-04",
+            "01-05"
+          ],
+          "effort_hours": 10
+        },
+        {
+          "id": "02-02",
+          "name": "Allocation listing, restart budget, streaming, tunnel selection and the CLI pick the newest by ordinal",
+          "executor": "nw-software-crafter",
+          "description": "Crafter. GET /v1/allocs alloc_status sorts rows by ordinal ascending (explicit sort; the wire row, openapi.yaml and CLI columns unchanged, Shape B). The sort-key ruling is already recorded in feature-delta.md section 11 (corrected 2026-12-29 after DISTILL Blocker 2): the endpoint requires ?job=<id> and returns one workload's rows, so the key is the ordinal alone: one workload whose ids disagree with its creation order lists its rows by ordinal, and a second workload sharing the ordinals never appears in that response. restart_budget_from_rows scans by ordinal descending; streaming terminal-from-snapshot and best-effort attempt count use current_alloc over in_scope_alloc_rows instead of max by the updated_at counter; tunnel select tie-break by greater ordinal; the CLI render takes 'last' from the response order the server sorted (rows.last() is the greatest ordinal for one workload) and the Attempt column stays i + 1; the 38-byte id column widens without truncation. Reclamation emission order stays id order and is not touched. attempt_index_for_alloc stays (restart-budget display, not the ordinal). Existing listing, restart-budget, streaming, tunnel and CLI tests that this step would break were rewritten in 01-04; this step edits no test body.",
+          "criteria": [
+            "The S8 and S9 pending tests of crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs run with markers removed and pass: opaque_allocation_ids_are_listed_in_creation_order, rows_are_listed_in_creation_order_not_in_id_text_order (one workload whose ids disagree lists by ordinal; a second workload's rows never appear in the ?job response), the_newest_allocations_give_up_decides_the_restart_budget; each confirmed RED first",
+            "The streaming, best-effort attempt, tunnel-select and restart_budget_from_rows selection tests authored in 01-03 and 01-04 pass with markers removed",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(render) | test(alloc_status)' passes; openapi check (cargo run -p overdrive-control-plane --bin openapi -- check) shows no wire or schema change",
+            "Every 01-04 pending test whose recorded activating step is 02-02 is GREEN with its marker removed (marker removal only)",
+            "No new public API, wire field or CLI column"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs",
+          "scenario_name": "rows_are_listed_in_creation_order_not_in_id_text_order; the_newest_allocations_give_up_decides_the_restart_budget; opaque_allocation_ids_are_listed_in_creation_order",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/streaming.rs",
+            "crates/overdrive-control-plane/src/tunnel/select.rs",
+            "crates/overdrive-cli/src/render.rs",
+            "crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs (marker removal only)",
+            "crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs (marker removal only)",
+            "every 01-04 file holding a pending test that names 02-02 as activator (marker removal only): the restart-budget, crates/overdrive-control-plane/tests/acceptance/streaming_submit.rs, crates/overdrive-control-plane/src/quint_stream_conformance/stream_snapshot.rs, tunnel select and CLI render test files recorded by 01-04"
+          ],
+          "depends_on": [
+            "02-01"
+          ],
+          "effort_hours": 10
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "name": "WorkloadLifecycle issues the ordinal by the pinned rule and refuses an exhausted workload (slice 03; D3 issue, D4 mint)",
+      "slice_gate": "After 03-02: full suites of overdrive-core, overdrive-reconcilers, overdrive-control-plane and overdrive-sim with --features integration-tests,kvm-tests --no-fail-fast on metal, activation-check lane, DST corpus replay, workspace check and clippy -D warnings, doctests of touched crates, then the five-lens review round.",
+      "steps": [
+        {
+          "id": "03-01",
+          "name": "Issue the ordinal as max of the floor and one above the greatest in-scope ordinal; delete the bridge",
+          "executor": "nw-software-crafter",
+          "description": "Crafter. reconcile issues next = max(ordinal_floor, 1 + greatest in-scope held ordinal), the first of an empty in-scope set max(floor, 1), at most one allocation per evaluation, both Start and Restart arms; AllocationOrdinal::next's None arm is unwrap_or_else(|| unreachable!(..)) naming the hydration guard of 03-02 (the type is not changed). The 01-01 bridge (ordinal from old attempt number) is deleted; the id continues to come from next_allocation_attempt and mint_alloc_id until 04-03, which keeps chaining restart_counts keys, so a redeclare during this window still cannot mint an id colliding with an earlier incarnation's (the redeclare-collision property of 01-03 stays green). Existing tests this step would break (those relying on ordinal = attempt + 1) were rewritten in 01-04; this step edits no test body.",
+          "criteria": [
+            "The S13 pending proptests authored in 01-03 (ordinal rule, redeclare continues from the floor, at most one id absent from actual per reconcile) run with markers removed and pass: cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers --features integration-tests -E 'test(workload_lifecycle_ordinal_rule)'; each confirmed RED first",
+            "The driver tests quint_raid_crash_after_view_write_before_row_reissues, quint_raid_redeclare_continues_above_floor and quint_raid_randomized in crates/overdrive-control-plane/src/quint_random_allocation_identity.rs have their should_panic markers removed and pass; each confirmed RED first; if the randomized run still diverges after the named behaviours hold, it stays pending and is returned as a blocker (no patching of the spec per seed)",
+            "The twin-invocation test with equal ticks still passes: cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(reconciler_is_pure_with_workload_lifecycle)'",
+            "grep shows no derivation of an ordinal from attempt_index or the minted attempt number anywhere in production code",
+            "The first-row stamping tests of 01-02 stay green; no tie in ordinals is produced (property)",
+            "Every 01-04 pending test whose recorded activating step is 03-01 is GREEN with its marker removed (marker removal only), including the bridge-dependent reconciler tests: crates/overdrive-reconcilers/tests/acceptance/launch_abandoned_count.rs, restart_generation_reconcile.rs, workload_volume_projection.rs and service_kind_vm_workloads.rs"
+          ],
+          "test_file": "crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs",
+          "scenario_name": "S13: the issued ordinal obeys max(floor, 1 + max in-scope ordinal); at most one allocation id absent from actual per reconcile; driver runs CrashAfterViewWriteBeforeRowReissues, RedeclareContinuesAboveFloor and the randomized run",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs (marker removal only)",
+            "crates/overdrive-control-plane/src/quint_random_allocation_identity.rs (marker removal only)",
+            "crates/overdrive-reconcilers/tests/acceptance/{launch_abandoned_count,restart_generation_reconcile,workload_volume_projection,service_kind_vm_workloads}.rs and any other 01-04 file holding a pending test that names 03-01 as activator (marker removal only)"
+          ],
+          "depends_on": [
+            "02-02"
+          ],
+          "effort_hours": 8
+        },
+        {
+          "id": "03-02",
+          "name": "Refuse hydration of a workload whose floor or greatest ordinal is the last ordinal",
+          "executor": "nw-software-crafter",
+          "description": "Crafter. WorkloadLifecycle::hydrate_actual returns HydrateError::OrdinalExhausted { workload_id } when max(floor, greatest in-scope ordinal) equals u32::MAX: the evaluation ends with no View write and no dispatch, is logged, and the next resync pass re-tries it; the workload keeps its allocations. The HydrateError variant already exists as a scaffold from DISTILL and is made operative by this step; AllocFloor::raised_above keeps saturating so a workload at u32::MAX still completes deletion with floor u32::MAX and a redeclare is refused by the same guard. No existing test breaks (01-04 inventory: none found); no conformance-driver test activates here, and none lists this step.",
+          "criteria": [
+            "hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal (S7) runs with its marker removed and passes, and the persisted-row-at-u32::MAX half authored in 01-02 passes with its marker removed; each confirmed RED first: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(workload_lifecycle_ordinal_exhaustion)'",
+            "The neighbour at u32::MAX - 1 is accepted; an exhausted hydrate error leaves the View and the dispatch queue untouched",
+            "The error maps through the existing hydrate-error handling with no new variant beyond the one the design names and is never flattened to Internal"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs",
+          "scenario_name": "hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal (S7) and its persisted-row half",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-core/src/reconcilers/hydration.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs (marker removal only)"
+          ],
+          "depends_on": [
+            "03-01"
+          ],
+          "effort_hours": 5
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "name": "Opaque ids minted from the runtime nonce; the suffix machinery is deleted (slice 04; D1, D2)",
+      "slice_gate": "After 04-04: full suites of every touched crate with --features integration-tests,kvm-tests --no-fail-fast on metal, activation-check lane, DST corpus and the Quint conformance lane green with seeds reproducing bit for bit, workspace check and clippy -D warnings, doctests of touched crates; V-4 grep census repeated with word-boundary patterns (\\battempt_index\\b, rsplit_once('-'), strip_prefix(\"alloc-\"), next_allocation_attempt, mint_alloc_id, extract_job_id_or_unknown) returns no production hit (ReconcilerRuntime::attempt_index_for_alloc is kept by 02-02 and exempt); every pending marker of this feature removed; then the five-lens review round.",
+      "steps": [
+        {
+          "id": "04-01",
+          "name": "The exit observer reads an allocation's workload from its row",
+          "executor": "nw-software-crafter",
+          "description": "Crafter. build_escalation_event takes the workload from the row read_prior_state already returns on both degraded RetryOutcome::Failed arms; extract_job_id_or_unknown is deleted. Only when that single read returns no row or errors does the event carry the existing unknown-job sentinel with from = Pending, which the streaming filters drop. No new surface (internal function shapes are the crafter's). Existing exit-observer tests this step would break were rewritten in 01-04; this step edits no test body.",
+          "criteria": [
+            "The three S5/S6 pending tests of crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs run with markers removed and pass: a_refused_exit_write_over_a_readable_row_escalates_under_the_rows_workload, a_refused_exit_write_over_an_absent_row_escalates_under_the_unknown_job_sentinel, a_refused_exit_write_and_a_failing_row_read_escalate_under_the_unknown_job_sentinel; each confirmed RED first",
+            "extract_job_id_or_unknown no longer exists; existing exit-observer tests pass",
+            "Every 01-04 pending test whose recorded activating step is 04-01 (the exit-observer and exit_event_observable_outcome tests whose row workload and id-parsed workload could disagree) is GREEN with its marker removed (marker removal only)"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs",
+          "scenario_name": "a_refused_exit_write_over_a_readable_row_escalates_under_the_rows_workload; the two unknown-job sentinel cases",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/worker/exit_observer.rs",
+            "crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs (marker removal only)",
+            "every 01-04 file holding a pending test that names 04-01 as activator, e.g. the existing exit-observer test files and crates/overdrive-sim/src/invariants/exit_event_observable_outcome.rs (marker removal only)"
+          ],
+          "depends_on": [
+            "03-02"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "04-02",
+          "name": "Rewrite the tests that parse an id suffix or assert a literal minted id so they hold under opaque ids",
+          "tags": [
+            "@sizing-review-needed"
+          ],
+          "executor": "nw-acceptance-designer",
+          "description": "Acceptance designer, test-support and bodies only. Only what is genuinely left after 01-04 (floor numerics, selection and ordering, the bridge-dependent reconcile tests and the escalation-workload tests were already rewritten there): every test, fixture and invariant that PARSES an allocation id suffix (attempt_index, rsplit_once('-'), strip_prefix(\"alloc-\")) or asserts a LITERAL MINTED id the 04-03 mint will change, so it asserts opaque ids, ids read from rows or ordinals instead. The 3.5 list as it remains: sim netns_density_node_admission, service_backend_projection and workload_gc_absent_intent, control-plane quint_stream_conformance stream_snapshot literals, runtime_convergence_loop, workload_deletion support and the id-literal parts of reuse_the_id, streaming_submit literals, core invariants view_write_through, svid_running_set and exit_event_observable_outcome, guest_network quint_cid_lease, any test naming mint_alloc_id; the attempt_index property tests are deleted with the function, not salvaged. The rewrites pass today (ids are still suffix-minted) and keep passing once ids are opaque. Tests that pin allocation-id ORDER use literal ids and do not change. No new test is added beyond the replacement of an existing one.",
+          "criteria": [
+            "grep -rnE \"\\battempt_index\\b|rsplit_once\\('-'\\)|strip_prefix\\(\\\"alloc-\\\"\\)\" over tests/, crates/*/tests and test-only modules returns no hit outside the deleted-function's own removed tests (word-boundary: ReconcilerRuntime::attempt_index_for_alloc is kept by 02-02 per feature-delta.md section 3.5 and is exempt; its call sites in reconciler_runtime.rs, streaming.rs, quint_restart_generation.rs and quint_cid_lease.rs are not hits)",
+            "Every rewritten suite passes on metal before 04-03 changes the mint: the named packages run with --features integration-tests,kvm-tests -E over each rewritten file stem",
+            "tests lost 0: each removed attempt_index test is accounted as deleted with its production function, every other test maps to its rewritten body",
+            "placement-lint, conformance-lint and dst-lint exit 0"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+          "scenario_name": "Tests that parse an allocation id suffix or assert a literal minted id assert on rows, ordinals or opaque ids (feature-delta.md 3.5 last row)",
+          "files_to_modify": [
+            "crates/overdrive-sim/tests/integration/netns_density_node_admission.rs",
+            "crates/overdrive-sim/tests/integration/service_backend_projection.rs",
+            "crates/overdrive-sim/tests/integration/workload_gc_absent_intent.rs",
+            "crates/overdrive-control-plane/src/quint_stream_conformance/stream_snapshot.rs",
+            "crates/overdrive-control-plane/src/guest_network/quint_cid_lease.rs",
+            "crates/overdrive-control-plane/tests/acceptance/runtime_convergence_loop.rs",
+            "crates/overdrive-control-plane/tests/acceptance/streaming_submit.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/support.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+            "crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs",
+            "crates/overdrive-sim/src/invariants/view_write_through.rs",
+            "crates/overdrive-sim/src/invariants/svid_running_set.rs",
+            "crates/overdrive-sim/src/invariants/exit_event_observable_outcome.rs"
+          ],
+          "depends_on": [
+            "04-01"
+          ],
+          "effort_hours": 10
+        },
+        {
+          "id": "04-03",
+          "name": "Mint opaque ids from the tick nonce and delete the suffix machinery",
+          "tags": [
+            "@sizing-review-needed"
+          ],
+          "executor": "nw-software-crafter",
+          "description": "Crafter. AllocationId::mint(&TickNonce) becomes real (alloc- plus 32 lowercase hex of the 16 nonce bytes, 38 bytes, never fails); WorkloadLifecycle mints the one successor id from tick.nonce in both the Start and Restart arms; mint_alloc_id, next_allocation_attempt and AllocationId::attempt_index are deleted; restart_counts and the issued-generation entries keep their per-allocation meaning keyed by the opaque id. Not split further: minting and deleting the suffix machinery are one atomic single cut (a split would leave two id paths, which the single-cut rule forbids); it touches two production files (id.rs, workload_lifecycle.rs) and the test fallout was moved into 01-04, 04-02 and 04-04. The crafter does NOT regenerate goldens: it runs the DST corpus and the conformance lane, and RETURNS the flagged expectations (workload_lifecycle_trajectory.txt and any DST or conformance expectation that prints ids or pins entropy-derived values) as a list with the diff class (id text, shifted entropy value) for 04-04. The step commits with those expectations red for exactly that stated reason. No driver marker remains by this step (they came off in 02-01 and 03-01); this step only confirms the driver now also passes with opaque ids.",
+          "criteria": [
+            "a_minted_id_is_opaque_fixed_length_and_distinct_per_nonce (S4) passes with its marker removed (confirmed RED first); every_existing_literal_allocation_id_stays_valid stays green",
+            "allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_and_redeploy (S10) passes with its marker removed, including the id grammar assertion, creation-order listing, newest is Running and current, and head alloc_floor 13 after redeploy; the scenario drives submit_workload, delete_workload and the restart handler through run_server in-process (no spawned binary), with no production effect installed by hand: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(random_allocation_identity)'",
+            "The four #[quint_test] pins and the #[quint_run] of crates/overdrive-control-plane/src/quint_random_allocation_identity.rs pass with no should_panic remaining; the driver asserts UniqueIds on observed alloc_ids; cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(quint_random_allocation_identity)'",
+            "grep -rnE 'mint_alloc_id|next_allocation_attempt|\\battempt_index\\b|AllocationId::attempt_index|extract_job_id_or_unknown' crates returns nothing (word-boundary: ReconcilerRuntime::attempt_index_for_alloc, kept by 02-02, is a restart-budget display and is exempt, feature-delta.md section 3.5); no id is parsed or ordered anywhere in production (V-4 census repeated and recorded in the commit)",
+            "cargo run -p overdrive-sim --bin dst over the corpus: seeds reproduce bit for bit (twin run); every golden or expectation that fails is listed in the commit with its diff class (id text or entropy-shifted value) and handed to 04-04; the crafter regenerates none",
+            "Full-id OS names hold: cgroup scope, run-dir socket path and rootfs clone name for a 38-byte id are within their limits (covered by existing path-length tests; none added)"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/random_allocation_identity.rs",
+          "scenario_name": "S4 a_minted_id_is_opaque_fixed_length_and_distinct_per_nonce; S10 allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_and_redeploy",
+          "files_to_modify": [
+            "crates/overdrive-core/src/id.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-core/tests/acceptance/allocation_identity.rs (marker removal only)",
+            "crates/overdrive-control-plane/tests/integration/random_allocation_identity.rs (marker removal only)"
+          ],
+          "depends_on": [
+            "04-02"
+          ],
+          "effort_hours": 8
+        },
+        {
+          "id": "04-04",
+          "name": "Regenerate the DST and conformance goldens that print ids or pin entropy-derived values",
+          "executor": "nw-acceptance-designer",
+          "description": "Acceptance designer, test-support only, no production code. Regenerate exactly the expectations 04-03 returned as flagged (crates/overdrive-sim/tests/acceptance/fixtures/hydration_trajectory/workload_lifecycle_trajectory.txt and every DST or conformance expectation the corpus and the conformance lane flag), reviewed as a diff of id text and shifted entropy values only; an unexplained difference in any other part of a golden is a blocker returned, not regenerated. Closes the DST and conformance lanes after 04-03.",
+          "criteria": [
+            "Each regenerated golden differs from its predecessor only in allocation-id text and entropy-shifted values, shown in the commit; any other difference is returned as a blocker",
+            "cargo run -p overdrive-sim --bin dst over the corpus passes and a seed reproduces bit for bit (twin run); the Quint conformance lane passes",
+            "placement-lint, conformance-lint and dst-lint exit 0; no production file changes"
+          ],
+          "test_file": "crates/overdrive-sim/tests/acceptance/fixtures/hydration_trajectory/workload_lifecycle_trajectory.txt",
+          "scenario_name": "DST trajectory and conformance expectations regenerated for opaque ids",
+          "files_to_modify": [
+            "crates/overdrive-sim/tests/acceptance/fixtures/hydration_trajectory/workload_lifecycle_trajectory.txt",
+            "every other expectation flagged by 04-03"
+          ],
+          "depends_on": [
+            "04-03"
+          ],
+          "effort_hours": 4
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "approved",
+    "reviewer": "",
+    "approved_by": "nw-acceptance-designer-reviewer (round 3)",
+    "approved_at": "2026-12-29"
+  }
+}
