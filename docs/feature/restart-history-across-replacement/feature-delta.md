@@ -1,155 +1,248 @@
 # Feature delta: restart history across replacement
 
-Wave: DESIGN, propose mode. Status: **PROPOSED, nothing accepted.** Decisions D1, D2 and D3 await user approval (`.claude/rules/design.md`). Code anchors are verified at HEAD `95dce6333`; line numbers drift, names are the stable anchor. Builds on `docs/feature/random-allocation-identity/feature-delta.md` (ACCEPTED, mid-DELIVER; none of its decisions is amended or re-opened) and is independent of `docs/feature/terminal-alloc-retirement/feature-delta.md` (PROPOSED): it works with or without retirement and is what keeps the history when retirement lands.
+Wave: DESIGN, propose mode. Status: **PROPOSED, nothing accepted.** Decisions D1 to D7 await user approval (`.claude/rules/design.md`). The model check (§ Formal protocol model) and validation item V-1 have not run: the design is not ready for independent review until they do. Code anchors are read at HEAD `6d207ae52`; names are the stable anchor. Builds on `docs/feature/random-allocation-identity/feature-delta.md` (ACCEPTED, mid-DELIVER; none of its decisions is changed) and interacts with `docs/feature/terminal-alloc-retirement/feature-delta.md` (PROPOSED; § Interaction).
 
-ADRs (one decision each): ADR-0427 (D1), ADR-0428 (D2), ADR-0429 (D3). Amends on approval (dated amendment in ADR-0078, which is implemented): **ADR-0078** D1 postconditions and D2 builder contract. ADR-0105, ADR-0411 and ADR-0413 are unchanged. D3 amends nothing; it adds a rule to the operator renderer that ADR-0078 D5 introduced.
+ADRs (one decision each): ADR-0427 (D1), ADR-0428 (D2), ADR-0430 (D3), ADR-0431 (D4), ADR-0432 (D5), ADR-0429 (D7, independent). D6 is a requirement reading with no ADR unless the user rules otherwise. On approval ADR-0078 receives a dated supersession note for the parts ADR-0432 supersedes.
+
+## Wave: DESIGN / [REF] Requirements
+
+R1 every termination of an allocation of an incarnation is observable (crash, probe kill, operator restart, platform reclamation, rejected or failed launch, launch abandoned by a control-plane crash), none hidden, filtered or uncounted. R2 `describe` shows the current incarnation's restart count and termination history (cause, exit code or signal, timestamps, stderr tail where the driver gives one) to an approved bound, the count exact beyond it. R3 the history survives terminal-alloc-retirement, control-plane restart and a crash at any point of the restart path, with no loss, duplicate or double count. R4 correct under whole-row last-write-wins and under gossip: no shape a concurrent merge can silently discard. R5 fixed per-incarnation storage; crash-loop growth bounded without losing the count or the how-often signal. R6 explicit incarnation semantics (reset at delete-and-redeploy; fate at deletion). R7 guest-controlled text bounded and rendered safely. R8 production-drivable through `overdrive serve` and `overdrive deploy`.
+
+No requirement is contradictory. R1's wording "rejected launches" has one reading that needs a user ruling (D6).
 
 ## Wave: DESIGN / [REF] Premise (ground it)
 
-Production path: `overdrive serve`, `overdrive deploy <SPEC>`, the allocation reaches `Running`, it crashes (or is liveness-killed, platform-reclaimed, or restarted by `overdrive workload restart`), the exit observer or the stop path writes the terminal row, `WorkloadLifecycle::restart_outcome` (`overdrive-reconcilers/src/workload_lifecycle.rs`) emits `Action::RestartAllocation` through `restart_allocation_action` (the only constructor, with `Action::StartAllocation` in `fresh_outcome`), and the shim's `RestartAllocation` arm (`overdrive-control-plane/src/action_shim/mod.rs`, the arm that re-reads and fences the predecessor `prior_row`, requires it `Failed` or `Terminated`, then launches `spec.alloc`, a fresh id) writes the successor's rows.
+Production path: `overdrive serve`, `overdrive deploy <SPEC>`, the allocation reaches `Running`, it ends (crash through the exit observer, probe kill and operator stop through `StopAllocation`, platform reclamation through `ReclaimAllocation`, driver rejection and fail-closed paths in the `StartAllocation` and `RestartAllocation` arms, boot `close_lost_launches` for a `Pending` row), `WorkloadLifecycle` emits `RestartAllocation` or `StartAllocation` with the next ordinal, and the shim writes the successor's rows.
 
-Where the history is lost, read at HEAD, in the successor's three first-row creators in that arm:
+Read at HEAD:
 
-| First-row creator on the restart arm | Call at HEAD | Prior passed |
-|---|---|---|
-| `record_pending_launch` (the `Pending` launch record) | `existing` read at the successor key | none (key is new) |
-| `fail_closed_on_netns_provision` (provision failure) | `prior` argument | `None` |
-| the successor `Running` / `Failed` row (`build_alloc_status_row`) | final argument | `None`, even when a `Pending` row was just written |
+- Every terminal row reaches the store through `ObservationStore::write_alloc_lifecycle`, the documented sole authoring route (`ObservationWrite` has no allocation variant; both adapters `unreachable!` on the generic path). Non-test callers: `record_pending_launch`, `end_launch`, the three `fail_closed_*` helpers, the `FinalizeFailed`, `StartAllocation`, `RestartAllocation` and `StopAllocation` arms (`action_shim/mod.rs`), `action_shim/reclamation.rs`, `vm_reclamation_boot.rs` `close_lost_launches`, and `worker/exit_observer.rs` `handle_exit_event`.
+- `write_alloc_lifecycle` already installs the last-write-wins row and appends an immutable occurrence in one atomic mutation, evicting beyond 64 per allocation. The occurrence is keyed by allocation, has a `LogicalTimestamp` and no `stderr_tail`, and is deleted with the allocation by retirement.
+- `AllocStatusRow.last_terminated` and `restart_count` derive only from the superseded row at the same key (`CrashFacts::advance`). Allocation ids are never reused (ADR-0411), so a restart writes a new key with no prior row and the fields are never populated: `describe` shows `Restarts 0` and no `last terminated:` after a crash. No reconciler reads either field.
+- A launch refused by the guest-network pool writes no row and charges nothing (ADR-0338, accepted).
+- Wall clock: the shim has `tick.now_unix`; reclamation has an injected `clock`; the exit observer holds an injected `clock` only in its retry wrapper and passes none to `handle_exit_event`; `close_lost_launches` reads none (`state.clock` exists unused). VM crash rows carry `stderr_tail: None` (the VM exit watcher sets it so); that is a separate open problem and this design shows whatever the row holds.
 
-The restart arm holds the predecessor row before any effect and fences it terminal. DELIVER re-greps the callers of `build_alloc_status_row`; a first-row creator not in this table routes back to DESIGN.
+The state is reachable in a real deploy (crash a deployed workload, then `describe`); no `Sim*`-only state is involved. Prior art: ADR-0078's research (bounded record plus scalar; Nomad's ring is per node and non-gossiped; a last-N blob in a merged row is disqualified; a bounded append-only table with eviction by the row's own writer is approved).
 
-`build_alloc_status_row` derives `last_terminated` and `restart_count` only from its `prior` argument (`CrashFacts::advance`, `overdrive-core/src/traits/observation_store.rs`), so the successor starts at `restart_count = 0`, `last_terminated = None`. The shim already holds the predecessor row in hand (`prior_row`, read before any effect), so no extra store read is needed. The defect is encoded as a contract in `action_shim/replacement_acceptance.rs`: the fixture predecessor carries `restart_count: 6` and the test asserts the fresh successor has `restart_count == 0` and `last_terminated.is_none()` (two sites). `overdrive workload describe` renders `Restarts` and the `last terminated:` block from those row fields (`overdrive-cli/src/render.rs`, `render_last_terminated_detail`, the Service table), so the operator sees `Restarts 0` after a crash and recovery. No reconciler reads either field (V-1), so they are pure observation.
+### Inherited deferral re-tested
 
-No `Sim*`-only state is involved: the path is `serve` plus `deploy` with the real composition. The feature is production-drivable: crash a deployed workload, then `describe`.
-
-Prior art. ADR-0078's research (`docs/research/orchestration/crash-observability-under-lww-comprehensive-research.md`, its Findings 1 and 3 and the combined-candidate paragraph) records Kubernetes' `restartCount` as a scalar and Nomad's `Restarts` beside a bounded event ring. That research does not address a count carried across a replacement that gets a new identifier, so there is no verified precedent for D1; it follows from ADR-0078's own ruling that a crash must stay observable.
+ADR-0078 Alt-C rejected an append-only crash table "on cost and sequencing, not correctness", because "two additive fields close the gap with zero new primitives", and D7 item 1 set a revisit trigger. The premise is broken by ADR-0105 and ADR-0411 (the fields have no producer). The trigger is met by R2. The table is therefore taken, in the bounded form the research approved, as ADR-0427.
 
 ## Wave: DESIGN / [REF] Decisions (proposed)
 
-| Id | Decision | ADR | Amends |
+The recommended option of every decision below has no requirement violation; the alternatives' violations are in each ADR. Build cost is stated there and decided nothing. D2's recommendation is conditional on V-1.
+
+| Id | Decision | ADR |
+|---|---|---|
+| D1 | One immutable termination record per ended allocation, keyed (workload, ordinal), appended by the same store mutation that writes the allocation's first terminal row; the row gains `ended_at` | 0427 |
+| D2 | Terminations of the incarnation are counted from the ordinals on read; nothing stored | 0428 |
+| D3 | Keep the newest N records (proposed 10) and cap each record's `detail` and `stderr_tail` (proposed 4096 bytes each) | 0430 |
+| D4 | History is per incarnation; a new teardown stage retires the records at workload deletion | 0431 |
+| D5 | `AllocStatusRow` drops `last_terminated` and `restart_count`; one envelope version bump | 0432 |
+| D6 | Reading of R1: the history covers every ended allocation; a placement refused at guest-network admission creates no allocation and is not in it (ADR-0338 stands) | none |
+| D7 | The CLI neutralises control characters in workload- and driver-authored text where it renders it | 0429 |
+
+### D1 to D5 in one view
+
+Option set for where the history lives and how it is written, each against R1 to R8 (full text in ADR-0427): inherit two row fields at the first row of the replacement violates R1, R2, R4; derive at read from rows and occurrences violates R3 and exact count; one mutable per-workload row with counter and last N violates R4 and R3; records written by a separate call after the row violates R1 and R3; re-key the occurrence table violates R2, R3. Only immutable per-termination records appended in the row's own mutation have none. Count (ADR-0428): counter row violates R3, R4; stored sequence number violates R4; count of retained records violates R2 or R5; EventSeries run rows violate R4; derivation from ordinals has none given V-1. Retention (ADR-0430): EventSeries collapse violates R4; unbounded violates R5; last-1 violates R2; last-N immutable has none. Incarnation (ADR-0431): keep across redeploy violates R2 exactness and R6; leave at deletion violates R5 and R6; retire at deletion has none. Row fields (ADR-0432): keep both violates R2 (two sources, one a literal zero); remove has none.
+
+### D6: a request for a ruling, not a recommendation to exclude
+
+R1 says every termination of an allocation. ADR-0338 (accepted) decides that a placement the guest-network pool refuses writes no allocation row and charges no restart attempt, because it is a capacity race and no allocation exists. Options for the user:
+
+| Option | What it does | Requirement violations | Build cost |
 |---|---|---|---|
-| D1 | A replacement allocation's first row carries the crash history of the allocation it replaces: when the replaced allocation ran, a snapshot of it and a continued count; when it never ran, its own inherited history unchanged. Later rows forward it. The same-key recovery rule is removed; the `StartAllocation` arm forwards | 0427 | 0078 D1, D2 |
-| D2 | A restart is counted once, on the first row of the replacement of an allocation that ran (its `started_at` present); every cause counts; a fresh placement and a new incarnation start at zero | 0428 | 0078 D1 postcondition |
-| D3 | Workload- and driver-authored text is neutralised of terminal control characters and newline forgery where the CLI renders it; stored rows and the API stay verbatim | 0429 | none (adds) |
+| X1 | Write a charged `Failed` row for a refusal, so it is a termination | Reverses ADR-0338: a persistently full node exhausts the budget and finalises `BackoffExhausted` for a sound spec (a reachable failure); the count's denseness is unaffected | reverse an accepted ADR, new reason use, flip acceptances |
+| X2 | Record each refusal as its own non-allocation record beside the history, uncounted by ordinals | None against R1 read widely; adds a second record family, its bound and its retirement | a second family, a second bound, ADR-0338 amended in its consequences |
+| X3 | An allocation that never existed has no termination; the refusal stays a log event | None under the reading "every allocation that existed"; violates R1 under the reading "every refused or ended launch" | none |
 
-Options evaluated for D1: inherit at the first row (chosen); derive at read time and delete the fields; a workload-level history record; and, inside the chosen option, three rules for a replaced allocation that never ran (forward its inherited history, chosen; always snapshot it; snapshot it only when no ran crash is held, a live option for the user). Options for D2: count at replacement of an allocation that ran (chosen); count every replacement created; count at `Running` only; exclude operator restart and reclamation. Options for D3: neutralise at render time (chosen); sanitise at the capture seam; do nothing. Reasoning is in the ADRs.
+The design assumes X3, because R1's subject is "an allocation" and ADR-0338 records that nothing depends on a refusal's occurrence. This is the user's reading to confirm: if R1 includes refused placements, X2 is the option without violations and D6 becomes a decision with an ADR. Not filed, not deferred: it is scope the user rules on.
 
-D3 is an independent proposal. It addresses an exposure that exists today on the current terminal row's text; D1 adds three sinks to the same exposure but does not need D3 to ship. Cost of D3: one function in the CLI crate and one render acceptance. The alternative is to leave the exposure.
+### D7
 
-Consequence of D1 and D2 the user rules on: a failed first launch followed by a successful retry shows `Restarts 0` and no `last terminated:` block, where ADR-0078's same-key rule showed `Restarts 1` and the rejection. The option that keeps the rejection visible (snapshot a never-ran allocation only when no ran crash is held) is in ADR-0427.
+Unchanged in decision from the earlier proposal; its sink list now names the termination-history renderer in place of the `last terminated:` block (ADR-0429). Violations of not doing it: R7. Cost: one function and one render acceptance.
 
 ## Wave: DESIGN / [REF] Interface contracts
 
-### 3.1 `overdrive-core`: `CrashFacts`
+### 3.1 `overdrive-core`: records, row, accessor
 
-`CrashFacts` (`traits/observation_store.rs`) keeps its two fields and becomes two pure constructors in place of `advance`:
+Constants (`overdrive-core`, observation module): `TERMINATION_RECORDS_PER_WORKLOAD: usize = 10`; `TERMINATION_TEXT_MAX_BYTES: usize = 4096`. Both are proposed values for the user's approval.
 
-- `CrashFacts::forward(prior: Option<&AllocStatusRow>) -> CrashFacts`. `None` gives `last_terminated: None, restart_count: 0`. `Some(p)` returns `p`'s two fields verbatim. No snapshot, no increment: it is the rule for every row after an allocation's first.
-- `CrashFacts::replace(predecessor: &AllocStatusRow) -> CrashFacts`. `#[must_use]`, pure.
-  - Precondition: `predecessor` is the terminal row the new allocation replaces. The builder's only producer of a prior with a different `alloc_id` is the fenced `RestartAllocation` arm, which requires the predecessor `Failed` or `Terminated` before any call. Behaviour for a non-terminal `predecessor` is not specified and is outside the test universe.
-  - Postcondition, `predecessor.started_at.is_some()` (it ran): `last_terminated == Some(<verbatim snapshot of predecessor>)` (the same private snapshot constructor, same field set, `terminated_at` = the predecessor's `updated_at`; the predecessor's own `last_terminated` is not nested, depth stays 1); `restart_count == predecessor.restart_count + 1`, saturating at `u32::MAX` (a guarantee, not a tested universe).
-  - Postcondition, `predecessor.started_at.is_none()` (it never ran): the result equals `forward(Some(predecessor))`. The predecessor's inherited `last_terminated` and count pass through; nothing is snapshotted and nothing is counted.
-  - Invariant: the two fields change together or not at all. Both advance on the replacement of an allocation that ran and neither advances otherwise. `last_terminated` never describes the row that carries it (ADR-0078 D1): it describes the last ran allocation that was replaced.
-- `advance` and its `terminal -> non-terminal` snapshot/increment, and the operator-stop and reclamation paragraphs of its rustdoc, are deleted (single cut; no allocation key is superseded from terminal, since ids are never reused, ADR-0411, and every id is minted above every existing row and every key the View reserves: `next_allocation_attempt`). The `is_terminal` predicate stays.
+`TerminationRecordV1` (public payload; `pub type TerminationRecord = TerminationRecordV1`; envelope `TerminationRecordEnvelope::V1` per ADR-0048, not re-exported from the crate root; archive and decode through `archive_for_store` and `from_store_bytes`):
 
-The row layout, `LastTerminated`, `AllocStatusRow` fields, envelope and every `ObservationStore` implementer are unchanged. No wire, OpenAPI or CLI-argument change: `describe` already renders the two fields.
-
-### 3.2 `overdrive-control-plane`: the row builder's derivation rule
-
-`build_alloc_status_row` (`pub(crate)`, `action_shim/mod.rs`) derives the two fields from its `prior` argument by this rule, and takes no `CrashFacts` from callers (ADR-0078 D2's rule stands):
-
-- `prior` is `None`: `forward(None)`.
-- `prior` carries the row's own `alloc_id`: `forward(prior)`, whatever its state. No row of one key is ever re-snapshotted or recounted.
-- `prior` carries a different `alloc_id`: it is the replaced predecessor and the facts are `replace(prior)`.
-
-The derivation is by the id comparison, so a caller cannot declare the wrong case; the argument type, the call-site spelling and the module split are the crafter's (internal structure). Every other field of the row is byte-identical to today's output for the same arguments. The `ordinal` and `updated_at` arguments stay separate required arguments and are never taken from a predecessor: the stamp base is the same-key row in hand, if any; the ordinal is the action's for a first row. `fail_closed_on_netns_provision` takes its stamp base and its ordinal from `prior` only when `prior.alloc_id` equals its `alloc_id`; today's `prior.map_or(ordinal, |row| row.ordinal)` would otherwise stamp the predecessor's ordinal on the successor.
-
-Relation to `random-allocation-identity` section 3.4: that section describes the two fields as derived from the superseded row, which is the same-key case. Under D1 the `prior` of a first row may be a predecessor with a different id. Its rule for `ordinal`, `updated_at` and the other forwarded fields is unchanged, and that accepted feature is not amended.
-
-The `alloc.restart.observed` event fires when the derived count exceeds the passed `prior`'s count, which is now on the successor's first row (a `Pending` row, not a recovered one). It fires at row construction, so it fires at most once per counted row written; a first-row write that fails or returns `Ok(None)` and is then re-issued builds the row again and can fire it again. It is a log event, not the count. Its message states that a replaced allocation had run and names the successor and the replaced allocation; the event name is unchanged.
-
-Prior passed by write on the `RestartAllocation` arm, for every row of the successor key:
-
-| Write | `prior` passed | Facts |
+| Field | Type | Meaning |
 |---|---|---|
-| `Pending` launch record (the successor key is new: ids are minted above every row) | predecessor `prior_row` | `replace` |
-| provision-failure row | predecessor `prior_row` | `replace` |
-| final `Running` / `Failed` row after a `Pending` write | the `Pending` row | `forward` |
-| final row, no `Pending` row because there is no guest transport | predecessor `prior_row` | `replace` |
+| `workload_id` | `WorkloadId` | owner; part of the key |
+| `ordinal` | `AllocationOrdinal` | the ended allocation's ordinal; part of the key; not on the wire |
+| `alloc_id` | `AllocationId` | the ended allocation |
+| `node_id` | `NodeId` | the row's node |
+| `state` | `AllocState` | `Failed` or `Terminated` only |
+| `reason` | `Option<TransitionReason>` | the row's typed cause, verbatim |
+| `detail` | `Option<String>` | the row's `detail`, end-kept, at most `TERMINATION_TEXT_MAX_BYTES` |
+| `terminal` | `Option<TerminalCondition>` | the row's terminal claim at the first terminal write |
+| `stderr_tail` | `Option<String>` | the row's `stderr_tail`, end-kept, at most `TERMINATION_TEXT_MAX_BYTES` |
+| `text_truncated` | `bool` | true iff `detail` or `stderr_tail` was shortened |
+| `started_at` | `Option<UnixInstant>` | the row's `started_at`; `None` when the allocation never reached `Running` |
+| `ended_at` | `UnixInstant` | the row's `ended_at` |
 
-Stamp base and ordinal are as at HEAD: a first row has no stamp base (tick only) and takes the action's ordinal; the final row after a `Pending` write takes the `Pending` row's `updated_at` and its ordinal (equal to the action's). A same-key state that no writer produces (a terminal `existing` at the successor key, a duplicate dispatch) forwards, and a non-terminal duplicate writes no row (`Ok(None)`), as at HEAD.
+`TerminationRecord::from_ended_row(row: &AllocStatusRow) -> Result<TerminationRecord, TerminationRecordError>`: pure, return-only. Precondition: `row.state.is_terminal()`. Postcondition: the fields above, text shortened as stated. Error: `NotTerminal`, `MissingEndTime`.
 
-`ended_launch_row`, the identity-failure and superseded-launch endings, and boot `close_lost_launches` (`abandoned_launch_row`) pass the `Pending` row: `forward`. They set `started_at` to `None`, so the launch they end never counts as ran. The exit observer, `FinalizeFailed`, `StopAllocation`, reclamation, and the mTLS-install and guest-activation fail-closed writers supersede a row of their own key: `forward`, unchanged; the last two forward `running_row.started_at`.
+`AllocStatusRow` (ADR-0432): removes `last_terminated: Option<LastTerminated>` and `restart_count: u32`; adds `ended_at: Option<UnixInstant>`. One `AllocStatusRowEnvelope` version bump per ADR-0048's procedure; the previous version converts with `ended_at = None`. `LastTerminated`, `CrashFacts` and the snapshot constructor are deleted. `AllocState::is_terminal` stays.
 
-`StartAllocation` arm: unchanged arguments; `forward` (a fresh placement has no predecessor, D2).
+`ObservationStore` gains two methods (required, no default; every implementer is touched, about twenty):
 
-Crash points and re-issue: the facts are a pure function of the predecessor row the shim holds and are written in the first row. A crash before the first row writes nothing; the next evaluation re-issues from the same terminal current row and recomputes the same values. A crash after the first row leaves that row current, and nothing replaces it until it ends terminal. A replacement is created only from a terminal current row, and the successor's first row is written once, so one predecessor yields one increment on any path that leaves a row.
+- `async fn workload_terminations(&self, workload_id: &WorkloadId) -> Result<Vec<TerminationRecord>, ObservationStoreError>`. Read-only. Returns the workload's retained records ordered by ordinal ascending, at most `TERMINATION_RECORDS_PER_WORKLOAD`. A workload with none returns an empty vector. An undecodable record is skipped with one `observation.row.skipped` warning (the asymmetry of ADR-0048: observation rows skip). It is also the read the deletion stage hydrates from.
+- `async fn retire_workload_terminations(&self, workload_id: &WorkloadId) -> Result<(), ObservationStoreError>`. Deletes every record of the workload in one mutation. Idempotent: no record is `Ok(())`. Emits no subscription event.
 
-Documentation: correct every rustdoc and comment that names `advance` or the same-key rule, including the `alloc.restart.observed` message and the `Restarts` column description in `render.rs`.
+`write_alloc_lifecycle` contract, extended (signature unchanged), in one atomic mutation with the row and its occurrence:
 
-### 3.3 Reuse analysis and contract shapes
+- Postcondition, newly-terminal write (`current.state.is_terminal()` and the superseded row is absent, non-terminal or unreadable, and the write dominates): exactly one record `TerminationRecord::from_ended_row(&current)` is present at key `(workload, ordinal)` afterward. If a record already exists at that key it is left unchanged. Then, if the workload holds more than `TERMINATION_RECORDS_PER_WORKLOAD` records, the lowest ordinals beyond the bound are deleted.
+- A terminal-to-terminal write, a non-terminal write and a non-dominating write leave the record set unchanged.
+- Precondition on the row: `ended_at.is_some()` iff `state.is_terminal()` for a write that appends a record; a non-terminal row never carries `ended_at`. A violation returns `ObservationStoreError::EndTimeMismatch { alloc_id }` and writes nothing. A terminal-to-terminal write forwards the stored row's `ended_at` and is not subject to the first clause.
+- Invariant: no terminal row of an allocation exists in the store without its record in the same committed state, except after retirement of the workload's records (ADR-0431) or eviction beyond the bound (ADR-0430).
+
+Writers: every terminal writer supplies `ended_at` from its injected clock: the shim arms from `tick.now_unix`, reclamation from its `clock`, `handle_exit_event` from the `clock` its caller already holds (the clock is threaded to it), `close_lost_launches` from `state.clock`. `build_alloc_status_row` takes `ended_at` as a required argument beside `started_at`; `FinalizeFailed` and every terminal-to-terminal writer forward the prior row's value. The exit observer, `close_lost_launches` and the launch-ending helpers write `ended_at` and nothing else new; no other field of any row changes.
+
+### 3.2 `overdrive-core`: the count
+
+`IncarnationTerminations` (pure, return-only; no store access):
+
+- `terminations(first_ordinal: AllocationOrdinal, current: Option<&AllocStatusRow>) -> u32`: `0` for `None`; else `(current.ordinal - first_ordinal) + u32::from(current.state.is_terminal())`, saturating.
+- `restarts(first_ordinal, current) -> u32`: `terminations` minus one when `current` is terminal, never below zero.
+
+`first_ordinal` is `max(floor, 1)` for the head's `alloc_floor` (random-allocation-identity § 3.3); `current` is the in-scope row of the highest ordinal. Precondition (V-1): ordinals of the incarnation are dense from `first_ordinal` and every row below `current` is terminal. Behaviour when the precondition does not hold is not specified; it is what the model check and V-1 exclude.
+
+### 3.3 Wire and CLI (`overdrive-control-plane/src/api.rs`, `overdrive-cli`)
+
+`AllocStatusResponse` gains `terminations: TerminationHistoryBody` (serde default, always present):
+
+- `count: u32` terminations of the current incarnation; `restarts: u32`.
+- `retained: Vec<TerminationRecordBody>` oldest first, at most `TERMINATION_RECORDS_PER_WORKLOAD`, each: `alloc_id`, `state` (`AllocStateWire`), `reason`, `detail`, `terminal`, `stderr_tail`, `text_truncated`, `started_at`, `ended_at`. The ordinal is not on the wire (random-allocation-identity ruled it off).
+
+`AllocStatusRowBody` drops `restart_count` and `last_terminated`; `LastTerminatedBody` is deleted; `api/openapi.yaml` is regenerated. The handler computes `terminations` from the head floor, the in-scope rows it already reads, and `workload_terminations`. A Job and a Service both carry it. `restart_budget` (the reconciler's attempt budget, a different quantity, ADR-0078 D3) is unchanged.
+
+`overdrive workload describe`: a summary line states `Restarts` and `Terminations`; a block `Termination history` lists the retained entries newest first, each with end time, state, reason text, exit code or signal when the reason carries one, `detail` when present, and the `stderr_tail` lines, with a note `(showing K of N)` when `count` exceeds `retained.len()` and a marker on a truncated entry. The per-row `Restarts` column and the `last terminated:` block are removed. All entry text is rendered through ADR-0429's neutraliser (D7). Exact layout is the crafter's.
+
+### 3.4 Deletion stage (`overdrive-core` `aggregate/lineage.rs`, `overdrive-reconcilers`)
+
+`TeardownStage::RetiringTerminationHistory`, last in `DECIDED_STAGES`. `DeletionFacts` gains `terminations_held: bool`, observed from `workload_terminations` through the `ObservationStore` already in `HydrationContext`. `stage_satisfied` is `!terminations_held`. While it remains and every earlier stage is satisfied, `plan_teardown` emits `Action::RetireTerminationHistory { workload_id, correlation }`, paced like the other stage actions. The shim executor calls `retire_workload_terminations`; a store error returns `ShimError` and the paced retry re-emits. `Action::CompleteWorkloadDeletion` is emitted only when no stage remains. The stage is recomputed from observation each tick, never persisted.
+
+### 3.5 Reuse analysis and contract shapes (§ effect isolation)
 
 | Component | Existing alternative | Verdict | Contract shape, universe, assertion |
 |---|---|---|---|
-| `CrashFacts::replace` / `forward` | `advance` (same module) | extend: two constructors replace one; `from_superseded` reused | pure-function; universe: terminal predecessors, ran or not, carrying inherited facts or not; proptest asserts the two fields change together and the snapshot is verbatim and depth 1 |
-| `build_alloc_status_row` | itself | extend: derivation rule | bounded-change: one row; shim acceptance asserts the first row's two fields, that later rows forward them, and that every other field is as before |
-| `RestartAllocation` arm first-row writers | itself | extend: pass the held predecessor | bounded-change: the successor's key only; the predecessor row is byte-unchanged (existing assertion in `replacement_acceptance.rs`) |
-| control-character neutraliser (D3) | none | new, CLI crate | pure-function over any string (return-only, no effect); universe: arbitrary strings including every C0, DEL and C1 character, CRLF and lone CR, LF; proptest asserts no ESC or control character other than tab in the output (and no LF for the single-line form), non-control input unchanged; render acceptance asserts it is applied at each sink |
-| `describe` renderers, wire body, API | `render_last_terminated_detail`, `LastTerminatedBody` | reuse; D3 applies the neutraliser at their interpolations | none added to wire |
-| restart budget | `WorkloadLifecycleView.restart_counts` | not touched; the row count is a separate observation (ADR-0078 D3) | single authority stays in `WorkloadLifecycle` (ADR-0087) |
-| a workload-level history record | none | not created (ADR-0427) | |
+| termination record family | `alloc_lifecycle_occurrences` (alloc-keyed, 64, no wall time or stderr, retired with the alloc) | new family, no existing alternative: wrong key, bound and lifetime | bounded-change inside `write_alloc_lifecycle`: universe = {alloc row, its occurrence, the workload's record set}; store conformance asserts the record-set delta of each write is one of {none, add one, add one and evict oldest} |
+| `write_alloc_lifecycle` | itself | extend | bounded-change, as above; adapter equivalence test drives both adapters through one sequence |
+| `TerminationRecord::from_ended_row`, `IncarnationTerminations` | none | new | pure-function; proptest over rows and ordinals |
+| `AllocStatusRow`, `build_alloc_status_row` | itself | extend: remove two fields, add `ended_at` | pure-function (builder); shim acceptance asserts every other field is as before |
+| `workload_terminations` | `alloc_status_rows`, `alloc_lifecycle_occurrences` | new read accessor, read-only | pure read; no write method on the read path |
+| `retire_workload_terminations`, teardown stage and action | `plan_teardown` stages, `CompleteWorkloadDeletion` | extend | bounded-change: the workload's record set only; idempotent |
+| `describe` handler and renderer | `in_scope_alloc_rows`, `render_last_terminated_detail` | reuse the scope read; replace the renderer | pure-function (render) |
+| neutraliser (ADR-0429) | none | new, CLI crate | pure-function |
+| restart budget (`restart_counts`) | n/a | untouched | single restart authority stays in `WorkloadLifecycle` (ADR-0087) |
 
-### 3.4 Observable behaviour (acceptance criteria, behavioural)
+C4, component level of the changed subsystem:
 
-- After a crash and the replacement reaching `Running`, `describe` for the workload shows `Restarts` one higher than the crashed allocation's, and a `last terminated:` block with the crash's reason, exit code and stderr tail.
-- Three consecutive crashes give `Restarts 3` on the running allocation, with `last terminated:` naming the third crash.
-- A replacement of an allocation that never reached `Running` (driver-rejected start, provision failure, a launch abandoned at boot, a `Pending` launch reclaimed) neither raises `Restarts` nor changes `last terminated:`: both stay as the replaced allocation carried them. After a crash, a rejected replacement and a third allocation, `Restarts` is still one and `last terminated:` still names the crash. A failed first launch followed by a successful retry shows `Restarts 0` and no `last terminated:` block.
-- A successor that reached `Running` and then failed closed (mTLS install, guest activation) counts when it is replaced. This includes a guest that exits before its command is released (`VmGuestExitedBeforeCommand`): its `Running` row is written with `started_at` before mTLS install and guest-network activation, and `fail_closed_on_guest_network_activation` carries `running_row.started_at` into the failed row, so "ran" holds for it.
-- Operator `workload restart` and platform reclamation of an allocation that ran raise `Restarts` by one each.
-- After `workload delete` and redeploy, or a fresh placement, `Restarts` is 0 with no `last terminated:` block.
-- The value, and the last ran crash's detail, survive retirement of every predecessor row.
-- D3, if approved: no control character other than tab, and no guest-authored line beginning at a platform field's indent, reaches the operator's terminal from row or event text in `workload describe`, the Job failure summary or the Service deploy failure block.
+```mermaid
+C4Component
+  title Termination history: writers, store and readers
+  Container_Boundary(cp, "overdrive serve") {
+    Component(writers, "Terminal writers", "shim arms, exit observer, reclamation, boot closer", "End allocations through the sole write route")
+    Component(store, "ObservationStore", "write_alloc_lifecycle", "Writes row, occurrence and termination record in one mutation")
+    Component(plan, "WorkloadLifecycle", "reconciler", "Issues ordinals; retires history at deletion")
+    Component(api, "alloc status handler", "HTTP", "Counts from ordinals and reads retained records")
+  }
+  Container(cli, "overdrive CLI", "workload describe", "Renders history through the neutraliser")
+  Rel(writers, store, "ends allocations through")
+  Rel(plan, store, "retires termination history in")
+  Rel(api, store, "reads records and rows from")
+  Rel(cli, api, "requests allocation status from")
+```
+
+### 3.6 Pinned conformance projection
+
+The model's variables project from: allocation rows from `alloc_status_rows()` (state class); retained records from `workload_terminations(workload)`; the floor from `read_head`'s `alloc_floor`; the derived count from the handler's pure `IncarnationTerminations` over those. The Quint driver drives the store through `write_alloc_lifecycle`, `retire_workload_terminations` and the teardown planner through their production entry points; no `Sim*` adapter feeds a projected variable.
+
+## Wave: DESIGN / [REF] Observable behaviour (acceptance criteria)
+
+- After a crash and the replacement reaching `Running`, `describe` shows `Restarts` one higher and a history entry for the crash with its reason, exit code or signal, end time and stderr tail where the driver gave one.
+- Three crashes give `Restarts 3`, `Terminations 3` and three entries. After more than ten, `Terminations` is the exact count, ten entries show, and the note names the shortfall.
+- A launch rejected by the driver, a provision failure, a fail-closed install and a launch abandoned at boot each add one entry and one termination; a failed first launch followed by a successful retry shows `Restarts 1` and the rejection in the history.
+- Operator `workload restart`, a probe kill, platform reclamation and an operator stop each add one entry. A job that completes adds one.
+- A terminal-to-terminal re-stamp adds no entry. Two terminal writers racing to end one allocation leave exactly one entry.
+- The count and entries survive retirement of every old allocation row, a control-plane restart and a crash at any point of the restart path.
+- After `workload delete` and redeploy, `Restarts` and `Terminations` are 0 and the history is empty; after deletion completes the workload holds no record.
+- Text in an entry is capped and flagged; with D7, no control character other than tab reaches the terminal from entry text.
+- A placement refused at admission adds no entry and does not change the count (D6, X3).
 
 ## Wave: DESIGN / [REF] Lifecycle Gate Ownership
 
-Not applicable: no gate is added, removed or moved. The change adds two row facts written inside the existing first-row write of a restart; `Pending`, `Running`, terminal and every transition owner keep their meaning, and the shim's predecessor fence (`Failed` or `Terminated`, `allocation_attempt_transition` Ready) is unchanged.
+| Signal or state | Owning component | Promise it makes | Inputs that may gate it | States it must not gate |
+|---|---|---|---|---|
+| allocation terminal row | the ending writer through the store | the allocation has ended | the writer's own cause | none new |
+| termination record | `write_alloc_lifecycle` | this allocation's first end is recorded | the row and its prior | allocation state, restart budget |
+| workload deletion completion | `WorkloadLifecycle` teardown | the workload holds no state | the stage set | existing stage meanings |
+
+### Gate G-1: `RetiringTerminationHistory`
+
+- **Existing evidence:** ADR-0383 and ADR-0384 (deletion completes when no stage remains); `plan_teardown` and `stage_satisfied` (`overdrive-reconcilers/src/workload_lifecycle.rs`), `Action::CompleteWorkloadDeletion` to `complete_workload_deletion::dispatch` in the shim.
+- **Owner:** the `WorkloadLifecycle` teardown planner.
+- **Promise:** when `CompleteWorkloadDeletion` is emitted, the workload holds no termination record.
+- **Affected state:** deletion completion only.
+- **Failure projection:** a store error is a `ShimError` and a paced re-emission; a duplicate action is idempotent; a cancelled action is re-decided next tick; a disconnect leaves the stage remaining and it is re-decided from observation after restart. A record that a late terminal write adds is impossible: the stage runs only after `EndingAllocations` is satisfied and every later write of an ended allocation is terminal-to-terminal.
+- **Explicitly unaffected:** allocation states, restart budget, `describe` of a live workload, address release, volume erase, service purge.
+- **Ordering:** after every existing stage, before completion; consumes the existing teardown pacing schedule, no new deadline.
+- **Counterexample:** retire before `EndingAllocations` is satisfied: a running allocation ends afterwards and its record outlives deletion, then appears in the redeclared workload's history.
+- **Evidence lane:** Quint model and a seeded `overdrive-sim` invariant over the teardown trajectory; a store conformance test for idempotent retirement; no kernel behaviour is claimed.
+
+Required boundary scenarios: gate available (stage satisfied, completion follows); store unavailable (typed error, paced retry, deletion does not complete); unrelated states (allocation states and budget unchanged); late terminal write (cannot add a record after retirement); control-plane restart mid-stage (re-decided); feature absent (no record family: the pre-feature path is unchanged only before D1 lands, the stage is the last to land).
 
 ## Wave: DESIGN / [REF] Formal protocol model
 
-Not applicable, with evidence: no ordering, owner or crash point is added. The two facts are a pure function of one immutable terminal row already read before any effect, written in the first row of the successor, which is the one write the accepted `random-allocation-identity` spec already models (crash points c2 before and c3 after the first row). A re-issue after c2 recomputes from the same predecessor and no row exists to double-count; after c3 the first row is durable and current. Safety of the count is covered by a proptest on `replace`/`forward` and the shim acceptance. If the user wants the count modelled, the proposal is: add a per-row count variable, one invariant (the current row's count equals the number of ran-and-replaced allocations in its chain) and one hazard (first row built without its predecessor) to `specs/quint/random-allocation-identity/`; cost one invariant, one hazard check, about 10 s in CI; it prevents a regression that the shim acceptance already pins. Not proposed as default (`design.md` § "No unrequested scope"). No Quint dispatch is needed.
+Required: this design adds a multi-writer, crash-sensitive write rule (many writers can end one allocation concurrently; a record must appear exactly once per ended allocation, atomically with its row) and a deletion stage, and its count relies on the mint and fence of another protocol. **Dispatch request for `quint-modeler`** (not modelled in this pass; checks unrun; decision ids D1 to D4):
+
+- Directory `specs/quint/termination-history/`: specs, `checks.toml`, `hazard/`, `evidence/`, `README.md`. It imports the mint and fence rules of `specs/quint/random-allocation-identity/` or restates them at the same abstraction.
+- Execution model (README assumption): one atomic step of the store is one `write_alloc_lifecycle` mutation (row, occurrence, record, eviction); one evaluation of `WorkloadLifecycle` mints at most one ordinal and issues one launch; a launch completes asynchronously into a Pending, Running, Failed or Terminated row; the environment may crash after the ordinal is issued and before the first row, after the first row, and between any two store mutations; boot ends Pending rows and reclaims non-terminal ones.
+- Actions: `Evaluate`, `WriteFirstRow` (Pending or direct terminal), `Run`, `EndBy(source)` for source in {exit observer, stop, probe kill, reclaim, boot launch closer, driver rejection, fail-closed}, `Restamp` (terminal-to-terminal), `CrashAndBoot`, `DeleteBegin`, `RetireHistory`, `DeleteComplete`, `Redeclare`. Writers race: `EndBy` may be enabled for two sources on one allocation.
+- Invariants: `ExactCount` (the derived count equals a ghost tally of ended allocations of the incarnation); `NoHiddenTermination` (every ended allocation is in the retained set or older than the retained window and counted); `WindowIsNewest` (retained records are the newest min(N, count)); `Bounded` (retained at most N); `OneRecordPerAllocation`; `RecordIffEnded` (a terminal row exists only with its record, outside retirement and eviction); `DenseOrdinals` and `LowerAllocationsEnded` (the preconditions of D2); `IncarnationScoped` (after `Deleted` no record exists and after `Redeclare` the count is 0). Liveness: a deletion eventually completes, given fair Overdrive actions only (ticks, retire, store); no fairness on guests or operators.
+- Hazard variants, one per decision: D1 `bugRecordInSeparateStep` (crash between row and record breaks `RecordIffEnded`); D2 `bugCountFromRetained` and a mint that skips an ordinal (break `ExactCount`); D3 `bugNoEviction` (breaks `Bounded`); D4 `bugCompleteBeforeRetire` (breaks `IncarnationScoped`); D6 `bugRefusalWritesRow` expected to break the ADR-0338 invariant `I_CAPACITY_WAIT_NEVER_EXHAUSTS` only if the user rules X1.
+- Named runs (each a `[[check]]`, `backend = "evaluator"`, `expect = "holds"`): `CrashLoopBeyondWindowKeepsCount`, `FailedLaunchThenRetryCounted`, `BootAbandonedLaunchRecorded`, `OperatorRestartRecorded`, `PlatformReclamationRecorded`, `RestampAddsNoRecord`, `RaceExitVsStopOneRecord`, `CrashBeforeFirstRowNoPhantom`, `DeleteRedeployResetsHistory`, `ProbeKillRecorded`; plus one exhaustive safety check on the main module.
+- Assumptions to discharge: the store mutation is atomic (redb transaction, Tier-3 real-store test of a crash between statements is not needed: one transaction); sole write route (V-2, held); a terminal writer has a wall clock (V-3, held).
+- Cost budget: one spec, ten evaluator runs, one exhaustive check, four to five hazards, all `ci = true`, expected under two minutes each.
 
 ## Wave: DESIGN / [REF] Validation items
 
 | Id | Claim | Class | Status |
 |---|---|---|---|
-| V-1 | no reconciler or other consumer branches on `restart_count` or `last_terminated` | not contract-shaping | **Held**: non-test readers are the builder, `handlers.rs`, `api.rs`, `render.rs`, and the `describe` helper of `overdrive-sim/src/invariants/exit_event_observable_outcome.rs`, which renders both fields into its trace text only; `overdrive-reconcilers` reads only the View's own `restart_counts`. DISTILL checks whether a trace golden (`hydration_trajectory_golden.rs`) carries the rendered values |
-| V-2 | every terminal writer forwards `started_at`, so "ran" is readable from the predecessor (D2) | contract-shaping (D2) | **Held**, read at HEAD: exit observer (`prior.started_at`), `StopAllocation` (`prior_started_at`), reclamation (`prior_row.started_at`), `FinalizeFailed` (`prior_started_at`), mTLS-install and guest-activation fail-closed (`running_row.started_at`; the `Running` row sets `started_at` before either runs). `ended_launch_row` / `abandoned_launch_row` and `fail_closed_on_netns_provision` set `None` by design (the launch never ran). A terminal writer found that drops it routes back to DESIGN |
-| V-3 | no writer puts a non-terminal row over a terminal row at one key, so the removed rule has no producer | contract-shaping (a hit changes the `StartAllocation` arm contract) | **Held**. The reconciler mints ids above every row and every key the View reserves (`next_allocation_attempt`); the writers of an existing key (exit observer, stop, reclamation, `FinalizeFailed`, the fail-closed writers, the launch endings) each write a terminal or the same state over their own key. DELIVER repeats the grep; a hit routes back to DESIGN |
+| V-1 | The allocations of an incarnation are ordinals `first_ordinal` to current without gaps, and every one below the current has ended, on every production path (fresh placement after an operator stop, restart, platform reclamation, generation replacement, a `Suspended` or `Draining` row, a refused placement that issued an ordinal, a retry after a crash before the first row) | **contract-shaping (D2)**: falsified, D2 and ADR-0428 return to the user | **Open. The user runs this before approval**: read the mint and fence in `workload_lifecycle.rs` (`start_decision`, `current_alloc`, the candidate rules) against `AllocState::Suspended` and `Draining`, then the model check of § Formal protocol model with the `DenseOrdinals` and `LowerAllocationsEnded` invariants |
+| V-2 | Every terminal row passes through `write_alloc_lifecycle` | contract-shaping (D1) | **Held**: type-level absence of an allocation write variant, `unreachable!` arms in both adapters, 12 non-test callers listed in § Premise |
+| V-3 | Every terminal writer can obtain a wall-clock `UnixInstant` | contract-shaping (D1, the `ended_at` row field) | **Held**: shim `tick.now_unix`; reclamation `clock.unix_now()`; exit observer holds the injected clock in its retry wrapper; boot closer `state.clock`. Threading the clock into `handle_exit_event` and `close_lost_launches` is internal structure |
+| V-4 | An allocation left `Running` by `Withdrawn` or `FailStopped` activation is ended later by a terminal write (stop, exit observer, boot reclamation) | not contract-shaping | **Held in part**: a stop or restart supersedes through `StopAllocation`; a VMM exit writes through the exit observer; at boot `ReclaimAllocation` ends a non-terminal row. Shutdown-left rows rely on boot reclamation; DELIVER re-traces |
+| V-5 | Every producer of a `TransitionReason` string payload bounds it, or the record constructor does | not contract-shaping | **Open**: VM boot console and diagnostic text are bounded to five lines; `DriverInternalError.detail` and similar host text have no cap in tree. If any producer is unbounded, add the cap at the producer (a DELIVER finding, not a contract change) |
+| V-6 | No consumer branches on `restart_count` or `last_terminated` | not contract-shaping | **Held** at HEAD (builder, handler, api, render, the sim invariant helper that renders them into trace text); DISTILL checks trace goldens |
 
-No contract-shaping item is open. No kernel behaviour is claimed; no `vendors/linux` citation applies.
+## Wave: DESIGN / [REF] Interaction with terminal-alloc-retirement
+
+Termination records are not allocation rows or occurrences and are not named by `retire_allocations`: they survive retirement of every allocation row (R3). If retirement lands, `TeardownStage::RetiringAllocations` and `RetiringTerminationHistory` are two adjacent stages; the later feature to land orders them. If the proposed removal of the floor lands, `first_ordinal` is 1 and § 3.2 changes by that one expression. Neither feature is amended by this one.
 
 ## Wave: DESIGN / [REF] Budgets
 
-Hot path: none. The shim already holds the predecessor row. Per restart the added CPU is one snapshot construction (a clone of one `LastTerminated`) in `replace`, then one clone of the forwarded block in each later builder call of the successor (its `Running` or ending row, and the exit observer, `FinalizeFailed`, stop or reclamation row that ends it): about two to three clones per restart, never per evaluation or per request.
+Hot path: none. A terminal write happens per termination (lifecycle path, bounded by the restart ceiling and operator actions). It adds, inside the transaction that already writes the row and occurrence, one record insert, one prefix scan of at most N+1 records and at most one delete; no extra fsync. `describe` adds one prefix scan of at most N records, a field read and a pure count.
 
-Per-row added bytes. Each of the successor's rows (about three per restart: `Pending`, `Running` or ending, terminal) is written to the observation store and gossiped with the block inside it. A snapshot of a ran allocation holds `reason`, `detail`, `terminal` and `stderr_tail`. For a crash the exit observer writes `detail: None` and `terminal: None`, and denormalises `stderr_tail` into `WorkloadCrashedImmediately` as well as the field, so the guest bytes appear twice. The guest-controlled raw bytes are bounded at the capture seam (`BoundedCapture`, `overdrive-core/src/traits/vmm.rs`): at most `VMM_CONSOLE_TAIL_MAX_BYTES` (8 KiB) and `STDERR_TAIL_LINES` (5) lines; the exit observer's `keep_last_n_lines` bounds lines only. The lossy UTF-8 decode turns each invalid byte into U+FFFD (3 bytes), so 8 KiB raw expands to at most about 24 KiB, and with the two copies a worst-case snapshot is about 48 KiB; a typical one is well under 1 KiB. A successor row carries the inherited snapshot (about 48 KiB worst); the terminal row of a successor that crashes itself carries its own stderr (about 48 KiB worst, two copies) plus the inherited snapshot, a ceiling of about 96 KiB per terminal row, and about 144 KiB gossiped per restart in the worst case (three rows). `detail` strings authored by the host (errno text, driver and mTLS errors) have no cap in tree (grep finds none outside the workflow module); they appear in a snapshot only for allocations that ran and then failed closed, and no cap is added here. Restart frequency is bounded by the reconciler's backoff and restart ceiling.
+Storage: at most 10 records per workload, each up to two 4 KiB texts plus the typed reason: about 85 KiB worst case, under 1 KiB typical. A crash loop does not grow it. The retained set is deleted at workload deletion. Terminal row: one `ended_at` added, two fields removed.
 
-Validation: no new lane, no Quint check, no xtask command.
+Validation budget: the single Quint spec of § Formal protocol model; one store conformance extension; one `overdrive-sim` teardown invariant; no new lane, tool or xtask command.
 
-## Wave: DESIGN / [REF] Open questions and scope limitations (surfaced, none filed)
+## Wave: DESIGN / [REF] Scope limitations and open items (surfaced, none filed)
 
-- **Depth one: pending user ruling.** The detail of crash N-1 is lost when crash N is snapshotted (inherited from ADR-0078 D1; pinned in ADR-0078 D1, `LastTerminated` rustdoc and ADR-0427 consequences). It is a limitation of what the operator can see, not a property of the mechanism. No issue tracks lifting it. ADR-0078 Alt-C (an append-only crash table) is the platform's recorded direction for fuller history; whether an issue exists for it was not searched here (no `gh` access in this pass). The orchestrator puts the limitation to the user with a proposed issue; no issue number is recorded until the user approves.
-- **History ends at a fresh placement and a new incarnation** (D2). This is the definition of the counter, not a cap, so no tracking issue is proposed; the user rules on the semantics.
-- **Tests that encode the old rule** flip or are deleted in DISTILL: `action_shim/replacement_acceptance.rs` (the two `restart_count == 0` / `last_terminated.is_none()` assertions) and the same-key `advance` tests (`overdrive-core/tests/acceptance/crash_facts_advance.rs`, and the same-key cases in `crash_observability_two_cycles.rs`, `action_shim_crash_observability.rs`, `crash_recovery.rs`).
+1. **Bounds without a configuration surface:** 10 records and 4096 bytes per text (ADR-0430). A knob would be a separate decision. Proposed tracking issue on approval: lift the fixed bounds.
+2. **Not subscribable and not gossiped:** the record family is accessor-only like the occurrence family; eviction and retirement are local deletions. Multi-node semantics belong to the planned gossip-delete mechanism that terminal-alloc-retirement already defers to a named issue; the number was not verified in this pass (no `gh`). It is the planned mechanism and this design points the same way.
+3. **History ends with the incarnation:** deleting a workload discards its history (ADR-0431). This is the counter's definition, not a cap.
+4. **VM crash rows carry no `stderr_tail`** because the VM exit watcher produces none; entries show whatever the row holds. The separate problem of which source is a VM's stderr is untouched.
+5. **Placements refused at admission are not in the history** (D6, X3), pending the user's reading.
+6. **The count depends on ordinals being dense and lower allocations ended** (V-1).
+7. **Tests that encode the old rule** are deleted with the code: the same-key `advance` tests, the `restart_count == 0` and `last_terminated.is_none()` assertions in `action_shim/replacement_acceptance.rs`, and the render and wire acceptances of `last terminated:`.
 
-## Wave: DESIGN / [REF] Handoff to DISTILL
+## Wave: DESIGN / [REF] Handoff to DISTILL (after approval and V-1)
 
-Pinned: sections 3.1 to 3.4 and, if approved, ADR-0429. DISTILL authors exactly these, one per distinct path:
-
-1. A `serve` plus `deploy` case through the production entry points: crash a deployed workload; `describe` shows the raised `Restarts` and the `last terminated:` block (reason, exit code, stderr tail).
-2. One shim acceptance on the restart arm for the changed first-row writers, with one case per distinct writer path (the `Pending` launch record, the provision-failure row, the final row with no `Pending` row) asserting the first row carries the facts, later rows forward them, the ordinal is the action's, every other field is as before, and the predecessor row is byte-unchanged. It includes the chain case: A ran and crashed, B (its replacement) ends without running, C replaces B; C carries A's snapshot and count 1.
-3. The `replace`/`forward` proptest over terminal predecessors (ran or not, with or without inherited facts, snapshot verbatim, depth 1, the two fields change together).
-4. If D3 is approved: the neutraliser proptest, and one render acceptance in which control characters, a CRLF line and a forged field line (`\n    restarts: 0`) in `detail`, `reason` and `stderr_tail` do not reach the output of `workload_describe`, the Job failure summary or the Service deploy failure block (`format_service_failed_block`, reached from the `ServiceSubmitEvent::Failed` arm of `commands/deploy.rs`).
-5. The flipped assertions named in the open-questions list.
-
-Proposals, not obligations (each would be added only on the user's ruling, `design.md` § "No unrequested scope"): a crash between the first row and the launch outcome (prevents a double count on re-issue; the pure-function argument and the existing c2/c3 model already cover it; cost one shim case); operator-restart, reclamation and delete-and-redeploy variants as separate cases (each is a different cause of the same path as case 1). The ADR-0078 amendment (dated note on D1 and D2) is written on approval.
+DISTILL authors: (1) a `serve` plus `deploy` case through production entry points that crashes a workload several times and checks `describe`; (2) store conformance for the extended `write_alloc_lifecycle` and the two new methods, one case per distinct writer path, adapter equivalence; (3) the `IncarnationTerminations` and `from_ended_row` proptests; (4) a teardown trajectory invariant in `overdrive-sim` for G-1; (5) the quint-connect drivers for `specs/quint/termination-history/`, each named run pinned by `#[quint_test]` plus `#[quint_run]`; (6) the ADR-0429 neutraliser proptest and render acceptance over the history, the Job failure summary and the Service deploy failure block; (7) fault cases: two writers racing one allocation, a crash before the first row, a crash after the first row, a re-stamp, retirement then late write. External integrations: none. Contract tests: none needed.
