@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::codec::{EnvelopeError, VersionedEnvelope};
-use crate::id::{AllocationId, ContentHash, IdParseError, WorkloadId};
+use crate::id::{ContentHash, IdParseError, WorkloadId};
 use crate::traits::observation_store::AllocStatusRow;
 use crate::wall_clock::UnixInstant;
 
@@ -51,23 +51,22 @@ impl AllocFloor {
     /// The floor of a workload that has never completed a deletion.
     pub const ZERO: Self = Self(0);
 
-    /// Whether `id` belongs to the incarnation this floor scopes: its attempt
-    /// index is at or above the floor. An id with no attempt index is not owned.
+    /// Whether `row` belongs to the incarnation this floor scopes: its ordinal
+    /// is at or above the floor.
     #[expect(
         clippy::trivially_copy_pass_by_ref,
         reason = "the receiver is pinned as `&self` by the feature-delta interface contract"
     )]
     #[must_use]
-    pub fn owns(&self, id: &AllocationId) -> bool {
-        id.attempt_index().is_some_and(|attempt| attempt >= self.0)
+    pub const fn owns(&self, row: &AllocStatusRow) -> bool {
+        row.ordinal.get() >= self.0
     }
 
     /// The floor raised above every allocation row of `rows`: never lower than
-    /// `self`, and one above the greatest attempt index among `rows`. Rows with
-    /// no attempt index are ignored.
+    /// `self`, and one above the greatest ordinal among `rows`.
     #[must_use]
-    pub fn raised_above<'a>(self, rows: impl Iterator<Item = &'a AllocationId>) -> Self {
-        rows.filter_map(AllocationId::attempt_index)
+    pub fn raised_above<'a>(self, rows: impl Iterator<Item = &'a AllocStatusRow>) -> Self {
+        rows.map(|row| row.ordinal.get())
             .max()
             .map_or(self, |greatest| Self(self.0.max(greatest.saturating_add(1))))
     }
@@ -116,7 +115,7 @@ pub fn in_scope_alloc_rows<'a>(
     rows: impl IntoIterator<Item = &'a AllocStatusRow>,
 ) -> Vec<&'a AllocStatusRow> {
     rows.into_iter()
-        .filter(|row| row.workload_id == *workload && head.alloc_floor.owns(&row.alloc_id))
+        .filter(|row| row.workload_id == *workload && head.alloc_floor.owns(row))
         .collect()
 }
 

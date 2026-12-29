@@ -312,9 +312,6 @@ proptest! {
     /// Pending: today the floor is one above the greatest attempt number the ids
     /// carry, which is one below the greatest ordinal.
     #[test]
-    #[should_panic(
-        expected = "completion must put the floor one above the greatest ordinal of the deleted incarnation"
-    )]
     fn completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it(
         floor in 0u32..30,
         ordinals in prop::collection::vec(1u32..40, 1..8),

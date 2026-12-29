@@ -1498,32 +1498,15 @@ fn next_allocation_attempt(
     greatest.map_or(Some(0), |attempt| attempt.checked_add(1))
 }
 
-/// The workload's **current** instance — the row with the
-/// numerically-highest [`mint_alloc_id`] attempt suffix
-/// (`alloc-<workload>-<N>`). This is the most-recently-placed instance;
-/// every superseded prior generation has a strictly lower suffix.
-/// Returns `None` for an empty alloc set.
-///
-/// **Determination is the NUMERIC max of the parsed `<N>` suffix — NOT
-/// the `BTreeMap`/`.values()` iteration order, which is LEXICAL on the
-/// raw `AllocationId` string** (`alloc-payments-10` sorts BEFORE
-/// `alloc-payments-2`), so "last in iteration" is WRONG once the attempt
-/// index reaches double digits (backend-instance-replacement step 01-02,
-/// ADR-0073 § 5 / DDD-13). A row whose suffix fails to parse
-/// ([`AllocationId::attempt_index`] → `None`) is excluded (never the current instance
-/// when a parseable row exists).
-///
-/// Needs no new per-row field (no `generation` on `AllocStatusRow` ⇒ no
-/// ADR-0048 envelope bump).
+/// The workload's **current** instance: the row with the greatest
+/// [`AllocStatusRow::ordinal`]. An allocation's ordinal never changes across its
+/// rows and ordinals are unique within a workload's incarnation, so the choice
+/// is total and reads no part of the allocation id. `None` for an empty set.
 ///
 /// Public (RESTART-SSOT) so a caller of `restart_status_for_alloc` selects the
 /// failed allocation with the reconciler's own rule; one definition, no copy.
 pub fn current_alloc<'a>(allocs: &[&'a AllocStatusRow]) -> Option<&'a AllocStatusRow> {
-    allocs
-        .iter()
-        .filter_map(|row| row.alloc_id.attempt_index().map(|attempt| (attempt, *row)))
-        .max_by_key(|(attempt, _)| *attempt)
-        .map(|(_, row)| row)
+    allocs.iter().copied().max_by_key(|row| row.ordinal)
 }
 
 /// The count basis (ADR-0355, RB-13): the newest row that ran, i.e.
@@ -1796,8 +1779,10 @@ fn start_rules<'a>(
     }
     // Intentional-stop rows (Operator or SystemGc) are not active: a re-submit after GC
     // places afresh rather than restarting or finalising the GC'd row.
-    let active: Vec<&'a AllocStatusRow> =
+    // Newest first: the highest-ordinal match decides.
+    let mut active: Vec<&'a AllocStatusRow> =
         rows.iter().copied().filter(|row| !is_intentionally_stopped(row)).collect();
+    active.sort_by_key(|row| std::cmp::Reverse(row.ordinal));
     if let Some(running) = active.iter().copied().find(|row| row.state == AllocState::Running) {
         return Err(Withheld::Running { running, replacement_pending });
     }

@@ -2913,9 +2913,6 @@ impl State<WdDriver> for WdState {
     test = "delete_volume_less_job",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "projection divergence: [run delete_volume_less_job] floor: spec 2, production 1"
-)]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
 }
@@ -2929,9 +2926,6 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     test = "delete_service_with_volume",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "projection divergence: [run delete_service_with_volume] floor: spec 2, production 1"
-)]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
 }
@@ -2944,9 +2938,6 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     main = "wd_conf",
     test = "delete_during_launch_supersedes",
     max_samples = 1
-)]
-#[should_panic(
-    expected = "projection divergence: [run delete_during_launch_supersedes] floor: spec 2, production 1"
 )]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
@@ -2962,9 +2953,6 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     test = "crash_at_each_stage_resumes",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "projection divergence: [run crash_at_each_stage_resumes] floor: spec 2, production 1"
-)]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
 }
@@ -2976,9 +2964,6 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     main = "wd_conf",
     test = "redeploy_refused_then_fresh",
     max_samples = 1
-)]
-#[should_panic(
-    expected = "projection divergence: [run redeploy_refused_then_fresh] floor: spec 2, production 1"
 )]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
@@ -2993,9 +2978,6 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     test = "release_failure_retried_until_free",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "projection divergence: [run release_failure_retried_until_free] floor: spec 2, production 1"
-)]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
 }
@@ -3007,9 +2989,6 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     main = "wd_conf",
     test = "stop_racing_delete_conflicts",
     max_samples = 1
-)]
-#[should_panic(
-    expected = "projection divergence: [run stop_racing_delete_conflicts] floor: spec 2, production 1"
 )]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
@@ -3024,9 +3003,6 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     test = "present_inactive_volume_reclaimed",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "projection divergence: [run present_inactive_volume_reclaimed] floor: spec 2, production 1"
-)]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
 }
@@ -3040,9 +3016,6 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     test = "volume_held_by_draining_vmm_waits",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "projection divergence: [run volume_held_by_draining_vmm_waits] floor: spec 2, production 1"
-)]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
 }
@@ -3055,7 +3028,6 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     main = "wd_conf",
     seed = "1"
 )]
-#[should_panic(expected = "projection divergence: [run randomized] floor: spec 2, production 1")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }

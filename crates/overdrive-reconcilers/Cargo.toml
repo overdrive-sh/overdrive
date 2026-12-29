@@ -53,6 +53,9 @@ tracing.workspace        = true
 
 [dev-dependencies]
 proptest.workspace = true
+# `test-utils` exposes `TickNonce::from_bytes`, which the lib unit tests and the
+# acceptance binary use to build a `TickContext`. Dev-only.
+overdrive-core = { workspace = true, features = ["test-utils"] }
 # node-local-persistent-volume: the wire spec of a `[vm.volume]` workload.
 serde_json.workspace = true
 # netns-density-295 R5-PROBE-COUNT — the View CBOR schema-evolution body.

@@ -330,7 +330,6 @@ proptest! {
     /// Pending-RED until selection reads ordinals: today it parses the
     /// id's attempt suffix, which an opaque id does not carry.
     #[test]
-    #[should_panic(expected = "current_alloc must pick the greatest ordinal")]
     fn current_alloc_picks_the_greatest_ordinal(
         ordinals in ordinal_sets(),
         rotation in 0usize..4,
@@ -400,7 +399,6 @@ proptest! {
 /// Pending-RED until selection reads ordinals: today the current row of
 /// an opaque id is unknown and the Running row found is the lexically first.
 #[test]
-#[should_panic(expected = "the highest-ordinal Running allocation must be the one ended")]
 fn the_highest_ordinal_running_allocation_decides() {
     let lower = opaque('2');
     let higher = opaque('d');
@@ -432,7 +430,6 @@ fn the_highest_ordinal_running_allocation_decides() {
 /// Pending-RED until selection reads ordinals: today the exit found is
 /// the lexically first.
 #[test]
-#[should_panic(expected = "the highest-ordinal natural exit must be the one finalised")]
 fn the_highest_ordinal_natural_exit_decides() {
     let lower = opaque('2');
     let higher = opaque('d');

@@ -103,7 +103,6 @@ async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
 /// last row is not below the floor.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "completion raises the floor above every row of the deleted incarnation")]
 async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

@@ -792,6 +792,12 @@ impl AllocationOrdinal {
         Self(NonZeroU32::MIN)
     }
 
+    /// The ordinal as a plain number, for comparison with an incarnation floor.
+    #[must_use]
+    pub(crate) const fn get(self) -> u32 {
+        self.0.get()
+    }
+
     /// One more than `self`; `None` at `u32::MAX` (no clamp, no wrap).
     #[must_use]
     pub const fn next(self) -> Option<Self> {

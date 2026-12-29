@@ -515,9 +515,6 @@ fn retry_deadline_is_derived_only_from_numeric_current_accepted_candidate() {
 /// Pending: today an id with no parseable attempt suffix takes no part in selection, so the
 /// row is skipped and a fresh placement is issued.
 #[test]
-#[should_panic(
-    expected = "an allocation whose id carries no attempt suffix must still be the current allocation by ordinal"
-)]
 fn an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal() {
     let workload = "vm-unparseable";
     let mut malformed = failed_row(workload, 0);

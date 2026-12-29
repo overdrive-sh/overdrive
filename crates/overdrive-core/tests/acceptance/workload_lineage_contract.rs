@@ -199,7 +199,6 @@ proptest! {
     /// Pending: today the scope reads the attempt number the id carries, which
     /// is one below the ordinal, so the row at the floor is out of scope.
     #[test]
-    #[should_panic(expected = "a floor must scope exactly the rows whose ordinal is at or above it")]
     fn a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it(
         workload in arb_workload(),
         ordinals in prop::collection::vec(1u32..2_000, 1..8),
@@ -540,9 +539,6 @@ proptest! {
     /// row whose id has no attempt number is out of scope and the ordinal is
     /// never read.
     #[test]
-    #[should_panic(
-        expected = "in_scope_alloc_rows must return exactly the workload's rows whose ordinal is at or above the floor, in input order"
-    )]
     fn in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns(
         rows in arb_scope_rows(),
         workload_index in 0usize..SCOPE_WORKLOADS.len(),

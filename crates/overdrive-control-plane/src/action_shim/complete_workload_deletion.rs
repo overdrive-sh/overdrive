@@ -73,9 +73,8 @@ pub async fn dispatch(
     }
 
     let rows = obs.alloc_status_rows().await?;
-    let alloc_floor = head.alloc_floor.raised_above(
-        rows.iter().filter(|row| row.workload_id == *workload_id).map(|row| &row.alloc_id),
-    );
+    let alloc_floor =
+        head.alloc_floor.raised_above(rows.iter().filter(|row| row.workload_id == *workload_id));
     let completed = WorkloadHead {
         generation: head.generation + 1,
         revision: head.revision,
