@@ -25,12 +25,12 @@
 //! | Action | Owner call or environment stimulus |
 //! |---|---|
 //! | `init` | a fresh node and a `serve`-shaped composition over it, boot reclamation, then `submit_workload` of a Service (head `Declared`, floor 0) |
-//! | `Evaluate(crash)` | `run_convergence_tick_with_guest_network_provisioner_for_test` for `workload-lifecycle` / `workload/<id>` (the `run_convergence_tick` body with the guest-network driven port substituted, as the precedent does), spawned on the process's runtime and run to the park |
+//! | `Evaluate(crash)` | `run_convergence_tick_with_guest_network_provisioner_for_test` for `workload-lifecycle` / `workload/<id>` (the `run_convergence_tick` body with the guest-network driven port substituted, as the precedent does), spawned on the process's runtime and run to the park. Under a `Deleting` head with every row terminal the tick runs one teardown stage, dispatched and awaited inside the tick: `ReleaseServiceFrontend`, then `ReleaseServiceVip`, then `CompleteWorkloadDeletion` (head `Deleted`, floor raised). That is the spec's `stages` counter (`TEARDOWN = 2`): three Evaluations, no settle loop and no separate completion step. Before the first `Evaluate` under `Deleting` the driver asserts the fixture the counter abstracts (below) |
+//! | (`Evaluate` guard) | enabled only when no row is `Pending` and the process is not down: the target is held from admit through dispatch completion, so the driver never ticks the target while its launch is parked, nor between `DeleteBegin` and the resolving `Launch`. An `Evaluate` the spec could not enable fails the step by name |
 //! | `Boot` | a new runtime over the same `ViewStore`, `ObservationStore`, intent store and `SimEntropy`, then `vm_reclamation_boot::converge(&AppState)` (`close_lost_launches` ends every `Pending` row) |
 //! | `Launch(ord, ok)` | release the parked dispatch with `SimDriver::script_next_start_rejection` armed when `ok` is false; the shim's arm writes the Running or Failed row |
 //! | `Exit(ord)` | `SimDriver::inject_exit_after(.., ExitKind::Crashed)`; the production exit observer writes the terminal row |
 //! | `DeleteBegin` | `handlers::delete_workload` |
-//! | `DeleteComplete` | convergence ticks of `workload-lifecycle` until `complete_workload_deletion` has raised the floor and the head is `Deleted` |
 //! | `Redeclare` | `handlers::submit_workload` of the same id |
 //! | `Idle` | the model's stutter step: no production event exists. The handler reads the owner's pinned accessors and fails if any observable moved since the previous step |
 //!
@@ -62,6 +62,17 @@
 //! run observes (the rows' ids and the View's `restart_counts` keys) is first seen once, a row's id
 //! is first seen in the step that first issues it, one step issues at most one id, an id's ordinal
 //! never changes, and an ended row never reverts.
+//!
+//! # Assumption: the fixture's teardown has exactly `TEARDOWN = 2` stages (README execution model)
+//!
+//! Before the first `Evaluate` under `Deleting` the driver asserts, through the owner's read
+//! surfaces, the preconditions that make the spec's `stages` counter equal to production's: the
+//! frontend address `F` is held (`FrontendAddrView::frontend_of`) and the VIP is assigned
+//! (`ServiceVipView::assigned_vip`, keyed by the declared spec's digest read from the revision the
+//! head names); no `service_backends` row holds a backend (`ObservationStore::all_service_backends_rows`);
+//! nothing is programmed (`ProgrammedServiceView::programmed_fingerprint` of the listener's
+//! frontend); the declared spec has no volume. The stage count itself is checked by the per-step
+//! `phase` comparison.
 //!
 //! Lane: `integration-tests` (it spawns the `quint` CLI through quint-connect).
 
@@ -95,14 +106,22 @@ use axum::Json;
 use axum::extract::{Path, Query, State as AxumState};
 use axum::http::HeaderMap;
 use itf::Value;
+use overdrive_core::aggregate::lineage::{
+    WorkloadRevision, WorkloadRevisionBody, WorkloadRevisionEnvelope,
+};
 use overdrive_core::aggregate::{
-    DriverInput, LifecyclePhase, ResourcesInput, VmInput, WorkloadKind,
+    DriverInput, IntentKey, LifecyclePhase, ResourcesInput, VmInput, WorkloadDriver,
+    WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::ca::issued_certificate_row::IssuedCertificateRow;
+use overdrive_core::codec::VersionedEnvelope as _;
+use overdrive_core::dataplane::backend_key::Proto;
+use overdrive_core::dataplane::service_frontend::ServiceFrontend;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::id::{
-    AllocationId, CorrelationKey, IssuanceOrdinal, NodeId, ServiceId, WorkloadId,
+    AllocationId, ContentHash, CorrelationKey, IssuanceOrdinal, MeshServiceName, NodeId,
+    ServiceId, WorkloadId,
 };
 use overdrive_core::observation::ProbeResultRow;
 use overdrive_core::public_ingress::{
@@ -110,6 +129,7 @@ use overdrive_core::public_ingress::{
 };
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::traits::ca::Ca;
+use overdrive_dataplane::allocators::{PersistentServiceVipAllocator, VipRange};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType, ExitKind};
 use overdrive_core::traits::entropy::Entropy;
@@ -137,9 +157,11 @@ use tokio::runtime::Runtime;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::AppState;
+use crate::{AppState, HydrationReadPorts};
 use crate::api::{DeleteWorkloadQuery, SubmitWorkloadRequest};
 use crate::guest_network::quint_itf::{self, ItfError, Qualified};
+use crate::dns_responder::boot_rebuild::rebuild_frontend_addrs_from_intent;
+use crate::listener_facts::ListenerFactStore;
 use crate::guest_network::{GuestAddressPool, SharedGuestNetworkOwner as _};
 use crate::handlers::{delete_workload, read_head, submit_workload};
 use crate::reconciler_runtime::{
@@ -168,8 +190,6 @@ const NODE: &str = "local";
 const PAST_BACKOFF: Duration = Duration::from_secs(3_600);
 /// How long a step may take to settle (real time; owners read `SimClock`).
 const SETTLE_BOUND: Duration = Duration::from_secs(10);
-/// The convergence ticks a `DeleteComplete` may take to complete the deletion.
-const DELETE_TICK_BOUND: u32 = 8;
 /// The seed of the entropy the runtime draws its `TickNonce`s from. The certificate authority has
 /// its own, so a nonce draw never depends on how many keys the CA generated.
 const NONCE_SEED: u64 = 0x7a1d;
@@ -491,7 +511,22 @@ fn boot_serve(node: &Node) -> Serve {
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         let store_path = root.join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("the intent store opens"));
-        let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
+        // The boot rebuilds `serve` runs over the durable intent store, in production's order:
+        // the allocator's `bulk_load`, then the listener-fact projection that joins its VIPs.
+        let intent_store = Arc::clone(&store) as Arc<dyn IntentStore>;
+        let allocator = Arc::new(tokio::sync::Mutex::new(
+            PersistentServiceVipAllocator::bulk_load(
+                VipRange::default(),
+                Arc::clone(&intent_store),
+            )
+            .await
+            .expect("the allocator's bulk_load over the node's intent store"),
+        ));
+        let listener_facts = Arc::new(tokio::sync::Mutex::new(
+            ListenerFactStore::rebuild_from_intent(&intent_store, &store_path, &allocator)
+                .await
+                .expect("the listener-fact rebuild over the node's intent store"),
+        ));
         let sim =
             Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::clone(&clock) as Arc<dyn Clock>));
         let pool = guest_pool();
@@ -507,7 +542,7 @@ fn boot_serve(node: &Node) -> Serve {
             Arc::new(crate::identity_mgr::IdentityMgr::new(None)),
             node_id(),
             allocator,
-            crate::test_empty_listener_facts(),
+            listener_facts,
             Ipv4Addr::LOCALHOST,
             worker,
             Arc::clone(&owner) as Arc<dyn crate::guest_network::SharedGuestNetworkOwner>,
@@ -515,6 +550,14 @@ fn boot_serve(node: &Node) -> Serve {
             Arc::clone(&pool),
             false,
         );
+        // The frontend-address rebuild `serve` runs after the state is assembled.
+        rebuild_frontend_addrs_from_intent(
+            &state.store,
+            &state.intent_redb_path,
+            &state.frontend_addr_allocator,
+        )
+        .await
+        .expect("the frontend-address rebuild over the node's intent store");
         (state, owner, pool, sim, wiring)
     });
     // The production exit observer writes each process exit's terminal row.
@@ -592,6 +635,8 @@ struct RaidCore {
     seen: Seen,
     /// The compared state after the previous step (for `Idle`).
     last: Option<RaidState>,
+    /// The teardown preconditions were asserted for the current deletion (reset by `DeleteBegin`).
+    teardown_checked: bool,
 }
 
 impl RaidCore {
@@ -607,6 +652,7 @@ impl RaidCore {
             step_no: 0,
             seen: Seen::default(),
             last: None,
+            teardown_checked: false,
         }
     }
 
@@ -840,13 +886,6 @@ impl RaidCore {
             .map_err(|error| why(format!("the {what} tick returned `{error}`")))
     }
 
-    /// One convergence tick run to its end (the dispatch included).
-    fn run_tick(&mut self, what: &str) -> std::result::Result<(), Why> {
-        let tick = self.spawn_tick()?;
-        self.settle(&format!("the {what} tick ends"), |_| tick.is_finished())?;
-        self.reap(tick, what)
-    }
-
     // ----- actions ------------------------------------------------------------------
 
     fn init(&mut self) -> std::result::Result<(), Why> {
@@ -855,6 +894,7 @@ impl RaidCore {
         self.down = false;
         self.seen = Seen::default();
         self.last = None;
+        self.teardown_checked = false;
         self.boot()?;
         self.declare()
     }
@@ -932,6 +972,81 @@ impl RaidCore {
         Ok(())
     }
 
+    /// One revision of the workload's lineage, through `IntentStore::get`.
+    fn revision(&self, hash: &ContentHash) -> std::result::Result<WorkloadRevision, Why> {
+        let serve = self.serve()?;
+        let key = IntentKey::for_workload_revision(&workload_id(), hash);
+        let bytes = self
+            .reader
+            .block_on(serve.state.store.get(key.as_bytes()))?
+            .ok_or_else(|| why(format!("the head names revision {hash}, which is absent")))?;
+        Ok(rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&bytes)?
+            .into_latest()?)
+    }
+
+    /// The declared intent the head names: a `Declared` head names it, a `Deleting` head names the
+    /// deletion revision whose `declared` field names it.
+    fn declared_intent(&self) -> std::result::Result<WorkloadIntent, Why> {
+        let serve = self.serve()?;
+        let head = self
+            .reader
+            .block_on(read_head(&serve.state, &workload_id()))?
+            .ok_or_else(|| why("the workload has no head"))?
+            .head;
+        let bytes = match self.revision(&head.revision)?.body {
+            WorkloadRevisionBody::Declared { intent } => intent,
+            WorkloadRevisionBody::DeletionRequested { declared, .. } => {
+                match self.revision(&declared)?.body {
+                    WorkloadRevisionBody::Declared { intent } => intent,
+                    WorkloadRevisionBody::DeletionRequested { .. } => {
+                        return Err(why("a deletion revision names a deletion revision"));
+                    }
+                }
+            }
+        };
+        Ok(WorkloadIntent::from_store_bytes(&bytes, self.node.tmp.path(), None)?)
+    }
+
+    /// Before the first `Evaluate` under `Deleting`: the fixture the spec's `TEARDOWN = 2`
+    /// abstracts. `F` held and the VIP assigned, no backend row, nothing programmed, no volume.
+    fn assert_teardown_preconditions(&mut self) -> std::result::Result<(), Why> {
+        if self.teardown_checked || self.head()?.0 != "Deleting" {
+            return Ok(());
+        }
+        let intent = self.declared_intent()?;
+        let WorkloadIntent::Service(service) = &intent else {
+            return Err(why("teardown precondition: the declared workload is not a Service"));
+        };
+        let WorkloadDriver::Vm(vm) = &service.driver;
+        if vm.volume.is_some() {
+            return Err(why("teardown precondition: the declared spec has a volume"));
+        }
+        let digest = intent.spec_digest()?;
+        let serve = self.serve()?;
+        let ports = HydrationReadPorts::of(&serve.state);
+        let vip = self
+            .reader
+            .block_on(ports.assigned_vip(&digest))
+            .ok_or_else(|| why("teardown precondition: the VIP is not assigned"))?;
+        let mesh = MeshServiceName::new(&format!("{WORKLOAD}.{}", MeshServiceName::SUFFIX))
+            .map_err(|error| why(format!("the mesh name is not valid: {error}")))?;
+        if ports.frontend_of(&mesh).is_none() {
+            return Err(why("teardown precondition: the frontend address F is not held"));
+        }
+        let backends = self.reader.block_on(serve.state.obs.all_service_backends_rows())?;
+        if backends.iter().any(|row| !row.backends.is_empty()) {
+            return Err(why("teardown precondition: a service_backends row holds backends"));
+        }
+        let port = std::num::NonZeroU16::new(8080).ok_or_else(|| why("a zero listener port"))?;
+        let frontend = ServiceFrontend::new(vip, port, Proto::Tcp)
+            .map_err(|error| why(format!("the VIP is not a V4 frontend: {error}")))?;
+        if self.reader.block_on(ports.programmed_fingerprint(&frontend))?.is_some() {
+            return Err(why("teardown precondition: the dataplane has the frontend programmed"));
+        }
+        self.teardown_checked = true;
+        Ok(())
+    }
+
     /// `Evaluate(crash)`: one evaluation of the target. An evaluation that issues parks its
     /// dispatch (`none`) or crashes the process at the park (`c3`) or at the earlier hold (`c2`).
     fn evaluate(&mut self, crash: &str) -> std::result::Result<(), Why> {
@@ -939,7 +1054,18 @@ impl RaidCore {
             return Err(why("the process is down: only `Boot` is enabled"));
         }
         let crash = Crash::parse(crash)?;
+        // The spec's `not(parked(rows))` guard: production holds the target from admit through
+        // dispatch completion (README, execution model; V-5), so no evaluation of the target runs
+        // while a launch is parked, and none runs between `DeleteBegin` and the resolving `Launch`.
+        // A step the spec could not enable is a divergence, never skipped.
+        let pending = self.rows()?.iter().any(|row| row.state == AllocState::Pending);
+        if pending || self.serve()?.parked.is_some() {
+            return Err(why(
+                "Evaluate received while a launch is parked (a row is Pending): the spec disables it (`not(parked(rows))`)",
+            ));
+        }
         self.assert_fixture_conditions()?;
+        self.assert_teardown_preconditions()?;
         let obs = Arc::clone(&self.node.obs);
         let hold = match crash {
             Crash::C2 => obs.arm(),
@@ -960,9 +1086,6 @@ impl RaidCore {
         }
         match crash {
             Crash::None => {
-                if self.serve()?.parked.is_some() {
-                    return Err(why("an evaluation issued while a launch is still parked"));
-                }
                 // The `Pending` row is written before the park: the newest ordinal is the issue's.
                 let ordinal = self
                     .rows()?
@@ -1016,7 +1139,13 @@ impl RaidCore {
                 parked.ordinal
             )));
         }
-        if !ok {
+        // A launch parked when the head enters `Deleting` is abandoned by lane supersession,
+        // whatever `ok` says: the sim's start observes the lane signal `delete_workload` raised
+        // (README, execution model).
+        let deleting = self.head()?.0 == "Deleting";
+        if deleting {
+            self.serve()?.sim.park_next_start(true);
+        } else if !ok {
             self.serve()?.sim.script_next_start_rejection(Some("raid-typed-start-failure"));
         }
         parked.hold.release();
@@ -1028,7 +1157,12 @@ impl RaidCore {
             .find(|row| row.ordinal.to_string() == ord.to_string())
             .map(|row| row.state);
         match (row_state, ok) {
-            (Some(AllocState::Running), true) | (Some(AllocState::Failed), false) => Ok(()),
+            (Some(AllocState::Terminated), _) if deleting => Ok(()),
+            (Some(AllocState::Running), true) | (Some(AllocState::Failed), false)
+                if !deleting =>
+            {
+                Ok(())
+            }
             (other, _) => Err(why(format!(
                 "the launch of the row at ordinal {ord} (ok = {ok}) left it {other:?}"
             ))),
@@ -1064,6 +1198,7 @@ impl RaidCore {
 
     /// `DeleteBegin`: the delete route commits and the head leaves `Declared`.
     fn delete_begin(&mut self) -> std::result::Result<(), Why> {
+        self.teardown_checked = false;
         let serve = self.serve()?;
         let response = self
             .rt()?
@@ -1078,21 +1213,6 @@ impl RaidCore {
             return Err(why(format!("delete_workload answered {}", response.status())));
         }
         Ok(())
-    }
-
-    /// `DeleteComplete`: convergence ticks of the deletion owner until the floor is raised and the
-    /// head is `Deleted`. The model enables it only with every row terminal.
-    fn delete_complete(&mut self) -> std::result::Result<(), Why> {
-        for _ in 0..DELETE_TICK_BOUND {
-            if self.head()?.0 == "Deleted" {
-                return Ok(());
-            }
-            self.run_tick("deletion")?;
-        }
-        if self.head()?.0 == "Deleted" {
-            return Ok(());
-        }
-        Err(why(format!("the deletion did not complete within {DELETE_TICK_BOUND} ticks")))
     }
 
     /// `Idle`: the model's stutter step. No production event corresponds to it, so the handler
@@ -1139,7 +1259,6 @@ impl QuintDriver for RaidDriver {
             Launch(ord: i64, ok: bool) => core.at("Launch", |c| c.launch(ord, ok))?,
             Exit(ord: i64) => core.at("Exit", |c| c.exit(ord))?,
             DeleteBegin => core.at("DeleteBegin", RaidCore::delete_begin)?,
-            DeleteComplete => core.at("DeleteComplete", RaidCore::delete_complete)?,
             Redeclare => core.at("Redeclare", RaidCore::declare)?,
             Idle => core.at("Idle", RaidCore::idle)?,
         })
@@ -1284,8 +1403,9 @@ fn quint_raid_crash_after_first_row_keeps_current() -> impl QuintDriver {
     RaidDriver::new()
 }
 
-/// Named run `RedeclareContinuesAboveFloor`: delete, redeclare; the floor is carried and the first
-/// new ordinal is at or above it.
+/// Named run `RedeclareContinuesAboveFloor`: delete (three Evaluations under `Deleting`: release
+/// the frontend address, release the VIP, complete the deletion), redeclare; the floor is carried
+/// and the first new ordinal is at or above it.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/random-allocation-identity/random_allocation_identity.qnt",
@@ -1293,18 +1413,21 @@ fn quint_raid_crash_after_first_row_keeps_current() -> impl QuintDriver {
     test = "RedeclareContinuesAboveFloor",
     max_samples = 1
 )]
-#[should_panic(expected = "floor: spec 3, production 2")]
+#[should_panic(expected = "projection: floor: spec 3, production 2")]
 fn quint_raid_redeclare_continues_above_floor() -> impl QuintDriver {
     RaidDriver::new()
 }
 
-/// Randomized `raid_conf_main` traces (seed printed on failure).
+/// Randomized `raid_conf_main` traces (seed printed on failure). Pending for step 03-01: the
+/// first divergence a seed reaches is a bridge one (production's ordinal or floor differs from the
+/// spec's), and the class varies by seed: `floor: spec N, production M` or
+/// `rows: spec {..}, production {..}`. The pinned substring is their common prefix.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(
     spec = "../../specs/quint/random-allocation-identity/random_allocation_identity.qnt",
     main = "raid_conf_main"
 )]
-#[should_panic(expected = "random-allocation-identity divergence at step")]
+#[should_panic(expected = " projection: ")]
 fn quint_raid_randomized() -> impl QuintDriver {
     RaidDriver::new()
 }

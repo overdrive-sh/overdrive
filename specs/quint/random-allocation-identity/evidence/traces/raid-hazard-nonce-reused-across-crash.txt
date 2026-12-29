@@ -14,6 +14,7 @@ State 1
   floor = 0
   rows = << >>
   down = FALSE
+  stages = 0
 
 State 2 [Evaluate]
   issued = {1}

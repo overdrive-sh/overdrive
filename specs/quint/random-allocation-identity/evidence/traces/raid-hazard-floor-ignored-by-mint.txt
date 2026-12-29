@@ -1,7 +1,8 @@
-# raid-hazard-floor-ignored-by-mint: counterexample, 7 state(s) (from the TLC trace)
+# raid-hazard-floor-ignored-by-mint: counterexample, 9 state(s) (from the TLC trace)
 
 State 1
   kept = 0
+  stages = 0
   rows = << >>
   down = FALSE
   issued = {}
@@ -17,28 +18,35 @@ State 1
 
 State 2 [Evaluate]
   rows = <<"Pending">>
-  issued = {2}
-  rowId = <<2>>
+  issued = {1}
+  rowId = <<1>>
   viewCount = 1
-  pool = {1, 3, 4, 5}
+  pool = {2, 3, 4, 5}
 
 State 3 [Launch]
   rows = <<"Failed">>
 
 State 4 [DeleteBegin]
+  stages = 2
   phase = "Deleting"
 
-State 5 [DeleteComplete]
+State 5 [Evaluate]
+  stages = 1
+
+State 6 [Evaluate]
+  stages = 0
+
+State 7 [Evaluate]
   phase = "Deleted"
   floor = 2
 
-State 6 [Redeclare]
+State 8 [Redeclare]
   phase = "Declared"
 
-State 7 [Evaluate]
+State 9 [Evaluate]
   rows = <<"Pending">>
   issued = {1, 2}
-  rowId = <<1>>
+  rowId = <<2>>
   mintOk = FALSE
   dupOrd = TRUE
   viewCount = 2

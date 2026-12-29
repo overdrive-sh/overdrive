@@ -179,7 +179,7 @@ module workload_deletion {
 
   action init = all {
     st' = {
-      // model index = production index + 1: production indices are 0-based, the driver projects alloc_floor + 1
+      // model index = allocation ordinal: the driver projects alloc_floor (one above the greatest ordinal the head scoped), clamped to at least 1, the model's first index
       ph: H_NONE, hv: 0, creates: 0, floor: 1, body: false, stopF: false, spec: 0, dreq: false,
       hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), place: 0, due: 0, sq: false, sOld: false, supDue: false,
       row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false),

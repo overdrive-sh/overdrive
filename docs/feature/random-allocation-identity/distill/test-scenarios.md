@@ -78,6 +78,7 @@ Mandate-12 (SSOT) note: no `.feature` files and no step layer exist in this repo
 3. Spec/design gap found by the driver author: `DeleteBegin` while a launch is parked makes production raise a lane supersession (the released launch is abandoned), but the model still allows `Launch(.., true)` to reach `Running`. The four named runs do not hit it; `#[quint_run]` can. Needs a DESIGN or spec ruling (a guard on `DeleteBegin` or a modelled abandon). Also: the model's `Failed` and `Terminated` labels do not match production one to one; the driver compares a coarse class (`Pending`, `Running`, `Ended`), which is all the invariants read.
 4. `Idle` stutter mapping (checklist is silent on it) needs confirmation.
 5. The driver is host_pure because it mirrors the sim-only precedent; if a guest group is wanted, say so.
+6. **Resolved.** `quint_raid_randomized` is now pending for step 03-01. The spec (README execution model) disables `Evaluate` while a launch is parked (`not(parked(rows))`; production holds the target from admit through dispatch completion, V-5), and the driver follows it: `evaluate` bails with the action name when a row is `Pending` or a launch is parked, so it never ticks the target while its launch is parked or between `DeleteBegin` and the resolving `Launch`. The two earlier non-bridge classes (a `Launch` after `DeleteBegin` and an intervening `Evaluate`; an evaluation issued while a launch is parked) no longer occur. Re-measured on metal over five seeds (`0x8f81e42c` step 83, `0x516a4d1d` step 75, `0x1111` step 14, `0x2222` step 504, `0x3333` step 59): every divergence is a bridge one, in two classes, and the class varies by seed: `projection: floor: spec N, production M` (the head's floor is one below the spec's) and `projection: rows: spec {k: ..}, production {k': ..}` (the issued ordinal differs). No step-level divergence (the `Evaluate` guard never fired) and no other projection variable (`phase`, `viewCount`) diverged. The pinned substring is the common prefix ` projection: `; it is broader than the bridge classes, so a `phase` or `viewCount` divergence would also match it, and the 03-01 crafter removes the marker rather than narrowing it.
 
 ## Proposed extras (not added)
 
@@ -125,7 +126,7 @@ PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalati
 PENDING | crates/overdrive-control-plane/tests/integration/random_allocation_identity.rs | allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_and_redeploy | 04-03
 PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_crash_after_view_write_before_row_reissues | 03-01
 PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_redeclare_continues_above_floor | 03-01
-PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_randomized | UNASSIGNED (blocker: the spec's non-issuing Evaluate under Deleting leaves the head Deleting; production's evaluation completes the deletion)
+PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_randomized | 03-01
 ```
 
 ### Existing-test rewrite inventory (step that rewrote the tests the behaviour steps would break)

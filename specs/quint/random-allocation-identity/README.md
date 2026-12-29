@@ -27,13 +27,62 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
   `StartAllocation` / `RestartAllocation` creates a `Pending` first row stamped with the action's ordinal and id. The
   decision is: issue one successor iff the head is `Declared` and no in-scope row exists or the current (highest-ordinal)
   row is terminal; its ordinal is `max(floor, 1 + highest in-scope ordinal)`.
-- Completes asynchronously afterwards (environment actions, one each): `Launch(ord, ok)` (Pending to Running or
-  Failed, or to `Terminated` whatever `ok` when the head is `Deleting`: the launch is abandoned by lane supersession, not guarded off, because `DeleteComplete` needs every row terminal; it releases the one launch park every issuing `Evaluate` leaves after the `Pending` row, and **c3** crashes at
-  that same park), `Exit(ord)` (Running to Terminated), `DeleteBegin` (head Deleting), `DeleteComplete` (head Deleted once every
-  row is terminal; the floor is raised to 1 + the highest in-scope ordinal), `Redeclare` (Deleted to Declared, floor
-  carried), `Boot` (process restart; `close_lost_launches` ends every `Pending` row `Terminated`, `LaunchLostWithControlPlane`).
-- Crash, as two variants of an `Evaluate` that issues: **c2** after the View write and before the first row (the View
-  holds an entry for an id that never got a row), **c3** after the first row (the `Pending` row exists). A crash before
+- **The target is held from admit to the completion of the evaluation, dispatch included.** The scheduler is the
+  production entry: `admit` claims the target in `active_targets` (`convergence_scheduler.rs:210`), `drain_pending` skips
+  any target in that blocked set (`overdrive-core/src/eval_broker.rs:144-147`), and `record_completion` releases it only
+  after `run_convergence_tick` has returned, which is after the dispatch (`convergence_scheduler.rs:272`; V-5 Held). The
+  convergence lane opens inside the tick before hydration and is closed by `LaneGuard` when the tick returns
+  (`reconciler_runtime.rs:186-209,1598-1599`); `open_lane` replaces the table entry, so a second tick of the same target
+  while a first is in flight would reopen the lane and strand the first dispatch's supersession signal. That interleaving
+  is unreachable (the scheduler never admits it); the only callers of `run_convergence_tick` that could produce it are
+  test fixtures, and the conformance driver must not.
+- **The launch park is inside the issuing evaluation's dispatch** (feature-delta 3.7), so the issuing evaluation is still
+  running, and its target held, for as long as its launch is parked. In the model that interval is exactly "a row is
+  `Pending`" (`parked(rows)`): every `Pending` row is a parked launch of the one held evaluation (older rows are terminal
+  because an issue needs a terminal current row), or, after the c3 crash, the remnant of a crashed one that `Boot` closes.
+  Consequences encoded in the actions: **`Evaluate` is disabled while any row is `Pending`**; **`Launch(ord, ok)` is the
+  completion of the held evaluation** (Pending to Running or Failed, or to `Terminated` whatever `ok` when the head is
+  `Deleting`); a non-issuing `Evaluate` over a `Pending` row therefore never happens (it would be a second concurrent
+  evaluation of a held target).
+- **Environment and handler actions that may interleave with a held target** (each runs outside the scheduler):
+  `DeleteBegin` (`handlers::delete_workload` commits the `Deleting` head and raises the open lane's supersession signal,
+  `handlers.rs:1576-1578`, `reconciler_runtime.rs:627`; the parked dispatch, still in its lane, reads it when it resumes, so
+  `Launch` under `Deleting` ends the `Pending` row `Terminated`, `LaunchSuperseded`; with no parked launch the signal has no
+  lane to hit and the head change is read by the next evaluation); `Exit(ord)` (the exit observer writes a terminal row for a
+  `Running` row; no `Running` row exists while a launch is parked); `Boot` (process crash: ends the held evaluation, the lane
+  and its signal die with the process, `close_lost_launches` ends every `Pending` row `Terminated`,
+  `LaunchLostWithControlPlane`); `Redeclare` (`submit_workload` on a `Deleted` head; unreachable while parked because
+  `Deleted` needs every row terminal). `DeleteBegin` is enabled only on a `Declared` head, so it cannot occur twice; a
+  second `delete_workload` over a `Deleting` or `Deleted` head changes nothing the model projects.
+- The three-stage teardown evaluations and the non-issuing evaluations are atomic: they have no park, so no environment
+  action lands inside them. The only yield inside a held evaluation is the launch park.
+- **Deletion takes one evaluation per teardown stage, and each stage's effect is synchronous within its tick.** Under a
+  `Deleting` head, `plan_teardown` (`workload_lifecycle.rs:2362-2422`) decides from the facts hydrated that tick. With
+  every row terminal and the fixture's Service (one listener, frontend address `F` and a VIP acquired at submit,
+  `handlers.rs:~585-600`), the sequence is:
+  1. first `Evaluate` with every row terminal: the purge reads landed (nothing is programmed or backed; the purge emits no
+     action, `workload_lifecycle.rs:2389-2392`), `F` is held, so the plan is `ReleaseServiceFrontend` only
+     (`:2397-2403`); the VIP is held back while the frontend half stands (`:2404-2407`). The arm
+     (`action_shim/mod.rs:3650-3661`) removes the listener facts and releases `F`, in memory, awaited in the tick.
+  2. second `Evaluate`: the frontend half is gone, the allocator still holds the VIP: `ReleaseServiceVip`
+     (`:2404-2411`); the arm (`action_shim/mod.rs:3644`, `release_service_vip::dispatch`) releases it awaited in the tick.
+  3. third `Evaluate`: `remaining_stages` is empty (the VIP is gone, so the purge and address reads are exact,
+     `workload_lifecycle.rs:685-691`, `:755`), so the plan is `CompleteWorkloadDeletion` (`:2371-2376`); the arm
+     (`action_shim/mod.rs:3671`) runs `complete_workload_deletion::dispatch`, which in one `IntentStore::txn` moves the head
+     to `Deleted` and raises the floor. The tick awaits it (`reconciler_runtime.rs:1745`).
+  No stage completes asynchronously in the fixture: each effect is dispatched and awaited inside the `run_convergence_tick`
+  that emitted it, and the next tick re-hydrates it. The model is one `stages` counter: `DeleteBegin` sets it to
+  `TEARDOWN = 2`; an `Evaluate` under `Deleting` with every row terminal decrements it while it is above zero and completes
+  (head `Deleted`, floor raised) when it is zero. An `Evaluate` under `Deleting` with a non-terminal row changes nothing
+  (the allocation stage is still remaining and only emits `StopAllocation`; a `Running` row ends through `Exit`; a `Pending`
+  row means the target is held, so no `Evaluate` runs until `Launch` or `Boot` ends it).
+  Pacing does not delay a stage in the fixture: the two release actions carry distinct correlation keys, each is first
+  emitted at its stage, and the driver advances the clock past the backoff before every tick. The model abstracts the
+  volume stage as absent (no `[vm.volume]`). A non-issuing `Evaluate` still needs a free pool token (the nondet draw is
+  unconditional in the model); with `NP = 5` and at most 4 ordinals this bounds only reachability, not safety.
+- Crash, as two variants of an `Evaluate` that issues, each ending the held evaluation: **c2** after the View write and
+  before the first row (the View holds an entry for an id that never got a row; the target is released by the process
+  dying, nothing is parked), **c3** at the launch park, after the first row (the `Pending` row exists). A crash before
   the View write changes no persisted state (the nonce is discarded) and is not modelled. After a crash only `Boot` is
   enabled.
 - A non-issuing evaluation also draws a nonce in production; it is discarded, unobservable, and not modelled. The
@@ -85,6 +134,7 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 | An entropy draw never returns a token already drawn (128-bit collisions are unreachable) | ADR-0412 consequences; no spike |
 | A launch parked when the head enters `Deleting` is abandoned before `Running`: `handlers::delete_workload` raises the lane's supersession signal, the driver reads it before creating anything (`vm_driver.rs:~1492`) and the arm ends the `Pending` row `Terminated` / `LaunchSuperseded` (`action_shim/mod.rs:~2437`); the model applies this to every `Launch` while `Deleting` | feature-delta section 3.7 ("A launch parked when the workload enters deletion is abandoned before Running"); the DISTILL conformance driver's `Launch` handler arms `SimDriver::park_next_start(true)` so the sim honours the signal |
 | The delete stages end every row before the head completes, and no allocation is issued while the head is not `Declared` | ADR-0384/0385 (workload-deletion spec `specs/quint/workload-deletion`) |
+| The fixture's teardown has exactly `TEARDOWN = 2` stages between all-rows-terminal and the completing evaluation: a Service with one listener holds `F` and a VIP from submit and from every `Redeclare` (a submit re-acquires both); `workload-lifecycle` is the only registered reconciler and the dataplane is a `SimDataplane`, so no backend row or programmed frontend exists and the purge reads landed at once; no volume; the two releases succeed on their first emission (no failed release, no paced retry) | the DISTILL conformance driver asserts the preconditions before the first `Evaluate` under `Deleting`: `F` and the VIP held, no `service_backends` row with backends, nothing programmed, no declared volume; the stage count itself is checked by the per-step `phase` comparison (a different count diverges there) |
 
 ## Conformance projection (the driver reads only these; feature-delta section 3.7)
 
@@ -99,6 +149,6 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 The `rows` comparison is on the coarse class `Pending` / `Running` / `Ended`; the spec's `Failed` / `Terminated` labels are mnemonics (production's split differs: delta section 3.7).
 
 Model-only (not projected): the id and nonce tokens (`rowId`, `issued`), `pool`, `kept`, `down`, `dupIssue`,
-`dupOrd`, `mintOk`, `conf_step`. `UniqueIds` is a model invariant defended by the D2 hazard; the driver asserts
+`dupOrd`, `mintOk`, `stages`, `conf_step`. `UniqueIds` is a model invariant defended by the D2 hazard; the driver asserts
 id distinctness separately on the observed `alloc_id`s. `conf_step` records the action taken on
 `raid_conf_main` only and exposes no nonce.

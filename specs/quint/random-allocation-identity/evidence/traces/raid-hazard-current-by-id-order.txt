@@ -7,6 +7,7 @@ State 1
   floor = 0
   dupIssue = FALSE
   pool = 1..5
+  stages = 0
   kept = 0
   rows = << >>
   down = FALSE

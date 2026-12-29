@@ -5,6 +5,7 @@ State 1: <Initial predicate>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = 1..5
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_stages = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = << >>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
@@ -13,13 +14,14 @@ State 1: <Initial predicate>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_mintOk = TRUE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_issued = {}
 
-State 2: <raid_bugCurrentByIdOrder_random_allocation_identity_Evaluate line 490, col 3 to line 663, col 72 of module raid_bugCurrentByIdOrder>
+State 2: <raid_bugCurrentByIdOrder_random_allocation_identity_Evaluate line 524, col 3 to line 727, col 72 of module raid_bugCurrentByIdOrder>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_phase = "Declared"
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_viewCount = 1
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_dupOrd = FALSE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = {1, 3, 4, 5}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_stages = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = <<"Pending">>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
@@ -28,13 +30,14 @@ State 2: <raid_bugCurrentByIdOrder_random_allocation_identity_Evaluate line 490,
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_mintOk = TRUE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_issued = {2}
 
-State 3: <raid_bugCurrentByIdOrder_random_allocation_identity_Launch line 246, col 3 to line 301, col 73 of module raid_bugCurrentByIdOrder>
+State 3: <raid_bugCurrentByIdOrder_random_allocation_identity_Launch line 269, col 3 to line 326, col 73 of module raid_bugCurrentByIdOrder>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_phase = "Declared"
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_viewCount = 1
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_dupOrd = FALSE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = {1, 3, 4, 5}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_stages = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = <<"Failed">>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
@@ -43,13 +46,14 @@ State 3: <raid_bugCurrentByIdOrder_random_allocation_identity_Launch line 246, c
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_mintOk = TRUE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_issued = {2}
 
-State 4: <raid_bugCurrentByIdOrder_random_allocation_identity_Evaluate line 490, col 3 to line 663, col 72 of module raid_bugCurrentByIdOrder>
+State 4: <raid_bugCurrentByIdOrder_random_allocation_identity_Evaluate line 524, col 3 to line 727, col 72 of module raid_bugCurrentByIdOrder>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_phase = "Declared"
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_viewCount = 2
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_dupOrd = FALSE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = {3, 4, 5}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_stages = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = <<"Failed", "Pending">>
 /\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
