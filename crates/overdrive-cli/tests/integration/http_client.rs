@@ -1,188 +1,92 @@
 //! Integration tests for `overdrive_cli::http_client::ApiClient` — the
 //! hand-rolled reqwest client per ADR-0014.
 //!
-//! These tests are Tier 3 (real reqwest + real TLS + real in-process
-//! control-plane server) per `.claude/rules/testing.md`. They stand up
-//! the server via `overdrive_control_plane::run_server` on an ephemeral
-//! port (NOT a subprocess per `crates/overdrive-cli/CLAUDE.md`), point
-//! an `ApiClient` loaded from the on-disk trust triple at the server,
-//! and exercise the five endpoint methods plus the failure modes.
+//! These cover the client's own surface: how it loads the trust triple, how it
+//! encodes and decodes what a control plane answers, and how it maps transport,
+//! trust and status failures to `CliError`. They run against a scripted
+//! control plane over real TLS and real reqwest; no server is started
+//! (`crates/overdrive-cli/CLAUDE.md`). What a booted control plane answers is
+//! proven in `overdrive-control-plane` (`submit_round_trip`,
+//! `describe_round_trip`, `node_health_writer_runs_at_boot`).
 //!
 //! Acceptance coverage:
-//!   (a) `from_config` loads + pins CA + builds client
-//!   (b) `cluster_status` against real server returns Ok
-//!   (c) `submit_workload` + `describe_workload` round-trip through HTTP
+//!   (a) `from_config` loads + pins CA + builds a client that completes a handshake
+//!   (c) `submit_workload` + `describe_workload` encode and decode over the wire
 //!   (d) `cluster_status` with no server → typed `CliError::Transport`
 //!       with actionable (non-leaky) Display
-//!   (e) `submit_workload` with invalid spec → `CliError::HttpStatus { 400,
-//!       ErrorBody { error: "validation", field: Some("replicas"), .. } }`
+//!   (e) a 400 answer naming a field maps to `CliError::HttpStatus`
 //!   (f) `from_config` with malformed base64 CA → `CliError::ConfigLoad`
 //!       with non-raw cause
+//!   (g) a pinned CA that did not sign the served certificate → `CliError::Transport`
+//!       naming TLS / certificate
+//!
+//! CONTRACT_SHAPE: pure-function (a scripted answer in, a typed result out; the
+//! client changes nothing). Universe: the typed client result and the requests
+//! the scripted plane recorded.
+
+#![allow(
+    clippy::doc_markdown,
+    reason = "the required per-test CONTRACT_SHAPE declaration is a literal protocol marker"
+)]
+
+use std::path::Path;
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
-use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use overdrive_cli::http_client::{ApiClient, CliError};
 use overdrive_control_plane::api::{
-    IdempotencyOutcome, SubmitWorkloadRequest, WorkloadDescription,
+    BrokerCountersBody, ClusterStatus, ErrorBody, SubmitWorkloadRequest, WorkloadDescription,
 };
-use overdrive_control_plane::tls_bootstrap::{mint_ephemeral_ca, write_trust_triple};
-use overdrive_control_plane::{NodeAdapters, ServerConfig, ServerHandle, run_server};
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput};
 use overdrive_core::api::describe::DescribeSpecOutput;
 use overdrive_core::api::submit::SubmitSpecInput;
-use overdrive_core::guest_transport::NodeVsockPortConfig;
-use overdrive_host::RealCgroupFs;
-use overdrive_sim::adapters::dataplane::SimDataplane;
-use overdrive_sim::adapters::{SimDataplaneComposer, SimGuestDnsFactory, SimKek, SimMtlsIntercept};
-use overdrive_testing::overdrive_test;
+use overdrive_testing::placement;
 use tempfile::TempDir;
 
-/// Spawn a server on an ephemeral port and return (handle, bound addr,
-/// tempdir kept alive, path to the trust-triple config). `data_dir`
-/// and `operator_config_dir` are SEPARATE subdirectories of the tempdir
-/// per `fix-cli-cannot-reach-control-plane` Step 01-02 (RCA §WHY 4C):
-/// `data_dir` is the redb storage root; the trust triple is written to
-/// `<operator_config_dir>/.overdrive/config`.
-async fn spawn_server() -> (ServerHandle, SocketAddr, TempDir, std::path::PathBuf) {
-    let tmp = TempDir::new().expect("tempdir");
-    let data_dir = tmp.path().join("data");
-    let operator_config_dir = tmp.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&operator_config_dir).expect("create operator config dir");
-    let config = ServerConfig {
-        bind: "127.0.0.1:0".parse().expect("parse bind addr"),
-        data_dir,
-        operator_config_dir: operator_config_dir.clone(),
-        // PORTS-CONFIG: the real flow and control listeners bind
-        // kernel-assigned vsock ports, so this boot never collides with
-        // another `serve` on the host.
-        vsock_ports: NodeVsockPortConfig::kernel_assigned(),
-        ..ServerConfig::new()
-    };
-    // NO-OVERRIDE-SEAMS / STORES-IN: the host bundle over this boot's own
-    // `data_dir`, with the two fields this test's subject (HTTPS handshake
-    // + trust triple) does not need from the host replaced by name: a
-    // hermetic `SimKek` (C1-AMEND) and a `SimDataplaneComposer` over a
-    // `SimDataplane` with `host_ipv4` 127.0.0.1 (no CAP_NET_ADMIN /
-    // CAP_BPF, architecture.md § 4.7). The boot runs the real phase-1
-    // forwarder probe, so the lane prerequisite is checked first.
-    overdrive_testing::forwarder_module::expect_forwarder_module();
-    let mut adapters = NodeAdapters::host(
-        &config,
-        Arc::new(RealCgroupFs::new()),
-        Arc::new(SimKek::for_boot()),
-        1_048_576,
-    )
-    .expect("open the host bundle under data_dir");
-    adapters.boot.dataplane =
-        Arc::new(SimDataplaneComposer::new(Arc::new(SimDataplane::new()), Ipv4Addr::LOCALHOST));
-    adapters.boot.mtls.intercept = Arc::new(SimMtlsIntercept::new());
-    adapters.boot.guest_dns = Arc::new(SimGuestDnsFactory::default());
-    let handle: ServerHandle = run_server(config, adapters).await.expect("run_server");
-    let bound: SocketAddr = handle.local_addr().await.expect("bound addr");
-    let config_path = operator_config_dir.join(".overdrive").join("config");
-    (handle, bound, tmp, config_path)
-}
+use crate::scripted_control_plane::{
+    Answer, ScriptedControlPlane, TrustCa, submit_acknowledgement,
+};
 
-/// Build an `ApiClient` from the on-disk trust triple written by
-/// `run_server`. The triple's `endpoint` names the resolved-port URL
-/// the server bound to, so `from_config` is the only call needed.
+placement!(host_pure);
+
+/// The 64-character digest the scripted plane acknowledges with.
+const SCRIPTED_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 fn build_client_for(config_path: &Path) -> ApiClient {
     ApiClient::from_config(config_path).expect("build ApiClient from trust triple")
 }
 
-// -------------------------------------------------------------------
-// (a) from_config loads the trust triple and builds a client
-// -------------------------------------------------------------------
-
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test]
-async fn from_config_loads_trust_triple_and_builds_client() {
-    let (handle, _bound, _tmp, config_path) = spawn_server().await;
-
-    // No endpoint override — consume whatever `run_server` wrote.
-    let client = ApiClient::from_config(&config_path).expect("build ApiClient from on-disk config");
-
-    // The recorded endpoint should be a parseable URL, non-empty.
-    assert!(!client.base_url().as_str().is_empty(), "base URL must not be empty");
-    assert_eq!(client.base_url().scheme(), "https", "must be HTTPS per ADR-0010");
-
-    // Prove the client is not merely "constructed" — it can hit the
-    // server when pointed at the real bound port. This kills a
-    // mutation where `from_config` returns a client that trusts the
-    // wrong CA (TLS handshake would fail).
-    //
-    // Uses `node_list` as the proof-of-life endpoint: `/v1/nodes` is
-    // the real observation-read handler wired in step 03-03. Per
-    // ADR-0025 step 5 (wired by step 01-02 of
-    // `fix-orphaned-node-health-writer`), a healthy single-node boot
-    // surfaces exactly one row. The `/v1/cluster/info` route is still
-    // stubbed until step 03-05 wires the real handler, so we cannot
-    // decode it as `ClusterStatus` from this test.
-    let live = build_client_for(&config_path);
-    let nodes = live.node_list().await.expect("live node_list");
-    assert_eq!(
-        nodes.rows.len(),
-        1,
-        "ADR-0025 step 5: healthy single-node boot must report exactly \
-         one node row; got {} rows",
-        nodes.rows.len(),
-    );
-
-    handle.shutdown(Duration::from_secs(2)).await.expect("clean server shutdown");
+/// A cluster-status answer the client decodes.
+fn cluster_info_answer() -> Answer {
+    let body = ClusterStatus {
+        mode: "single".to_owned(),
+        region: "local".to_owned(),
+        reconcilers: vec!["noop-heartbeat".to_owned()],
+        broker: BrokerCountersBody { queued: 0, cancelled: 0, dispatched: 1 },
+    };
+    Answer::Json { status: 200, body: serde_json::to_string(&body).expect("status serialises") }
 }
 
-// -------------------------------------------------------------------
-// (b) node_list against in-process server returns Ok
-// -------------------------------------------------------------------
-//
-// Pins the `/v1/nodes` observation-read endpoint that IS wired to the
-// real handler as of step 03-03. Per ADR-0025 step 5 (wired by
-// `fix-orphaned-node-health-writer` step 01-02), a healthy single-
-// node boot surfaces exactly one row; the response decodes
-// deterministically into `NodeList`.
-//
-// `/v1/allocs` was previously exercised via the bare `alloc_status()`
-// method; the bare-GET shape is gone (S-AS-09 / single-cut greenfield).
-// `?job=<id>` coverage lives in the CLI's `alloc_status_for_workload`
-// integration tests and the control-plane's `acceptance::alloc_status_snapshot`.
-
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test]
-async fn node_list_against_in_process_server_returns_ok() {
-    let (handle, _bound, _tmp, config_path) = spawn_server().await;
-    let client = build_client_for(&config_path);
-
-    let nodes = client.node_list().await.expect("node_list");
-    assert_eq!(
-        nodes.rows.len(),
-        1,
-        "ADR-0025 step 5: healthy single-node boot must report exactly \
-         one node row; got {} rows",
-        nodes.rows.len(),
-    );
-
-    handle.shutdown(Duration::from_secs(2)).await.expect("clean server shutdown");
+/// Points the operator config at `new_endpoint`, an address nobody listens on.
+fn point_config_at(config_path: &Path, new_endpoint: &str) {
+    let original = std::fs::read_to_string(config_path).expect("read existing trust-triple config");
+    let mut doc: toml::Value = toml::from_str(&original).expect("parse existing config toml");
+    let contexts =
+        doc.get_mut("contexts").and_then(|c| c.as_array_mut()).expect("contexts array present");
+    for ctx in contexts.iter_mut() {
+        if let Some(tbl) = ctx.as_table_mut() {
+            tbl.insert("endpoint".to_owned(), toml::Value::String(new_endpoint.to_owned()));
+        }
+    }
+    std::fs::write(config_path, toml::to_string(&doc).expect("reserialise config toml"))
+        .expect("write rewritten config");
 }
 
-// -------------------------------------------------------------------
-// (c) submit_workload + describe_workload round-trip
-// -------------------------------------------------------------------
-
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test]
-async fn submit_job_then_describe_round_trips_via_http_client() {
-    let (handle, _bound, _tmp, config_path) = spawn_server().await;
-    let client = build_client_for(&config_path);
-
-    let spec = JobSpecInput {
+fn payments_spec(replicas: u32) -> JobSpecInput {
+    JobSpecInput {
         id: "payments".to_owned(),
-        replicas: 3,
+        replicas,
         resources: ResourcesInput {
             cpu: CpuQuantity::from_millis(500),
             memory: ByteSize::new(536_870_912),
@@ -195,78 +99,123 @@ async fn submit_job_then_describe_round_trips_via_http_client() {
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+    }
+}
+
+// -------------------------------------------------------------------
+// (a) from_config loads the trust triple and builds a client
+// -------------------------------------------------------------------
+
+/// Given a trust triple pinning the CA that signed the certificate the plane serves
+/// When the client is built from it and issues a request
+/// Then the base URL is https and the handshake completes (the pinned CA is the right one).
+/// CONTRACT_SHAPE: pure-function.
+#[tokio::test]
+async fn from_config_loads_trust_triple_and_builds_client() {
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("GET", "/v1/cluster/info", cluster_info_answer());
+
+    let client = ApiClient::from_config(&plane.config_path()).expect("build ApiClient from config");
+
+    assert!(!client.base_url().as_str().is_empty(), "base URL must not be empty");
+    assert_eq!(client.base_url().scheme(), "https", "must be HTTPS per ADR-0010");
+
+    // Proves the client is not merely "constructed": it reaches the plane over TLS.
+    // Kills a mutation where `from_config` returns a client that trusts the wrong CA.
+    let status = client.cluster_status().await.expect("a request over the pinned CA completes");
+    assert_eq!(status.mode, "single");
+    assert_eq!(plane.requests().len(), 1, "the request reached the plane");
+}
+
+// -------------------------------------------------------------------
+// (c) submit_workload + describe_workload over the wire
+// -------------------------------------------------------------------
+
+/// Given the plane acknowledges a submit and describes the workload it holds
+/// When the client submits the Job and describes it
+/// Then the submit request carries the Job spec, the acknowledgement and the
+///      description decode into their typed forms, and the describe request
+///      names the acknowledged workload id.
+/// CONTRACT_SHAPE: pure-function.
+#[tokio::test]
+async fn submit_job_then_describe_round_trips_via_http_client() {
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    let spec = payments_spec(3);
+    plane.on("POST", "/v1/workloads", submit_acknowledgement("payments", SCRIPTED_DIGEST));
+    let description = WorkloadDescription {
+        spec: DescribeSpecOutput::Job(spec.clone()),
+        spec_digest: SCRIPTED_DIGEST.to_owned(),
     };
+    plane.on(
+        "GET",
+        "/v1/workloads/:id",
+        Answer::Json {
+            status: 200,
+            body: serde_json::to_string(&description).expect("description serialises"),
+        },
+    );
+    let client = build_client_for(&plane.config_path());
 
     let submit_resp = client
         .submit_workload(SubmitWorkloadRequest { spec: SubmitSpecInput::Job(spec.clone()) })
         .await
         .expect("submit_workload");
-    assert!(!submit_resp.workload_id.is_empty(), "workload_id must not be empty");
-    // Per ADR-0020 the per-write witness is `outcome` + `spec_digest`;
-    // a fresh insert reports `outcome = Inserted` with a 64-char digest.
-    assert_eq!(
-        submit_resp.outcome,
-        IdempotencyOutcome::Inserted,
-        "fresh submit must report `outcome = Inserted`; got {:?}",
-        submit_resp.outcome,
-    );
-    assert_eq!(
-        submit_resp.spec_digest.len(),
-        64,
-        "spec_digest must be 64 hex chars (SHA-256); got {} chars",
-        submit_resp.spec_digest.len(),
-    );
+    assert_eq!(submit_resp.workload_id, "payments", "the acknowledgement decodes");
+    assert_eq!(submit_resp.spec_digest, SCRIPTED_DIGEST);
 
-    let description: WorkloadDescription =
+    let described: WorkloadDescription =
         client.describe_workload(&submit_resp.workload_id).await.expect("describe_workload");
     assert_eq!(
-        description.spec,
-        DescribeSpecOutput::Job(spec),
-        "round-tripped spec must be the Job arm carrying the submitted spec",
+        described.spec,
+        DescribeSpecOutput::Job(spec.clone()),
+        "the description decodes into the Job arm",
+    );
+    assert_eq!(described.spec_digest, SCRIPTED_DIGEST);
+
+    let requests = plane.requests();
+    assert_eq!(requests.len(), 2, "one submit and one describe; got {requests:?}");
+    assert_eq!((requests[0].method.as_str(), requests[0].path.as_str()), ("POST", "/v1/workloads"));
+    let sent: SubmitWorkloadRequest =
+        serde_json::from_slice(&requests[0].body).expect("the submit body decodes");
+    assert!(
+        matches!(&sent.spec, SubmitSpecInput::Job(sent_spec) if *sent_spec == spec),
+        "the client encodes the Job spec it was given; got {:?}",
+        sent.spec,
     );
     assert_eq!(
-        description.spec_digest, submit_resp.spec_digest,
-        "describe must echo the same spec_digest submit returned — \
-         the round-trip witness submit and describe agree on the same \
-         canonical bytes (ADR-0020).",
+        (requests[1].method.as_str(), requests[1].path.as_str()),
+        ("GET", "/v1/workloads/payments"),
+        "describe names the acknowledged workload id",
     );
-
-    handle.shutdown(Duration::from_secs(2)).await.expect("clean server shutdown");
 }
 
 // -------------------------------------------------------------------
 // (d) no server → CliError::Transport with actionable, non-leaky Display
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Given the operator config names an endpoint nobody listens on
+/// When the client reads the cluster status
+/// Then the error is `CliError::Transport` naming the endpoint, without raw transport tokens.
+/// CONTRACT_SHAPE: pure-function.
 #[tokio::test]
 async fn cluster_status_with_no_server_returns_transport_error_with_actionable_message() {
-    // Spawn a server to write a valid trust triple, then immediately
-    // shut it down. `from_config` succeeds (file on disk is valid);
-    // the subsequent `cluster_status` call fails because nothing is
-    // listening on the chosen port.
-    let (handle, bound, _tmp, config_path) = spawn_server().await;
-    handle.shutdown(Duration::from_secs(1)).await.expect("clean server shutdown");
-
-    // Point the client at the now-closed port. `from_config` does NOT
-    // attempt to connect — it only loads the trust material.
-    let client = build_client_for(&config_path);
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    point_config_at(&plane.config_path(), "https://127.0.0.1:1");
+    // `from_config` does NOT attempt to connect — it only loads the trust material.
+    let client = build_client_for(&plane.config_path());
 
     let err = client.cluster_status().await.expect_err("no server → transport error");
 
-    // Variant-level assertion: must be Transport.
     match &err {
         CliError::Transport { endpoint, .. } => {
             assert!(
-                endpoint.contains(&bound.port().to_string()),
+                endpoint.contains("127.0.0.1:1"),
                 "Transport.endpoint must name the endpoint; got {endpoint}",
             );
         }
         other => panic!("expected CliError::Transport, got {other:?}"),
     }
 
-    // Display-level assertion: message must be actionable (names the
-    // endpoint) and must NOT leak low-level transport internals.
     let rendered = format!("{err}");
     assert!(
         rendered.contains("127.0.0.1") || rendered.contains("localhost"),
@@ -283,37 +232,33 @@ async fn cluster_status_with_no_server_returns_transport_error_with_actionable_m
 }
 
 // -------------------------------------------------------------------
-// (e) invalid spec → HTTP 400 mapped to CliError::HttpStatus
+// (e) a 400 answer → CliError::HttpStatus
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Given the plane answers a submit with 400 `validation` naming `replicas`
+/// When the client submits a Job with zero replicas
+/// Then the error is `CliError::HttpStatus` carrying status 400 and the answered `ErrorBody`.
+/// CONTRACT_SHAPE: pure-function.
 #[tokio::test]
 async fn submit_with_invalid_spec_returns_http_status_400_with_error_body() {
-    let (handle, _bound, _tmp, config_path) = spawn_server().await;
-    let client = build_client_for(&config_path);
-
-    // `replicas = 0` fails `Job::from_submit` at the NonZeroU32 gate;
-    // server returns 400 with ErrorBody { error: "validation",
-    // field: Some("replicas"), .. } per ADR-0015.
-    let bad = JobSpecInput {
-        id: "payments".to_owned(),
-        replicas: 0,
-        resources: ResourcesInput {
-            cpu: CpuQuantity::from_millis(500),
-            memory: ByteSize::new(536_870_912),
-        },
-        driver: DriverInput::Vm(overdrive_core::aggregate::VmInput {
-            volume: None,
-            command: "/bin/true".to_string(),
-            args: vec![],
-            kernel: "/kernel".to_owned(),
-            rootfs: "/rootfs".to_owned(),
-            nested_virtualization: false,
-        }),
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    let answered = ErrorBody {
+        error: "validation".to_owned(),
+        message: "replica count must be at least 1".to_owned(),
+        field: Some("replicas".to_owned()),
     };
+    plane.on(
+        "POST",
+        "/v1/workloads",
+        Answer::Json {
+            status: 400,
+            body: serde_json::to_string(&answered).expect("the error body serialises"),
+        },
+    );
+    let client = build_client_for(&plane.config_path());
 
     let err = client
-        .submit_workload(SubmitWorkloadRequest { spec: SubmitSpecInput::Job(bad) })
+        .submit_workload(SubmitWorkloadRequest { spec: SubmitSpecInput::Job(payments_spec(0)) })
         .await
         .expect_err("bad spec");
 
@@ -335,15 +280,12 @@ async fn submit_with_invalid_spec_returns_http_status_400_with_error_body() {
         }
         other => panic!("expected CliError::HttpStatus, got {other:?}"),
     }
-
-    handle.shutdown(Duration::from_secs(2)).await.expect("clean server shutdown");
 }
 
 // -------------------------------------------------------------------
 // (f) malformed base64 CA → CliError::ConfigLoad
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 async fn from_config_with_malformed_base64_ca_returns_config_load_error() {
     let tmp = TempDir::new().expect("tempdir");
@@ -394,81 +336,45 @@ contexts:
 // (g) TLS handshake failure (mismatched CA) → CliError::Transport
 //     with TLS-handshake-specific cause distinct from TCP-refused
 //
-// Step 01-03 — `fix-cli-cannot-reach-control-plane`. Pins the
-// classifier split in `stringify_reqwest_error` so a rustls
+// Pins the classifier split in `stringify_reqwest_error` so a rustls
 // cert-verification error in the `reqwest::Error` source chain renders
 // as 'TLS handshake' / 'certificate' rather than collapsing into the
 // 'could not connect to server' message reserved for pure
 // TCP-`ECONNREFUSED`. Without the split the operator chases a network
 // problem when the real fault is trust material.
 //
-// Test shape: stand up a real in-process server with mint #1, build an
-// `ApiClient` from a SECOND independently-minted trust triple whose
-// endpoint points at server #1's bound address, then issue any request.
-// The TCP handshake completes (server is listening); the TLS handshake
-// fails (server presents CA #1, client trusts only CA #2). The
-// resulting `CliError::Transport.cause` MUST name TLS / certificate so
-// the operator's hint is "re-mint or check trust material", not
-// "check the network".
+// The plane serves a certificate signed by CA #1; the trust triple the client
+// reads pins CA #2 (`TrustCa::Mismatched`). The TCP handshake completes; the
+// TLS handshake fails.
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// CONTRACT_SHAPE: pure-function.
 #[tokio::test]
 async fn stringify_reqwest_error_reports_tls_handshake_distinctly_from_tcp_refused() {
-    // Server side: spawn the real control plane on an ephemeral port.
-    // `run_server` mints CA #1 and writes the trust triple to
-    // `<operator_config_dir_a>/.overdrive/config`. We deliberately do
-    // NOT load that triple — it would make the handshake succeed.
-    let (handle, bound, _tmp_a, _config_path_a) = spawn_server().await;
-
-    // Client side: mint a SECOND, independent CA. This produces a
-    // bytewise-different CA cert (per `tls_bootstrap` test
-    // `mint_ephemeral_ca_is_unique_per_call`), so the client's pinned
-    // root will NOT verify the server's leaf.
-    let tmp_b = TempDir::new().expect("tempdir for mismatched-CA client config");
-    let other_material = mint_ephemeral_ca().expect("second independent mint");
-
-    // Write a trust triple under `tmp_b` whose endpoint NAMES SERVER A
-    // — but whose CA is from mint #2. `write_trust_triple` writes to
-    // `<config_dir>/.overdrive/config` per ADR-0019.
-    let target_endpoint = format!("https://{bound}");
-    write_trust_triple(tmp_b.path(), &target_endpoint, &other_material)
-        .expect("write mismatched-CA trust triple");
-    let mismatched_config_path = tmp_b.path().join(".overdrive").join("config");
+    let plane = ScriptedControlPlane::start(TrustCa::Mismatched).await;
+    plane.on("GET", "/v1/cluster/info", cluster_info_answer());
 
     // `from_config` succeeds — the file is well-formed; the mismatch
     // only manifests on the wire during the TLS handshake.
-    let client = ApiClient::from_config(&mismatched_config_path)
+    let client = ApiClient::from_config(&plane.config_path())
         .expect("from_config: mismatched-CA triple is structurally valid");
+    let port = client.base_url().port().expect("the endpoint names a port");
 
-    // Any endpoint exercises the same code path; `cluster_status` is
-    // shortest. TCP completes (server is listening); TLS handshake
-    // fails (cert verification rejects unknown CA).
     let err = client.cluster_status().await.expect_err("mismatched CA → TLS handshake must fail");
 
-    // Variant-level: must surface as Transport (the failure class is
-    // still transport, just the cause string is different).
     let rendered = match &err {
         CliError::Transport { endpoint, cause } => {
             assert!(
-                endpoint.contains(&bound.port().to_string()),
+                endpoint.contains(&port.to_string()),
                 "Transport.endpoint must name the live endpoint; got {endpoint}",
             );
-            // The Display rendering — operator-facing message — is
-            // what `stringify_reqwest_error` ultimately feeds via
-            // `cause`. Pin both the variant cause and the rendered
-            // form so a future refactor of `Display` cannot drop the
-            // distinguishing token.
             format!("{err} | cause={cause}")
         }
         other => panic!("expected CliError::Transport for TLS handshake failure, got {other:?}"),
     };
 
-    // The classifier split: the message must reference 'TLS handshake'
-    // or 'certificate' DISTINCT from the 'could not connect to server'
-    // string reserved for pure TCP-refused. Either token alone is
-    // sufficient — they describe the same root cause from slightly
-    // different angles, and rustls' wording shifts across versions.
+    // Either token alone is sufficient — they describe the same root cause from
+    // slightly different angles, and rustls' wording shifts across versions.
     let names_tls_or_cert = rendered.contains("TLS handshake") || rendered.contains("certificate");
     assert!(
         names_tls_or_cert,
@@ -476,29 +382,15 @@ async fn stringify_reqwest_error_reports_tls_handshake_distinctly_from_tcp_refus
          message so operators recognise the trust-material fault distinctly from \
          TCP-refused; got: {rendered}",
     );
-
-    // Negative cross-check: the pure-TCP-refused string must NOT
-    // appear, otherwise the split has not happened. Without this the
-    // assertion above could pass on a message that contains BOTH
-    // strings (e.g. an erroneous append).
     assert!(
         !rendered.contains("could not connect to server"),
         "TLS handshake failure must NOT render as 'could not connect to server' — that \
          message is reserved for pure TCP-refused; got: {rendered}",
     );
-
-    // Hint regression: the Display format string in `CliError::Transport`
-    // already carries `hint: check that the server is running and the
-    // endpoint is correct`, but the TLS-specific cause SHOULD direct
-    // the operator at re-running `overdrive serve` (the canonical write
-    // site after Step 01-02) since the fault is trust material, not
-    // reachability.
     assert!(
         rendered.contains("overdrive serve"),
         "TLS-handshake message must hint at re-running `overdrive serve` since \
-         the canonical trust-material write site is `serve` after Step 01-02; \
-         got: {rendered}",
+         the canonical trust-material write site is `serve`; got: {rendered}",
     );
-
-    handle.shutdown(Duration::from_secs(2)).await.expect("clean server shutdown");
+    assert!(plane.requests().is_empty(), "the handshake failed before any request was served");
 }

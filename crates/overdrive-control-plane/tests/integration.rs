@@ -139,6 +139,7 @@ mod integration {
     mod ca_boot_and_audit;
     mod ca_equivalence;
 
+    mod cluster_status_booted_registry;
     mod concurrent_submit_toctou;
     mod describe_round_trip;
     mod dns_forward_permit_derivation;

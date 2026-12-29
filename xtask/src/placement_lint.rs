@@ -169,8 +169,6 @@ const CLI_TESTS_DIR: &str = "crates/overdrive-cli/tests";
 /// entry.
 const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     // The files GH #428 lists.
-    "crates/overdrive-cli/tests/integration/cluster_and_node_commands.rs",
-    "crates/overdrive-cli/tests/integration/http_client.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_refusals.rs",
     "crates/overdrive-cli/tests/integration/public_ingress_gateway.rs",
     "crates/overdrive-cli/tests/integration/serve_fixture.rs",

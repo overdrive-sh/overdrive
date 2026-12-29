@@ -94,3 +94,20 @@ Withheld stimulus: every scripted answer (`ScriptedControlPlane::on` made a no-o
 Gates: clippy `-D warnings` `overdrive-cli`, `overdrive-control-plane` (`--all-targets --features integration-tests,kvm-tests`) `88a479814958835e7319a31a`; clippy xtask `b75a5323bc73753b292cc405`; `placement-lint` `dedfc22eee225555d3f29ec6`; `conformance-lint` `4b09ecd29fe8af524032648d`; `dst-lint` `71a1186f1137aa4b929fbefb`. The GREEN run preceded a doc-attribute-only edit (`#![allow(clippy::doc_markdown)]`) on three files; clippy compiled the final tree.
 
 Deviations from the pinned helper shape, both test support: `Answer::NdjsonThenBreak { lines }` (the delete stream's mid-stream connection failure, source test `a_connection_that_fails_mid_stream_stays_a_transport_error`, has no other expression in `Answer::{Json, Ndjson}`), and `submit_acknowledgement(workload_id, spec_digest) -> Answer` (the `POST /v1/workloads` 200 body serialised from `SubmitWorkloadResponse`, used by five files). One strengthened assertion: deploy `submit_transport_error_display_does_not_contain_raw_reqwest_token` now asserts `CliError::Transport` before its token checks, because it passed vacuously with the dead endpoint withheld. No nextest filter named the moved files, so none was deleted.
+
+## DELIVER: step 02-02 (cluster_and_node_commands, http_client; CP part cluster_status_booted_registry)
+
+All runs on native Metal (`substrate=native`). Each converted CLI-S test and the CP part was shown RED once with its stimulus withheld, then GREEN. The withheld edits were temporary and reverted from saved copies (no `WITHHELD` marker remains in the touched files).
+
+Withheld stimulus: every scripted answer (`ScriptedControlPlane::on` made a no-op, so each request gets a 404 `not_scripted`); the dead endpoint `https://127.0.0.1:1` left unset (both Transport tests); `TrustCa::Matching` in place of `Mismatched` (TLS-mismatch); a valid config in place of the corrupt-base64 one (ConfigLoad). CP part: the request path changed to `/v1/cluster/info-WITHHELD`.
+
+| Run | Scope | Result |
+|---|---|---|
+| `0653829795b876fddefe47b6` | the 9 CLI-S tests (3 `cluster_and_node_commands`, 6 `http_client`), stimulus withheld | 9 of 9 FAIL on the intended assertion (`HttpStatus 404 not_scripted` where the scripted answer was expected; `expected CliError::Transport ... got HttpStatus 404`; status `404` vs `400`; `expect_err` on a valid config) |
+| `f2de54dbaca203938c21e121` | CP part, path withheld | FAIL: `decode the cluster status: ... EOF while parsing a value` (MISSING_FUNCTIONALITY: the booted status was never read) |
+| `2e405fcf245513151ee223b7` | GREEN, the 9 CLI-S tests | 9 passed |
+| `0d9799873c7a157d9bdc8245` | GREEN, the CP part | 1 passed |
+
+Gates: clippy `-D warnings` `overdrive-cli`, `overdrive-control-plane` (`--all-targets --features integration-tests,kvm-tests`) `6b4aa9eb1fca99855c1301c8`; clippy xtask `f76d0011c8e00693d93d162c`; `placement-lint` `c259b2e4541d9d4bbe21bc67`; `conformance-lint` `e0168bd32f3f28bf5b7589c2`; `dst-lint` `83dc488edb434009e206fd5d`.
+
+Accounting (baseline rows 11-13, 22-28): 11 split (CP `cluster_status_booted_registry` + CLI-S `cluster_status_renders_typed_output_from_scripted_cluster_info`, D2 drops `dispatched >= 1`); 12 CLI-S (D1); 13 CLI-S; 22 CLI-S (D3); 23 dropped whole (D4); 24 CLI-S (D5); 25, 27, 28 CLI-S; 26 CLI-S (D6). Covering tests for D1-D6 exist: `node_health_writer_runs_at_boot`, `observation_empty_rows`, `convergence_loop_spawned_in_production_boot`, `submit_round_trip`, `describe_round_trip`. Allowlist: 27 to 25. No nextest filter named the two files, so none was deleted. Test support: `scripted_control_plane.rs` unchanged. The CP part's `settled` read waits for `queued == 0` only, since `dispatched >= 1` is dropped (D2).
