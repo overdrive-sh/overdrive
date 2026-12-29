@@ -398,12 +398,6 @@ mod refusals_before_the_server_starts {
         }
     }
 
-    /// Where a refused boot must leave nothing: the operator trust triple is
-    /// written only after the listener binds.
-    fn trust_triple(config_dir: &std::path::Path) -> PathBuf {
-        config_dir.join(".overdrive").join("config")
-    }
-
     fn args(tmp: &TempDir, node_config: Option<PathBuf>) -> ServeArgs {
         let data_dir = tmp.path().join("data");
         let config_dir = tmp.path().join("conf");
@@ -446,10 +440,15 @@ mod refusals_before_the_server_starts {
     }
 
     /// `serve` refuses to start when the cgroupfs probe fails: the typed
-    /// `ProbeRefused`, the `health.startup.refused` event naming the probe,
-    /// the adapters builder never called, no trust triple written.
-    /// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data
-    /// and operator-config directories as they were).
+    /// `ProbeRefused` whose text names the probe, the `health.startup.refused`
+    /// event naming the probe with the typed probe error as its `cause`, no
+    /// preflight event, and the adapters builder never called.
+    ///
+    /// "Binds nothing" is the builder never running: the only path from
+    /// `run_with_adapters` to a listener, a store or the trust triple is the
+    /// builder followed by `run_server`, so a trust-triple check here could not
+    /// fail and is not made.
+    /// CONTRACT_SHAPE: unbounded-preservation (a refused boot starts nothing).
     #[tokio::test(flavor = "current_thread")]
     async fn serve_refuses_to_start_when_cgroup_fs_probe_fails() {
         let tmp = TempDir::new().expect("tempdir");
@@ -457,10 +456,8 @@ mod refusals_before_the_server_starts {
         let _trace_guard = tracing::subscriber::set_default(
             tracing_subscriber::registry().with(collector.clone()),
         );
-        let serve_args = args(&tmp, None);
-        let config_dir = serve_args.config_dir.clone();
 
-        let (result, builder_ran) = refused_boot(serve_args, true).await;
+        let (result, builder_ran) = refused_boot(args(&tmp, None), true).await;
 
         let error = refusal(result, "a failed cgroupfs probe");
         assert!(
@@ -468,32 +465,44 @@ mod refusals_before_the_server_starts {
             "a failed cgroupfs probe must refuse the boot with CliError::ProbeRefused, not a \
              transport error: {error:?}"
         );
-        let refused: Vec<EventRow> = collector
-            .snapshot()
-            .into_iter()
-            .filter(|e| e.name == "health.startup.refused")
-            .collect();
+        let display = error.to_string();
+        assert!(
+            display.contains("CgroupFs probe refused") && display.contains("round-trip mismatch"),
+            "the refusal must name the probe and carry the substrate cause so the operator sees \
+             what was wrong with the filesystem surface: {display}"
+        );
+        let events = collector.snapshot();
+        let refused: Vec<&EventRow> =
+            events.iter().filter(|e| e.name == "health.startup.refused").collect();
         assert!(
             refused
                 .iter()
                 .any(|e| e.fields.get("reason").map(String::as_str) == Some("cgroup_fs.probe")),
             "the refusal must emit health.startup.refused with reason cgroup_fs.probe: {refused:?}"
         );
-        assert!(!builder_ran, "a refused probe must open no store: the adapters builder never ran");
         assert!(
-            !trust_triple(&config_dir).exists(),
-            "a refused probe must bind nothing: no trust triple was written"
+            refused.iter().any(|e| e
+                .fields
+                .get("cause")
+                .is_some_and(|c| c.contains("CgroupFs probe round-trip mismatch"))),
+            "the health.startup.refused event must carry the typed probe error as its `cause` \
+             field, not a flattened string: {refused:?}"
         );
+        let preflight = events.iter().find(|e| e.name.contains("preflight"));
+        assert!(
+            preflight.is_none(),
+            "a refused probe must precede every preflight: saw {preflight:?}"
+        );
+        assert!(!builder_ran, "a refused probe must open no store: the adapters builder never ran");
     }
 
     /// The node-file refusals; each refuses before the probe, any store or any
     /// bind. The probe is armed to fail, so a refusal that came after the probe
     /// would surface as `ProbeRefused` and fail the variant check.
-    #[cfg(feature = "integration-tests")]
     mod node_file {
         use super::*;
 
-        async fn refused_by_node_file(body: &str) -> (CliError, PathBuf, bool, TempDir, PathBuf) {
+        async fn refused_by_node_file(body: &str) -> (CliError, bool, TempDir, PathBuf) {
             let tmp = TempDir::new().expect("tempdir");
             let node_file = tmp.path().join("node.toml");
             std::fs::write(&node_file, body).expect("write the node configuration file");
@@ -503,29 +512,22 @@ mod refusals_before_the_server_starts {
         async fn refused_by_named_file(
             tmp: TempDir,
             node_file: PathBuf,
-        ) -> (CliError, PathBuf, bool, TempDir, PathBuf) {
-            let serve_args = args(&tmp, Some(node_file.clone()));
-            let config_dir = serve_args.config_dir.clone();
-            let (result, builder_ran) = refused_boot(serve_args, true).await;
+        ) -> (CliError, bool, TempDir, PathBuf) {
+            let (result, builder_ran) =
+                refused_boot(args(&tmp, Some(node_file.clone())), true).await;
             let error = refusal(result, "the node file");
-            (error, config_dir, builder_ran, tmp, node_file)
+            (error, builder_ran, tmp, node_file)
         }
 
-        fn assert_refused_before_anything_started(
-            error: &CliError,
-            config_dir: &std::path::Path,
-            builder_ran: bool,
-            what: &str,
-        ) {
+        /// The refusal is the node file's (`NodeConfiguration`, not the armed
+        /// probe's `ProbeRefused`) and the adapters builder, the only path to a
+        /// store or a listener, never ran.
+        fn assert_refused_before_anything_started(error: &CliError, builder_ran: bool, what: &str) {
             assert!(
                 matches!(error, CliError::NodeConfiguration { .. }),
                 "boot must be refused for {what} by the node file, before the probe: {error:?}"
             );
             assert!(!builder_ran, "boot must be refused for {what} before the adapters builder");
-            assert!(
-                !trust_triple(config_dir).exists(),
-                "boot must be refused for {what}, binding nothing: no trust triple was written"
-            );
         }
 
         /// AC-3 (Sad): a `[vsock]` beacon port in the reserved range refuses
@@ -533,14 +535,9 @@ mod refusals_before_the_server_starts {
         /// CONTRACT_SHAPE: unbounded-preservation.
         #[tokio::test]
         async fn sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key() {
-            let (error, config_dir, ran, _tmp, node_file) =
+            let (error, ran, _tmp, node_file) =
                 refused_by_node_file("[vsock]\nbeacon_port = 80\n").await;
-            assert_refused_before_anything_started(
-                &error,
-                &config_dir,
-                ran,
-                "a reserved [vsock] beacon_port",
-            );
+            assert_refused_before_anything_started(&error, ran, "a reserved [vsock] beacon_port");
             let text = error.to_string();
             assert!(
                 text.contains(&format!("node configuration {}", node_file.display()))
@@ -554,14 +551,8 @@ mod refusals_before_the_server_starts {
         /// CONTRACT_SHAPE: unbounded-preservation.
         #[tokio::test]
         async fn sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key() {
-            let (error, config_dir, ran, _tmp, _file) =
-                refused_by_node_file("[node]\nid = \"edge 1\"\n").await;
-            assert_refused_before_anything_started(
-                &error,
-                &config_dir,
-                ran,
-                "an invalid [node] id",
-            );
+            let (error, ran, _tmp, _file) = refused_by_node_file("[node]\nid = \"edge 1\"\n").await;
+            assert_refused_before_anything_started(&error, ran, "an invalid [node] id");
             let text = error.to_string();
             assert!(
                 text.contains("invalid [node] section, key id"),
@@ -573,11 +564,10 @@ mod refusals_before_the_server_starts {
         /// CONTRACT_SHAPE: unbounded-preservation.
         #[tokio::test]
         async fn sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section() {
-            let (error, config_dir, ran, _tmp, _file) =
+            let (error, ran, _tmp, _file) =
                 refused_by_node_file("[dataplane]\nclient_iface = \"eth0\"\n").await;
             assert_refused_before_anything_started(
                 &error,
-                &config_dir,
                 ran,
                 "a [dataplane] section without backend_iface",
             );
@@ -594,14 +584,8 @@ mod refusals_before_the_server_starts {
         async fn sad_a_missing_node_file_refuses_boot_naming_the_path() {
             let tmp = TempDir::new().expect("tempdir");
             let missing = tmp.path().join("missing.toml");
-            let (error, config_dir, ran, _tmp, _file) =
-                refused_by_named_file(tmp, missing.clone()).await;
-            assert_refused_before_anything_started(
-                &error,
-                &config_dir,
-                ran,
-                "a named file that does not exist",
-            );
+            let (error, ran, _tmp, _file) = refused_by_named_file(tmp, missing.clone()).await;
+            assert_refused_before_anything_started(&error, ran, "a named file that does not exist");
             let text = error.to_string();
             assert!(
                 text.contains(&format!("node configuration {}: cannot be read", missing.display())),
