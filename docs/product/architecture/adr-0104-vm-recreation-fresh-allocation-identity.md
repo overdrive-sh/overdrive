@@ -2,6 +2,8 @@
 
 ## Status
 
+> Note: the clauses that mint the fresh id from the per-workload attempt counter and reserve it in the View ledger (D2), and that derive the current allocation and lineage from the id suffix (D3), are amended by [ADR-0411](adr-0411-an-allocation-id-is-an-opaque-random-value-and-is-never-reused.md), [ADR-0412](adr-0412-a-reconcile-tick-carries-the-entropy-its-decisions-mint-identity-from.md) and [ADR-0413](adr-0413-an-allocation-row-carries-its-ordinal-and-the-current-allocation-is-the-highest-ordinal.md): the id is minted from a per-evaluation random nonce, ordering is the row ordinal, and the View no longer reserves identity.
+
 **Superseded in part by [ADR-0344](adr-0344-a-workload-svid-names-the-workload-not-the-allocation.md)
 (2026-11-21):** the clause that `SpiffeId::for_allocation(workload_id, alloc_id)`
 carries the fresh ID is replaced — the identity is the workload's and is not fresh

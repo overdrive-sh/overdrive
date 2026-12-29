@@ -2,6 +2,8 @@
 
 ## Status
 
+> Note: the clause "the current allocation is the highest attempt suffix" is amended by [ADR-0413](adr-0413-an-allocation-row-carries-its-ordinal-and-the-current-allocation-is-the-highest-ordinal.md) (the current allocation is the highest `AllocStatusRow.ordinal`; the id suffix no longer carries order) and [ADR-0411](adr-0411-an-allocation-id-is-an-opaque-random-value-and-is-never-reused.md) (ids are opaque).
+
 Accepted (2026-06-29). **Revised 2026-06-29 (post-DESIGN-review iteration 1)** —
 resolved the iteration-1 review's one Critical + three findings: the generation
 bump is now atomic + monotonic via a NEW `TxnOp::IncrementU64` store primitive

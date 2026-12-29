@@ -2,6 +2,8 @@
 
 ## Status
 
+> Note: the clause that the issued-id ledger reserves the successor identity is amended by [ADR-0412](adr-0412-a-reconcile-tick-carries-the-entropy-its-decisions-mint-identity-from.md): an id is unique by construction (128 random bits), so the ledger reserves nothing.
+
 **User-ratified as P-105-5A on 2026-09-13; the decision passed its iteration-2
 technical check, while the complete corrective DESIGN received the final
 `CHANGES_REQUESTED` verdict.** The user capped review at two cycles. This record

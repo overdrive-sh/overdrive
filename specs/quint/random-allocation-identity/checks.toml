@@ -1,67 +1,18 @@
 # Checks for specs/quint/random-allocation-identity/ (feature `random-allocation-identity`).
 # Decisions modelled: D1 ADR-0411 (opaque, never-reused id), D2 ADR-0412 (a tick nonce the id is minted from), D3 ADR-0413
-# (row ordinal; current = highest ordinal), D4 ADR-0414 (the incarnation floor is an ordinal floor). One hazard per decision.
+# (row ordinal; current = highest ordinal), D4 ADR-0414 (the incarnation floor is an ordinal floor). One hazard per decision
+# that has machinery to weaken (D2, D3, D4); the main model is one exhaustive check of the conjunction Safety.
 # Main instance raid_main (the approved rules); hazard/ instances weaken ONE rule each; raid_conf_main is the conformance
 # main (records conf_step), the #[quint_test] pins. ci = true iff the check takes under two minutes (set from the recorded
 # wall times).
 
 [[check]]
-name = "raid-unique-ids"
+name = "raid-safety"
 spec = "random_allocation_identity.qnt"
 main = "raid_main"
-invariant = "UniqueIds"
+invariant = "Safety"
 backend = "tlc"
 expect = "holds"
-ci = true
-timeout_secs = 900
-
-[[check]]
-name = "raid-ordinals-unique-in-incarnation"
-spec = "random_allocation_identity.qnt"
-main = "raid_main"
-invariant = "OrdinalsUniqueInIncarnation"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 900
-
-[[check]]
-name = "raid-current-is-highest-ordinal"
-spec = "random_allocation_identity.qnt"
-main = "raid_main"
-invariant = "CurrentIsHighestOrdinal"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 900
-
-[[check]]
-name = "raid-mint-above-floor"
-spec = "random_allocation_identity.qnt"
-main = "raid_main"
-invariant = "MintAboveFloor"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 900
-
-[[check]]
-name = "raid-no-second-live-successor"
-spec = "random_allocation_identity.qnt"
-main = "raid_main"
-invariant = "NoSecondLiveSuccessor"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 900
-
-[[check]]
-name = "raid-hazard-id-from-ordinal"
-spec = "hazard/random_allocation_identity_hazards.qnt"
-main = "raid_bugIdFromOrdinal"
-invariant = "UniqueIds"
-backend = "tlc"
-expect = "violation"
 ci = true
 timeout_secs = 900
 

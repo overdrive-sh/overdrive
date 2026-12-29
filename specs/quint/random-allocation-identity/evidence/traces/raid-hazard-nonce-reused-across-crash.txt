@@ -2,13 +2,15 @@
 
 State 1
   issued = {}
-  view = {}
   mintOk = TRUE
   conf_step = [init |-> [tag |-> "UNIT"]]
+  rowId = << >>
   pool = 1..5
+  dupOrd = FALSE
   phase = "Declared"
   kept = 0
   dupIssue = FALSE
+  viewCount = 0
   floor = 0
   rows = << >>
   down = FALSE
@@ -17,15 +19,16 @@ State 1
 
 State 2 [Evaluate]
   issued = {1}
-  view = {1}
   pool = {2, 3, 4, 5}
   kept = 1
+  viewCount = 1
   down = TRUE
 
 State 3 [Boot]
   down = FALSE
 
 State 4 [Evaluate]
+  rowId = <<1>>
   kept = 0
   dupIssue = TRUE
-  rows = <<[ord |-> 1, st |-> "Pending"]>>
+  rows = <<"Pending">>

@@ -2,6 +2,8 @@
 
 ## Status
 
+> Note: the floor's unit (the attempt suffix of the allocation id) is amended by [ADR-0414](adr-0414-an-incarnation-floor-is-an-ordinal-floor.md): the floor compares `AllocStatusRow.ordinal`, and `AllocFloor::owns` takes a row.
+
 Accepted (2026-12-06, user approval of DD-4). DESIGN of `workload-deletion`, GH #211; R4, D15. Closes DISCUSS OQ4.
 
 ## Context
