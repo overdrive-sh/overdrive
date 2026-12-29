@@ -199,8 +199,8 @@ mod integration {
     mod vsock_walking_skeleton;
 
     // operator-tcp-tunnel (US-OTT-1..4): `commands::tunnel::tunnel` with injected stdio against a
-    // real `serve`. `_refusals` runs without a guest; the other three drive a real guest running
-    // `tunnel-peer` and are gated behind `kvm-tests` by their file-level cfg.
+    // real `serve`. All three drive a real guest running `tunnel-peer` and are gated behind
+    // `kvm-tests` by their file-level cfg. The refusals that need no guest are control-plane tests.
     mod operator_tunnel_routing;
     mod operator_tunnel_session;
     mod operator_tunnel_support;

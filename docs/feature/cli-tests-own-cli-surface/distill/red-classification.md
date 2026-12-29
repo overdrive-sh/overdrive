@@ -198,3 +198,20 @@ GREEN: control plane 5 of 5, run `63b1f1fc26b19bcf1769f10a`; CLI 12 of 12 (the t
 The scripted plane's upgrade route was not needed: a non-101 JSON answer is what `open_tunnel` turns into `TunnelCliError::Refused`.
 
 **Step 03-02 gates.** Every gate went through `cargo xtask metal run --`: clippy `-D warnings`, `--all-targets`, `integration-tests,kvm-tests`, on `overdrive-cli`, `overdrive-control-plane` and `xtask`, run `990cc8144ff21b9eb0d6c5f7`; `placement-lint` `72773082f9cb264d0f283ebc`, `conformance-lint` `132f480916cc36c2acc3eb96`, `dst-lint` `33c2217afd2edc7a80421254` exit 0; the `placement_lint` unit tests, 10 of 10, run `a5ec09534a02ddff7b299a40`. The allowlist reads 18. `walking_skeleton.rs` and `workload_restart.rs` hold no `run_server|run_with_adapters|serve::run|serve_fixture` token. `serve_with_volume_pool` and `serve_with_vm_and_volume_pool` are deleted from `serve_fixture.rs` (no caller after 03-01); `serve_with_vm` stays because the VM files still call it. No nextest filter named the three moved files, so none was deleted.
+
+## DELIVER step 03-02 review fixes (slice 03 review, 2026-12-29)
+
+Each changed assertion went RED once with its stimulus withheld or its source swapped (a temporary edit, reverted), then GREEN, on native Metal. Every RED is MISSING_FUNCTIONALITY: the assertion fired, not a setup error.
+
+| Test | Change | Stimulus withheld | RED failure | Run |
+|---|---|---|---|---|
+| CP `nested_virtualization_restart::a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching` | B-1: the settle and the asserts require an allocation of the restarted node (id not among the first start's) that is `Failed` with the typed reason `VmNestedNotOffered` | the withdrawn-declaration cause (the typed reason required is `LaunchSuperseded`, which the restarted node's row does not carry; the first start's stale `alloc-nested-probe-0` is `Terminated` / `LaunchSuperseded` and is excluded by id) | `nested-probe never reached an allocation of the restarted node that failed for the withdrawn declaration` | `56d03b810ecb6c1046aa4886` |
+| CLI-U `refusals_before_the_server_starts::serve_refuses_to_start_when_cgroup_fs_probe_fails` | F2: `data_dir` stays empty after the refusal | a store file written under `data_dir` | `a refused probe opens no store under data_dir`, left 1, right 0 | `1301db79f044774cb76b9a4d` |
+| CP `operator_tunnel_refusals::a_job_is_refused_because_tunnels_need_a_vm_service` | F4: the HTTP/1.1 client is the shared `http1_client_trusting_the_trust_triple` | the HTTP/1.1 client (the shared HTTP/2 client used instead) | `(400, "validation")`, expected `(409, "tunnel_not_vm_service")` | `1301db79f044774cb76b9a4d` |
+| CLI-S `tunnel_cli_surface::a_scripted_tunnel_refusal_prints_nothing_to_stdout` | F1: the scripted 404 and 409 bodies come from the control plane's own `to_response` | the refusal (scripted answer is a 200) | status `200`, expected `404` | `f2a464fa63aef15e1fc83f8a` |
+
+GREEN, final tree: the seven touched control-plane files, the CLI-U refusals module, `tunnel_cli_surface`, `walking_skeleton` and `workload_restart`, 54 of 54 with `integration-tests,kvm-tests`, run `d693c539108aed3384ced0b6` (earlier GREEN of the same selection before the formatting touch-up: `764b9e1a8e53d030c8d33078` for the control plane, 21 of 21, and `023584a244479b644d9b123f` for the CLI, 33 of 33).
+
+**Gates.** Every gate went through `cargo xtask metal run --`: clippy `-D warnings`, `--all-targets`, `integration-tests,kvm-tests`, `overdrive-cli` and `overdrive-control-plane`, run `fac8b12cf746da15fe54111d`; `overdrive-control-plane` with `integration-tests` only, run `020e3faae892c62d028c38e1`; `placement-lint`, run `dac4e48537c0fddfd873a50e`. The `tunnel_cli_surface`, `walking_skeleton` header, `serve` and `integration.rs` comment edits (F3, S-6) change no assertion.
+
+**Accounting.** D31 (the real `NotADirectory` substrate error), D32 (the probe root never created) and D33 ("binding nothing: no trust triple") are recorded in the OQ-4 list of the feature-delta; the empty `data_dir` is restored, not dropped.

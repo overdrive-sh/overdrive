@@ -113,10 +113,13 @@ mod integration {
     pub mod node_adapters;
 
     // cli-tests-own-cli-surface: the control plane's boot module for the VM-path tests of the
-    // node: `Node`, `boot`, `deploy_job`, `recording_vmm` and `vm_job` over `node_adapters_with_vm`.
-    // Its helpers compile under `integration-tests`; the tests that need a real guest carry the
-    // `kvm-tests` cfg on the test fns, so this mod line (and the three below) are ungated.
+    // node: `Node`, `boot`, `deploy_job`, and (`kvm-tests`) `recording_vmm` and `vm_job`, over
+    // `node_adapters_with_vm`. The helpers only the real-guest tests call carry the `kvm-tests` cfg
+    // inside the module; the real-guest test files below carry it on the file, so every mod line
+    // here is ungated.
     mod nested_virtualization_restart;
+    #[path = "../common/node.rs"]
+    pub mod node;
     // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
     // waiting activation.
     mod guest_activation_bound;

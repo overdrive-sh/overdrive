@@ -444,10 +444,10 @@ mod refusals_before_the_server_starts {
     /// event naming the probe with the typed probe error as its `cause`, no
     /// preflight event, and the adapters builder never called.
     ///
-    /// "Binds nothing" is the builder never running: the only path from
-    /// `run_with_adapters` to a listener, a store or the trust triple is the
-    /// builder followed by `run_server`, so a trust-triple check here could not
-    /// fail and is not made.
+    /// "Binds nothing" is the builder never running and the data directory
+    /// staying empty: the only path from `run_with_adapters` to a listener, a
+    /// store or the trust triple is the builder followed by `run_server`, so a
+    /// trust-triple check here could not fail and is not made (D33).
     /// CONTRACT_SHAPE: unbounded-preservation (a refused boot starts nothing).
     #[tokio::test(flavor = "current_thread")]
     async fn serve_refuses_to_start_when_cgroup_fs_probe_fails() {
@@ -494,6 +494,9 @@ mod refusals_before_the_server_starts {
             "a refused probe must precede every preflight: saw {preflight:?}"
         );
         assert!(!builder_ran, "a refused probe must open no store: the adapters builder never ran");
+        let data_entries =
+            std::fs::read_dir(tmp.path().join("data")).expect("read the data dir").count();
+        assert_eq!(data_entries, 0, "a refused probe opens no store under data_dir");
     }
 
     /// The node-file refusals; each refuses before the probe, any store or any

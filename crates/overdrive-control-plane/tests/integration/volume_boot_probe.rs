@@ -46,7 +46,7 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
 
 #[cfg(feature = "kvm-tests")]
-use super::nested_virtualization_restart::Node;
+use super::node::Node;
 #[cfg(feature = "kvm-tests")]
 use super::node_adapters::{VmPorts, node_adapters_with_vm};
 use super::node_adapters::{node_adapters, test_config};
@@ -308,13 +308,13 @@ async fn a_deployed_volume_workload_launches_through_the_composed_volume_pool() 
     let mut adapters = node_adapters_with_vm(
         &config,
         VmPorts {
-            vmm: Some(Arc::new(VolumeRecordingVmm {
+            vmm: Arc::new(VolumeRecordingVmm {
                 inner: SimVmm::new(std::sync::Arc::new(
                     overdrive_sim::adapters::clock::SimClock::new(),
                 )),
                 attached: Arc::clone(&attached),
-            })),
-            beacon: Some(Arc::new(overdrive_host::VsockBeaconIo::new())),
+            }),
+            beacon: Arc::new(overdrive_host::VsockBeaconIo::new()),
         },
     );
     adapters.boot.volume_pool = Arc::new(SimVolumePoolProbe::composed(backing.clone()));

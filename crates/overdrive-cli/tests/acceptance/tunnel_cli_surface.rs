@@ -19,6 +19,7 @@ use overdrive_cli::cli::{Cli, Command};
 use overdrive_cli::commands::tunnel::{TunnelArgs, TunnelCliError, tunnel};
 use overdrive_cli::http_client::CliError;
 use overdrive_control_plane::api::ErrorBody;
+use overdrive_control_plane::error::{ControlPlaneError, to_response};
 use overdrive_control_plane::tunnel::TunnelRefusal;
 use overdrive_control_plane::tunnel::wire::TunnelEnd;
 use overdrive_core::id::WorkloadId;
@@ -172,25 +173,16 @@ const BOUND: Duration = Duration::from_secs(30);
 async fn a_scripted_tunnel_refusal_prints_nothing_to_stdout() {
     use tokio::io::AsyncReadExt as _;
 
+    // The bodies are the ones the control plane answers: built by its own `to_response` from the
+    // typed errors the tunnel handler raises, so the scripted answer cannot drift from production.
     let cases = [
-        (
-            404_u16,
-            ErrorBody {
-                error: "not_found".to_owned(),
-                message: "no service named herdr-bxo; declared services: herdr-box".to_owned(),
-                field: None,
-            },
-        ),
-        (
-            409_u16,
-            ErrorBody {
-                error: "tunnel_not_vm_service".to_owned(),
-                message: TunnelRefusal::NotVmService.to_string(),
-                field: None,
-            },
-        ),
+        to_response(ControlPlaneError::NotFound {
+            resource: "herdr-bxo: no such workload; declared workloads: herdr-box".to_owned(),
+        }),
+        to_response(ControlPlaneError::Tunnel(TunnelRefusal::NotVmService)),
     ];
     for (status, body) in cases {
+        let status = status.as_u16();
         let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
         plane.on(
             "GET",

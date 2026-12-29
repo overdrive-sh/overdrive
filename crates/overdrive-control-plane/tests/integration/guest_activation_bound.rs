@@ -17,18 +17,16 @@
 //! within its bound. Evidence tier: layer 3 in-process composition, example-only, guest-placed
 //! like every VM-fixture test. Contract shape: bounded-change.
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
-#![allow(dead_code, reason = "the node helper is used by the kvm-tests tests only")]
+#![cfg(feature = "kvm-tests")]
 
 use std::time::Duration;
 
 use overdrive_control_plane::api::AllocStateWire;
-#[cfg(feature = "kvm-tests")]
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
-#[cfg(feature = "kvm-tests")]
 use serial_test::serial;
 
-use super::nested_virtualization_restart::{Node, boot, deploy_job, recording_vmm, vm_job};
+use super::node::{Node, boot, deploy_job, recording_vmm, vm_job};
 
 /// The activation deadline the design pins (`VM_BOOT_DEADLINE`, ADR-0380 C-4). A stop that takes
 /// effect within a fraction of it took effect at the supersession, not at the deadline.
@@ -91,7 +89,6 @@ async fn node_with_a_waiting_activation(id: &str, fixture: &VmFixture) -> HungGu
 /// waiting activation: it completes within half the activation deadline of the activation's start,
 /// which the deadline path cannot meet.
 /// CONTRACT_SHAPE: bounded-change.
-#[cfg(feature = "kvm-tests")]
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
@@ -115,7 +112,6 @@ async fn a_node_shutdown_during_a_hung_guest_activation_completes_cleanly() {
 /// the deadline: the allocation is Terminated well before the activation deadline would have
 /// passed.
 /// CONTRACT_SHAPE: bounded-change.
-#[cfg(feature = "kvm-tests")]
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]

@@ -12,7 +12,7 @@
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
 
-use super::nested_virtualization_restart::DRAIN_DEADLINE;
+use super::node::DRAIN_DEADLINE;
 use super::node_adapters::{boot, test_config};
 
 #[overdrive_test(guest = "cgroup-default")]

@@ -171,12 +171,13 @@ pub async fn boot(
 
 /// The VM driver's driven ports a fixture supplies in place of the host pair.
 /// The VMM and its beacon travel together (DG-4): a simulated VMM comes with the
-/// simulated beacon coupled to it. A `None` leaves the host adapter in place.
+/// simulated beacon coupled to it (or, for a boot that only needs the beacon
+/// listener bound, the host beacon).
 pub struct VmPorts {
     /// Replaces `vm.vmm`.
-    pub vmm: Option<Arc<dyn Vmm>>,
+    pub vmm: Arc<dyn Vmm>,
     /// Replaces `vm.beacon`.
-    pub beacon: Option<Arc<dyn BeaconIo + Send + Sync>>,
+    pub beacon: Arc<dyn BeaconIo + Send + Sync>,
 }
 
 /// [`node_adapters`] with the VM driver's driven ports replaced by `ports`
@@ -191,36 +192,24 @@ pub struct VmPorts {
 #[must_use]
 pub fn node_adapters_with_vm(config: &ServerConfig, ports: VmPorts) -> NodeAdapters {
     let mut adapters = node_adapters(config);
-    let replaced = ports.vmm.is_some() || ports.beacon.is_some();
-    if let Some(vmm) = ports.vmm {
-        adapters.vm.vmm = vmm;
-    }
-    if let Some(beacon) = ports.beacon {
-        adapters.vm.beacon = beacon;
-    }
-    if replaced {
-        adapters.vm.capability = VmCapability::Required;
-    }
+    adapters.vm.vmm = ports.vmm;
+    adapters.vm.beacon = ports.beacon;
+    adapters.vm.capability = VmCapability::Required;
     adapters
 }
 
 /// Writes `body` as the node configuration file under a fresh tempdir, applies
-/// it through the pub `load_node_config` over [`test_config`], then boots
-/// `run_server` over [`node_adapters`]. Returns the boot's result with the
-/// tempdir (`data` and `conf` beneath it) and the node file's path.
+/// it through the pub `load_node_config` over [`test_config`] (the test base
+/// configuration, not the production `ServerConfig` default), then boots
+/// `run_server` over [`node_adapters`]. Returns the running server with the
+/// tempdir (`data` and `conf` beneath it).
 ///
 /// # Panics
 ///
 /// When the tempdir or the file cannot be written, when the file is refused
-/// by the loader (a boot-fact test supplies a valid file), or as
-/// [`node_adapters`].
-pub async fn boot_with_node_file(
-    body: &str,
-) -> (
-    Result<ServerHandle, overdrive_control_plane::error::ControlPlaneError>,
-    tempfile::TempDir,
-    PathBuf,
-) {
+/// by the loader (a boot-fact test supplies a valid file), when the boot is
+/// refused, or as [`node_adapters`].
+pub async fn boot_with_node_file(body: &str) -> (ServerHandle, tempfile::TempDir) {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let node_file = tmp.path().join("node.toml");
     std::fs::write(&node_file, body).expect("write the node configuration file");
@@ -232,13 +221,15 @@ pub async fn boot_with_node_file(
         .await
         .expect("the node configuration file loads");
     let adapters = node_adapters(&config);
-    let result = overdrive_control_plane::run_server(config, adapters).await;
-    (result, tmp, node_file)
+    let handle = overdrive_control_plane::run_server(config, adapters)
+        .await
+        .expect("a valid node file boots");
+    (handle, tmp)
 }
 
-/// The client the operator config would build: HTTPS, trusting the CA the
-/// control plane wrote into the trust triple under `operator_config_dir`.
-pub fn client_trusting_the_trust_triple(operator_config_dir: &std::path::Path) -> reqwest::Client {
+/// The client builder trusting the CA the control plane wrote into the trust
+/// triple's `local` context under `operator_config_dir`.
+fn trust_triple_client_builder(operator_config_dir: &std::path::Path) -> reqwest::ClientBuilder {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
 
@@ -256,10 +247,20 @@ pub fn client_trusting_the_trust_triple(operator_config_dir: &std::path::Path) -
         .expect("the local context carries a ca");
     let ca_pem = BASE64.decode(ca_b64).expect("base64 decode the ca");
     let cert = reqwest::Certificate::from_pem(&ca_pem).expect("parse the CA PEM");
-    reqwest::Client::builder()
-        .add_root_certificate(cert)
-        .https_only(true)
-        .use_rustls_tls()
-        .build()
-        .expect("build the client")
+    reqwest::Client::builder().add_root_certificate(cert).https_only(true).use_rustls_tls()
+}
+
+/// The client the operator config would build: HTTPS, trusting the CA the
+/// control plane wrote into the trust triple under `operator_config_dir`.
+/// It negotiates HTTP/2 where the server offers it.
+pub fn client_trusting_the_trust_triple(operator_config_dir: &std::path::Path) -> reqwest::Client {
+    trust_triple_client_builder(operator_config_dir).build().expect("build the client")
+}
+
+/// [`client_trusting_the_trust_triple`] restricted to HTTP/1.1: the operator-tunnel
+/// route answers an upgrade only to HTTP/1.1.
+pub fn http1_client_trusting_the_trust_triple(
+    operator_config_dir: &std::path::Path,
+) -> reqwest::Client {
+    trust_triple_client_builder(operator_config_dir).http1_only().build().expect("build the client")
 }

@@ -21,9 +21,6 @@
 //! status and typed `ErrorBody` (`error`, `message`, `field`).
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
 
-use std::path::Path;
-
-use base64::Engine as _;
 use overdrive_control_plane::api::ErrorBody;
 use overdrive_control_plane::tunnel::wire::TUNNEL_UPGRADE_TOKEN;
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput, VmInput};
@@ -33,8 +30,10 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
 
-use super::nested_virtualization_restart::{Node, deploy_job};
-use super::node_adapters::{boot, client_trusting_the_trust_triple, test_config};
+use super::node::{Node, deploy_job};
+use super::node_adapters::{
+    boot, client_trusting_the_trust_triple, http1_client_trusting_the_trust_triple, test_config,
+};
 
 fn vm_driver(command: &str, args: &[&str]) -> DriverInput {
     DriverInput::Vm(VmInput {
@@ -77,11 +76,11 @@ fn vm_job() -> JobSpecInput {
     }
 }
 
-/// A booted node, the operator's tunnel client onto it, and the directories it used.
+/// A booted node (the operator's tunnel client onto it is built per request) and the directories
+/// it used.
 struct Booted {
     node: Node,
     tmp: TempDir,
-    base: String,
 }
 
 async fn booted() -> Booted {
@@ -94,8 +93,7 @@ async fn booted() -> Booted {
         .await
         .expect("the control plane boots");
     let node = Node::attach(handle, &operator_config_dir).await;
-    let port = node.handle.local_addr().await.expect("bound addr").port();
-    Booted { node, tmp, base: format!("https://localhost:{port}") }
+    Booted { node, tmp }
 }
 
 async fn deploy_service(booted: &Booted) {
@@ -103,36 +101,12 @@ async fn deploy_service(booted: &Booted) {
     assert!(response.status().is_success(), "deploy herdr-box: {}", response.status());
 }
 
-/// An HTTP/1.1-only client trusting the CA of the trust triple under `operator_config_dir`:
-/// the tunnel route answers an upgrade only to HTTP/1.1. (The shared helper's client negotiates
-/// HTTP/2.)
-fn http1_client_trusting_the_trust_triple(operator_config_dir: &Path) -> reqwest::Client {
-    let text = std::fs::read_to_string(operator_config_dir.join(".overdrive").join("config"))
-        .expect("read the trust triple");
-    let doc: toml::Value = toml::from_str(&text).expect("parse the trust triple");
-    let ca_b64 = doc
-        .get("contexts")
-        .and_then(toml::Value::as_array)
-        .and_then(|contexts| contexts.first())
-        .and_then(|context| context.get("ca"))
-        .and_then(toml::Value::as_str)
-        .expect("a ca field");
-    let ca = base64::engine::general_purpose::STANDARD.decode(ca_b64).expect("base64 ca");
-    reqwest::Client::builder()
-        .add_root_certificate(reqwest::Certificate::from_pem(&ca).expect("CA PEM"))
-        .https_only(true)
-        .use_rustls_tls()
-        .http1_only()
-        .build()
-        .expect("client")
-}
-
 /// The refusal the tunnel route answers for `workload` and `port`, to a request carrying the
 /// upgrade headers.
 async fn refusal(booted: &Booted, workload: &str, port: u16) -> (u16, ErrorBody) {
     let client = http1_client_trusting_the_trust_triple(&booted.tmp.path().join("conf"));
     let response = client
-        .get(format!("{}/v1/workloads/{workload}/tunnel?port={port}", booted.base))
+        .get(booted.node.url(&format!("/v1/workloads/{workload}/tunnel?port={port}")))
         .header(reqwest::header::CONNECTION, "Upgrade")
         .header(reqwest::header::UPGRADE, TUNNEL_UPGRADE_TOKEN)
         .send()
@@ -221,7 +195,7 @@ async fn a_request_that_is_not_an_http1_upgrade_is_refused_before_selection() {
     let booted = booted().await;
     deploy_service(&booted).await;
     let operator_config_dir = booted.tmp.path().join("conf");
-    let url = format!("{}/v1/workloads/herdr-box/tunnel?port=22", booted.base);
+    let url = booted.node.url("/v1/workloads/herdr-box/tunnel?port=22");
 
     for (what, client) in [
         ("HTTP/2 request", client_trusting_the_trust_triple(&operator_config_dir)),

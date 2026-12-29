@@ -567,7 +567,7 @@ Codes: CONF = `tests/conformance/tests/<stem>.rs`; CP = `crates/overdrive-contro
 |---|---|---|---|---|
 | `operator_tunnel_refusals.rs`: `an_unknown_service_is_refused_naming_it_and_listing_the_declared_services` (138), `a_job_is_refused_because_tunnels_need_a_vm_service` (158), `a_service_with_no_running_instance_is_refused_naming_the_restart_verb` (179), `a_request_that_is_not_an_http1_upgrade_is_refused_before_selection` (213) | CP (status, `error`, message, `field`; a plain reqwest GET with the upgrade headers, no tunnel client, the client built from the trust triple with the CA pinned (`add_root_certificate` plus the operator identity) and never `danger_accept_invalid_certs`, the same trust posture as `PublicApi::from_trust_config`; the unknown-service 404 and the upgrade guard have no covering test, `tunnel_refusals.rs:64-128` (test) pins only the `TunnelRefusal` to status mapping) | control-plane `handlers::tunnel_workload` (`handlers.rs:2548`, `require_tunnel_upgrade` `:2625`) | CP guest (Sim dataplane, no VM driver) | S3 |
 | same, CLI half | CLI-S: one scripted test: a scripted 404 or 409 refusal gives `CliError::Tunnel{Refused}` and an empty stdout (no test asserts empty stdout without a server: `tunnel_cli_surface.rs:110` renders only) | CLI `commands::tunnel` | host_pure | S3 |
-| `serve_probe_refusal.rs`: `serve_refuses_to_start_when_cgroup_fs_probe_fails` (104) | CLI-U (OQ-7 pinned, below): `run_with_adapters` with `SimCgroupFs::inject_round_trip_mismatch`; asserts `CliError::ProbeRefused`, the `health.startup.refused` event (`reason = "cgroup_fs.probe"`), and that the adapters builder is never called. The empty-`data_dir` check is vacuous under Sim and is not carried (the builder-never-called check subsumes it) | CLI composition root `serve.rs:261-272`; port `traits/cgroup_fs.rs`, `SimCgroupFs` | crate default host_pure | S3 |
+| `serve_probe_refusal.rs`: `serve_refuses_to_start_when_cgroup_fs_probe_fails` (104) | CLI-U (OQ-7 pinned, below): `run_with_adapters` with `SimCgroupFs::inject_round_trip_mismatch`; asserts `CliError::ProbeRefused`, the `health.startup.refused` event (`reason = "cgroup_fs.probe"`), and that the adapters builder is never called. The empty-`data_dir` check is carried (slice 03 review F2: the refused boot leaves `data_dir` empty); D31 to D33 record the three assertions the Sim seam cannot carry | CLI composition root `serve.rs:261-272`; port `traits/cgroup_fs.rs`, `SimCgroupFs` | crate default host_pure | S3 |
 | `volume_boot_probe.rs`: `sad_a_broken_volume_pool_refuses_startup` (153), `a_node_with_no_labelled_partition_boots_and_logs_not_composed` (205), `guard_a_healthy_pool_boots_without_a_refusal_or_a_not_composed_event` (223) | CP (`ControlPlaneError::VolumeBackingBoot` Display carries "volume pool probe failed" plus the detail; events `volume_backing.probe` and `volume_backing.not_composed`; no covering test for the refusal or the event) | control-plane `probe_volume_backing` (`lib.rs:3829-3850`, events `:3842`, `:4263`), `error.rs:784` | CP guest | S3 |
 | same: `a_deployed_volume_workload_launches_through_the_composed_volume_pool` (282) | CP (Sim VMM recording the attachment; `volumes_created() == 1`; the prefix `/dev/mapper/overdrive-ovd--` is asserted only in `launch_supersession.rs:948` (worker test), so it moves rather than drops) | control-plane `compose_vm_driver`, worker `VmDriver`, `SimVolumePoolProbe` | CP `kvm-tests` cfg, `guest = "cgroup-default", profile = "nested-launch"` (as source) | S3 |
 | `walking_skeleton.rs`: `walking_skeleton_ws1_ws2_ws3_post_adr_0020_wire_shape` (145) | split: CLI-S (`intent_key`, describe `allocations_total == rows.len()`, `empty_state_message` rule; scripted bodies); DROP `replicas_running == 0` and "no allocation Running" (D29: a race-window state, see V7), digest and `Inserted` (165-188), describe digest (247), `Unchanged` resubmit (298-316), 409 (320-341), `cluster_status` reconcilers and broker fields (D12); no CP part remains for this test | CLI render | CLI-S host_pure | S3 |
@@ -735,8 +735,11 @@ Each assertion is dropped only where the named test asserts the same observable.
 | D28 | `guest_stack_mtls_egress.rs::synthetic_d7_accounting_rejects_competing_capture_counts:1933` (whole test) | no covering test is needed: it sums a hard-coded array (`[40, 60, 50]`) and asserts 3, 150 and `3 + 1 != 3`, none of which calls the decoder or the oracle, so no change to production or test-support code can fail it. The decoder's accounting is exercised by the four decoder tests that move and by the proptest `every_d7_decoder_and_oracle_error_fails_closed` |
 | D29 | `walking_skeleton.rs::walking_skeleton_ws1_ws2_ws3_...:207-226` no allocation Running and `replicas_running == 0` right after submit | `integration/describe_round_trip.rs` (describe snapshot rows and counts). Premise traced (`development.md` § "Ground the premise"): the source's own comment (`:200-205`) says the assertion holds because the node "composes no VM driver", and that the convergence loop wakes on submit and may already have written a row, so it is a race-window assertion about a state the system converges away from (`development.md` § "A convergent record cannot answer ..." symptoms); a production `serve` composes the workload's driver and the allocation reaches Running. The only deterministic producer is the CLI fixture's composition (Sim dataplane, no VM driver for the kind), a test seam. `allocations_total == rows.len()` and the `empty_state_message` rule stay in the CLI-S part |
 | D30 | `serve_lifetime_fail_stop.rs::a_repaired_shared_network_loss_never_ends_serve:821` the CLI-owned verdicts (after a repaired loss the lifetime owner keeps serving and ends only on the operator interrupt, with status 0). The server halves stay in the control-plane real-nft test | CLI-U `serve_lifetime.rs::an_operator_interrupt_stops_a_healthy_serve_with_status_zero`, which the acceptance designer strengthens to wait first, so the interrupt is delivered only after the lifetime owner is parked on its select |
+| D31 | `serve_probe_refusal.rs::serve_refuses_to_start_when_cgroup_fs_probe_fails` the probe failure is a real `RealCgroupFs` `NotADirectory` substrate error from a probe root under a regular file (slice 03 review F2) | not reachable in the CLI-U seam: the default lane has no real filesystem, so the CLI-U test refuses through `SimCgroupFs::inject_round_trip_mismatch`. The real adapter's substrate failure is asserted by `crates/overdrive-worker/tests/integration/real_cgroup_fs/probe_with_custom_root.rs::with_probe_root_scopes_away_from_real_cgroupfs` (a real `RealCgroupFs` probing a non-cgroupfs root returns `ProbeError::Substrate`; the error kind there is `ENOENT`, not `NotADirectory`, and that test does not assert the kind), and the refusal's mapping of any `ProbeError` to `CliError::ProbeRefused` plus the `health.startup.refused` event is the CLI-U test's own assertion |
+| D32 | same source: the probe root under the regular file never came into existence (`!probe_root.exists()`) | no covering test is needed: `SimCgroupFs` has no probe root on a filesystem, so the observable does not exist in the CLI-U seam, and the real adapter's probe-root handling is `probe_with_custom_root.rs` above |
+| D33 | same source (comment on the builder): "binding nothing: no trust triple written under the operator config dir" | no covering test is needed: DISTILL ruled it vacuous. The only path from `run_with_adapters` to a trust triple is the adapters builder followed by `run_server`; the CLI-U test asserts the builder never ran, and (restored, slice 03 review F2) that `data_dir` stays empty, so a trust-triple check could not fail independently. The trust triple's own persistence is `trust_triple_survives_shutdown` |
 
-List size: 30 entries (2 whole tests, 28 assertion groups; D26 conditional).
+List size: 33 entries (2 whole tests, 31 assertion groups; D26 conditional). D31 to D33 were added at the slice 03 review (2026-12-29), pre-approved by the user for a stated reason.
 
 Near-duplicates deliberately **not** dropped (no strictly covering test, policy (b)): `stopping_a_vm_reaches_the_operator_stop_terminal_like_a_process` against `operator_stop_is_terminated_and_consumes_no_restart_budget`; `vm_registry_reports_vm_supported_...` against `vm_workload_runs_to_completion_...`; the three Landlock tests against each other; `operator_tunnel_refusals.rs:179` against `operator_tunnel_routing.rs:194`. Whether to merge any of them is the user's call, not proposed here.
 
@@ -1734,16 +1737,45 @@ The parameter and return types above are the contract; the exact signatures are 
 
 ```rust
 pub struct VmPorts {
-    pub vmm: Option<Arc<dyn Vmm>>,                  // replaces `vm.vmm`
-    pub beacon: Option<Arc<dyn BeaconIo + Send + Sync>>, // replaces `vm.beacon`
+    pub vmm: Arc<dyn Vmm>,                  // replaces `vm.vmm`
+    pub beacon: Arc<dyn BeaconIo + Send + Sync>, // replaces `vm.beacon`
 }
+/// Replaces both ports and sets `vm.capability` to `Required`.
 pub fn node_adapters_with_vm(config: &ServerConfig, ports: VmPorts) -> NodeAdapters;
-/// Applies the node file through the pub `load_node_config`, then `run_server` over `node_adapters` / `node_adapters_with_vm`.
-pub async fn boot_with_node_file(body: &str) -> (Result<ServerHandle, ControlPlaneError>, TempDir, PathBuf);
-/// HTTPS client trusting the CA in the trust triple under `operator_config_dir` (slice 02; the one copy the control-plane HTTP parts call).
+/// Applies the node file through the pub `load_node_config` over `test_config` (not the production
+/// `ServerConfig` default), then `run_server` over `node_adapters`; panics when the file or the boot is refused.
+pub async fn boot_with_node_file(body: &str) -> (ServerHandle, TempDir);
+/// HTTPS client trusting the CA of the `local` context of the trust triple under `operator_config_dir` (slice 02; the one copy the control-plane HTTP parts call). Negotiates HTTP/2.
 pub fn client_trusting_the_trust_triple(operator_config_dir: &Path) -> reqwest::Client;
+/// The same client restricted to HTTP/1.1 (the tunnel route answers an upgrade only to HTTP/1.1); shares the CA load.
+pub fn http1_client_trusting_the_trust_triple(operator_config_dir: &Path) -> reqwest::Client;
 ```
-`ServerConfig` here is the control plane's own type in a control-plane test file (the lint scans only `crates/overdrive-cli/tests`). The CP-local `boot`, `deploy_job`, `recording_vmm`, `vm_job` module (private to the CP integration binary) calls `node_adapters_with_vm`; there is exactly one place that replaces `vm.vmm`/`vm.beacon`.
+`ServerConfig` here is the control plane's own type in a control-plane test file (the lint scans only `crates/overdrive-cli/tests`). The CP-local boot module, `crates/overdrive-control-plane/tests/common/node.rs` (`#[path]`-included into the integration binary only, `pub mod node`), calls `node_adapters_with_vm`; there is exactly one place that replaces `vm.vmm`/`vm.beacon`. Its shapes (slice 03 review F5):
+
+```rust
+pub const DRAIN_DEADLINE: Duration;
+/// A booted node and the operator's HTTPS surface onto it, authenticated by the trust triple the boot wrote.
+pub struct Node { pub handle: ServerHandle, /* client, base */ }
+impl Node {
+    pub async fn attach(handle: ServerHandle, operator_config_dir: &Path) -> Self;
+    pub fn url(&self, path: &str) -> String;                       // `https://localhost:<port>` + path
+    pub async fn shutdown(self) -> Result<(), ServerShutdownError>; // within DRAIN_DEADLINE
+    pub async fn submit(&self, spec: SubmitSpecInput) -> reqwest::Response;
+    pub async fn describe(&self, id: &str) -> AllocStatusResponse;
+    pub async fn describe_response(&self, id: &str) -> reqwest::Response;
+    pub async fn nodes(&self) -> NodeList;
+    #[cfg(feature = "kvm-tests")] pub async fn stop(&self, id: &str) -> reqwest::Response;
+}
+/// `run_server` over `tmp/data` and `tmp/conf` (created), the node file applied over `test_config` (not the production default), `node_adapters_with_vm`.
+pub async fn boot(tmp: &Path, node_file: &Path, vmm: Arc<dyn Vmm>, beacon: Arc<dyn BeaconIo + Send + Sync>) -> Node;
+/// `POST /v1/workloads` of the Job; the submit must be accepted and acknowledge `id`.
+pub async fn deploy_job(node: &Node, id: &str, spec: JobSpecInput, expectation: &str);
+#[cfg(feature = "kvm-tests")] pub fn recording_vmm(guest_dials: bool) -> (Arc<dyn Vmm>, Arc<dyn BeaconIo + Send + Sync>, Arc<Mutex<Vec<String>>>);
+#[cfg(feature = "kvm-tests")] pub fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> JobSpecInput;
+```
+`Booted` is not a shared shape: `node_configuration` and `operator_tunnel_refusals` each keep a private `Booted { node, tmp }`.
+
+**Shared guests not adopted.** `shared_guest!` is not used for the moved control-plane modules; each test keeps one guest. `run_server` reclaims node-global state at boot (VM cgroup scopes, run directories), sweeps the shared nft table and binds fixed vsock ports (`node_configuration`'s 47201 to 47203), so tests sharing a guest could erase each other's state or collide; sharing needs a trial of its own, and the moved tests do not carry one.
 
 **`crates/overdrive-cli/tests/common/scripted_control_plane.rs` (slice 02, extended in slice 09 by A1).** CLI-private, `#[path]`-included by `acceptance.rs` and `integration.rs`.
 

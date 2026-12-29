@@ -2,10 +2,15 @@
 //! maps what a control plane answers to its typed results, against a scripted
 //! control plane (`crates/overdrive-cli/CLAUDE.md`: no subprocess, no server).
 //!
-//! The handlers are called directly. The server's half of the skeleton (the
-//! digest, the idempotent outcomes, the 409, the cluster status, the 404 body)
-//! is asserted in `overdrive-control-plane`; the trust triple surviving serve
-//! shutdown is `trust_triple_survives_shutdown` there.
+//! The handlers are called directly. The test keeps its name,
+//! `walking_skeleton_ws1_ws2_ws3_post_adr_0020_wire_shape`, so its selection is unchanged, but only
+//! WS-1's CLI half stays here: the submit and describe mappings. WS-2 (`cluster status`: mode,
+//! region, reconciler registry, broker) and WS-3 (the idempotent resubmit: `Unchanged`, the stable
+//! digest, the 409 for a different spec) moved to the control plane under D12. Their covering
+//! tests are `cluster_status_booted_registry` (WS-2), `idempotent_resubmit` and
+//! `submit_round_trip` (WS-3), and `describe_round_trip` (the describe digest and the 404 body),
+//! all in `overdrive-control-plane`; the trust triple surviving serve shutdown is
+//! `trust_triple_survives_shutdown` there.
 //!
 //! Acceptance coverage:
 //!   (a) deploy then describe through direct handler calls: the submit output

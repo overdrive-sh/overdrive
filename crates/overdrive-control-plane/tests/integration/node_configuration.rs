@@ -11,6 +11,8 @@
 //! server starts is in `overdrive-cli`.
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
 
+use std::sync::Arc;
+
 use overdrive_control_plane::api::AllocStatusRowBody;
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput, VmInput};
 use overdrive_core::api::submit::SubmitSpecInput;
@@ -19,8 +21,8 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
 
-use super::nested_virtualization_restart::Node;
-use super::node_adapters::{VmPorts, boot_with_node_file, node_adapters_with_vm, test_config};
+use super::node::{Node, boot};
+use super::node_adapters::boot_with_node_file;
 
 /// A booted node and its operator surface, with the directories it used.
 pub(super) struct Booted {
@@ -30,8 +32,7 @@ pub(super) struct Booted {
 
 /// Boots from a node file holding `body` and attaches the operator's client.
 pub(super) async fn booted_from_node_file(body: &str) -> Booted {
-    let (result, tmp, _node_file) = boot_with_node_file(body).await;
-    let handle = result.expect("a valid node file boots");
+    let (handle, tmp) = boot_with_node_file(body).await;
     let node = Node::attach(handle, &tmp.path().join("conf")).await;
     Booted { node, tmp }
 }
@@ -80,35 +81,19 @@ async fn the_vsock_ports_in_the_file_are_the_ports_the_node_bound() {
         "[vsock]\nbeacon_port = 47201\nflow_stream_port = 47202\nflow_control_port = 47203\n",
     )
     .expect("write the node configuration file");
-    let data_dir = tmp.path().join("data");
-    let config_dir = tmp.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let config = overdrive_control_plane::load_node_config(
-        Some(&node_file),
-        test_config(data_dir, config_dir),
+    // The beacon listener binds only when a `Vm` driver is composed, so the boot carries a VMM and
+    // the host beacon, as the sibling VM tests do.
+    let node = boot(
+        tmp.path(),
+        &node_file,
+        Arc::new(overdrive_sim::SimVmm::new(Arc::new(
+            overdrive_sim::adapters::clock::SimClock::new(),
+        ))),
+        Arc::new(overdrive_host::VsockBeaconIo::new()),
     )
-    .await
-    .expect("a valid node file loads");
-    // The beacon listener binds only when a `Vm` driver is composed, so the boot carries the host
-    // VMM and beacon ports, as the sibling VM tests do.
-    let adapters = node_adapters_with_vm(
-        &config,
-        VmPorts {
-            vmm: Some(std::sync::Arc::new(overdrive_sim::SimVmm::new(std::sync::Arc::new(
-                overdrive_sim::adapters::clock::SimClock::new(),
-            )))),
-            beacon: Some(std::sync::Arc::new(overdrive_host::VsockBeaconIo::new())),
-        },
-    );
-    let handle = overdrive_control_plane::run_server(config, adapters)
-        .await
-        .expect("a valid node file boots");
-    let bound = handle.vsock_ports();
-    handle
-        .shutdown(super::nested_virtualization_restart::DRAIN_DEADLINE)
-        .await
-        .expect("clean shutdown");
+    .await;
+    let bound = node.handle.vsock_ports();
+    node.shutdown().await.expect("clean shutdown");
     let flow = GuestFlowPorts::new(VsockPort::new(47_202), VsockPort::new(47_203))
         .expect("valid flow ports");
     assert_eq!(bound.flow, flow, "the [vsock] flow ports in the file must be the bound ports");
