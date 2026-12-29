@@ -1,5 +1,5 @@
-//! Guest public DNS resolution through `overdrive serve` + `overdrive deploy`
-//! (GH #382, US-GPD-1..3; ADR-0356..ADR-0362), on native metal.
+//! Guest public DNS resolution through the production server's public API, in a
+//! disposable guest (GH #382, US-GPD-1..3; ADR-0356..ADR-0362), on native metal.
 //!
 //! A VM guest is deployed through the public API against the production server.
 //! Its program calls `getaddrinfo` through the guest's default resolver (one

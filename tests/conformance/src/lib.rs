@@ -547,14 +547,30 @@ impl PublicApi {
     /// non-success status or a decode failure.
     ///
     /// `None` conflates those with "no rows yet" and carries no reason: a caller
-    /// that asserts a row must `expect` with a message naming the job, and a
-    /// poller must bound its loop by a deadline and report the last `None` it saw.
+    /// that asserts a row must `expect` with a message naming the job. A poller
+    /// that must report why it gave up uses [`Self::try_alloc_status`].
     pub async fn alloc_status(&self, job: &str) -> Option<AllocStatusResponse> {
-        let response = self.get(&format!("/v1/allocs?job={job}")).await.ok()?;
-        if !response.status().is_success() {
-            return None;
+        self.try_alloc_status(job).await.ok()
+    }
+
+    /// As [`Self::alloc_status`], with the failure cause as text: the
+    /// transport error, the non-success status with its body, or the decode
+    /// error.
+    ///
+    /// # Errors
+    ///
+    /// The cause of the failed request, as text.
+    pub async fn try_alloc_status(&self, job: &str) -> Result<AllocStatusResponse, String> {
+        let response = self
+            .get(&format!("/v1/allocs?job={job}"))
+            .await
+            .map_err(|error| format!("transport: {error}"))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!("HTTP {status}: {body}"));
         }
-        response.json::<AllocStatusResponse>().await.ok()
+        response.json::<AllocStatusResponse>().await.map_err(|error| format!("decode: {error}"))
     }
 
     /// `POST /v1/workloads/<id>/restart` with an empty JSON body; the raw

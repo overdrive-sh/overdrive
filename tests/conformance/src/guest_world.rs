@@ -9,6 +9,12 @@
 //! across `GuestWorld::kill` and [`GuestWorld::shutdown`], so
 //! [`GuestWorld::reboot`] starts a replacement server over the same persisted
 //! state.
+//!
+//! A world must run on a multi-thread test runtime
+//! (`#[tokio::test(flavor = "multi_thread")]`): its `Drop` shuts the server
+//! down on a helper thread while the test thread waits, and the server's tasks
+//! live on the test runtime, so a current-thread runtime cannot make progress
+//! there. `boot_with` refuses a current-thread runtime.
 
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt as _;
@@ -26,7 +32,7 @@ use overdrive_host::RealCgroupFs;
 use overdrive_sim::adapters::SimKek;
 use overdrive_testing::vm_fixture::default_staging_root;
 
-use crate::{CleanupObservation, PublicApi, TraceHistory, assert_kvm_substrate, wait_until};
+use crate::{CleanupObservation, PublicApi, assert_kvm_substrate, wait_until};
 
 /// The shutdown deadline of one graceful stop of the server.
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
@@ -35,7 +41,7 @@ const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
 const WORKLOAD_SCOPES: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
 
 /// The directory the driver creates each allocation's run directory under.
-const VM_RUN_ROOT: &str = "/run/overdrive/vm";
+pub(crate) const VM_RUN_ROOT: &str = "/run/overdrive/vm";
 
 /// The descriptor budget the host bundle opens its flow adapter with.
 const NOFILE_SOFT: u64 = 1_048_576;
@@ -71,13 +77,19 @@ impl GuestWorld {
     /// Compose the production server over the real adapters.
     ///
     /// Calls `assert_kvm_substrate()` and `expect_forwarder_module()` first.
-    pub async fn boot(trace: &TraceHistory) -> Self {
-        Self::boot_with(trace, BootOptions::default()).await
+    pub async fn boot() -> Self {
+        Self::boot_with(BootOptions::default()).await
     }
 
     /// As [`Self::boot`], with `options` applied to the node file and the
     /// adapters.
-    pub async fn boot_with(_trace: &TraceHistory, options: BootOptions) -> Self {
+    pub async fn boot_with(options: BootOptions) -> Self {
+        assert!(
+            tokio::runtime::Handle::current().runtime_flavor()
+                != tokio::runtime::RuntimeFlavor::CurrentThread,
+            "a GuestWorld needs a multi-thread test runtime: its Drop shuts the server down \
+             while the test thread waits",
+        );
         assert_kvm_substrate();
         overdrive_testing::forwarder_module::expect_forwarder_module();
         // The Metal runner's umask (0027) would create the server's `data/vm`
@@ -131,12 +143,6 @@ impl GuestWorld {
         &self.api
     }
 
-    /// The operator trust configuration the server wrote.
-    #[must_use]
-    pub fn config_path(&self) -> PathBuf {
-        self.config_dir.join(".overdrive/config")
-    }
-
     /// The production data directory.
     #[must_use]
     pub fn data_dir(&self) -> &Path {
@@ -149,14 +155,13 @@ impl GuestWorld {
     }
 
     /// `ServerHandle::kill_for_test` on the running handle; the retained
-    /// directories are untouched. `kill_for_test` exists only under the
-    /// control plane's `integration-tests` feature, so this does too.
+    /// directories are untouched. Returns the residue report `kill_for_test`
+    /// gives (never discarded). `kill_for_test` exists only under the control
+    /// plane's `integration-tests` feature, so this does too.
     #[cfg(feature = "integration-tests")]
-    pub async fn kill(&mut self) {
+    pub async fn kill(&mut self) -> overdrive_control_plane::AbruptServerResidue {
         let handle = self.handle.take().expect("a running server to kill");
-        // Killed mode leaves workloads and kernel state as after SIGKILL; the
-        // gateway report it returns is not part of this world's contract.
-        drop(handle.kill_for_test().await);
+        handle.kill_for_test().await
     }
 
     /// `run_server` again over the retained data and config directories (after

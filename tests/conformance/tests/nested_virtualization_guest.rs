@@ -5,7 +5,7 @@
 //! `nested`: one nesting level for `serve`'s own VMM) runs the production server whose node file declares
 //! nested virtualization; the public API accepts the opted-in `nested-probe` (the guest program
 //! `kvm-probe`, run as the workload's operator command) and a plain `plain-probe` beside it; the
-//! outcome is read through `workload describe` (the allocation's state) and the guest console.
+//! outcome is read through the public API's allocation rows (the allocation's state) and the guest console.
 //! The VMM's `--cpus ...,nested=on` is the production launcher's, not a test shim.
 //!
 //! Evidence limit (feature-delta, P-1, O-1): AMD only; one guest level under the test guest; a

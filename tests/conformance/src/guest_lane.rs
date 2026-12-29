@@ -20,12 +20,7 @@ use overdrive_testing::guest_app::GUEST_PEER_GUEST_PATH;
 use overdrive_testing::guest_kit::{GuestImage, GuestImageSpec, GuestKit, kvm_module_files};
 use overdrive_testing::vm_fixture::default_staging_root;
 
-use crate::TraceHistory;
-use crate::guest_world::{BootOptions, GuestWorld};
-
-/// Where the VM driver keeps each allocation's run directory (and the console
-/// log the VMM writes there).
-const VM_RUN_ROOT: &str = "/run/overdrive/vm";
+use crate::guest_world::{BootOptions, GuestWorld, VM_RUN_ROOT};
 
 /// Guest RAM of every lane VM (the kit's stock kernel boots in it).
 const LANE_VM_MEMORY: &str = "128MiB";
@@ -152,11 +147,10 @@ impl GuestLane {
     pub async fn boot_with_node_file(name: &str, node_file: Option<&str>) -> Self {
         let kit = GuestKit::provision(&default_staging_root())
             .expect("precondition: the guest kit provisions (run `cargo xtask guest-kit-prepare`)");
-        let trace = TraceHistory::install_global();
-        let world = GuestWorld::boot_with(
-            &trace,
-            BootOptions { node_file: node_file.map(str::to_owned), adapters: None },
-        )
+        let world = GuestWorld::boot_with(BootOptions {
+            node_file: node_file.map(str::to_owned),
+            adapters: None,
+        })
         .await;
         let image = kit
             .image(
@@ -220,7 +214,7 @@ impl GuestLane {
     }
 
     /// Polls until `done` holds over the workload's allocation rows, or panics
-    /// with the last rows.
+    /// with the last rows and the last failure of the status request.
     pub async fn wait_rows(
         &self,
         id: &str,
@@ -230,14 +224,17 @@ impl GuestLane {
     ) -> Vec<AllocStatusRowBody> {
         let deadline = tokio::time::Instant::now() + bound;
         loop {
-            let status = self.world.public_api().alloc_status(id).await;
-            let rows = status.map(|s| s.rows).unwrap_or_default();
+            let (rows, failure) = match self.world.public_api().try_alloc_status(id).await {
+                Ok(status) => (status.rows, None),
+                Err(cause) => (Vec::new(), Some(cause)),
+            };
             if done(&rows) {
                 return rows;
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "workload {id}: {what} not reached within {bound:?}; rows: {rows:#?}"
+                "workload {id}: {what} not reached within {bound:?}; rows: {rows:#?}; last \
+                 status failure: {failure:?}"
             );
             tokio::time::sleep(Duration::from_millis(500)).await;
         }

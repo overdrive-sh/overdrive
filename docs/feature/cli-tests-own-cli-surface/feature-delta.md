@@ -1026,6 +1026,7 @@ Common to every slice (SC1-SC6, DoD 1-9). Observables named once here, used belo
 
 - **Given** (before files 27 and 29 are deleted) the scripted upgrade route (A1) and the three CLI tunnel tests exist (two pump tests of A2 and the `ConnectionLost` test) and pass, so the CLI's stdin-to-frame translation and the `ConnectionLost` mapping are never untested at any commit.
 - **Then** `operator_tunnel_routing` (6), `operator_tunnel_session` (7), `operator_tunnel_teardown` (6) run through `UpgradeClient` in `tests/conformance`; `a_guest_that_closes_first_is_not_reported_as_a_platform_fault` etc. keep their names; `serve_fixture.rs`, `vsock_support.rs`, `operator_tunnel_support.rs` and the three test files are gone; `grep -rn 'overdrive_cli::commands' tests/conformance` is empty; O-allow = 0 entries (the const may still exist until S10); no CLI test starts the server.
+- **Deletion obligation (transitional duplicate).** `vsock_support.rs` still carries its own `ConsoleCapture`, `alloc_of` and `console_of`, duplicated by `tests/conformance/src/guest_lane.rs` since slice 01. Deleting `vsock_support.rs` removes the duplicate; the conformance copies are the survivors, and no importer may be re-pointed at the CLI copy.
 
 ### Slice 10 — close-out (0 baseline tests, 28 A7 tests outside the 174; allowlist 0 → 0)
 
@@ -1638,22 +1639,29 @@ pub async fn restart_workload(&self, id: &str) -> reqwest::Response;
 **`tests/conformance/src/guest_world.rs` (slice 01).** The boot is factored out of `VmLifecycleWorld::boot` into one fn both worlds call.
 
 ```rust
-pub struct GuestWorld { /* root tempdir on the staging filesystem, ServerHandle, config and data dirs, Launcher, TraceHistory, CleanupObservation, PublicApi */ }
+pub struct GuestWorld { /* root tempdir on the staging filesystem, ServerHandle, config and data dirs, AdapterAdjust, CleanupObservation, PublicApi */ }
+/// An adjustment applied to the host adapters at every boot of one world. `Arc<dyn Fn>`, not `FnOnce`:
+/// `reboot` applies it again to the replacement server's adapters.
+pub type AdapterAdjust = Arc<dyn Fn(NodeAdapters) -> NodeAdapters + Send + Sync>;
 pub struct BootOptions {
     /// Node configuration file body written to `<root>/node.toml` and applied through `load_node_config` (None = none).
     pub node_file: Option<String>,
     /// Receives the host adapters; may replace `vm.vmm` / `vm.beacon` (the doubles of `vm_stop_restart_and_vmm_death`).
-    pub adapters: Option<Box<dyn FnOnce(NodeAdapters) -> NodeAdapters + Send>>,
+    /// The world keeps it and applies it again on every `reboot`.
+    pub adapters: Option<AdapterAdjust>,
 }
 impl GuestWorld {
     /// Calls `assert_kvm_substrate()` and `expect_forwarder_module()` first, so a moved test cannot pass without a guest.
-    pub async fn boot(trace: &TraceHistory) -> Self;
-    pub async fn boot_with(trace: &TraceHistory, options: BootOptions) -> Self;
+    /// Refuses a current-thread runtime: the world's `Drop` shuts the server down on a helper thread while the test
+    /// thread waits, and the server's tasks live on the test runtime (tests use `flavor = "multi_thread"`).
+    /// No `TraceHistory` parameter: the world installs no collector and reads none.
+    pub async fn boot() -> Self;
+    pub async fn boot_with(options: BootOptions) -> Self;
     pub fn public_api(&self) -> &PublicApi;
-    pub fn config_path(&self) -> &Path;          // <root>/conf/.overdrive/config
     pub fn data_dir(&self) -> &Path;
-    /// `ServerHandle::kill_for_test` on the running handle; the retained dirs are untouched.
-    pub async fn kill(&mut self);
+    /// `ServerHandle::kill_for_test` on the running handle; the retained dirs are untouched. Returns the
+    /// `AbruptServerResidue` report (its `gateway` stage report), never discarded. Only under `integration-tests`.
+    pub async fn kill(&mut self) -> AbruptServerResidue;
     /// `run_server` again over the retained data and config dirs (after `kill` or `shutdown`).
     pub async fn reboot(&mut self);
     /// Graceful `ServerHandle::shutdown(deadline)`; the typed result as text.
@@ -1661,7 +1669,37 @@ impl GuestWorld {
     /// `shutdown` if running, then `CleanupObservation` restored; the shutdown result.
     pub async fn tear_down(self) -> Result<(), String>;
 }
+// `PublicApi::try_alloc_status(&self, job: &str) -> Result<AllocStatusResponse, String>` (cause as text:
+// transport, `HTTP <status>: <body>`, or decode); `alloc_status` is `try_alloc_status(..).ok()`.
 ```
+
+**`tests/conformance/src/guest_lane.rs` (slice 01).** `GuestWorld` plus what a guest-program test needs; `pub`, used by `guest_public_dns` and `nested_virtualization_guest`.
+
+```rust
+/// A submission the server refused: the HTTP status and the response body.
+pub struct Refusal { pub status: u16, pub body: String }   // Debug, Clone, Display ("HTTP <status>: <body>")
+pub struct GuestLane { /* GuestWorld, GuestKit, GuestImage, console capture */ }
+impl GuestLane {
+    pub async fn boot(name: &str) -> Self;
+    pub async fn boot_with_node_file(name: &str, node_file: Option<&str>) -> Self;
+    pub async fn deploy_job(&self, id: &str, args: &[&str]) -> String;
+    pub async fn try_deploy_nested_job(&self, id: &str, args: &[&str]) -> Result<String, Refusal>;
+    /// Polls `PublicApi::try_alloc_status` until `done` holds; on timeout panics with the last rows AND the last
+    /// status-request failure (a request failure is not reported as "no rows").
+    pub async fn wait_rows(&self, id: &str, bound: Duration, what: &str,
+                           done: impl Fn(&[AllocStatusRowBody]) -> bool) -> Vec<AllocStatusRowBody>;
+    pub async fn shutdown(self);
+}
+pub fn alloc_of(row: &AllocStatusRowBody) -> AllocationId;
+pub fn console_of(alloc: &AllocationId) -> String;   // live console, or what the capture retained
+```
+The run-directory root `VM_RUN_ROOT` is one `pub(crate)` const in `guest_world.rs`; `guest_lane.rs` and `vm_lifecycle.rs` import it.
+
+**Teardown decision (accepted under the user's approval of everything, 2026-12-29).** `TeardownBound`'s hang bound is not promoted and has no conformance equivalent. A body that panics or hangs is bounded by `GuestWorld::Drop` (a graceful `ServerHandle::shutdown` with a 5 s deadline, run on a helper thread), by the disposable guest (its scopes and processes die with it), and, when the shutdown itself hangs, by nextest's terminate-after (10 x 60 s) as the backstop. Verified on Metal: with the crash test forced to panic right after `submit_workload`, the unwind returned in 3.5 s inside the guest.
+
+**Crash test composition (M4).** `a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims` now boots over the production host dataplane (`NodeAdapters::host`), where the CLI source used `DataplaneChoice::Sim`. That is more production-faithful; it passed GREEN on Metal.
+
+**Transitional duplicate (S-1).** `ConsoleCapture`, `alloc_of` and `console_of` exist twice until slice 09: in `tests/conformance/src/guest_lane.rs` and in the CLI's `integration/vsock_support.rs`. Slice 09 deletes `vsock_support.rs` (see its deletion obligation); no third copy is made.
 
 **`tests/conformance/src/tunnel_client.rs` (slice 09).** As DESIGN pins it: `UpgradeClient::from_trust_config(&Path) -> Result<Self, String>`; `open(&self, workload: &str, port: u16, alloc: Option<&AllocationId>) -> Result<TunnelSession, Refusal>` with `Refusal { status: u16, body: ErrorBody }`; `TunnelSession` splits into a writer (`send_data(&[u8])` chunked at 64 KiB, `half_close()`) and a reader whose `next()` yields `Option<TunnelFrame>` with EOF-without-`END` distinct from `END`; dropping the session is the vanished operator. DISTILL adds only the reader's method name and keeps DESIGN's `Option` shape: `pub async fn next_frame(&mut self) -> Option<TunnelFrame>`. `None` is end of stream with no `END` frame; an `END` is `Some(TunnelFrame::End(..))`, so the two are distinct. A transport or decode failure is not a third return value: the test-support method panics naming the error and the bytes read, which fails the calling test. (Stated, so no `Result` shape is inferred from the earlier draft.)
 

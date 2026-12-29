@@ -26,7 +26,7 @@ use overdrive_testing::guest_kit::{GuestFile, GuestImageSpec, GuestKit};
 use overdrive_testing::vm_fixture::default_staging_root;
 use tokio::task::JoinSet;
 
-use crate::guest_world::GuestWorld;
+use crate::guest_world::{GuestWorld, VM_RUN_ROOT};
 use crate::{PublicApi, TraceEvent, TraceHistory, command_output};
 
 /// The operator command the VM runs; its argument selects the lifecycle shape.
@@ -46,9 +46,6 @@ const FINITE_BOUND: Duration = Duration::from_secs(90);
 
 /// How long the driver's per-allocation artifacts may outlive the terminal row.
 const ARTIFACT_BOUND: Duration = Duration::from_secs(10);
-
-/// The directory the driver creates each allocation's run directory under.
-const VM_RUN_ROOT: &str = "/run/overdrive/vm";
 
 /// The three lifecycle shapes a launch can take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +120,7 @@ impl VmLifecycleWorld {
     /// Compose the production server over the real adapters, staging the guest
     /// image first.
     pub async fn boot(trace: &TraceHistory) -> Self {
-        let guest = GuestWorld::boot(trace).await;
+        let guest = GuestWorld::boot().await;
         let (kernel, rootfs) = stage_guest(guest.root());
         let launcher = Launcher {
             api: guest.public_api().clone(),

@@ -71,3 +71,10 @@ GREEN: all seven pass, Metal run `98b2bd9203d5bf138164144c` (7 passed, 19.0 s); 
 Notes:
 - The step's criterion filter `test(guest_public_dns) | ...` matches test names, not binaries, and selects nothing; the runs above use `binary(guest_public_dns) | binary(nested_virtualization_guest) | binary(vm_crash_mid_launch)`.
 - The temporary edits that withheld the stimuli were reverted before GREEN.
+
+### Slice 01 review fixes (2026-12-29)
+
+- Dead surface removed: `GuestWorld::config_path`, the unused `TraceHistory` parameter of `boot`/`boot_with` (and the `install_global` calls that fed it in `GuestLane` and the crash test), and two of the three `VM_RUN_ROOT` copies.
+- `GuestWorld::kill` returns the `AbruptServerResidue` report; the crash test asserts its `gateway` stage is `None` (gateway disabled).
+- `GuestLane::wait_rows` reports the last status-request failure on timeout (`PublicApi::try_alloc_status`).
+- `GuestWorld` requires a multi-thread test runtime (`boot_with` asserts it; the crash test is now `multi_thread`). Unwind probe: the crash test forced to panic right after `submit_workload` (temporary edit, reverted), Metal run `2e0607454127974b4576b4c3`: FAIL on the probe panic, in-guest run finished in 3.48 s (host half 41.1 s including guest boot); no 600 s teardown hang.

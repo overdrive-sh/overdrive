@@ -36,7 +36,6 @@ use std::time::Duration;
 
 use overdrive_control_plane::node_adapters::VmCapability;
 use overdrive_host::{CloudHypervisorVmm, VsockBeaconIo};
-use overdrive_system_conformance::TraceHistory;
 use overdrive_system_conformance::guest_world::{BootOptions, GuestWorld};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
@@ -164,7 +163,7 @@ fn with_standin(standin: &Path) -> BootOptions {
 /// proven to hold today and the first failure reached is the membership one.
 /// CONTRACT_SHAPE: unbounded-preservation.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims()
 {
     let fixture = VmFixture::provision(&staging_root()).expect("provision the shared VM fixture");
@@ -173,8 +172,7 @@ async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_sc
         .tempdir_in(staging_root())
         .expect("tempdir on the staging root");
     let standin = build_standin(artifacts.path());
-    let trace = TraceHistory::install_global();
-    let mut world = GuestWorld::boot_with(&trace, with_standin(&standin)).await;
+    let mut world = GuestWorld::boot_with(with_standin(&standin)).await;
     world
         .public_api()
         .submit_workload(
@@ -200,7 +198,11 @@ async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_sc
     assert!(process_alive(crashed.pid), "the hypervisor is running when serve dies");
 
     // serve dies without a graceful shutdown; the VMM survives it.
-    world.kill().await;
+    let residue = world.kill().await;
+    assert!(
+        residue.gateway.is_none(),
+        "the gateway is disabled on this node, so the killed server reports no gateway stage: {residue:?}",
+    );
     assert!(process_alive(crashed.pid), "the crash leaves the hypervisor running");
 
     // The second boot reclaims it before the first launch of the new boot.
