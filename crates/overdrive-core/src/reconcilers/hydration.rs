@@ -21,7 +21,7 @@
 use std::path::Path;
 
 use crate::gateway_identity::GatewayIdentityView;
-use crate::id::{AllocationId, NodeId};
+use crate::id::{AllocationId, NodeId, WorkloadId};
 use crate::traits::driver::DriverRegistry;
 use crate::traits::intent_store::IntentStore;
 use crate::traits::observation_store::ObservationStore;
@@ -169,5 +169,15 @@ pub enum HydrateError {
     RunningAllocationWithoutWorkloadAddr {
         /// The Running allocation whose row carries no workload address.
         alloc_id: AllocationId,
+    },
+    /// The workload's allocation ordinals are exhausted: the greater of its
+    /// incarnation floor and its greatest in-scope ordinal is `u32::MAX`, so
+    /// no successor can be numbered. The evaluation ends with no View write
+    /// and no dispatch; the workload keeps its allocations (ADR-0413,
+    /// feature `random-allocation-identity` § 3.1).
+    #[error("workload {workload_id} has exhausted its allocation ordinals")]
+    OrdinalExhausted {
+        /// The workload whose ordinal space is exhausted.
+        workload_id: WorkloadId,
     },
 }

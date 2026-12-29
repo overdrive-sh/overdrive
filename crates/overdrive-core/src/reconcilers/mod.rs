@@ -239,6 +239,33 @@ pub struct TickContext {
     pub deadline: Instant,
 }
 
+/// The entropy a reconcile evaluation mints identity from: 16 opaque bytes the
+/// runtime draws once per evaluation from the injected `Entropy` (ADR-0412,
+/// feature `random-allocation-identity` § 3.1). Every 16-byte value, all-zero
+/// included, is a valid nonce; there is no `Default` and no zero constructor.
+///
+/// SCAFFOLD: true. RED scaffold authored by DISTILL with the exact public
+/// shape the design pins. `draw` is deliberately inert (it draws nothing) so
+/// the pre-authored tests fail at their own assertion until DELIVER lands it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TickNonce([u8; 16]);
+
+impl TickNonce {
+    /// Fill 16 bytes from `entropy`, exactly once.
+    #[must_use]
+    pub fn draw(_entropy: &dyn crate::traits::entropy::Entropy) -> Self {
+        // SCAFFOLD: inert, never reads the port.
+        Self([0; 16])
+    }
+
+    /// A nonce of fixed bytes, for tests that assert a literal id.
+    #[cfg(any(test, feature = "test-utils"))]
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Reconciler trait
 // ---------------------------------------------------------------------------

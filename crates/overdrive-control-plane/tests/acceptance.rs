@@ -494,10 +494,17 @@ mod acceptance {
     // service-allocation-readiness-and-ending D7 / D9 / D10 — pure-function obligations
     // of the Service deploy stream (S-26 projection, S-34 derivation).
     mod alloc_status_restart_budget_terminals;
+
+    // random-allocation-identity: opaque allocation ids — creation order and the exit
+    // observer's escalation workload come from rows, never from the id text; an exhausted
+    // ordinal space is refused at hydration.
+    mod alloc_status_creation_order;
     mod completion_executor_late_success; // workload-deletion: late success on a non-Deleting head
+    mod exit_observer_escalation_workload;
     mod progress_deadline_derivation;
     mod service_stream_last_attempt_wire;
     mod service_stream_restartable_stop_projection;
+    mod workload_lifecycle_ordinal_exhaustion;
 
     // service-allocation-readiness-and-ending D10 / D11 — the Service deploy stream's
     // progress deadline and recorded-verdict snapshot, over one shared composition of

@@ -374,6 +374,9 @@ mod integration {
     // workload-deletion: the delete route, the lifecycle head and id reuse through `run_server`.
     mod workload_deletion;
 
+    // random-allocation-identity: opaque, ordered allocation ids across an operator's journey.
+    mod random_allocation_identity;
+
     // refuse-delete-of-a-routed-service: the wire change of the delete surface (DDD-4).
     mod openapi_delete_surface;
     mod backend_discovery_bridge {

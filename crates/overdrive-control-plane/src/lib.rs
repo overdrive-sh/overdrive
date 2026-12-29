@@ -205,6 +205,9 @@ mod quint_node_volume;
 // GH #348: the restart-generation protocol's conformance driver (spec specs/quint/restart-generation).
 #[cfg(all(test, feature = "integration-tests"))]
 mod quint_restart_generation;
+// random-allocation-identity: the allocation-identity protocol's conformance driver (spec specs/quint/random-allocation-identity).
+#[cfg(all(test, feature = "integration-tests"))]
+mod quint_random_allocation_identity;
 // Workload deletion: the conformance driver of `specs/quint/workload-deletion/workload_deletion.qnt`,
 // conformance main `wd_conf` — the delete route, the staged teardown and the incarnation floor,
 // driven through the production composition `run_server_with_obs_and_driver`.

@@ -18,6 +18,8 @@ mod acceptance {
     //! Phase-1-foundation + phase-1-control-plane-core acceptance
     //! scenarios.
 
+    // random-allocation-identity (ADR-0411..0413): the ordinal newtype, the tick nonce and the minted id.
+    mod allocation_identity;
     // Phase-1-foundation acceptance scenarios.
     mod content_hash_cert_serial;
     mod core_newtype_roundtrip;

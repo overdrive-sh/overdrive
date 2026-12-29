@@ -22,7 +22,7 @@
 
 use std::fmt::{self, Display, Formatter};
 use std::net::SocketAddrV4;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -753,6 +753,99 @@ impl TryFrom<String> for IssuanceOrdinal {
 impl From<IssuanceOrdinal> for String {
     fn from(v: IssuanceOrdinal) -> Self {
         v.0.to_string()
+    }
+}
+
+// -----------------------------------------------------------------------------
+// AllocationOrdinal — the workload's nth allocation (ADR-0413).
+// -----------------------------------------------------------------------------
+
+/// The workload's nth allocation, numbered from 1 (ADR-0413, feature
+/// `random-allocation-identity` § 3.1).
+///
+/// SCAFFOLD: true. RED scaffold authored by DISTILL with the exact public
+/// shape the design pins (`first`, `next`, `Display`, `FromStr`, serde and
+/// rkyv). Every behaviour is deliberately inert so the pre-authored
+/// acceptance tests fail at their own assertions until DELIVER replaces the
+/// bodies.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+pub struct AllocationOrdinal(NonZeroU32);
+
+impl AllocationOrdinal {
+    /// The first ordinal of a workload's incarnation: 1.
+    #[must_use]
+    pub const fn first() -> Self {
+        Self(NonZeroU32::MIN)
+    }
+
+    /// One more than `self`; `None` at `u32::MAX` (no clamp, no wrap).
+    #[must_use]
+    #[allow(
+        clippy::missing_const_for_fn,
+        clippy::unused_self,
+        reason = "RED scaffold body is replaced in DELIVER"
+    )]
+    pub fn next(self) -> Option<Self> {
+        // SCAFFOLD: inert, never yields a successor.
+        None
+    }
+}
+
+impl Display for AllocationOrdinal {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        // SCAFFOLD: inert, prints a constant.
+        f.write_str("0")
+    }
+}
+
+impl FromStr for AllocationOrdinal {
+    type Err = IdParseError;
+
+    fn from_str(_s: &str) -> Result<Self, Self::Err> {
+        // SCAFFOLD: inert, accepts nothing.
+        Err(IdParseError::Empty { kind: "AllocationOrdinal" })
+    }
+}
+
+impl TryFrom<String> for AllocationOrdinal {
+    type Error = IdParseError;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        raw.parse()
+    }
+}
+
+impl From<AllocationOrdinal> for String {
+    fn from(v: AllocationOrdinal) -> Self {
+        v.to_string()
+    }
+}
+
+impl AllocationId {
+    /// The one producer of a minted allocation id: `alloc-` plus 32 lowercase
+    /// hex characters of the tick nonce's 128 bits (ADR-0411, feature
+    /// `random-allocation-identity` § 3.1). Never fails.
+    ///
+    /// SCAFFOLD: true. Inert: returns one constant id whatever the nonce.
+    #[must_use]
+    pub fn mint(_nonce: &crate::reconcilers::TickNonce) -> Self {
+        Self::new("alloc-00000000000000000000000000000000")
+            .unwrap_or_else(|_| unreachable!("38-byte lowercase hex id is grammar-valid"))
     }
 }
 
