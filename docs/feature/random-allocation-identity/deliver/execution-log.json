@@ -71,6 +71,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-29T16:02:36Z"
+    },
+    {
+      "sid": "01-03",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "CHECKPOINT_PENDING: bodies authored, measurement on metal pending",
+      "t": "2026-12-29T16:10:04Z"
+    },
+    {
+      "sid": "01-03",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T16:18:29Z"
+    },
+    {
+      "sid": "01-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T16:22:38Z"
     }
   ]
 }
