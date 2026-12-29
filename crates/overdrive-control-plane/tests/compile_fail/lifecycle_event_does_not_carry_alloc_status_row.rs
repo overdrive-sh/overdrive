@@ -21,7 +21,7 @@ use std::time::Duration;
 use overdrive_control_plane::action_shim::LifecycleEvent;
 use overdrive_core::TransitionReason;
 use overdrive_core::UnixInstant;
-use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::id::{AllocationId, AllocationOrdinal, NodeId, WorkloadId};
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, LogicalTimestamp};
 
 fn main() {
@@ -50,6 +50,9 @@ fn main() {
         // one fixture, one reason to fail.
         last_terminated: None,
         restart_count: 0,
+        // Allocation-identity field (random-allocation-identity): same
+        // rationale — one fixture, one reason to fail.
+        ordinal: AllocationOrdinal::first(),
     };
 
     // This line MUST fail to compile: `LifecycleEvent.from` is typed
