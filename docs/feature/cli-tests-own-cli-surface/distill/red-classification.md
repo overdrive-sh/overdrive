@@ -215,3 +215,29 @@ GREEN, final tree: the seven touched control-plane files, the CLI-U refusals mod
 **Gates.** Every gate went through `cargo xtask metal run --`: clippy `-D warnings`, `--all-targets`, `integration-tests,kvm-tests`, `overdrive-cli` and `overdrive-control-plane`, run `fac8b12cf746da15fe54111d`; `overdrive-control-plane` with `integration-tests` only, run `020e3faae892c62d028c38e1`; `placement-lint`, run `dac4e48537c0fddfd873a50e`. The `tunnel_cli_surface`, `walking_skeleton` header, `serve` and `integration.rs` comment edits (F3, S-6) change no assertion.
 
 **Accounting.** D31 (the real `NotADirectory` substrate error), D32 (the probe root never created) and D33 ("binding nothing: no trust triple") are recorded in the OQ-4 list of the feature-delta; the empty `data_dir` is restored, not dropped.
+
+## DELIVER step 04-01: gateway Route surface (slice 04)
+
+All runs on native Metal (`substrate=native`) through `cargo xtask metal run --`. Every body was authored GREEN_ON_ARRIVAL (the behaviour exists), so each was shown RED once by withholding its stimulus with a temporary edit, then restored byte-identical (verified by `cmp` against a saved copy) and re-run GREEN.
+
+Source `public_ingress_gateway.rs` (9 tests) resolves as: 3 CLI-S whole (`route_deploy_is_one_shot_...`, `route_deploy_operator_text_...`, `a_route_document_that_is_not_exactly_one_route_table_...`), 3 splits (`...gateway_disabled...` deploy and `...the_operator_client_declares...` and `...status_point_read_failure...`), 2 CP whole (issuance failure, disabled fixed body), 1 CONF with a partial drop (disabled withdraw; D18). Tests lost: 0. The invalid-id withdraw ordering and the Route POST invalid-id answer are CONF; the status projection is CP.
+
+| Test | Lane | Stimulus withheld for RED | RED run | GREEN run |
+|---|---|---|---|---|
+| `public_ingress_gateway::route_deploy_is_one_shot_with_the_same_outcome_in_both_stream_modes` | CLI-S | scripted Route answer is 500, not 201 (`the Route deploy succeeds: HttpStatus 500`) | `29abe0ee3eb36b353bde47ca` | `9aa8279c6e71beeb6e43f220` |
+| `public_ingress_gateway::route_deploy_operator_text_is_the_pinned_three_lines_in_both_stream_modes` | CLI-S | same | same | same |
+| `public_ingress_gateway::a_route_document_that_is_not_exactly_one_route_table_is_rejected_and_deploys_nothing` | CLI-S | the unknown-field document made valid (`expected the typed InvalidSpec rejection, got Err(HttpStatus 500)`) | same | same |
+| `public_ingress_gateway::route_deploy_on_a_gateway_disabled_node_maps_409_to_http_status_in_both_stream_modes` | CLI-S | scripted answer is a successful Route answer, not the 409 (`status left: 500 right: 409` under the combined edit) | same | same |
+| `public_ingress_gateway::the_operator_client_declares_conflicts_and_rejects_withdraws_and_reads_status` | CLI-S | scripted 201 is 500 | same | same |
+| `public_ingress_gateway::a_scripted_status_500_maps_to_http_status` | CLI-S | the status answer is a 200 projection (`expected the typed HTTP 500, got Ok(..)`) | same | same |
+| `public_ingress_gateway.rs::route_deploy_on_a_gateway_disabled_node_is_rejected_before_the_spec_is_parsed` | CONF | gateway enabled on the node | `dd5df9b99e3159ce54ef7e1f` | `ffda888f03f3ce10ffd8045e` |
+| `public_ingress_gateway.rs::route_withdraw_on_a_gateway_disabled_node_is_rejected_before_the_id_is_parsed` | CONF | gateway enabled on the node | same | same |
+| `public_ingress_gateway.rs::a_route_post_with_an_invalid_id_answers_400_validation_naming_the_id` | CONF | a valid Route id posted | same | same |
+| `gateway_status_wire::the_gateway_status_projects_enabled_and_the_configured_address` | CP | gateway disabled at boot | `9389854c192bba2d19588448` | `956ff53c489130a52106fbcb` |
+| `gateway_status_wire::a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers` | CP | no fault armed (the 500 never comes) | same | same |
+| `gateway_status_wire::a_gateway_whose_issuance_keeps_failing_reports_the_count_and_cause_on_the_status_body` | CP | audit write fault not armed (`timed out waiting for a recorded issuance failure`) | same | same |
+| `gateway_status_wire::a_disabled_node_answers_the_fixed_body_without_reading_a_stale_row` | CP | the second boot keeps the gateway enabled | same | same |
+
+Two differences from the source, both from what production answers: the invalid-id POST answers `400 validation` with `field: null` and the message `invalid Route ID: ...` (the source asserted only the code), so the CONF part asserts the message names the Route ID, not a `field`; and the CP read-failure test asserts the 500 status only, the redacted body being D17 and pinned by `acceptance/gateway_status_read_error_mapping.rs`. The CLI-S bodies are built from `to_response(ControlPlaneError::..)` and the response types, never hand-written JSON. `issue_fault_store` is no longer mounted in the CLI integration binary (its only user left); the control-plane integration binary mounts the one copy.
+
+Gates: placement-lint `74268a46d0a91e825018cd5d`, conformance-lint `d7f912043def4fbee0ae5489`, dst-lint `41e91e7c175b776a3b895c78`, xtask placement_lint tests `48b648e7c4d9076312394791`, all exit 0. Clippy `-D warnings`: overdrive-cli and overdrive-control-plane (`--all-targets --features integration-tests,kvm-tests`) `8490d9296e52253e346876d8`; overdrive-system-conformance with `integration-tests` and xtask `e72aef8f858cc659d1e9893a`; overdrive-system-conformance without it `583a8224222a4bcfd95e338e`. The CLI-S file's grep for `run_server|run_with_adapters|serve::run|serve_fixture` is empty. The allowlist is 17 entries.

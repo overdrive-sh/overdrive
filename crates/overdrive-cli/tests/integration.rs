@@ -25,12 +25,6 @@ mod integration {
     // composition every in-process `serve` fixture boots through.
     mod serve_fixture;
 
-    // public-ingress-gateway (S-PIG-42) and SVID issuance failure occurrence:
-    // the scoped-fault, status-read-counting observation store,
-    // `#[path]`-included from the control-plane test tree.
-    #[path = "../../../overdrive-control-plane/tests/common/issue_fault_store.rs"]
-    mod issue_fault_store;
-
     // The end read over a real hypervisor with the exit gate closed.
     mod guest_end_observed_real_vmm;
 
@@ -91,8 +85,7 @@ mod integration {
     // Gated behind `kvm-tests` by the file-level cfg, like its siblings.
     mod volume_survives;
 
-    // public-ingress-gateway — the operator CLI against the production
-    // handlers (S-PIG-36 on a gateway-disabled composition).
+    // public-ingress-gateway — the operator CLI's Route surface against a scripted control plane.
     mod public_ingress_gateway;
 
     // refuse-delete-of-a-routed-service: the CLI's mapping of the Route withdrawal
