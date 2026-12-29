@@ -102,6 +102,61 @@ X as a possible Y", a set of "already-failed" candidates consulted on retry, a
 weaker behaviour chosen because the correct one "would need new API", or an
 accepted exposure that a different contract would remove.
 
+## Rank options by correctness — never reject a more correct option on build cost
+
+**The recommended option is the most correct option evaluated.** Every option
+in a decision request lists each requirement it violates: an occurrence it
+hides, a history a retention window caps, evidence a fault erases, a state it
+leaves unobservable, a merge it gets wrong. The recommendation is an option
+with no violations. If no evaluated option has zero, the design says so and
+stops for the user; it does not recommend the option with the fewest.
+
+**Build cost is not a reason to lose.** An option that is more correct may not
+be rejected because it needs a new type, row family, envelope, accessor,
+action, stage, port or more code. It may lose only on correctness, on a
+reachable failure it fails to prevent, or on a measured runtime cost that
+breaks a stated budget. Build cost is stated so the user can see it; it never
+decides the ranking. This is the option-level form of § "Design the correct
+mechanism" and the counterweight to § "Correct, and no more than correct":
+that rule removes mechanism defending nothing reachable, it never licenses
+choosing a weaker contract.
+
+**A review finding is never closed by hiding an occurrence.** A fix that makes
+a finding go away by filtering out a case (counting only some causes, skipping
+a state, dropping the event that triggered the finding) has narrowed the
+contract. Close it by making the case correct, or surface the trade-off to the
+user.
+
+**Re-test an inherited deferral.** When an accepted ADR deferred a more correct
+alternative ("a follow-up, not the immediate fix", "rejected on cost and
+sequencing"), a design touching the same behaviour re-checks whether the
+premise of that deferral still holds. A deferral whose premise a later
+decision broke is a design finding; a deferred follow-up with no tracking
+issue is a finding too.
+
+**Dispatches state requirements, never options.** An orchestrator dispatching
+an architect states what must hold, under which faults, and what must survive.
+It never names a recommended option, ranks options, or hands over a
+pre-narrowed option set (including one copied from an issue). The architect
+derives the options.
+
+**Symptoms during review:** an alternative rejected because it "introduces a
+new row type / accessor / stage", "closes the gap with zero new primitives",
+"is the cheapest", or is "a follow-up, not the immediate fix"; a
+recommendation whose stated consequence hides a failure, a restart or an
+occurrence; a predicate added during a review fix that excludes a case from a
+count or a record; a dispatch prompt that says "recommended" before the design
+exists; a design that cites a prior ADR's rejection without checking that its
+premise still holds.
+
+**Precedent:** a design for restart history recommended inheriting two row
+fields over an append-only crash table, rejecting the table on build cost, and
+then closed a review finding by counting only replacements of allocations that
+had run, so a failed launch followed by a successful retry showed no restart
+at all. The orchestrator had marked the inheritance option recommended in the
+dispatch, and the table's earlier deferral rested on a premise (two fields
+close the gap) that a later identity decision had already broken.
+
 ## Choose kernel or userspace by evidence, never by default
 
 For packet and socket steering, admission, policy enforcement, forwarding and
@@ -699,7 +754,9 @@ Architect recommendations are hypotheses until checked against the lifecycle
 matrix. Before relaying a recommendation, the orchestrator must independently
 verify its cited accepted contract and production state-write path. Do not
 forward a recommendation merely because its local race or failure argument is
-sound.
+sound. Before relaying, test the recommendation against the stated
+requirements: do not forward one whose own stated consequence violates a
+requirement (§ "Rank options by correctness").
 
 The DESIGN reviewer blocks approval when any of the following is true:
 
@@ -733,7 +790,11 @@ The DESIGN reviewer blocks approval when any of the following is true:
   Linux source Overdrive runs");
 - a mechanism defends a failure Overdrive cannot reach, duplicates an existing
   guarantee, or has a simpler correct alternative the design did not evaluate
-  (§ "Correct, and no more than correct").
+  (§ "Correct, and no more than correct");
+- the recommended option is not the most correct option evaluated, an option
+  was rejected on build cost alone, a review fix closed a finding by hiding an
+  occurrence, or an inherited deferral of a more correct alternative was cited
+  without re-testing its premise (§ "Rank options by correctness").
 
 This is enforced first as a DESIGN artifact and blocking review contract, then
 as executable state-boundary scenarios in DISTILL/DELIVER. Do not claim that
