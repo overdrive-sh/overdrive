@@ -1,5 +1,20 @@
 {
-  "schema_version": "5.0",
+  "schema_version": "3.0",
   "feature_id": "cli-tests-own-cli-surface",
-  "events": []
+  "events": [
+    {
+      "sid": "01-01",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: refactor of test support under an existing green suite; oracle is the unchanged conformance suites plus compile and grep criteria",
+      "t": "2026-12-29T00:43:44Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T01:29:10Z"
+    }
+  ]
 }

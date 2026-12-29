@@ -12,39 +12,28 @@
 //! kit's workload image. The harness measures no latency: stage targets belong
 //! to the `vm-lifecycle` benchmark family.
 
-use std::fs::Permissions;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use overdrive_control_plane::api::{AllocStateWire, AllocStatusResponse, AllocStatusRowBody};
-use overdrive_control_plane::{NodeAdapters, ServerConfig, ServerHandle, run_server};
+use overdrive_control_plane::api::{AllocStateWire, AllocStatusRowBody};
 use overdrive_core::TransitionReason;
-use overdrive_core::guest_transport::NodeVsockPortConfig;
 use overdrive_core::id::AllocationId;
 use overdrive_core::transition_reason::StoppedBy;
 use overdrive_core::vm::config::{RootfsPlan, VmRunDir, clone_index_dir, clone_staging_dir};
-use overdrive_host::RealCgroupFs;
-use overdrive_sim::adapters::SimKek;
 use overdrive_testing::guest_kit::{GuestFile, GuestImageSpec, GuestKit};
 use overdrive_testing::vm_fixture::default_staging_root;
 use tokio::task::JoinSet;
 
-use crate::{
-    CleanupObservation, PublicApi, TraceEvent, TraceHistory, assert_kvm_substrate, command_output,
-    wait_until,
-};
+use crate::guest_world::GuestWorld;
+use crate::{PublicApi, TraceEvent, TraceHistory, command_output};
 
 /// The operator command the VM runs; its argument selects the lifecycle shape.
 pub const GUEST_COMMAND: &str = "/sbin/lifecycle-guest";
 
 /// The port the cooperative Service listens on.
 pub const SERVICE_PORT: u16 = 18_081;
-
-/// The shutdown deadline of the one graceful stop of the server.
-const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
 
 /// How long a workload may take to reach Running.
 const RUNNING_BOUND: Duration = Duration::from_secs(90);
@@ -57,9 +46,6 @@ const FINITE_BOUND: Duration = Duration::from_secs(90);
 
 /// How long the driver's per-allocation artifacts may outlive the terminal row.
 const ARTIFACT_BOUND: Duration = Duration::from_secs(10);
-
-/// The cgroup directory every workload allocation scope lives under.
-const WORKLOAD_SCOPES: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
 
 /// The directory the driver creates each allocation's run directory under.
 const VM_RUN_ROOT: &str = "/run/overdrive/vm";
@@ -128,73 +114,25 @@ struct Launcher {
 
 /// One production composition that launches real VMs.
 pub struct VmLifecycleWorld {
-    _root: tempfile::TempDir,
-    handle: Option<ServerHandle>,
+    guest: Option<GuestWorld>,
     launcher: Launcher,
     trace: TraceHistory,
-    cleanup: CleanupObservation,
 }
 
 impl VmLifecycleWorld {
     /// Compose the production server over the real adapters, staging the guest
     /// image first.
     pub async fn boot(trace: &TraceHistory) -> Self {
-        assert_kvm_substrate();
-        overdrive_testing::forwarder_module::expect_forwarder_module();
-        // The Metal runner's umask (0027) would create the server's `data/vm`
-        // chain `0750 root:root`, closed to the confined VMM gid; the
-        // production process runs under the conventional 022.
-        nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o022));
-        // The serve data directory lives on the reflink-capable staging
-        // filesystem: each per-launch rootfs clone is intra-filesystem.
-        let root = tempfile::Builder::new()
-            .prefix("vm-lifecycle-conformance-")
-            .tempdir_in(default_staging_root())
-            .expect("conformance directory on the staging filesystem");
-        // The uid-dropped VMM (gid 4200) reaches its rootfs clone beneath this
-        // directory, so it carries the traverse grant its staging root has.
-        std::os::unix::fs::chown(root.path(), Some(0), Some(4200))
-            .expect("grant the confined gid the conformance directory");
-        tokio::fs::set_permissions(root.path(), Permissions::from_mode(0o710))
-            .await
-            .expect("traverse mode on the conformance directory");
-        let data_dir = root.path().join("data");
-        let config_dir = root.path().join("conf");
-        tokio::fs::create_dir_all(&data_dir).await.expect("create the data dir");
-        tokio::fs::create_dir_all(&config_dir).await.expect("create the operator config dir");
-        let (kernel, rootfs) = stage_guest(root.path());
-        // Everything a launch may create on the host, captured before the
-        // server starts: none of it may outlive the last launch.
-        let cleanup = CleanupObservation::capture(&[
-            Path::new(WORKLOAD_SCOPES),
-            Path::new(VM_RUN_ROOT),
-            &clone_staging_dir(&data_dir),
-            &clone_index_dir(&data_dir),
-        ]);
-        let config = ServerConfig {
-            bind: "127.0.0.1:0".parse().expect("loopback bind"),
-            data_dir: data_dir.clone(),
-            operator_config_dir: config_dir.clone(),
-            vsock_ports: NodeVsockPortConfig::kernel_assigned(),
-            ..ServerConfig::new()
+        let guest = GuestWorld::boot(trace).await;
+        let (kernel, rootfs) = stage_guest(guest.root());
+        let launcher = Launcher {
+            api: guest.public_api().clone(),
+            kernel,
+            rootfs,
+            data_dir: guest.data_dir().to_path_buf(),
+            submitted: Arc::default(),
         };
-        let adapters = NodeAdapters::host(
-            &config,
-            Arc::new(RealCgroupFs::new()),
-            Arc::new(SimKek::for_boot()),
-            1_048_576,
-        )
-        .expect("the host bundle opens the stores");
-        let handle = run_server(config, adapters).await.expect("start the production server");
-        let api = PublicApi::from_trust_config(&config_dir.join(".overdrive/config"))
-            .expect("load the server trust triple");
-        Self {
-            _root: root,
-            handle: Some(handle),
-            launcher: Launcher { api, kernel, rootfs, data_dir, submitted: Arc::default() },
-            trace: trace.clone(),
-            cleanup,
-        }
+        Self { guest: Some(guest), launcher, trace: trace.clone() }
     }
 
     /// Launch `count` workloads of `profile` one after another, ordinals
@@ -253,32 +191,18 @@ impl VmLifecycleWorld {
     /// namespaces, cgroup scopes, run directories and clone staging are as they
     /// were before the boot. Returns the shutdown's typed result.
     pub async fn tear_down(mut self) -> Result<(), String> {
-        let handle = self.handle.take().expect("live server handle");
-        let result = handle.shutdown(SHUTDOWN_DEADLINE).await.map_err(|error| error.to_string());
-        let cleanup = self.cleanup.clone();
-        tokio::task::spawn_blocking(move || {
-            wait_until(
-                Duration::from_secs(15),
-                "host links, namespaces, scopes, run directories and clone staging restored",
-                || cleanup.is_restored(),
-            );
-        })
-        .await
-        .expect("the cleanup observation completes");
-        result
+        self.guest.take().expect("live guest world").tear_down().await
     }
 }
 
 impl Drop for VmLifecycleWorld {
     fn drop(&mut self) {
-        // `ServerHandle` does not stop the server on drop, and a serve-booting
-        // body that panics before `tear_down` leaves the DNS responder's
-        // blocking thread alive, so the test runtime's teardown never returns
-        // (GH #350). A world still holding its handle stops every workload it
-        // submitted and shuts the server down here, on dedicated threads with
-        // their own runtimes: the test runtime's workers keep running the
-        // server's tasks while this thread waits.
-        let Some(handle) = self.handle.take() else { return };
+        // A world still holding its guest stops every workload it submitted
+        // here, on a dedicated thread with its own runtime; the guest world's
+        // own drop then shuts the server down (GH #350).
+        if self.guest.is_none() {
+            return;
+        }
         let api = self.launcher.api.clone();
         let submitted = self.launcher.submitted.lock().expect("submitted ids lock").clone();
         let stopped = thread::spawn(move || {
@@ -299,21 +223,6 @@ impl Drop for VmLifecycleWorld {
         .join();
         if stopped.is_err() {
             eprintln!("unwind cleanup: stopping the workloads failed; shutting down anyway");
-        }
-        let shut = thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("cleanup runtime");
-            runtime
-                .block_on(handle.shutdown(SHUTDOWN_DEADLINE))
-                .map_err(|error| format!("{error:?}"))
-        })
-        .join();
-        match shut {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => eprintln!("unwind cleanup: server shutdown failed: {error}"),
-            Err(_) => eprintln!("unwind cleanup: server shutdown panicked"),
         }
     }
 }
@@ -382,11 +291,7 @@ impl Launcher {
     }
 
     async fn first_row(&self, id: &str) -> Option<AllocStatusRowBody> {
-        let response = self.api.get(&format!("/v1/allocs?job={id}")).await.ok()?;
-        if !response.status().is_success() {
-            return None;
-        }
-        response.json::<AllocStatusResponse>().await.ok()?.rows.into_iter().next()
+        self.api.alloc_status(id).await?.rows.into_iter().next()
     }
 
     /// Poll the workload's allocation row until `reached` accepts it or `bound`

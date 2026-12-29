@@ -30,7 +30,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::Stream;
-use overdrive_control_plane::api::SubmitWorkloadRequest;
+use overdrive_control_plane::api::{SubmitWorkloadRequest, WorkloadLifecycleBody};
 use overdrive_control_plane::node_adapters::IntentStoreAdapter;
 use overdrive_control_plane::{
     GatewayAdapters, NodeAdapters, ServerConfig, ServerHandle, run_server_with_obs_and_driver,
@@ -626,15 +626,9 @@ impl RouteNode {
         .await
     }
 
-    /// `POST /v1/workloads/{id}/restart`.
+    /// Restart workload `id` through the public API.
     pub async fn restart(&self, id: &str) -> Reply {
-        Reply::of(
-            self.api
-                .post_json(&format!("/v1/workloads/{id}/restart"), &serde_json::json!({}))
-                .await
-                .expect("the restart is sent"),
-        )
-        .await
+        Reply::of(self.api.restart_workload(id).await).await
     }
 
     /// Stop `id` and tick until no replica runs.
@@ -688,30 +682,22 @@ impl RouteNode {
 
     // ---- what the public API and the driven port show --------------------
 
-    async fn allocs(&self, id: &str) -> Option<Value> {
-        let response = self.api.get(&format!("/v1/allocs?job={id}")).await.ok()?;
-        if !response.status().is_success() {
-            return None;
-        }
-        response.json::<Value>().await.ok()
-    }
-
     /// How many replicas of `id` the API reports Running.
     pub async fn running_count(&self, id: &str) -> u64 {
-        self.allocs(id)
-            .await
-            .and_then(|body| body.get("replicas_running").and_then(Value::as_u64))
-            .unwrap_or(0)
+        self.api.alloc_status(id).await.map_or(0, |status| u64::from(status.replicas_running))
     }
 
     /// `lifecycle.state` of `id` (`declared` | `deleting` | `deleted`).
     pub async fn lifecycle_state(&self, id: &str) -> Option<String> {
-        self.allocs(id)
-            .await?
-            .get("lifecycle")?
-            .get("state")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
+        let status = self.api.alloc_status(id).await?;
+        Some(
+            match status.lifecycle {
+                WorkloadLifecycleBody::Declared => "declared",
+                WorkloadLifecycleBody::Deleting { .. } => "deleting",
+                WorkloadLifecycleBody::Deleted { .. } => "deleted",
+            }
+            .to_owned(),
+        )
     }
 
     /// Tick until `lifecycle.state` of `id` reads `deleted`.

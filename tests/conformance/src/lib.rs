@@ -31,6 +31,7 @@
 )]
 
 pub mod gateway;
+pub mod guest_world;
 pub mod route_reference;
 pub mod vm_lifecycle;
 
@@ -49,6 +50,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use overdrive_control_plane::api::AllocStatusResponse;
 use overdrive_control_plane::guest_network::GuestNetworkOperation;
 use overdrive_control_plane::{ServerConfig, ServerHandle, run_server_with_obs_and_driver};
 use overdrive_core::guest_network::{
@@ -535,16 +537,31 @@ impl PublicApi {
 
     /// Observe one desired/one Running replica through the public API.
     pub async fn one_replica_running(&self, id: &str) -> bool {
-        let Ok(response) = self.get(&format!("/v1/allocs?job={id}")).await else {
-            return false;
-        };
+        self.alloc_status(id)
+            .await
+            .is_some_and(|status| status.replicas_desired == 1 && status.replicas_running == 1)
+    }
+
+    /// `GET /v1/allocs?job=<job>` decoded; `None` on a transport error, a
+    /// non-success status or a decode failure.
+    ///
+    /// `None` conflates those with "no rows yet" and carries no reason: a caller
+    /// that asserts a row must `expect` with a message naming the job, and a
+    /// poller must bound its loop by a deadline and report the last `None` it saw.
+    pub async fn alloc_status(&self, job: &str) -> Option<AllocStatusResponse> {
+        let response = self.get(&format!("/v1/allocs?job={job}")).await.ok()?;
         if !response.status().is_success() {
-            return false;
+            return None;
         }
-        let Ok(status) = response.json::<serde_json::Value>().await else {
-            return false;
-        };
-        status["replicas_desired"] == 1 && status["replicas_running"] == 1
+        response.json::<AllocStatusResponse>().await.ok()
+    }
+
+    /// `POST /v1/workloads/<id>/restart` with an empty JSON body; the raw
+    /// response, no assertion. A request that cannot be sent panics naming the id.
+    pub async fn restart_workload(&self, id: &str) -> reqwest::Response {
+        self.post_json(&format!("/v1/workloads/{id}/restart"), &serde_json::json!({}))
+            .await
+            .unwrap_or_else(|error| panic!("POST /v1/workloads/{id}/restart: {error}"))
     }
 
     /// Stop one workload through the public API.

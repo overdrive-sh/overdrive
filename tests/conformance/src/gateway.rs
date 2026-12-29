@@ -41,6 +41,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use overdrive_control_plane::api::WorkloadLifecycleBody;
 use overdrive_control_plane::{NodeAdapters, ServerConfig, ServerHandle, run_server};
 use overdrive_core::ca::kek::KEK_LEN;
 use overdrive_core::ca::root_key_envelope::KekId;
@@ -1624,9 +1625,8 @@ impl GatewayWorld {
         assert!(response.status().is_success(), "delete {id}: {}", response.status());
         tokio::time::timeout(Duration::from_secs(120), async {
             loop {
-                if let Ok(response) = self.api.get(&format!("/v1/allocs?job={id}")).await
-                    && let Ok(body) = response.json::<serde_json::Value>().await
-                    && body["lifecycle"]["state"] == "deleted"
+                if let Some(status) = self.api.alloc_status(id).await
+                    && matches!(status.lifecycle, WorkloadLifecycleBody::Deleted { .. })
                 {
                     return;
                 }
@@ -1637,14 +1637,9 @@ impl GatewayWorld {
         .unwrap_or_else(|_| panic!("the delete of {id} completes within 120 s"));
     }
 
-    /// Restart workload `id` through the public API
-    /// (`POST /v1/workloads/{id}/restart`).
+    /// Restart workload `id` through the public API and assert it was accepted.
     pub async fn restart_workload(&self, id: &str) {
-        let response = self
-            .api
-            .post_json(&format!("/v1/workloads/{id}/restart"), &serde_json::json!({}))
-            .await
-            .unwrap_or_else(|error| panic!("POST /v1/workloads/{id}/restart: {error}"));
+        let response = self.api.restart_workload(id).await;
         assert!(response.status().is_success(), "restart {id}: {}", response.status());
     }
 
@@ -1721,13 +1716,11 @@ impl GatewayWorld {
         self.stop_service().await;
         tokio::time::timeout(Duration::from_secs(20), async {
             loop {
-                let stopped = match self.api.get(&format!("/v1/allocs?job={SERVICE_ID}")).await {
-                    Ok(response) => response
-                        .json::<serde_json::Value>()
-                        .await
-                        .is_ok_and(|status| status["replicas_running"] == 0),
-                    Err(_) => false,
-                };
+                let stopped = self
+                    .api
+                    .alloc_status(SERVICE_ID)
+                    .await
+                    .is_some_and(|status| status.replicas_running == 0);
                 if stopped {
                     return;
                 }
@@ -1880,9 +1873,8 @@ impl GatewayWorld {
 
     /// The api allocation's identifier, once an allocation exists.
     pub async fn allocation_id(&self) -> Option<String> {
-        let response = self.api.get(&format!("/v1/allocs?job={SERVICE_ID}")).await.ok()?;
-        let body: serde_json::Value = response.json().await.ok()?;
-        body["rows"].as_array()?.first()?["alloc_id"].as_str().map(str::to_owned)
+        let status = self.api.alloc_status(SERVICE_ID).await?;
+        status.rows.into_iter().next().map(|row| row.alloc_id)
     }
 
     /// Poll the public URL (`GET /ready`) once per second, at most
@@ -1960,14 +1952,10 @@ impl Drop for GatewayWorld {
                     let stop = async {
                         api.stop_workload(SERVICE_ID).await;
                         loop {
-                            let idle = match api.get(&format!("/v1/allocs?job={SERVICE_ID}")).await
-                            {
-                                Ok(response) => response
-                                    .json::<serde_json::Value>()
-                                    .await
-                                    .is_ok_and(|status| status["replicas_running"] == 0),
-                                Err(_) => false,
-                            };
+                            let idle = api
+                                .alloc_status(SERVICE_ID)
+                                .await
+                                .is_some_and(|status| status.replicas_running == 0);
                             if idle {
                                 return;
                             }
