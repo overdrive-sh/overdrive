@@ -1,80 +1,54 @@
-//! Integration tests for `overdrive_cli::commands::deploy::deploy` —
-//! step 05-04.
+//! Tests for `overdrive_cli::commands::deploy::deploy`: how the CLI reads a
+//! TOML spec, validates it locally, sends it, and maps the control plane's
+//! answer (or its absence) to a typed `DeployOutput` or a typed error.
 //!
-//! Per `crates/overdrive-cli/CLAUDE.md` these call the handler directly
-//! (NO subprocess). A real in-process control-plane server stands up via
-//! `commands::serve::run(...)` (step 05-02), then the handler reads a
-//! TOML file from disk, validates locally through `Job::from_submit`
-//! (ADR-0011 constructor), POSTs `SubmitWorkloadRequest` via the `ApiClient`
-//! from step 05-01, and returns a typed `DeployOutput` with `workload_id`,
-//! `intent_key`, `spec_digest`, `outcome`, `endpoint`, and
-//! `next_command` (per ADR-0020 the `commit_index` field is dropped).
+//! Per `crates/overdrive-cli/CLAUDE.md` these call the handler directly (no
+//! subprocess) against a scripted control plane (`scripted_control_plane`); no
+//! server is started. What the control plane commits for a submit is proven in
+//! `overdrive-control-plane` (`submit_round_trip`, `describe_round_trip`).
 //!
-//! Acceptance coverage:
-//!   (a) valid TOML against in-process server returns `DeployOutput`
-//!       with `workload_id = "payments"`, `intent_key = "workloads/payments"`,
-//!       `outcome = IdempotencyOutcome::Inserted`, a 64-char
-//!       `spec_digest`, and `next_command` naming
-//!       `overdrive workload describe payments`.
-//!   (b) `replicas = 0` returns `CliError::InvalidSpec { field:
-//!       "replicas", message }` WITHOUT issuing any HTTP — the handler
-//!       runs `Job::from_submit` locally and fails fast.
-//!   (c) malformed TOML syntax returns `CliError::InvalidSpec` with a
-//!       parse-error message naming the TOML problem.
-//!   (d) connection-refused endpoint returns `CliError::Transport`
-//!       whose Display form (rendered via `render::cli_error`) names
-//!       the endpoint, explains the endpoint is unreachable, and lists
-//!       three concrete next steps.
-//!   (e) the rendered Transport form MUST NOT contain the raw token
-//!       `reqwest` — operator-facing errors do not leak reqwest Debug.
+//! Coverage:
+//!   (a) a valid TOML sent to a control plane that acknowledges it returns a
+//!       `DeployOutput` with the acknowledged `workload_id`, the derived
+//!       `intent_key`, the endpoint of the operator config, and a
+//!       `next_command` naming `overdrive workload describe payments`.
+//!   (b) `replicas = 0` returns `CliError::InvalidSpec { field: "replicas", .. }`
+//!       before any HTTP call: the plane records no request.
+//!   (c) malformed TOML syntax returns `CliError::InvalidSpec`.
+//!   (d) an unreachable endpoint returns `CliError::Transport` whose rendering
+//!       names the endpoint and lists the concrete next steps.
+//!   (e) the rendered Transport form never contains the raw token `reqwest`.
+//!   (h) a `[job]`-section TOML sends the Job variant of the request.
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use overdrive_cli::commands::deploy::{DeployArgs, DeployOutput};
-use overdrive_cli::commands::serve::ServeHandle;
 use overdrive_cli::http_client::CliError;
-use overdrive_control_plane::api::IdempotencyOutcome;
-use overdrive_testing::overdrive_test;
+use overdrive_control_plane::api::SubmitWorkloadRequest;
+use overdrive_core::api::submit::SubmitSpecInput;
+use overdrive_testing::placement;
 use tempfile::TempDir;
 
-/// Spin up a real in-process control-plane server on `127.0.0.1:0` and
-/// return the handle and the `TempDir` backing both directories. The
-/// `TempDir` is returned so the caller can keep it alive for the
-/// duration of the test — dropping it deletes the config.
-///
-/// `data_dir` and `config_dir` are SEPARATE subdirectories of the
-/// tempdir per `fix-cli-cannot-reach-control-plane` Step 01-02
-/// (RCA §WHY 4C).
-async fn spawn_server() -> (ServeHandle, TempDir) {
-    let tmp = TempDir::new().expect("tempdir");
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
-    let data_dir = tmp.path().join("data");
-    let config_dir = tmp.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
-    let handle = super::serve_fixture::serve(args, super::serve_fixture::DataplaneChoice::Sim)
-        .await
-        .expect("serve::run");
-    (handle, tmp)
+use crate::scripted_control_plane::{ScriptedControlPlane, TrustCa, submit_acknowledgement};
+
+placement!(host_pure);
+
+/// The `endpoint` the operator config at `config_path` names.
+fn config_endpoint(config_path: &Path) -> String {
+    let text = std::fs::read_to_string(config_path).expect("read the trust-triple config");
+    let doc: toml::Value = toml::from_str(&text).expect("parse the config");
+    doc.get("contexts")
+        .and_then(toml::Value::as_array)
+        .and_then(|contexts| contexts.first())
+        .and_then(|context| context.get("endpoint"))
+        .and_then(toml::Value::as_str)
+        .expect("the first context names an endpoint")
+        .to_owned()
 }
 
-/// Path of the trust-triple config written by `serve::run` into
-/// `<config_dir>/.overdrive/config` — given the tempdir root from
-/// [`spawn_server`].
-fn config_path(tmp: &Path) -> PathBuf {
-    tmp.join("conf").join(".overdrive").join("config")
-}
-
-/// Rewrite the `endpoint` field in the on-disk trust-triple TOML.
-/// Used only by the transport-error tests below — they start a real
-/// server (so the trust material is valid), shut it down, and then
-/// overwrite the endpoint with an unreachable one to exercise the
-/// `CliError::Transport` path. The operator config is the sole source
-/// of the endpoint, so changing it here is the only way to point the
-/// handler at a chosen dead endpoint.
-fn rewrite_config_endpoint(config_path: &Path, new_endpoint: &str) {
+/// Points the operator config at `new_endpoint`, so the next handler call
+/// exercises the transport layer against an address nobody listens on.
+fn point_config_at(config_path: &Path, new_endpoint: &str) {
     let original = std::fs::read_to_string(config_path).expect("read existing trust-triple config");
     let mut doc: toml::Value = toml::from_str(&original).expect("parse existing config toml");
     let contexts =
@@ -84,17 +58,8 @@ fn rewrite_config_endpoint(config_path: &Path, new_endpoint: &str) {
             tbl.insert("endpoint".to_owned(), toml::Value::String(new_endpoint.to_owned()));
         }
     }
-    let rewritten = toml::to_string(&doc).expect("reserialise config toml");
-    std::fs::write(config_path, rewritten).expect("write rewritten config");
-}
-
-/// Overwrite the on-disk config's endpoint with a chosen one and return
-/// the config path. Used only by transport-error tests — valid-case
-/// tests read the endpoint `run_server` already recorded.
-fn point_config_at(tmp: &Path, endpoint: &str) -> PathBuf {
-    let cfg = config_path(tmp);
-    rewrite_config_endpoint(&cfg, endpoint);
-    cfg
+    std::fs::write(config_path, toml::to_string(&doc).expect("reserialise config toml"))
+        .expect("write rewritten config");
 }
 
 /// Write a valid `payments.toml` into `dir` and return its path.
@@ -119,71 +84,47 @@ rootfs = "/rootfs"
 }
 
 // -------------------------------------------------------------------
-// (a) submit with valid TOML against in-process server → DeployOutput
+// (a) a valid TOML, acknowledged → DeployOutput
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Scripted answer: `POST /v1/workloads` answers 200 with an acknowledgement for `payments`.
 #[tokio::test]
 async fn submit_with_valid_toml_against_in_process_server_returns_submit_output_with_intent_key_and_next_command()
  {
-    let (handle, tmp) = spawn_server().await;
-    let cfg = config_path(tmp.path());
+    let tmp = TempDir::new().expect("tempdir");
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("POST", "/v1/workloads", submit_acknowledgement("payments", &"b".repeat(64)));
+    let cfg = plane.config_path();
 
-    let spec_path = write_valid_payments_toml(tmp.path());
-
-    let args = DeployArgs { spec: spec_path, config_path: cfg };
+    let args = DeployArgs { spec: write_valid_payments_toml(tmp.path()), config_path: cfg.clone() };
     let output: DeployOutput =
         overdrive_cli::commands::deploy::deploy(args).await.expect("deploy::deploy");
 
     assert_eq!(output.workload_id, "payments", "DeployOutput.workload_id must be 'payments'");
     assert_eq!(
         output.intent_key, "workloads/payments",
-        "DeployOutput.intent_key must be 'jobs/payments'",
+        "DeployOutput.intent_key must be 'workloads/payments'",
     );
     assert_eq!(
-        output.outcome,
-        IdempotencyOutcome::Inserted,
-        "DeployOutput.outcome must be `Inserted` on a fresh submit; got {:?}",
-        output.outcome,
-    );
-    assert_eq!(
-        output.spec_digest.len(),
-        64,
-        "DeployOutput.spec_digest must be 64 hex chars (SHA-256); got {} chars",
-        output.spec_digest.len(),
-    );
-    assert_eq!(
-        output.endpoint,
-        *handle.endpoint(),
+        output.endpoint.as_str().trim_end_matches('/'),
+        config_endpoint(&cfg),
         "DeployOutput.endpoint must echo the endpoint recorded in the operator config",
     );
     assert_eq!(
         output.next_command, "overdrive workload describe payments",
         "DeployOutput.next_command must guide the operator to workload describe",
     );
-
-    handle.shutdown().await.expect("clean shutdown");
 }
 
 // -------------------------------------------------------------------
 // (b) replicas = 0 returns InvalidSpec BEFORE any HTTP call
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Scripted answer: none. The plane would refuse every request, and records none.
 #[tokio::test]
 async fn submit_with_zero_replicas_returns_invalid_spec_before_any_http_call() {
-    // No server spawned — point the on-disk config at a dead port. If
-    // local validation works, we never reach HTTP and do not see a
-    // transport error.
     let tmp = TempDir::new().expect("tempdir");
-
-    // Need a trust-triple file on disk so `from_config` doesn't fail
-    // with ConfigLoad before we even reach validation. Spawn-and-shutdown
-    // to write a valid config, then rewrite its endpoint to an unreachable
-    // port. Early validation should short-circuit before any connect.
-    let (handle, tmp2) = spawn_server().await;
-    handle.shutdown().await.expect("clean shutdown");
-    let cfg = point_config_at(tmp2.path(), "https://127.0.0.1:1");
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
 
     let broken_spec = r#"
 id = "payments"
@@ -202,7 +143,7 @@ rootfs = "/rootfs"
     let spec_path = tmp.path().join("broken.toml");
     std::fs::write(&spec_path, broken_spec).expect("write broken.toml");
 
-    let args = DeployArgs { spec: spec_path, config_path: cfg };
+    let args = DeployArgs { spec: spec_path, config_path: plane.config_path() };
     let err = overdrive_cli::commands::deploy::deploy(args)
         .await
         .expect_err("replicas=0 must fail local validation");
@@ -226,19 +167,22 @@ rootfs = "/rootfs"
             );
         }
     }
+    assert!(
+        plane.requests().is_empty(),
+        "local validation must fail before any HTTP call; the plane saw {:?}",
+        plane.requests(),
+    );
 }
 
 // -------------------------------------------------------------------
 // (c) malformed TOML syntax returns InvalidSpec
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Scripted answer: none; the spec never reaches the plane.
 #[tokio::test]
 async fn submit_with_malformed_toml_syntax_returns_invalid_spec() {
     let tmp = TempDir::new().expect("tempdir");
-    let (handle, tmp2) = spawn_server().await;
-    handle.shutdown().await.expect("clean shutdown");
-    let cfg = point_config_at(tmp2.path(), "https://127.0.0.1:1");
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
 
     // Unclosed array bracket — malformed TOML syntax.
     let broken_syntax = r#"
@@ -249,7 +193,7 @@ cpu = '500m'
     let spec_path = tmp.path().join("broken_syntax.toml");
     std::fs::write(&spec_path, broken_syntax).expect("write broken_syntax.toml");
 
-    let args = DeployArgs { spec: spec_path, config_path: cfg };
+    let args = DeployArgs { spec: spec_path, config_path: plane.config_path() };
     let err =
         overdrive_cli::commands::deploy::deploy(args).await.expect_err("malformed TOML must fail");
 
@@ -263,22 +207,20 @@ cpu = '500m'
 // (d) connection-refused endpoint → Transport with two suggestions
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Scripted answer: none; the operator config is pointed at a port nobody listens on.
 #[tokio::test]
 async fn submit_against_unreachable_endpoint_returns_transport_error_naming_endpoint_with_actionable_suggestions()
  {
     let tmp = TempDir::new().expect("tempdir");
-    // Write a valid trust triple so `ApiClient::from_config` succeeds
-    // and we exercise the transport layer (not ConfigLoad). Then
-    // rewrite its endpoint to a port nobody listens on — reqwest will
-    // fail to connect.
-    let (handle, tmp2) = spawn_server().await;
-    handle.shutdown().await.expect("clean shutdown");
-    let cfg = point_config_at(tmp2.path(), "https://127.0.0.1:1");
+    // The plane writes a valid trust triple, so `ApiClient::from_config`
+    // succeeds and the transport layer (not ConfigLoad) is exercised.
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    point_config_at(&plane.config_path(), "https://127.0.0.1:1");
 
-    let spec_path = write_valid_payments_toml(tmp.path());
-
-    let args = DeployArgs { spec: spec_path, config_path: cfg };
+    let args = DeployArgs {
+        spec: write_valid_payments_toml(tmp.path()),
+        config_path: plane.config_path(),
+    };
     let err = overdrive_cli::commands::deploy::deploy(args)
         .await
         .expect_err("unreachable endpoint must fail");
@@ -322,21 +264,25 @@ async fn submit_against_unreachable_endpoint_returns_transport_error_naming_endp
 // (e) rendered Transport error does NOT leak raw reqwest token
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Scripted answer: none; the operator config is pointed at a port nobody listens on.
 #[tokio::test]
 async fn submit_transport_error_display_does_not_contain_raw_reqwest_token() {
     let tmp = TempDir::new().expect("tempdir");
-    let (handle, tmp2) = spawn_server().await;
-    handle.shutdown().await.expect("clean shutdown");
-    let cfg = point_config_at(tmp2.path(), "https://127.0.0.1:1");
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    point_config_at(&plane.config_path(), "https://127.0.0.1:1");
 
-    let spec_path = write_valid_payments_toml(tmp.path());
-
-    let args = DeployArgs { spec: spec_path, config_path: cfg };
+    let args = DeployArgs {
+        spec: write_valid_payments_toml(tmp.path()),
+        config_path: plane.config_path(),
+    };
     let err = overdrive_cli::commands::deploy::deploy(args)
         .await
         .expect_err("unreachable endpoint must fail");
 
+    assert!(
+        matches!(err, CliError::Transport { .. }),
+        "the unreachable endpoint must surface as CliError::Transport; got {err:?}"
+    );
     let display_form = format!("{err}");
     let rendered = overdrive_cli::render::cli_error(&err);
     assert!(
@@ -350,16 +296,16 @@ async fn submit_transport_error_display_does_not_contain_raw_reqwest_token() {
 }
 
 // -------------------------------------------------------------------
-// (h) [job]-section TOML via non-streaming submit() sends correct
-//     workload_kind discriminator — regression for
-//     fix-detach-submit-workload-kind
+// (h) [job]-section TOML via non-streaming deploy() sends the Job kind —
+//     regression for fix-detach-submit-workload-kind
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
+/// Scripted answer: `POST /v1/workloads` answers 200 with an acknowledgement for `regression-kind`.
 #[tokio::test]
 async fn submit_accepts_job_section_toml_and_persists_job_discriminator() {
-    let (handle, tmp) = spawn_server().await;
-    let cfg = config_path(tmp.path());
+    let tmp = TempDir::new().expect("tempdir");
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("POST", "/v1/workloads", submit_acknowledgement("regression-kind", &"b".repeat(64)));
 
     let spec = r#"
 [job]
@@ -378,14 +324,21 @@ memory = '64MiB'
     let path = tmp.path().join("job-section.toml");
     std::fs::write(&path, spec).expect("write job-section.toml");
 
-    let args = DeployArgs { spec: path, config_path: cfg };
+    let args = DeployArgs { spec: path, config_path: plane.config_path() };
     let output: DeployOutput = overdrive_cli::commands::deploy::deploy(args)
         .await
         .expect("submit must accept [job]-section TOML");
 
     assert_eq!(output.workload_id, "regression-kind");
     assert_eq!(output.intent_key, "workloads/regression-kind");
-    assert_eq!(output.outcome, IdempotencyOutcome::Inserted);
 
-    handle.shutdown().await.expect("clean shutdown");
+    let requests = plane.requests();
+    assert_eq!(requests.len(), 1, "exactly one request reaches the control plane: {requests:?}");
+    let request: SubmitWorkloadRequest =
+        serde_json::from_slice(&requests[0].body).expect("the body is a SubmitWorkloadRequest");
+    assert!(
+        matches!(&request.spec, SubmitSpecInput::Job(job) if job.id == "regression-kind"),
+        "a [job]-section TOML must send the Job variant; got {:?}",
+        request.spec,
+    );
 }

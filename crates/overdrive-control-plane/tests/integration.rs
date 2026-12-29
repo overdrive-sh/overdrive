@@ -263,6 +263,10 @@ mod integration {
     /// its required ports.
     mod shared_network_supervisor_recovery;
     mod submit_round_trip;
+    // The server halves of the CLI's Service-deploy tests: what a submitted Service's
+    // committed intent carries.
+    mod submit_service_vm_driver_intent;
+    mod submit_udp_service_intent;
     /// `TerminalCondition` propagation — step 02-02 of
     /// `reconciler-memory-redb`. Action shim threads `Action.terminal`
     /// onto BOTH `AllocStatusRow.terminal` AND `LifecycleEvent.terminal`

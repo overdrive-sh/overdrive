@@ -6,8 +6,8 @@
 //! answers `gateway_disabled`) is system behaviour and is proven through the public API in
 //! `tests/conformance/tests/route_withdrawal.rs`.
 //!
-//! A TLS server answers `DELETE /v1/routes/:id` with the status and body the
-//! test scripts and records the id it received. The handler is called
+//! A scripted control plane answers `DELETE /v1/routes/:id` with the status and
+//! body the test scripts and records the path it received. The handler is called
 //! directly; no subprocess is spawned (`crates/overdrive-cli/CLAUDE.md`).
 //!
 //! CONTRACT_SHAPE: pure-function (a scripted answer in, a typed result out;
@@ -18,64 +18,26 @@
 #![allow(clippy::doc_markdown)]
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
-use axum::Router;
-use axum::extract::Path;
-use axum::http::{StatusCode, header};
-use axum::response::IntoResponse;
-use axum::routing::delete;
 use overdrive_cli::commands::route::{WithdrawRouteArgs, withdraw};
 use overdrive_cli::http_client::CliError;
-use overdrive_control_plane::tls_bootstrap::{
-    load_server_tls_config, mint_ephemeral_ca, write_trust_triple,
-};
 use overdrive_core::public_ingress::RouteWithdrawOutcome;
 use overdrive_testing::placement;
-use tempfile::TempDir;
+
+use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa};
 
 placement!(host_pure);
 
-/// A scripted control plane and what it saw.
-struct Scripted {
-    config: PathBuf,
-    _dir: TempDir,
-    received: Arc<Mutex<Vec<String>>>,
+/// A scripted control plane that answers every `DELETE /v1/routes/:id` with `status` and `body`.
+async fn control_plane(status: u16, body: &str) -> ScriptedControlPlane {
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("DELETE", "/v1/routes/:id", Answer::Json { status, body: body.to_owned() });
+    plane
 }
 
-/// A control plane that answers every `DELETE /v1/routes/:id` with `status` and `body`.
-fn control_plane(status: u16, body: &'static str) -> Scripted {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let material = mint_ephemeral_ca().expect("an ephemeral CA");
-    let server_config = load_server_tls_config(&material).expect("the server TLS config");
-    let received = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&received);
-    let app = Router::new().route(
-        "/v1/routes/:id",
-        delete(move |Path(id): Path<String>| {
-            let seen = Arc::clone(&seen);
-            async move {
-                seen.lock().expect("the log locks").push(id);
-                (
-                    StatusCode::from_u16(status).expect("a status"),
-                    [(header::CONTENT_TYPE, "application/json")],
-                    body,
-                )
-                    .into_response()
-            }
-        }),
-    );
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    listener.set_nonblocking(true).expect("non-blocking");
-    let port = listener.local_addr().expect("addr").port();
-    let rustls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(server_config));
-    tokio::spawn(async move {
-        let _ = axum_server::from_tcp_rustls(listener, rustls).serve(app.into_make_service()).await;
-    });
-    let dir = TempDir::new().expect("tempdir");
-    write_trust_triple(dir.path(), &format!("https://127.0.0.1:{port}"), &material)
-        .expect("trust triple");
-    Scripted { config: dir.path().join(".overdrive").join("config"), _dir: dir, received }
+/// The request paths the plane served, in order.
+fn served_paths(plane: &ScriptedControlPlane) -> Vec<String> {
+    plane.requests().into_iter().map(|request| request.path).collect()
 }
 
 fn args(id: &str, config_path: PathBuf) -> WithdrawRouteArgs {
@@ -88,15 +50,15 @@ fn args(id: &str, config_path: PathBuf) -> WithdrawRouteArgs {
 ///      endpoint the trust triple names, and the id on the wire is `public-api`.
 #[tokio::test]
 async fn a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id() {
-    let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Withdrawn"}"#);
+    let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Withdrawn"}"#).await;
 
-    let out = withdraw(args("public-api", plane.config.clone()))
+    let out = withdraw(args("public-api", plane.config_path()))
         .await
         .unwrap_or_else(|error| panic!("withdraw failed: {error:?}"));
 
     assert_eq!(out.route_id, "public-api");
     assert_eq!(out.outcome, RouteWithdrawOutcome::Withdrawn);
-    assert_eq!(*plane.received.lock().expect("the log locks"), vec!["public-api".to_owned()]);
+    assert_eq!(served_paths(&plane), vec!["/v1/routes/public-api".to_owned()]);
 }
 
 /// AC1.2. Given the control plane answers that no Route was declared
@@ -104,9 +66,9 @@ async fn a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id() {
 /// Then the call succeeds with the `Unchanged` output.
 #[tokio::test]
 async fn an_unchanged_answer_is_an_unchanged_output_not_an_error() {
-    let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Unchanged"}"#);
+    let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Unchanged"}"#).await;
 
-    let out = withdraw(args("public-api", plane.config.clone()))
+    let out = withdraw(args("public-api", plane.config_path()))
         .await
         .unwrap_or_else(|error| panic!("withdraw failed: {error:?}"));
 
@@ -121,9 +83,10 @@ async fn a_conflict_answer_is_the_typed_status_error_with_the_servers_body() {
     let plane = control_plane(
         409,
         r#"{"error":"conflict","message":"Route 'docs-site' is not the declared Route 'public-api'","field":null}"#,
-    );
+    )
+    .await;
 
-    match withdraw(args("docs-site", plane.config.clone())).await {
+    match withdraw(args("docs-site", plane.config_path())).await {
         Err(CliError::HttpStatus { status, body }) => {
             assert_eq!(status, 409);
             assert_eq!(body.error, "conflict");
@@ -145,9 +108,10 @@ async fn a_conflict_answer_is_the_typed_status_error_with_the_servers_body() {
 #[tokio::test]
 async fn a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_is_returned() {
     let plane =
-        control_plane(400, r#"{"error":"validation","message":"invalid Route id","field":"id"}"#);
+        control_plane(400, r#"{"error":"validation","message":"invalid Route id","field":"id"}"#)
+            .await;
 
-    match withdraw(args("Not A Valid Route Id", plane.config.clone())).await {
+    match withdraw(args("Not A Valid Route Id", plane.config_path())).await {
         Err(CliError::HttpStatus { status, body }) => {
             assert_eq!(status, 400);
             assert_eq!(body.error, "validation");
@@ -159,9 +123,9 @@ async fn a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_
         other => panic!("expected the typed 400, got {other:?}"),
     }
     assert_eq!(
-        *plane.received.lock().expect("the log locks"),
-        vec!["Not A Valid Route Id".to_owned()],
-        "the id reached the control plane as typed"
+        served_paths(&plane),
+        vec!["/v1/routes/Not%20A%20Valid%20Route%20Id".to_owned()],
+        "the id reached the control plane as typed (percent-encoded on the wire)"
     );
 }
 
@@ -171,8 +135,9 @@ async fn a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_
 ///      the same `cli_error` path as `deploy`.
 #[tokio::test]
 async fn an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_renders_it() {
-    let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Withdrawn"}"#);
-    let original = std::fs::read_to_string(&plane.config).expect("read the trust triple");
+    let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Withdrawn"}"#).await;
+    let config = plane.config_path();
+    let original = std::fs::read_to_string(&config).expect("read the trust triple");
     let mut doc: toml::Value = toml::from_str(&original).expect("parse the trust triple");
     for context in doc
         .get_mut("contexts")
@@ -187,10 +152,9 @@ async fn an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_render
             );
         }
     }
-    std::fs::write(&plane.config, toml::to_string(&doc).expect("reserialise"))
-        .expect("write the config");
+    std::fs::write(&config, toml::to_string(&doc).expect("reserialise")).expect("write the config");
 
-    match withdraw(args("public-api", plane.config.clone())).await {
+    match withdraw(args("public-api", plane.config_path())).await {
         Err(error @ CliError::Transport { .. }) => {
             let CliError::Transport { endpoint, .. } = &error else { unreachable!() };
             assert!(endpoint.contains("127.0.0.1:1"), "the error names the endpoint: {endpoint}");
@@ -203,8 +167,5 @@ async fn an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_render
         }
         other => panic!("expected the transport error, got {other:?}"),
     }
-    assert!(
-        plane.received.lock().expect("the log locks").is_empty(),
-        "the request never reached the scripted control plane"
-    );
+    assert!(plane.requests().is_empty(), "the request never reached the scripted control plane");
 }

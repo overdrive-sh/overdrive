@@ -1,79 +1,40 @@
-//! S-CLI-03 — Tier 3 `overdrive deploy | jq -r .spec_digest`
-//! pipeline-equivalent.
+//! S-CLI-03 — `overdrive deploy | jq -r .spec_digest` pipeline-equivalent.
 //!
 //! Per `docs/feature/cli-submit-vs-deploy-and-alloc-status/deliver/03-02`
 //! step 03-02 acceptance criteria:
 //!
-//! > Given a control plane is running
 //! > When the operator runs
 //! >   `overdrive deploy ./payments.toml | jq -r .spec_digest`
 //! > Then jq's output is a single line of 64 hex characters
-//! > And the CLI exits with status 0
 //!
 //! ## In-process equivalent (per `crates/overdrive-cli/CLAUDE.md`)
 //!
-//! `crates/overdrive-cli/CLAUDE.md` § *Integration tests — no
-//! subprocess* is unambiguous: this crate does not spawn `overdrive` as
-//! a child process under any circumstance. The structural property the
-//! shell-pipeline form exercises is:
+//! This crate never spawns `overdrive` as a child process. The structural
+//! property the shell-pipeline form exercises is:
 //!
-//! > a non-TTY stdout (`stdin` of the next pipeline stage) MUST
-//! > auto-select the JSON-ack lane and emit a single parseable JSON
-//! > object whose `spec_digest` field is a 64-char lowercase-hex SHA-256.
+//! > a non-TTY stdout (`stdin` of the next pipeline stage) MUST auto-select the
+//! > JSON-ack lane, which emits the control plane's `spec_digest` as a 64-char
+//! > lowercase-hex SHA-256.
 //!
-//! We exercise that property in-process by:
+//! It is exercised in-process against a scripted control plane:
 //!
-//! 1. Spinning up the real `serve::run` control plane (real
-//!    `LocalIntentStore` and real `LocalObservationStore`) — the same
-//!    production composition shape as the JSON-ack `deploy.rs` path.
-//! 2. Driving the dispatch decision through `should_stream(detach=false,
-//!    is_terminal=false)` — `false` simulates the pipe-redirected
-//!    stdout the real shell pipeline produces. This is the same
-//!    decision main.rs makes; the pure function is the SSOT.
-//! 3. Calling `commands::deploy::deploy` (the JSON-ack lane) — the lane
-//!    `should_stream == false` selects.
-//! 4. Asserting on the typed `DeployOutput.spec_digest` — a 64-char
-//!    lowercase-hex SHA-256 — which is what `jq -r .spec_digest` would
-//!    extract from the real JSON response body.
-//!
-//! The `Accept: application/json` header pinning is structural in
-//! `ApiClient::submit_workload` (the only public API the dispatched handler
-//! reaches); the JSON-body shape is structural in
-//! `SubmitWorkloadResponse` (the typed response). Calling the dispatched
-//! handler IS the wire-level witness — short of `Command::spawn`,
-//! which CLAUDE.md forbids.
-//!
-//! Linux-gated because the production server uses Linux-only runtime
-//! facilities; macOS dev runs via `cargo xtask lima run --` per
-//! `crates/overdrive-cli/CLAUDE.md`.
+//! 1. The dispatch decision under a pipe is `should_stream(detach=false,
+//!    is_terminal=false)`, `false`: the same pure function `main.rs` branches on.
+//! 2. The JSON-ack lane is `commands::deploy::deploy`, the lane
+//!    `should_stream == false` selects; the plane answers with a JSON
+//!    acknowledgement carrying a fixed digest.
+//! 3. The typed `DeployOutput.spec_digest` is what `jq -r .spec_digest` would
+//!    extract from the response body.
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use overdrive_cli::commands::deploy::{DeployArgs, DeployOutput, should_stream};
-use overdrive_cli::commands::serve::ServeHandle;
-use overdrive_control_plane::api::IdempotencyOutcome;
+use overdrive_testing::placement;
 use tempfile::TempDir;
 
-use overdrive_testing::overdrive_test;
+use crate::scripted_control_plane::{ScriptedControlPlane, TrustCa, submit_acknowledgement};
 
-async fn spawn_server() -> (ServeHandle, TempDir) {
-    let tmp = TempDir::new().expect("tempdir");
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
-    let data_dir = tmp.path().join("data");
-    let config_dir = tmp.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
-    let handle = super::serve_fixture::serve(args, super::serve_fixture::DataplaneChoice::Sim)
-        .await
-        .expect("serve::run");
-    (handle, tmp)
-}
-
-fn config_path(tmp: &Path) -> PathBuf {
-    tmp.join("conf").join(".overdrive").join("config")
-}
+placement!(host_pure);
 
 fn write_toml(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
@@ -81,10 +42,7 @@ fn write_toml(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
-/// Minimal valid spec — `/bin/true` exists on every Linux runner and
-/// terminates immediately. The JSON-ack lane returns as soon as the
-/// `IntentStore` commit lands, so the workload's runtime behaviour is
-/// not load-bearing — only that the spec validates and submits.
+/// Minimal valid spec; the plane answers without running it.
 const fn payments_spec_toml() -> &'static str {
     r#"
 id = "payments"
@@ -102,18 +60,18 @@ rootfs = "/rootfs"
 "#
 }
 
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// Scripted answer: `POST /v1/workloads` answers 200 with an acknowledgement
+/// for `payments` carrying the fixed digest `0123456789abcdef` repeated.
+#[tokio::test]
 async fn pipe_redirected_submit_emits_64_char_hex_spec_digest_via_json_lane() {
-    let (handle, tmp) = spawn_server().await;
-    let cfg = config_path(tmp.path());
+    let tmp = TempDir::new().expect("tempdir");
+    let scripted_digest = "0123456789abcdef".repeat(4);
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("POST", "/v1/workloads", submit_acknowledgement("payments", &scripted_digest));
 
-    let spec_path = write_toml(tmp.path(), "payments.toml", payments_spec_toml());
-
-    // Step 1 — the dispatch decision under a pipe-redirected stdout.
-    // `should_stream` is the SSOT main.rs branches on. With detach=false
-    // and is_terminal=false (a pipe), the lane selected is the JSON-ack
-    // lane. This is the truth-table row 3 from architecture.md §6.
+    // Step 1 — the dispatch decision under a pipe-redirected stdout. With
+    // detach=false and is_terminal=false the lane selected is the JSON-ack lane
+    // (truth-table row 3 from architecture.md §6).
     assert!(
         !should_stream(false, false),
         "S-CLI-03 precondition: pipe-redirected stdout (is_terminal=false) without --detach \
@@ -121,27 +79,16 @@ async fn pipe_redirected_submit_emits_64_char_hex_spec_digest_via_json_lane() {
          streaming consumer instead of the single JSON object the pipeline expects",
     );
 
-    // Step 2 — call the lane the dispatch decision selects (JSON-ack).
-    // This IS what main.rs would do under
-    //   `overdrive deploy ./payments.toml | jq -r .spec_digest`
-    // — the pipe makes stdout non-TTY, `should_stream` returns false,
-    // and main.rs invokes `commands::deploy::deploy` (which sets
-    // `Accept: application/json` on the request).
-    let output: DeployOutput =
-        overdrive_cli::commands::deploy::deploy(DeployArgs { spec: spec_path, config_path: cfg })
-            .await
-            .expect(
-                "S-CLI-03: pipe-redirected `overdrive deploy ./payments.toml` MUST succeed — \
-                 the JSON-ack lane against an in-process control plane is the same wire path the \
-                 shell pipeline would exercise",
-            );
+    // Step 2 — call the lane the dispatch decision selects (JSON-ack), which
+    // is what main.rs would do under the pipeline.
+    let output: DeployOutput = overdrive_cli::commands::deploy::deploy(DeployArgs {
+        spec: write_toml(tmp.path(), "payments.toml", payments_spec_toml()),
+        config_path: plane.config_path(),
+    })
+    .await
+    .expect("S-CLI-03: pipe-redirected `overdrive deploy ./payments.toml` MUST succeed");
 
     // Step 3 — assert on the field `jq -r .spec_digest` would extract.
-    // The shell pipeline would observe a single JSON object on stdout,
-    // pipe it to jq, and read 64 hex chars. The typed `DeployOutput`
-    // is what `deploy` returns from parsing the same JSON body — so
-    // asserting on `output.spec_digest` IS asserting on what jq would
-    // print.
     assert_eq!(
         output.spec_digest.len(),
         64,
@@ -155,21 +102,5 @@ async fn pipe_redirected_submit_emits_64_char_hex_spec_digest_via_json_lane() {
         "S-CLI-03 KPI: `jq -r .spec_digest` output must be lowercase ASCII hex; got `{}`",
         output.spec_digest,
     );
-
-    // Step 4 — outcome is `Inserted` for a fresh submission. This
-    // mirrors the shell pipeline's exit status 0: a successful
-    // `Inserted` outcome is the JSON-ack happy path that main.rs maps
-    // to `Ok(())` (process exit 0). A non-2xx response would have
-    // surfaced as `Err(CliError::HttpStatus)` above and failed the
-    // `expect` — there is no path through the pipeline-equivalent that
-    // reaches a 64-hex-char digest with a non-zero exit code.
-    assert_eq!(
-        output.outcome,
-        IdempotencyOutcome::Inserted,
-        "S-CLI-03: a fresh submit must produce `Inserted` outcome (which main.rs maps to exit 0); \
-         got {:?}",
-        output.outcome,
-    );
-
-    handle.shutdown().await.expect("clean shutdown");
+    assert_eq!(output.spec_digest, scripted_digest, "the digest is the control plane's, unchanged");
 }

@@ -169,18 +169,12 @@ const CLI_TESTS_DIR: &str = "crates/overdrive-cli/tests";
 /// entry.
 const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     // The files GH #428 lists.
-    "crates/overdrive-cli/tests/acceptance/service_kind_vm_workloads.rs",
     "crates/overdrive-cli/tests/integration/cluster_and_node_commands.rs",
-    "crates/overdrive-cli/tests/integration/deploy.rs",
-    "crates/overdrive-cli/tests/integration/deploy_udp_walking_skeleton.rs",
-    "crates/overdrive-cli/tests/integration/endpoint_from_config.rs",
     "crates/overdrive-cli/tests/integration/http_client.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_refusals.rs",
     "crates/overdrive-cli/tests/integration/public_ingress_gateway.rs",
     "crates/overdrive-cli/tests/integration/serve_fixture.rs",
     "crates/overdrive-cli/tests/integration/serve_probe_refusal.rs",
-    "crates/overdrive-cli/tests/integration/service_submit_streaming_cli_dispatch.rs",
-    "crates/overdrive-cli/tests/integration/submit_jq_pipeline.rs",
     "crates/overdrive-cli/tests/integration/vm_reclamation_tier3.rs",
     "crates/overdrive-cli/tests/integration/vm_stop_restart_and_vmm_death.rs",
     "crates/overdrive-cli/tests/integration/vm_walking_skeleton.rs",

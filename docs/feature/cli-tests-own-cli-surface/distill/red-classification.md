@@ -78,3 +78,19 @@ Notes:
 - `GuestWorld::kill` returns the `AbruptServerResidue` report; the crash test asserts its `gateway` stage is `None` (gateway disabled).
 - `GuestLane::wait_rows` reports the last status-request failure on timeout (`PublicApi::try_alloc_status`).
 - `GuestWorld` requires a multi-thread test runtime (`boot_with` asserts it; the crash test is now `multi_thread`). Unwind probe: the crash test forced to panic right after `submit_workload` (temporary edit, reverted), Metal run `2e0607454127974b4576b4c3`: FAIL on the probe panic, in-guest run finished in 3.48 s (host half 41.1 s including guest boot); no 600 s teardown hang.
+
+## DELIVER: step 02-01 (scripted control plane; files 1, 3, 4, 5, 11, 12; CP parts)
+
+All runs on native Metal (`substrate=native`). Every converted CLI-S test and both CP parts was shown RED once with its stimulus withheld, then GREEN. The withheld edits were temporary and reverted from saved copies (`grep WITHHELD` over the touched files is empty).
+
+Withheld stimulus: every scripted answer (`ScriptedControlPlane::on` made a no-op, so each unscripted request gets a 404); for the tests whose stimulus is the input, `replicas = 0` made `3`, the malformed TOML made a valid spec, and the dead endpoint `https://127.0.0.1:1` left unset (route withdraw AC1.6 and deploy (d), (e)). CP parts: the posted VM command changed to `/bin/WITHHELD`; the posted UDP listener changed to `tcp`.
+
+| Run | Scope | Result |
+|---|---|---|
+| `e7870922b110a3604e8f7cff` | all 21 CLI-S tests and both CP parts, stimulus withheld | 21 FAIL on their intended assertion (CLI: `HttpStatus 404 not_scripted` where the scripted answer or the typed error was expected; CP: `/bin/WITHHELD` and `tcp` listener assertions); 2 PASS vacuously: deploy `submit_with_malformed_toml_syntax_returns_invalid_spec` (the withheld spec was still invalid) and `submit_transport_error_display_does_not_contain_raw_reqwest_token` (a 404 has no `reqwest` token) |
+| `eb2f6fa743981adda2dea950` | the six `deploy` tests, malformed spec made fully valid, and `submit_transport_error_display_does_not_contain_raw_reqwest_token` given a `CliError::Transport` precondition guard | 6 of 6 FAIL |
+| `6a0bda73d89d1de62cd5bd59` | GREEN, all 23 (CLI: service_kind_vm_workloads 3, deploy 6, deploy_udp 1, endpoint_from_config 1, service_submit_streaming 1, submit_jq 1, route_withdraw 4, workload_delete_stream_end 3; CP: 2) | 23 passed |
+
+Gates: clippy `-D warnings` `overdrive-cli`, `overdrive-control-plane` (`--all-targets --features integration-tests,kvm-tests`) `88a479814958835e7319a31a`; clippy xtask `b75a5323bc73753b292cc405`; `placement-lint` `dedfc22eee225555d3f29ec6`; `conformance-lint` `4b09ecd29fe8af524032648d`; `dst-lint` `71a1186f1137aa4b929fbefb`. The GREEN run preceded a doc-attribute-only edit (`#![allow(clippy::doc_markdown)]`) on three files; clippy compiled the final tree.
+
+Deviations from the pinned helper shape, both test support: `Answer::NdjsonThenBreak { lines }` (the delete stream's mid-stream connection failure, source test `a_connection_that_fails_mid_stream_stays_a_transport_error`, has no other expression in `Answer::{Json, Ndjson}`), and `submit_acknowledgement(workload_id, spec_digest) -> Answer` (the `POST /v1/workloads` 200 body serialised from `SubmitWorkloadResponse`, used by five files). One strengthened assertion: deploy `submit_transport_error_display_does_not_contain_raw_reqwest_token` now asserts `CliError::Transport` before its token checks, because it passed vacuously with the dead endpoint withheld. No nextest filter named the moved files, so none was deleted.

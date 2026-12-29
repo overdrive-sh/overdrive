@@ -1,0 +1,221 @@
+//! A scripted control plane for the CLI's own tests.
+//!
+//! The CLI's tests cover the CLI's surface: how it maps what a control plane
+//! answers (and fails to answer) to typed results and text. They therefore
+//! script the answers and never start the server (`crates/overdrive-cli/CLAUDE.md`,
+//! `.claude/rules/testing.md` § "Classify external execution before writing
+//! it"). This file is the one recipe: a loopback TLS listener whose certificate
+//! comes from `load_server_tls_config`, a trust triple the CLI reads through its
+//! operator config, an answer per `(method, path)`, and a log of every request
+//! served.
+//!
+//! `#[path]`-included by `acceptance.rs` and `integration.rs`; each includes the
+//! whole file, so what one binary does not use is allowed to be dead.
+//!
+//! CONTRACT_SHAPE: pure-function (a scripted answer in, the request log out).
+//! Universe: the answers the plane sends and the requests it recorded.
+
+#![allow(dead_code, reason = "each including binary uses a subset of this recipe")]
+#![allow(
+    clippy::doc_markdown,
+    reason = "the required per-test CONTRACT_SHAPE declaration is a literal protocol marker"
+)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::State;
+use axum::http::{Request, Response, StatusCode, header};
+use futures::StreamExt as _;
+use overdrive_control_plane::api::{IdempotencyOutcome, SubmitWorkloadResponse};
+use overdrive_control_plane::tls_bootstrap::{
+    load_server_tls_config, mint_ephemeral_ca, write_trust_triple,
+};
+use tempfile::TempDir;
+use tokio::task::JoinHandle;
+
+/// Which certificate authority the trust triple the CLI reads pins.
+pub enum TrustCa {
+    /// The authority that signed the certificate the plane serves: a handshake completes.
+    Matching,
+    /// A second authority, minted separately: the handshake is refused.
+    Mismatched,
+}
+
+/// What the plane answers for one `(method, path)`.
+#[derive(Clone)]
+pub enum Answer {
+    /// `status` with `body`, `content-type: application/json`.
+    Json { status: u16, body: String },
+    /// 200, `content-type: application/x-ndjson`, one line per element, then a clean end.
+    Ndjson { lines: Vec<String> },
+    /// The same stream, but the connection fails after the lines instead of ending.
+    NdjsonThenBreak { lines: Vec<String> },
+}
+
+/// A request the plane served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedRequest {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub body: Vec<u8>,
+}
+
+struct Route {
+    method: &'static str,
+    path: &'static str,
+    answer: Answer,
+}
+
+#[derive(Default)]
+struct Script {
+    routes: Mutex<Vec<Route>>,
+    requests: Mutex<Vec<RecordedRequest>>,
+}
+
+/// A TLS listener on loopback that answers as scripted and records what it served.
+pub struct ScriptedControlPlane {
+    script: Arc<Script>,
+    config_dir: TempDir,
+    listener: JoinHandle<()>,
+}
+
+impl ScriptedControlPlane {
+    /// Starts the plane and writes the trust triple the CLI reads.
+    #[allow(clippy::unused_async, reason = "the pinned shape is async")]
+    pub async fn start(ca: TrustCa) -> Self {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let serving = mint_ephemeral_ca().expect("an ephemeral CA");
+        let tls = load_server_tls_config(&serving).expect("the server TLS config");
+        let pinned = match ca {
+            TrustCa::Matching => None,
+            TrustCa::Mismatched => Some(mint_ephemeral_ca().expect("a second ephemeral CA")),
+        };
+
+        let script = Arc::new(Script::default());
+        let app = Router::new().fallback(serve_request).with_state(Arc::clone(&script));
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        tcp.set_nonblocking(true).expect("non-blocking");
+        let port = tcp.local_addr().expect("addr").port();
+        let rustls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
+        let listener = tokio::spawn(async move {
+            let _ = axum_server::from_tcp_rustls(tcp, rustls).serve(app.into_make_service()).await;
+        });
+
+        let config_dir = TempDir::new().expect("tempdir");
+        write_trust_triple(
+            config_dir.path(),
+            &format!("https://127.0.0.1:{port}"),
+            pinned.as_ref().unwrap_or(&serving),
+        )
+        .expect("trust triple");
+        Self { script, config_dir, listener }
+    }
+
+    /// Registers (or replaces) the answer for `method` + `path`; a `:name` segment matches any one segment.
+    pub fn on(&self, method: &'static str, path: &'static str, answer: Answer) -> &Self {
+        let mut routes = self.script.routes.lock().expect("the routes lock");
+        match routes.iter_mut().find(|route| route.method == method && route.path == path) {
+            Some(route) => route.answer = answer,
+            None => routes.push(Route { method, path, answer }),
+        }
+        self
+    }
+
+    /// The operator config the CLI reads: `<tempdir>/.overdrive/config`.
+    pub fn config_path(&self) -> PathBuf {
+        self.config_dir.path().join(".overdrive").join("config")
+    }
+
+    /// Every request served, in order.
+    pub fn requests(&self) -> Vec<RecordedRequest> {
+        self.script.requests.lock().expect("the request log lock").clone()
+    }
+}
+
+impl Drop for ScriptedControlPlane {
+    fn drop(&mut self) {
+        self.listener.abort();
+    }
+}
+
+/// The 200 acknowledgement of `POST /v1/workloads` for `workload_id`, as the
+/// response type serialises it, so the wire shape is the type's own.
+pub fn submit_acknowledgement(workload_id: &str, spec_digest: &str) -> Answer {
+    let body = SubmitWorkloadResponse {
+        workload_id: workload_id.to_owned(),
+        spec_digest: spec_digest.to_owned(),
+        outcome: IdempotencyOutcome::Inserted,
+        vip: None,
+    };
+    Answer::Json {
+        status: 200,
+        body: serde_json::to_string(&body).expect("the acknowledgement serialises"),
+    }
+}
+
+fn path_matches(pattern: &str, path: &str) -> bool {
+    let mut pattern_segments = pattern.split('/');
+    let mut path_segments = path.split('/');
+    loop {
+        match (pattern_segments.next(), path_segments.next()) {
+            (None, None) => return true,
+            (Some(want), Some(got)) if want.starts_with(':') || want == got => {}
+            _ => return false,
+        }
+    }
+}
+
+async fn serve_request(
+    State(script): State<Arc<Script>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = to_bytes(body, usize::MAX).await.expect("the request body is readable").to_vec();
+    let method = parts.method.as_str().to_owned();
+    let path = parts.uri.path().to_owned();
+    script.requests.lock().expect("the request log lock").push(RecordedRequest {
+        method: method.clone(),
+        path: path.clone(),
+        query: parts.uri.query().unwrap_or_default().to_owned(),
+        body,
+    });
+    let answer = script
+        .routes
+        .lock()
+        .expect("the routes lock")
+        .iter()
+        .find(|route| route.method == method && path_matches(route.path, &path))
+        .map(|route| route.answer.clone());
+    let builder = Response::builder();
+    let response = match answer {
+        Some(Answer::Json { status, body }) => builder
+            .status(StatusCode::from_u16(status).expect("a status"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body)),
+        Some(Answer::Ndjson { lines }) => builder
+            .header(header::CONTENT_TYPE, "application/x-ndjson")
+            .body(Body::from_stream(futures::stream::iter(ndjson_chunks(lines)))),
+        Some(Answer::NdjsonThenBreak { lines }) => {
+            let broken = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset");
+            builder.header(header::CONTENT_TYPE, "application/x-ndjson").body(Body::from_stream(
+                futures::stream::iter(ndjson_chunks(lines))
+                    .chain(futures::stream::once(async move { Err(broken) })),
+            ))
+        }
+        None => builder
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"error":"not_scripted","message":"no answer is scripted for this request","field":null}"#,
+            )),
+    };
+    response.expect("a response")
+}
+
+fn ndjson_chunks(lines: Vec<String>) -> impl Iterator<Item = Result<Bytes, std::io::Error>> {
+    lines.into_iter().map(|line| Ok(Bytes::from(format!("{line}\n"))))
+}

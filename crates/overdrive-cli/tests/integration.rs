@@ -15,6 +15,11 @@
 #![allow(clippy::expect_fun_call)]
 #![allow(clippy::unwrap_used)]
 
+// The scripted control plane every CLI-surface test answers from; shared with
+// `acceptance.rs`. A `#[path]` include resolves from this file's directory.
+#[path = "common/scripted_control_plane.rs"]
+mod scripted_control_plane;
+
 mod integration {
     // GH #295 (NO-OVERRIDE-SEAMS, PORTS-CONFIG, FWD-PREREQ): the one
     // composition every in-process `serve` fixture boots through.

@@ -17,6 +17,11 @@
 #![allow(clippy::expect_fun_call)]
 #![allow(clippy::unwrap_used)]
 
+// The scripted control plane every CLI-surface test answers from; shared with
+// `integration.rs`. A `#[path]` include resolves from this file's directory.
+#[path = "common/scripted_control_plane.rs"]
+mod scripted_control_plane;
+
 mod acceptance {
     // operator-tcp-tunnel: the CLI surface of `overdrive tunnel` (argv and stderr texts).
     mod tunnel_cli_surface;
