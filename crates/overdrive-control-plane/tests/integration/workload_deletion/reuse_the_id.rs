@@ -25,12 +25,8 @@ async fn delete_and_complete(node: &Node, id: &str, test: &str) {
     node.tick_until_deleted(id).await;
 }
 
-fn attempt_index(alloc_id: &str) -> u32 {
-    alloc_id
-        .rsplit('-')
-        .next()
-        .and_then(|suffix| suffix.parse().ok())
-        .unwrap_or_else(|| panic!("`{alloc_id}` ends in a numeric attempt index"))
+fn ordinal_of(row: &AllocStatusRow) -> u32 {
+    row.ordinal.to_string().parse().expect("a numeric ordinal")
 }
 
 fn row_map(rows: Vec<AllocStatusRow>) -> BTreeMap<String, AllocStatusRow> {
@@ -98,17 +94,22 @@ async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
 ///
 /// Given a deleted Job id
 /// When it is deployed again and its replica is Running
-/// Then the one in-scope allocation is new (attempt index at or above the raised
-///      floor, above every old attempt), has restart count 0, no old allocation
+/// Then the one in-scope allocation is new (ordinal at or above the raised
+///      floor, above every old ordinal), has restart count 0, no old allocation
 ///      is in scope, and the id is not pre-stopped.
+///
+/// Pending: today the completion raises the floor to the greatest attempt number the
+/// ids carry plus one, which equals the greatest ordinal, so the deleted incarnation's
+/// last row is not below the floor (activating step: 02-01).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "completion raises the floor above every row of the deleted incarnation")]
 async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
     node.deploy_running_job(ID).await;
-    let old_ids: Vec<String> =
-        node.alloc_rows(ID).await.iter().map(|row| row.alloc_id.to_string()).collect();
+    let old_rows = node.alloc_rows(ID).await;
+    let old_ids: Vec<String> = old_rows.iter().map(|row| row.alloc_id.to_string()).collect();
     delete_and_complete(
         &node,
         ID,
@@ -124,7 +125,7 @@ async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() 
         .parse()
         .expect("a numeric floor");
     assert!(
-        old_ids.iter().all(|id| attempt_index(id) < floor),
+        old_rows.iter().all(|row| ordinal_of(row) < floor),
         "completion raises the floor above every row of the deleted incarnation: floor {floor}, rows {old_ids:?}"
     );
 
@@ -135,7 +136,13 @@ async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() 
     assert_eq!(rows.len(), 1, "only the new incarnation's allocation is in scope: {rows:?}");
     let alloc = rows[0].get("alloc_id").and_then(serde_json::Value::as_str).expect("alloc id");
     assert!(!old_ids.iter().any(|old| old == alloc), "the allocation is new");
-    assert!(attempt_index(alloc) >= floor, "the new allocation index is at or above the floor");
+    let new_row = node
+        .alloc_rows(ID)
+        .await
+        .into_iter()
+        .find(|row| row.alloc_id.as_str() == alloc)
+        .expect("the new allocation's row");
+    assert!(ordinal_of(&new_row) >= floor, "the new allocation's ordinal is at or above the floor");
     assert_eq!(rows[0].get("restart_count").and_then(serde_json::Value::as_u64), Some(0));
     node.shutdown().await;
 }

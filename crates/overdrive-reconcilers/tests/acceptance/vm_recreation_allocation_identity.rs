@@ -126,7 +126,19 @@ fn row(workload: &str, suffix: u32, state: AllocState) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 7,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_suffix(suffix),
+    }
+}
+
+/// The ordinal a row of attempt `suffix` carries: one above it, so ordinal order is attempt
+/// order. A row at the id-space limit (the exhaustion fixtures hold one such row each) carries
+/// the first ordinal: those tests exercise the id space, and an ordinal at the limit is
+/// refused at hydration, not issued from.
+fn ordinal_of_suffix(suffix: u32) -> overdrive_core::id::AllocationOrdinal {
+    if suffix < 1_000 {
+        (suffix + 1).to_string().parse().expect("a non-zero ordinal")
+    } else {
+        overdrive_core::id::AllocationOrdinal::first()
     }
 }
 
@@ -494,11 +506,19 @@ fn retry_deadline_is_derived_only_from_numeric_current_accepted_candidate() {
     assert_eq!(deadline, Some(instant(200) + backoff_for_attempt(2)));
 }
 
-/// S-284-PURE-09 — unparseable accepted rows and reservation keys do not
-/// participate in the numeric allocator; the first canonical suffix is zero.
+/// S-284-PURE-09 — an allocation whose id carries no attempt suffix is an ordinary accepted
+/// row: the numeric allocator does not read ids, so the row is the current allocation by
+/// ordinal and its failure is restarted rather than replaced by a fresh placement. (A
+/// reservation key with no attempt suffix likewise holds no meaning.)
 /// CONTRACT_SHAPE: pure-function.
+///
+/// Pending: today an id with no parseable attempt suffix takes no part in selection, so the
+/// row is skipped and a fresh placement is issued (activating step: 02-01).
 #[test]
-fn unparseable_attempts_do_not_participate_in_allocation() {
+#[should_panic(
+    expected = "an allocation whose id carries no attempt suffix must still be the current allocation by ordinal"
+)]
+fn an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal() {
     let workload = "vm-unparseable";
     let mut malformed = failed_row(workload, 0);
     malformed.alloc_id = aid(&format!("legacy-{workload}-attempt"));
@@ -508,20 +528,27 @@ fn unparseable_attempts_do_not_participate_in_allocation() {
     let mut view = WorkloadLifecycleView::default();
     view.restart_counts.insert(malformed_reservation, 3);
 
-    let (actions, next) = reconcile(&desired, &actual, &view, 20);
-    let (fresh, spec) = only_start(&actions);
+    let (actions, _next) = reconcile(&desired, &actual, &view, 20);
 
-    assert_eq!(fresh.as_str(), format!("alloc-{workload}-0"));
-    assert_ne!(fresh, &malformed_id);
-    assert_eq!(&spec.alloc, fresh);
-    assert_eq!(next.restart_counts.get(fresh), Some(&0));
+    assert!(
+        actions.iter().any(|action| matches!(action, Action::RestartAllocation { .. })),
+        "an allocation whose id carries no attempt suffix must still be the current allocation by ordinal: it is restarted, never replaced by a fresh placement; got {actions:?}",
+    );
+    let (predecessor, spec) = only_restart(&actions);
+    assert_eq!(predecessor, &malformed_id);
+    assert_ne!(&spec.alloc, &malformed_id);
 }
 
 /// S-284-PURE-10 — `u32::MAX - 1` issues the last identity once and a
 /// `u32::MAX` maximum emits no allocation action or View mutation for either
 /// driver.
 /// CONTRACT_SHAPE: pure-function.
+///
+/// Pending: today the issued ordinal is the attempt number plus one, so the last attempt
+/// number has no ordinal and nothing is issued; once the ordinal is read from the held rows
+/// the id space is the only limit this test exercises (activating step: 03-01).
 #[test]
+#[should_panic(expected = "exactly one allocation action")]
 fn allocator_issues_final_u32_identity_once_then_stops_without_wrap() {
     for driver in ComposedDriver::ALL {
         let workload = "vm-exhaustion";

@@ -29,21 +29,25 @@ use overdrive_control_plane::AppState;
 use overdrive_control_plane::action_shim::dispatch_with_guest_network_provisioner_for_test;
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::UnixInstant;
-use overdrive_core::aggregate::IntentKey;
 use overdrive_core::aggregate::lineage::{
-    AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1,
+    AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1, in_scope_alloc_rows,
 };
+use overdrive_core::aggregate::{IntentKey, WorkloadKind};
 use overdrive_core::codec::VersionedEnvelope;
-use overdrive_core::id::{ContentHash, CorrelationKey, NodeId, WorkloadId};
+use overdrive_core::id::{AllocationId, ContentHash, CorrelationKey, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
-use overdrive_core::traits::observation_store::ObservationStore;
+use overdrive_core::traits::observation_store::{
+    AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore, TransitionSource,
+};
 use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::driver::SimDriver;
 use overdrive_sim::adapters::observation_store::SimObservationStore;
 use overdrive_store_local::LocalIntentStore;
 use overdrive_testing::placement;
+use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 use tempfile::TempDir;
 
 placement!(host_pure);
@@ -95,6 +99,15 @@ fn workload() -> WorkloadId {
 /// Seed the head the executor reads. The key constructor is a scaffold today: its
 /// panic becomes this test's own contract message.
 async fn seed_head(state: &AppState, phase: LifecyclePhase, case: &str) {
+    seed_head_with_floor(state, phase, AllocFloor::ZERO, case).await;
+}
+
+async fn seed_head_with_floor(
+    state: &AppState,
+    phase: LifecyclePhase,
+    alloc_floor: AllocFloor,
+    case: &str,
+) {
     let key = catch_unwind(AssertUnwindSafe(|| IntentKey::for_workload_head(&workload())))
         .unwrap_or_else(|_| {
             panic!("{NO_OP} ({case}): the head key `IntentKey::for_workload_head` must exist to seed it")
@@ -103,7 +116,7 @@ async fn seed_head(state: &AppState, phase: LifecyclePhase, case: &str) {
         generation: 4,
         revision: ContentHash::from_bytes([0x44; 32]),
         phase,
-        alloc_floor: AllocFloor::ZERO,
+        alloc_floor,
     };
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
         .expect("archive the head");
@@ -211,4 +224,173 @@ async fn a_completion_for_an_id_without_a_head_is_a_no_op() {
 
     assert_eq!(result, Ok(()), "{NO_OP} (head absent)");
     assert_eq!(every_entry(&state).await, before, "{NO_OP} (head absent): no key changed");
+}
+
+// ---------------------------------------------------------------------------
+// The floor a completed deletion leaves (the properties `AllocFloor::raised_above`
+// used to be asserted on directly, now asserted through the head the executor writes)
+// ---------------------------------------------------------------------------
+//
+// Mapping of the two direct tests these replace (both lived in
+// `crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs`):
+//
+// * `raising_a_floor_puts_it_above_every_row_without_lowering_it`
+//   -> `completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it`
+// * `raising_a_floor_twice_over_the_same_rows_changes_nothing`
+//   -> `completing_again_changes_nothing_and_no_rows_leave_the_floor_as_it_was`
+
+const OTHER_WORKLOAD: &str = "other-workload";
+
+fn floor_of(n: u32) -> AllocFloor {
+    AllocFloor::from_str(&n.to_string()).expect("a base-10 u32 is a valid floor")
+}
+
+/// A Terminated row of `workload`: its `ordinal`-th allocation, under an id in the
+/// attempt-suffix form whose attempt is one below the ordinal.
+fn ended_row(workload: &WorkloadId, ordinal: u32) -> AllocStatusRow {
+    let node = NodeId::new("writer-1").expect("node id");
+    AllocStatusRow {
+        alloc_id: AllocationId::new(&format!("alloc-{}-{}", workload.as_str(), ordinal - 1))
+            .expect("a minted allocation id is valid"),
+        workload_id: workload.clone(),
+        node_id: node.clone(),
+        state: AllocState::Terminated,
+        updated_at: LogicalTimestamp { counter: u64::from(ordinal), writer: node },
+        reason: None,
+        detail: None,
+        terminal: None,
+        stderr_tail: None,
+        kind: WorkloadKind::Job,
+        listeners: Vec::new(),
+        started_at: Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
+        workload_addr: None,
+        last_terminated: None,
+        restart_count: 0,
+        ordinal: ordinal.to_string().parse().expect("a non-zero ordinal"),
+    }
+}
+
+async fn write_row(state: &AppState, row: AllocStatusRow) {
+    state.obs.write_alloc_lifecycle(row, TransitionSource::Reconciler).await.expect("obs write");
+}
+
+async fn read_head(state: &AppState) -> WorkloadHeadV1 {
+    let key = IntentKey::for_workload_head(&workload());
+    let bytes = state.store.get(key.as_bytes()).await.expect("head read").expect("a head");
+    let envelope = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
+        .expect("the head decodes through its envelope");
+    envelope.into_latest().expect("the head envelope projects to its latest payload")
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime")
+}
+
+fn config() -> ProptestConfig {
+    ProptestConfig {
+        cases: 32,
+        failure_persistence: Some(Box::new(FileFailurePersistence::Off)),
+        ..ProptestConfig::default()
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Outcome anchor: OUT-WD-COMPLETION-FLOOR
+    /// CONTRACT_SHAPE: bounded-change.
+    ///
+    /// Given a Deleting workload whose head floor is `f`, with allocation rows of its
+    ///   incarnation (and a row of another workload with a greater ordinal)
+    /// When the completion is dispatched
+    /// Then the head is Deleted and its floor is the greater of `f` and one above the
+    ///      greatest ordinal among the workload's rows (never lower than `f`, and no
+    ///      other workload's row counts), no row of the workload is in scope for that
+    ///      head, and the first ordinal the next incarnation issues, the floor itself,
+    ///      is in scope.
+    ///
+    /// Pending: today the floor is one above the greatest attempt number the ids
+    /// carry, which is one below the greatest ordinal (activating step: 02-01).
+    #[test]
+    #[should_panic(
+        expected = "completion must put the floor one above the greatest ordinal of the deleted incarnation"
+    )]
+    fn completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it(
+        floor in 0u32..30,
+        ordinals in prop::collection::vec(1u32..40, 1..8),
+        other_ordinal in 40u32..80,
+    ) {
+        runtime().block_on(async {
+            let tmp = TempDir::new().expect("tempdir");
+            let state = app_state(&tmp);
+            seed_head_with_floor(&state, LifecyclePhase::Deleting, floor_of(floor), "raise").await;
+            let mut rows: Vec<AllocStatusRow> =
+                ordinals.iter().map(|ordinal| ended_row(&workload(), *ordinal)).collect();
+            rows.push(ended_row(&WorkloadId::new(OTHER_WORKLOAD).expect("workload id"), other_ordinal));
+            for row in &rows {
+                write_row(&state, row.clone()).await;
+            }
+
+            let result = complete(&state, "raise").await;
+            let head = read_head(&state).await;
+
+            let greatest = ordinals.iter().copied().max().expect("at least one ordinal");
+            prop_assert_eq!(result, Ok(()), "the completion must answer Ok");
+            prop_assert!(
+                matches!(head.phase, LifecyclePhase::Deleted { .. }),
+                "the completion must leave the head Deleted"
+            );
+            prop_assert_eq!(
+                head.alloc_floor,
+                floor_of(floor.max(greatest + 1)),
+                "completion must put the floor one above the greatest ordinal of the deleted incarnation, never below the floor it had"
+            );
+            let in_scope = in_scope_alloc_rows(&head, &workload(), rows.iter());
+            prop_assert!(in_scope.is_empty(), "no row of the deleted incarnation may stay in scope");
+            Ok::<(), proptest::test_runner::TestCaseError>(())
+        })?;
+    }
+
+    /// Outcome anchor: OUT-WD-COMPLETION-FLOOR
+    /// CONTRACT_SHAPE: bounded-change.
+    ///
+    /// Given a Deleting workload with any number of allocation rows, none included
+    /// When the completion is dispatched, then dispatched again
+    /// Then the second dispatch changes no key of the store, and a completion over no
+    ///      rows leaves the floor as it was.
+    #[test]
+    fn completing_again_changes_nothing_and_no_rows_leave_the_floor_as_it_was(
+        floor in 0u32..30,
+        ordinals in prop::collection::vec(1u32..40, 0..6),
+    ) {
+        runtime().block_on(async {
+            let tmp = TempDir::new().expect("tempdir");
+            let state = app_state(&tmp);
+            seed_head_with_floor(&state, LifecyclePhase::Deleting, floor_of(floor), "again").await;
+            for ordinal in &ordinals {
+                write_row(&state, ended_row(&workload(), *ordinal)).await;
+            }
+
+            let first = complete(&state, "again").await;
+            let after_first = every_entry(&state).await;
+            let head = read_head(&state).await;
+            let second = complete(&state, "again").await;
+
+            prop_assert_eq!(first, Ok(()), "the first completion must answer Ok");
+            prop_assert_eq!(second, Ok(()), "a repeated completion must answer Ok");
+            prop_assert_eq!(
+                every_entry(&state).await,
+                after_first,
+                "a repeated completion must change no key"
+            );
+            if ordinals.is_empty() {
+                prop_assert_eq!(
+                    head.alloc_floor,
+                    floor_of(floor),
+                    "a completion over no rows must leave the floor as it was"
+                );
+            }
+            Ok::<(), proptest::test_runner::TestCaseError>(())
+        })?;
+    }
 }

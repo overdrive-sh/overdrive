@@ -74,6 +74,9 @@ WorkloadLifecycle(
         },
         current_startup_probe: None,
         deletion: None,
+        ordinal_floor: AllocFloor(
+            0,
+        ),
     },
 )
 
@@ -140,6 +143,9 @@ WorkloadLifecycle(
                 workload_addr: None,
                 last_terminated: None,
                 restart_count: 0,
+                ordinal: AllocationOrdinal(
+                    1,
+                ),
             },
         },
         workload_kind: Job,
@@ -155,5 +161,8 @@ WorkloadLifecycle(
         },
         current_startup_probe: None,
         deletion: None,
+        ordinal_floor: AllocFloor(
+            0,
+        ),
     },
 )

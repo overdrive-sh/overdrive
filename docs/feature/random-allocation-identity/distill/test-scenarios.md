@@ -83,3 +83,58 @@ Mandate-12 (SSOT) note: no `.feature` files and no step layer exist in this repo
 
 - A DST catalogue invariant over the same crash and ordering behaviour. Section 11 lists none; the seeded Tier 1 coverage is the `#[quint_run]` replay over `SimEntropy`, `SimDriver` and `SimClock`.
 - A second-half exhaustion test (a persisted row at `u32::MAX`) once the row field exists.
+
+## Pending-test activation list (machine-greppable)
+
+One line per pending-RED test (`#[should_panic(expected = ...)]`), `PENDING | file | test | the ONE activating step`. The activating crafter step reads its own lines (`grep '| 02-01$'`) and removes only the markers. Every `expected` string is the measured RED of the test on metal. Tests the earlier test-authoring steps left pending are listed with the step their activation table or scenario row names (S5, S6 to 04-01; S7 to 03-02; S8, S9 to 02-02; S10 to the step that mints opaque ids, 04-03; S13 and S16 per the table above); the tests rewritten by the existing-test rewrite step follow.
+
+```
+PENDING | crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs | a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it | 02-01
+PENDING | crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs | in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns | 02-01
+PENDING | crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs | completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it | 02-01
+PENDING | crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs | a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor | 02-01
+PENDING | crates/overdrive-reconcilers/tests/acceptance/vm_recreation_allocation_identity.rs | an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_delete_volume_less_job | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_delete_service_with_volume | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_delete_during_launch_supersedes | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_crash_at_each_stage_resumes | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_redeploy_refused_then_fresh | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_release_failure_retried_until_free | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_stop_racing_delete_conflicts | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_present_inactive_volume_reclaimed | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_volume_held_by_draining_vmm_waits | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_randomized | 02-01
+PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | current_alloc_picks_the_greatest_ordinal | 02-01
+PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_highest_ordinal_running_allocation_decides | 02-01
+PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_highest_ordinal_natural_exit_decides | 02-01
+PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_tunnel_dials_the_greatest_ordinal_when_timestamps_tie | 02-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_snapshot_terminal_comes_from_the_newest_allocation | 02-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_best_effort_attempt_count_is_the_newest_allocations | 02-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_restart_budget_comes_from_the_newest_allocation_holding_a_claim | 02-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs | opaque_allocation_ids_are_listed_in_creation_order | 02-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs | rows_are_listed_in_creation_order_not_in_id_text_order | 02-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs | the_newest_allocations_give_up_decides_the_restart_budget | 02-02
+PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_issued_ordinal_is_one_above_the_greatest_held_ordinal_or_the_floor | 03-01
+PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_first_ordinal_of_an_empty_scope_is_the_floor_or_one | 03-01
+PENDING | crates/overdrive-reconcilers/tests/acceptance/vm_recreation_allocation_identity.rs | allocator_issues_final_u32_identity_once_then_stops_without_wrap | 03-01
+PENDING | crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs | hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ordinal | 03-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs | hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal | 03-02
+PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_over_a_readable_row_escalates_under_the_rows_workload | 04-01
+PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_over_an_absent_row_escalates_under_the_unknown_job_sentinel | 04-01
+PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_and_a_failing_row_read_escalate_under_the_unknown_job_sentinel | 04-01
+PENDING | crates/overdrive-control-plane/tests/integration/random_allocation_identity.rs | allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_and_redeploy | 04-03
+```
+
+### Existing-test rewrite inventory (step that rewrote the tests the behaviour steps would break)
+
+Method: the production change of 02-01, 02-02, 03-01 and 04-01 was applied together in a scratch tree (removed afterwards, no production file is part of the commit) and the acceptance, library, schema-evolution, quint and the named integration binaries of the touched crates were run on metal on it, alongside a grep over `owns(`, `raised_above`, `alloc_floor`, `current_alloc`, `in_scope_alloc_rows`, `restart_budget_from_rows`, `attempt_index`, `mint_alloc_id`, `next_allocation_attempt`, `extract_job_id_or_unknown`. The tests that broke, and what replaced each:
+
+* 02-01: `a_floor_owns_exactly_the_allocations_at_or_above_it`, `the_zero_floor_owns_every_minted_allocation` (core, direct `owns`) became `a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it` (pending) and `the_zero_floor_scopes_every_row_of_the_workload` through `in_scope_alloc_rows`; `raising_a_floor_puts_it_above_every_row_without_lowering_it`, `raising_a_floor_twice_over_the_same_rows_changes_nothing` (direct `raised_above`) became `completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it` (pending) and `completing_again_changes_nothing_and_no_rows_leave_the_floor_as_it_was` through the head the completion executor writes; the `in_scope_alloc_rows` oracle (which called `owns(&row.alloc_id)`) reads the ordinal and is pending; `reuse_the_id::a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor` reads ordinals and is pending; `quint_workload_deletion` projects the floor as the head holds it (no `+ 1`) and its ten replays are pending; `unparseable_attempts_do_not_participate_in_allocation` became `an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal` (pending); fixtures that gave every row the first ordinal whatever its attempt (`vm_recreation_allocation_identity`, `workload_lifecycle_restart`, the `current_alloc_tests` module of `workload_lifecycle.rs`, `tunnel_select`) now carry ordinals consistent with their attempts and stay GREEN; `equal_timestamps_resolve_to_the_greatest_allocation_id` became `equal_timestamps_resolve_to_the_greatest_ordinal`.
+* 02-02: the tunnel tie-break test above; no other existing listing, restart-budget, streaming or CLI test broke (their fixtures already carry ordinals consistent with ids and counters).
+* 03-01: `allocator_issues_final_u32_identity_once_then_stops_without_wrap` was red on arrival (the transitional ordinal has no value for the last attempt number) and is pending; `launch_abandoned_count`, `restart_generation_reconcile`, `workload_volume_projection` and `service_kind_vm_workloads` stayed GREEN with the rule applied: none found to rewrite.
+* 03-02: none found (no existing test drives an ordinal at the limit outside the two pending exhaustion tests; `grep -rln "u32::MAX" crates/*/tests` hits the newtype tests of `allocation_identity.rs`, the two pending exhaustion tests, the id-space exhaustion fixtures of `vm_recreation_allocation_identity.rs` (attempt numbers, not ordinals) and unrelated quantities).
+* 04-01: none found beyond the three pending exit-observer tests (every existing exit-observer and `exit_event_observable_outcome` test passed with the row workload applied).
+* Inspected and left unchanged because they passed with the production change applied: `crates/overdrive-core/src/testing/observation_store.rs`, `crates/overdrive-core/src/testing/workload.rs`, `workload_lifecycle_reconcile_branches.rs`, `streaming_submit.rs`, `head_transitions.rs`, `restart_generation_invariant.rs`, `quint_restart_generation.rs`, `quint_restart_authority.rs`, `quint_stream_conformance/stream_snapshot.rs`.
+* Also repaired: `hydration_characterization_golden` was red since the shape cut (the golden lacked `ordinal` and `ordinal_floor`); regenerated.
+
+The `alloc_floor + 1` comment on the model's `floor` initial state in `specs/quint/workload-deletion/workload_deletion.qnt` (line 182) is stale after 02-01; it is a DESIGN artifact and is not edited here.

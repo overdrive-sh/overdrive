@@ -4,7 +4,8 @@
 //! Driving ports: the public constructors and methods the feature-delta pins —
 //! `IntentKey::{for_workload_head, for_workload_revision,
 //! workload_revision_prefix, is_lineage_key}`, `AllocationId::attempt_index`,
-//! `AllocFloor::{ZERO, owns, raised_above}`, `LifecyclePhase::as_str`, and the
+//! `AllocFloor::ZERO` and `in_scope_alloc_rows` (the floor's scope is read through
+//! it), `LifecyclePhase::as_str`, and the
 //! head / revision envelopes through `VersionedEnvelope` and rkyv.
 //!
 //! Strategies live in this file: the repository has no shared `Arbitrary`
@@ -155,93 +156,110 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// AllocFloor — `owns` / `raised_above`
+// AllocFloor — the scope a floor draws, read through `in_scope_alloc_rows`
 // ---------------------------------------------------------------------------
+//
+// `AllocFloor::owns` and `AllocFloor::raised_above` are not called here: their
+// receivers change with the ordinal contract, and the same properties hold
+// through the surface that does not. The ownership properties are asserted on
+// `in_scope_alloc_rows` below; the raise properties are asserted through the
+// head the completion executor writes
+// (`crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs`).
+// Mapping of the four direct tests this section used to hold:
+//
+// * `a_floor_owns_exactly_the_allocations_at_or_above_it`
+//   -> `a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it`
+// * `the_zero_floor_owns_every_minted_allocation`
+//   -> `the_zero_floor_scopes_every_row_of_the_workload`
+// * `raising_a_floor_puts_it_above_every_row_without_lowering_it`
+//   -> `completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it`
+// * `raising_a_floor_twice_over_the_same_rows_changes_nothing`
+//   -> `completing_again_changes_nothing_and_no_rows_leave_the_floor_as_it_was`
+
+/// A row of `workload` that is its `ordinal`-th allocation, under an id in the
+/// attempt-suffix form whose attempt is one below the ordinal.
+fn row_of_ordinal(workload: &WorkloadId, ordinal: u32) -> AllocStatusRow {
+    let mut row = scope_row(workload, alloc(workload, ordinal - 1));
+    row.ordinal = ordinal.to_string().parse().expect("a non-zero ordinal");
+    row
+}
 
 proptest! {
     #![proptest_config(config())]
 
     /// CONTRACT_SHAPE: pure-function.
     ///
-    /// GIVEN a floor and a minted allocation id `alloc-<workload>-<N>`
-    /// WHEN ownership is asked
-    /// THEN the floor owns the id exactly when `N` is at or above the floor.
+    /// GIVEN a floor and the rows of one workload, each the workload's
+    ///       `ordinal`-th allocation
+    /// WHEN the in-scope rows are asked
+    /// THEN exactly the rows whose ordinal is at or above the floor are in
+    ///      scope: the row whose ordinal equals the floor is the first one
+    ///      owned.
+    ///
+    /// Pending: today the scope reads the attempt number the id carries, which
+    /// is one below the ordinal, so the row at the floor is out of scope
+    /// (activating step: 02-01).
     #[test]
-    fn a_floor_owns_exactly_the_allocations_at_or_above_it(
+    #[should_panic(expected = "a floor must scope exactly the rows whose ordinal is at or above it")]
+    fn a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it(
         workload in arb_workload(),
-        floor in 0u32..1_000,
-        attempt in 0u32..2_000,
+        ordinals in prop::collection::vec(1u32..2_000, 1..8),
+        pick in any::<prop::sample::Index>(),
+        offset in -1i64..=1,
     ) {
-        let owned = floor_of(floor).owns(&alloc(&workload, attempt));
+        // The floor sits on, one below or one above a row's ordinal, so the boundary the
+        // property is about is drawn in every case.
+        let anchor = i64::from(ordinals[pick.index(ordinals.len())]);
+        let floor = u32::try_from((anchor + offset).max(0)).expect("a floor within u32");
+        let rows: Vec<AllocStatusRow> =
+            ordinals.iter().map(|ordinal| row_of_ordinal(&workload, *ordinal)).collect();
+        let head = WorkloadHeadV1 {
+            generation: 1,
+            revision: ContentHash::from_bytes([0; 32]),
+            phase: LifecyclePhase::Declared,
+            alloc_floor: floor_of(floor),
+        };
+
+        let scoped: Vec<u32> = in_scope_alloc_rows(&head, &workload, rows.iter())
+            .iter()
+            .map(|row| row.ordinal.to_string().parse().expect("a u32 ordinal"))
+            .collect();
+        let expected: Vec<u32> =
+            ordinals.iter().copied().filter(|ordinal| *ordinal >= floor).collect();
+
         prop_assert_eq!(
-            owned,
-            attempt >= floor,
-            "AllocFloor::owns must hold exactly for attempt indexes at or above the floor"
+            scoped,
+            expected,
+            "a floor must scope exactly the rows whose ordinal is at or above it"
         );
     }
 
     /// CONTRACT_SHAPE: pure-function.
     ///
     /// GIVEN the zero floor of a workload that never completed a deletion
-    /// WHEN ownership of any minted allocation id is asked
-    /// THEN every id is owned.
+    /// WHEN the in-scope rows of any allocation ordinal are asked
+    /// THEN every row is in scope.
     #[test]
-    fn the_zero_floor_owns_every_minted_allocation(
+    fn the_zero_floor_scopes_every_row_of_the_workload(
         workload in arb_workload(),
-        attempt in any::<u32>(),
+        ordinals in prop::collection::vec(1u32..=u32::MAX, 1..8),
     ) {
-        let owned = AllocFloor::ZERO.owns(&alloc(&workload, attempt));
-        prop_assert!(owned, "the zero floor must own every minted allocation");
-    }
+        let rows: Vec<AllocStatusRow> =
+            ordinals.iter().map(|ordinal| row_of_ordinal(&workload, *ordinal)).collect();
+        let head = WorkloadHeadV1 {
+            generation: 1,
+            revision: ContentHash::from_bytes([0; 32]),
+            phase: LifecyclePhase::Declared,
+            alloc_floor: AllocFloor::ZERO,
+        };
 
-    /// CONTRACT_SHAPE: pure-function.
-    ///
-    /// GIVEN a floor and the allocation rows of a deleted incarnation
-    /// WHEN the floor is raised above those rows
-    /// THEN the raised floor owns none of them, never lowers the floor, and
-    ///      still owns the first allocation the minting rule issues above the
-    ///      rows (`greatest + 1`), so the next incarnation's first allocation
-    ///      is its own.
-    #[test]
-    fn raising_a_floor_puts_it_above_every_row_without_lowering_it(
-        workload in arb_workload(),
-        floor in 0u32..50,
-        attempts in prop::collection::vec(0u32..100, 1..8),
-    ) {
-        let rows: Vec<AllocationId> = attempts.iter().map(|a| alloc(&workload, *a)).collect();
-        let raised = floor_of(floor).raised_above(rows.iter());
-        for row in &rows {
-            let owned = raised.owns(row);
-            prop_assert!(!owned, "raised_above must put the floor above every given row");
-        }
-        prop_assert!(raised >= floor_of(floor), "raised_above must never lower a floor");
+        let scoped = in_scope_alloc_rows(&head, &workload, rows.iter());
 
-        let greatest = attempts.iter().copied().max().unwrap_or(0);
-        if floor <= greatest + 1 {
-            let owned = raised.owns(&alloc(&workload, greatest + 1));
-            prop_assert!(owned, "raised_above must not skip past the first index above the rows");
-        }
-    }
-
-    /// CONTRACT_SHAPE: pure-function.
-    ///
-    /// GIVEN a floor and rows
-    /// WHEN the floor is raised above the same rows twice
-    /// THEN the second raise changes nothing (idempotent), and raising above
-    ///      no rows leaves the floor as it was.
-    #[test]
-    fn raising_a_floor_twice_over_the_same_rows_changes_nothing(
-        workload in arb_workload(),
-        floor in 0u32..50,
-        attempts in prop::collection::vec(0u32..100, 0..8),
-    ) {
-        let rows: Vec<AllocationId> = attempts.iter().map(|a| alloc(&workload, *a)).collect();
-        let once = floor_of(floor).raised_above(rows.iter());
-        let twice = once.raised_above(rows.iter());
-        prop_assert_eq!(once, twice, "raised_above must be idempotent for the same rows");
-        if rows.is_empty() {
-            prop_assert_eq!(once, floor_of(floor), "raised_above no rows must leave the floor unchanged");
-        }
+        prop_assert_eq!(
+            scoped.len(),
+            rows.len(),
+            "the zero floor must scope every row of the workload"
+        );
     }
 }
 
@@ -464,8 +482,9 @@ fn scope_row(workload: &WorkloadId, alloc_id: AllocationId) -> AllocStatusRow {
     }
 }
 
-/// An allocation id with a parseable attempt index `0..12`, or one without any
-/// (a non-numeric suffix, or a number beyond `u32`).
+/// An allocation id in the attempt-suffix form, or one whose last segment is
+/// not a number (a non-numeric suffix, or a number beyond `u32`). The scope
+/// reads the row's ordinal, so every form is an ordinary id.
 fn arb_scope_alloc_id(workload: &WorkloadId) -> impl Strategy<Value = AllocationId> + use<> {
     prop_oneof![
         8 => (0u32..12).prop_map({
@@ -483,14 +502,24 @@ fn arb_scope_alloc_id(workload: &WorkloadId) -> impl Strategy<Value = Allocation
     ]
 }
 
+/// Rows of the three workloads whose ordinal (`1..14`) is independent of the
+/// text of the id they carry.
 fn arb_scope_rows() -> impl Strategy<Value = Vec<AllocStatusRow>> {
     prop::collection::vec(
-        (0usize..SCOPE_WORKLOADS.len()).prop_flat_map(|w| {
+        (0usize..SCOPE_WORKLOADS.len(), 1u32..14).prop_flat_map(|(w, ordinal)| {
             let workload = scope_workload(w);
-            arb_scope_alloc_id(&workload).prop_map(move |id| scope_row(&workload, id))
+            arb_scope_alloc_id(&workload).prop_map(move |id| {
+                let mut row = scope_row(&workload, id);
+                row.ordinal = ordinal.to_string().parse().expect("a non-zero ordinal");
+                row
+            })
         }),
         0..16,
     )
+}
+
+fn ordinal_of(row: &AllocStatusRow) -> u32 {
+    row.ordinal.to_string().parse().expect("a u32 ordinal")
 }
 
 proptest! {
@@ -498,16 +527,23 @@ proptest! {
 
     /// CONTRACT_SHAPE: pure-function.
     ///
-    /// GIVEN any set of allocation rows (several workloads, attempt indexes
-    ///       below and above the floor, ids with no parseable attempt index)
-    ///       and any head whose floor is arbitrary
+    /// GIVEN any set of allocation rows (several workloads, ordinals below and
+    ///       above the floor, ids of every form whatever their text) and any
+    ///       head whose floor is arbitrary
     /// WHEN the in-scope rows of one workload are asked
     /// THEN the result is exactly the input rows of that workload whose
-    ///      allocation id the floor owns, in input order, each the very row
-    ///      that was passed in (none added, cloned or reordered); a row with
-    ///      no parseable attempt index is not in it; and filtering the
-    ///      result again returns it unchanged.
+    ///      ordinal is at or above the floor, in input order, each the very
+    ///      row that was passed in (none added, cloned or reordered); the id of
+    ///      a row decides nothing; and filtering the result again returns it
+    ///      unchanged.
+    ///
+    /// Pending: today the scope reads the attempt number the id carries, so a
+    /// row whose id has no attempt number is out of scope and the ordinal is
+    /// never read (activating step: 02-01).
     #[test]
+    #[should_panic(
+        expected = "in_scope_alloc_rows must return exactly the workload's rows whose ordinal is at or above the floor, in input order"
+    )]
     fn in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns(
         rows in arb_scope_rows(),
         workload_index in 0usize..SCOPE_WORKLOADS.len(),
@@ -515,25 +551,19 @@ proptest! {
         head in arb_head(),
     ) {
         const CONTRACT: &str =
-            "in_scope_alloc_rows must return exactly the workload's rows the floor owns, in input order";
+            "in_scope_alloc_rows must return exactly the workload's rows whose ordinal is at or above the floor, in input order";
         let workload = scope_workload(workload_index);
         let head = WorkloadHeadV1 { alloc_floor: floor_of(floor), ..head };
 
         let result = in_scope_alloc_rows(&head, &workload, rows.iter());
-        let expected: Vec<&AllocStatusRow> = rows.iter()
-                .filter(|r| r.workload_id == workload && head.alloc_floor.owns(&r.alloc_id))
-                .collect();
+        let expected: Vec<&AllocStatusRow> = rows
+            .iter()
+            .filter(|r| r.workload_id == workload && ordinal_of(r) >= floor)
+            .collect();
 
         prop_assert_eq!(result.len(), expected.len(), "{}", CONTRACT);
         for (got, want) in result.iter().zip(&expected) {
             prop_assert!(std::ptr::eq(*got, *want), "{}", CONTRACT);
-        }
-
-        for row in &result {
-            prop_assert!(
-                row.alloc_id.attempt_index().is_some(),
-                "an allocation id without a parseable attempt index must be out of scope"
-            );
         }
 
         let again = in_scope_alloc_rows(&head, &workload, result.iter().copied());

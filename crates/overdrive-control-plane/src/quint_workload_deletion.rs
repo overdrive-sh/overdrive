@@ -85,7 +85,7 @@
 //!
 //! | Variable | Accessor |
 //! |---|---|
-//! | `ph`, `floor` | `IntentStore::get(IntentKey::for_workload_head)` decoded to `WorkloadHead` (`ph` from `phase`, `floor` from `alloc_floor + 1`, the model index being the production index plus one, and 1 with no head; no incarnation id exists) |
+//! | `ph`, `floor` | `IntentStore::get(IntentKey::for_workload_head)` decoded to `WorkloadHead` (`ph` from `phase`, `floor` from `alloc_floor` (at least 1, the model's first index, which is also what no head projects), no incarnation id exists) |
 //! | declared spec digest (for `vip`) | the revision the head names (`WorkloadRevisionBody`), `spec_digest` of the declared intent |
 //! | `body`, `stopF` | `IntentStore::get` of the declaration and `/stop` keys |
 //! | `row` | `ObservationStore::alloc_status_rows` |
@@ -2741,10 +2741,18 @@ impl State<WdDriver> for WdState {
                             return Err(StepError::NoPreImage(format!("lifecycle phase {other}")));
                         }
                     };
-                    // The model's allocation index is the production index plus one.
-                    let floor = head.alloc_floor.to_string().parse::<i64>().map_err(|error| {
-                        StepError::Production(format!("the alloc floor: {error}"))
-                    })? + 1;
+                    // The model's allocation index is the allocation ordinal, and the head's
+                    // floor is one above the greatest ordinal it scoped (0 before any
+                    // completion): the model's first index, 1, is the floor of a head that
+                    // never completed a deletion.
+                    let floor = head
+                        .alloc_floor
+                        .to_string()
+                        .parse::<i64>()
+                        .map_err(|error| {
+                            StepError::Production(format!("the alloc floor: {error}"))
+                        })?
+                        .max(1);
                     (phase, floor)
                 }
             };
@@ -2846,6 +2854,12 @@ impl State<WdDriver> for WdState {
 }
 
 // ----- named runs (critical scenarios, one per `wd_conf` run) -----------------------------
+//
+// Every run completes a deletion over at least one allocation row, so each projects the head's
+// floor as one above the greatest ordinal the head scoped (the model's index is the ordinal).
+// Pending until the completion raises the floor over ordinals instead of attempt numbers (one
+// lower today): the replay diverges at the completion step and quint-connect fails the test
+// with its one message, `State invariant failed` (activating step: 02-01).
 
 /// Named run `delete_volume_less_job` of `workload_deletion.qnt`. Invariants it asserts:
 /// `Safety` (I_COMPLETE_LAST, I_NO_STRAY_STOP, I_FRESH_INCARNATION) at each `expect`.
@@ -2856,6 +2870,7 @@ impl State<WdDriver> for WdState {
     test = "delete_volume_less_job",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
 }
@@ -2869,6 +2884,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     test = "delete_service_with_volume",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
 }
@@ -2882,6 +2898,7 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     test = "delete_during_launch_supersedes",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
 }
@@ -2896,6 +2913,7 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     test = "crash_at_each_stage_resumes",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
 }
@@ -2908,6 +2926,7 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     test = "redeploy_refused_then_fresh",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
 }
@@ -2921,6 +2940,7 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     test = "release_failure_retried_until_free",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
 }
@@ -2933,6 +2953,7 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     test = "stop_racing_delete_conflicts",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
 }
@@ -2946,6 +2967,7 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     test = "present_inactive_volume_reclaimed",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
 }
@@ -2959,6 +2981,7 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     test = "volume_held_by_draining_vmm_waits",
     max_samples = 1
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
 }
@@ -2971,6 +2994,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     main = "wd_conf",
     seed = "1"
 )]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }

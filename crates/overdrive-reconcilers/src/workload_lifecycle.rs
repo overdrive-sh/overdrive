@@ -2955,7 +2955,7 @@ mod current_alloc_tests {
             workload_addr: None,
             last_terminated: None,
             restart_count: 0,
-            ordinal: overdrive_core::id::AllocationOrdinal::first(),
+            ordinal: (suffix + 1).to_string().parse().expect("a non-zero ordinal"),
         }
     }
 

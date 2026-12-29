@@ -67,7 +67,7 @@ fn row(index: usize, spec: &Spec) -> AllocStatusRow {
             .then(|| Ipv4Addr::new(100, 95, 0, 10 + u8::try_from(index).unwrap_or(0))),
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: (index + 1).to_string().parse().expect("a non-zero ordinal"),
     }
 }
 
@@ -289,11 +289,12 @@ fn a_running_row_without_an_address_is_skipped() {
 }
 
 /// US-OTT-4: two Running instances with equal `updated_at` resolve to the
-/// greatest `AllocationId`, the documented tie-break.
+/// greatest ordinal (the later instance), the documented tie-break; a row's ordinal is one
+/// above its index here, so the later row is the greater one.
 ///
 /// Contract shape: pure-function. Tier 1.
 #[test]
-fn equal_timestamps_resolve_to_the_greatest_allocation_id() {
+fn equal_timestamps_resolve_to_the_greatest_ordinal() {
     let rows = rows_of(&[
         Spec { workload: 0, node: 0, state: AllocState::Running, counter: 5, has_addr: true },
         Spec { workload: 0, node: 0, state: AllocState::Running, counter: 5, has_addr: true },

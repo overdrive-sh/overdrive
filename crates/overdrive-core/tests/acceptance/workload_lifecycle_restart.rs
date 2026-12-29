@@ -118,6 +118,19 @@ fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
     }
 }
 
+/// The ordinal a row of `alloc_id` (`alloc-<workload>-<attempt>`) carries: one above its
+/// attempt, so ordinal order is attempt order and the row of the greatest attempt is the
+/// workload's newest allocation, whatever the id text sorts to.
+fn ordinal_of_id(alloc_id: &str) -> overdrive_core::id::AllocationOrdinal {
+    alloc_id
+        .rsplit('-')
+        .next()
+        .and_then(|suffix| suffix.parse::<u32>().ok())
+        .and_then(|attempt| attempt.checked_add(1))
+        .and_then(|ordinal| ordinal.to_string().parse().ok())
+        .unwrap_or_else(overdrive_core::id::AllocationOrdinal::first)
+}
+
 /// A Running alloc row.
 fn alloc_running(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatusRow {
     AllocStatusRow {
@@ -136,7 +149,7 @@ fn alloc_running(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatu
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_id(alloc_id),
     }
 }
 
@@ -159,7 +172,7 @@ fn alloc_operator_stopped(alloc_id: &str, workload_id: &str, node_id: &str) -> A
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_id(alloc_id),
     }
 }
 
@@ -181,7 +194,7 @@ fn alloc_draining(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStat
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_id(alloc_id),
     }
 }
 
@@ -209,7 +222,7 @@ fn alloc_crashed(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatu
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_id(alloc_id),
     }
 }
 
@@ -236,7 +249,7 @@ fn alloc_liveness_terminated(alloc_id: &str, workload_id: &str, node_id: &str) -
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_id(alloc_id),
     }
 }
 
@@ -261,7 +274,7 @@ fn alloc_platform_reclaimed(alloc_id: &str, workload_id: &str, node_id: &str) ->
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_id(alloc_id),
     }
 }
 
