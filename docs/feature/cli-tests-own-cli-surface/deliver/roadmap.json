@@ -1,0 +1,762 @@
+{
+  "roadmap": {
+    "project_id": "cli-tests-own-cli-surface",
+    "created_at": "2026-12-28T00:00:00Z",
+    "total_steps": 21,
+    "phases": 10
+  },
+  "implementation_scope": {
+    "source_directories": [
+      "crates/overdrive-cli",
+      "crates/overdrive-control-plane/tests",
+      "crates/overdrive-host/tests",
+      "crates/overdrive-testing/src",
+      "crates/overdrive-bench-families",
+      "tests/conformance",
+      "xtask/src"
+    ]
+  },
+  "test_paradigm": "Rust, per .claude/rules/testing.md. This feature relocates tests; it adds no production behaviour except the private run_with and the Kill-path deletion (slice 08) and the placement-lint allowlist deletion (slice 10). There is no Hypothesis or Python paradigm. The acceptance designer (nw-acceptance-designer) owns every test body, move, split, rewrite, drop and all test-support (overdrive-testing, tests/conformance/src, control-plane tests/common, crates/overdrive-cli/tests/common); the software crafter (nw-software-crafter) owns only the production code and config the DESIGN names (feature-delta.md DISTILL 'DELIVER ownership split'). A step's executor is the `executor` field. The crafter never writes, completes or weakens a test body and invents no public API (CLAUDE.md 'Implement to the design'). Oracle for a move: the source body is the oracle; each moved test is shown RED once with its stimulus withheld (SC6, AC1.3; shown, not retained, no should_panic scaffold, user ruling P4) and GREEN at its destination on native Metal before the source is deleted. Every assertion of a split test lands in exactly one part (feature-delta.md 'Split assertion mapping'); drops are the approved ids D1-D30 only. Accounting oracle per step: distill/baseline-inventory.md rows of the step resolve to a destination in `cargo xtask metal run -- cargo nextest list -p <pkg> --features integration-tests,kvm-tests -E 'test(<stem>)'` or to a drop id; tests lost 0. Per-step cadence (testing.md 'DELIVER test cadence'): only the step's own tests run (cargo xtask metal run -- cargo nextest run -p <pkg> --features integration-tests,kvm-tests -E 'test(<stem>)', never Lima, never --exclusive), then cargo fmt on the touched crates, clippy -D warnings --all-targets --features integration-tests,kvm-tests on them (do not pass kvm-tests to a crate that does not declare it: overdrive-system-conformance (tests/conformance), overdrive-bench-families and xtask declare integration-tests only and take --features integration-tests; overdrive-control-plane, overdrive-host, overdrive-cli and overdrive-testing also declare kvm-tests and take integration-tests,kvm-tests; wherever this document writes integration-tests,kvm-tests beside a -p package from the first group, read integration-tests alone), cargo xtask placement-lint, conformance-lint and dst-lint, all via cargo xtask metal run --; commit with des-commit under LEFTHOOK=0 passing the step's owned paths; then git fetch origin && git rebase origin/main && git push --no-verify origin HEAD:main, re-running the affected tests on metal after any conflict resolution. Allowlist and nextest-filter deletions for a moved file ride in that file's move commit (user ruling P5): CLI_SERVER_BOOT_ALLOWLIST entries are edited as data in xtask/src/placement_lint.rs, and no earlier slice edits that file's test module. Each slice ends with the slice gate recorded in the phase's `slice_gate` field (not a step): the full suites of the touched crates with --features integration-tests,kvm-tests --no-fail-fast plus the activation-check lane, workspace cargo check and clippy -D warnings, doctests of the touched crates, the conformance wall-time figure appended to deliver/validation-budget.md, then the review round. Mutation testing is DISABLED. No roadmap step id or issue number appears in any new identifier, filename, comment or log message (.claude/rules/domain-naming.md). No GitHub issue is created by any step. Validator length warnings are cosmetic.",
+  "phases": [
+    {
+      "id": "01",
+      "name": "Conformance real-guest lane: GuestWorld, kill and reboot, three guest tests move (slice 01, allowlist 36 to 33)",
+      "slice_gate": "After 01-02: full suites of overdrive-system-conformance (--features integration-tests) and overdrive-cli (--features integration-tests,kvm-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; cargo tree -p overdrive-system-conformance shows no overdrive-cli; O-wall after recorded and compared with before (validation budget: growth beyond the boot-count arithmetic of feature-delta.md 'Validation budget' goes to the user, never absorbed by a per-test timeout increase); then the five-lens review round.",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Build GuestWorld, PublicApi alloc_status and restart_workload, re-point the three existing callers, record wall time before",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "01-a",
+          "description": "DISTILL 01-a, executor nw-acceptance-designer. Test-support only, no production code. In tests/conformance/src/lib.rs add PublicApi::alloc_status(&self, job: &str) -> Option<AllocStatusResponse> and PublicApi::restart_workload(&self, id: &str) -> reqwest::Response exactly as pinned in feature-delta.md 'Test-support shapes'. New tests/conformance/src/guest_world.rs: factor the boot out of VmLifecycleWorld::boot into one function both worlds call; GuestWorld::{boot, boot_with(BootOptions{node_file, adapters}), public_api, config_path, data_dir, kill, reboot, shutdown, tear_down}; boot calls assert_kvm_substrate() and expect_forwarder_module() first so a moved test cannot pass without a guest; kill is ServerHandle::kill_for_test, reboot is run_server again over the retained data and config dirs. Re-point RouteNode::restart (route_reference.rs), the gateway world's restart_workload (gateway.rs) and VmLifecycleWorld's status parsing (vm_lifecycle.rs) to the two PublicApi calls so no second implementation of either request remains. Record the O-wall figure (Metal wall time of the conformance package, same host and commit otherwise) BEFORE any move in deliver/validation-budget.md. No TeardownBound promotion.",
+          "criteria": [
+            "Existing conformance suites that use VmLifecycleWorld, RouteNode and the gateway world pass unchanged: cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests exits 0",
+            "No second implementation of the alloc-status GET or the workload-restart POST remains: grep -nE '/v1/allocs\\?job=|/v1/workloads/.*/restart' tests/conformance/src/vm_lifecycle.rs tests/conformance/src/route_reference.rs returns nothing, the same grep over tests/conformance/src/gateway.rs returns nothing inside the gateway world's restart_workload and alloc-status parsing fns, and in tests/conformance/src/lib.rs it returns only the two PublicApi methods",
+            "GuestWorld::kill followed by GuestWorld::reboot over the retained directories is exercised by 01-02's crash test; here the type compiles and cargo xtask metal run -- cargo check -p overdrive-system-conformance --all-targets --features integration-tests exits 0",
+            "deliver/validation-budget.md exists and records O-wall before with the commit and host",
+            "placement-lint, conformance-lint and dst-lint exit 0 via cargo xtask metal run --; allowlist unchanged at 36"
+          ],
+          "test_file": "tests/conformance/src/guest_world.rs",
+          "scenario_name": "Slice 01 specification: Given tests/conformance has GuestWorld and PublicApi::{alloc_status, restart_workload} (feature-delta.md 'Per-slice acceptance specifications')",
+          "files_to_modify": [
+            "tests/conformance/src/lib.rs",
+            "tests/conformance/src/guest_world.rs",
+            "tests/conformance/src/vm_lifecycle.rs",
+            "tests/conformance/src/route_reference.rs",
+            "tests/conformance/src/gateway.rs",
+            "docs/feature/cli-tests-own-cli-surface/deliver/validation-budget.md"
+          ],
+          "depends_on": [],
+          "effort_hours": 6
+        },
+        {
+          "id": "01-02",
+          "name": "Move guest_public_dns, nested_virtualization_guest and vm_crash_mid_launch to conformance, record wall time after",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "01-b",
+          "description": "DISTILL 01-b, executor nw-acceptance-designer. Move baseline rows 1-7 (S1, 7 tests): the four guest_public_dns tests and the two nested_virtualization_guest tests (profile nested; node file applied through the pub load_node_config, refusal arrives as an HTTP status from PublicApi.submit_workload) and a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims (whole, profile nested-launch-rustc; crash = GuestWorld::kill, reboot = GuestWorld::reboot; stays whole because overdrive-host has no control-plane dependency). Names and assertions unchanged; PROMPT_MS = 1000 kept; kvm-tests file gates dropped at conformance (the guest placement supplies KVM). The stand-in hypervisor fixture moves with its only importer to tests/conformance/tests/fixtures/standin_hypervisor.rs. Delete the three CLI sources, their mod lines in integration.rs, the three allowlist entries (36 to 33) and any nextest filter that names them. Add a per-binary slow-timeout entry for any new conformance binary whose bound exceeds the default; add no host-kernel-shared entry (the guest is the isolation boundary). Each test is shown RED once with its stimulus withheld, then GREEN on native Metal. Record O-wall after in deliver/validation-budget.md.",
+          "criteria": [
+            "The seven baseline rows 1-7 pass under their original names at tests/conformance/tests/{guest_public_dns,nested_virtualization_guest,vm_crash_mid_launch}.rs: cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(guest_public_dns) | test(nested_virtualization_guest) | test(vm_crash_mid_launch)' exits 0, and cargo nextest list for the same filter names exactly the seven fns",
+            "crates/overdrive-cli/tests/integration/{guest_public_dns,nested_virtualization_guest,vm_crash_mid_launch}.rs and crates/overdrive-cli/tests/fixtures/standin_hypervisor.rs no longer exist; grep -n 'mod guest_public_dns;' crates/overdrive-cli/tests/integration.rs returns nothing",
+            "grep -cE '^    \"crates/overdrive-cli/tests/' over CLI_SERVER_BOOT_ALLOWLIST reads 33; cargo xtask metal run -- cargo xtask placement-lint exits 0 with no unplaced, conflict, missing-fixture, cli-test-starts-server or stale-cli-server-boot-allowlist line",
+            "cargo tree -p overdrive-system-conformance | grep overdrive-cli returns nothing; the crash test uses GuestWorld::kill and GuestWorld::reboot and no CLI helper",
+            "deliver/validation-budget.md carries O-wall after beside O-wall before; any growth beyond the boot-count arithmetic is flagged for the user",
+            "Each moved test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "tests/conformance/tests/vm_crash_mid_launch.rs",
+          "scenario_name": "a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims (Slice 01 specification)",
+          "files_to_modify": [
+            "tests/conformance/tests/guest_public_dns.rs",
+            "tests/conformance/tests/nested_virtualization_guest.rs",
+            "tests/conformance/tests/vm_crash_mid_launch.rs",
+            "tests/conformance/tests/fixtures/standin_hypervisor.rs",
+            "crates/overdrive-cli/tests/integration/guest_public_dns.rs",
+            "crates/overdrive-cli/tests/integration/nested_virtualization_guest.rs",
+            "crates/overdrive-cli/tests/integration/vm_crash_mid_launch.rs",
+            "crates/overdrive-cli/tests/fixtures/standin_hypervisor.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/deliver/validation-budget.md",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "01-01"
+          ],
+          "effort_hours": 8
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Scripted control plane and the CLI surface: eight files become host_pure CLI tests (slice 02, allowlist 33 to 25)",
+      "slice_gate": "After 02-02: full suites of overdrive-cli and overdrive-control-plane with --features integration-tests,kvm-tests --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "Land the scripted control plane helper and convert files 1, 3, 4, 5, 11, 12 with their control-plane parts",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "02-a",
+          "description": "DISTILL 02-a, executor nw-acceptance-designer. New crates/overdrive-cli/tests/common/scripted_control_plane.rs (Answer::{Json, Ndjson}, TrustCa::{Matching, Mismatched} minted through mint_ephemeral_ca, ScriptedControlPlane::{start, on, config_path, requests}; the TLS config comes from load_server_tls_config; the file spells neither ServerConfig nor a boot token), #[path]-included by acceptance.rs and integration.rs; re-point the three inline copies (route_withdraw_error_mapping.rs, workload_delete_stream_end.rs, acceptance/service_kind_vm_workloads.rs twice). Convert baseline rows 8-10, 14-21 (files 1, 3, 4, 5), 29 (file 11) and 30 (file 12) to host_pure CLI tests with the scripted answer stated in each test; 'before any HTTP call' asserts plane.requests() is empty; service_submit_streaming_cli_dispatch asserts a Stable Service summary with no tolerated-error branch (AC2.5). Control-plane parts in crates/overdrive-control-plane/tests/integration/: submit_service_vm_driver_intent.rs (persisted WorkloadIntent::Service.driver) and submit_udp_service_intent.rs (exactly one UDP listener on 5353, no TCP listener), guest = cgroup-default. Drops D7-D11 only. Delete the six allowlist entries (33 to 27) and the matching nextest filters. serve_fixture stays (other importers).",
+          "criteria": [
+            "Converted CLI tests pass host_pure: cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(service_kind_vm_workloads) | test(deploy) | test(endpoint_from_config) | test(service_submit_streaming_cli_dispatch) | test(submit_jq_pipeline) | test(route_withdraw) | test(workload_delete_stream_end)' exits 0; the two control-plane parts pass under cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(submit_service_vm_driver_intent) | test(submit_udp_service_intent)'",
+            "None of files 1, 3, 4, 5, 11, 12 starts the server: grep -rln 'run_server\\|run_with_adapters\\|serve::run\\|serve_fixture' over them is empty; the helper file itself passes placement-lint",
+            "Allowlist reads 27; placement-lint, conformance-lint and dst-lint exit 0 via cargo xtask metal run --",
+            "Baseline rows 8-10, 14-21, 29 and 30 each resolve to their CLI-S or CP destination or to drop D7-D11 in cargo nextest list; row 22 (http_client::from_config_loads_trust_triple_and_builds_client, D3) is owned by 02-02 and not touched here; tests lost 0",
+            "Each converted CLI test is shown RED once with the scripted answer withheld and each CP part RED with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "crates/overdrive-cli/tests/common/scripted_control_plane.rs",
+          "scenario_name": "Slice 02 specification: Given scripted_control_plane.rs exists and the three inline copies use it; the CP parts submit_service_vm_driver_intent and submit_udp_service_intent",
+          "files_to_modify": [
+            "crates/overdrive-cli/tests/common/scripted_control_plane.rs",
+            "crates/overdrive-cli/tests/acceptance.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "crates/overdrive-cli/tests/acceptance/service_kind_vm_workloads.rs",
+            "crates/overdrive-cli/tests/integration/route_withdraw_error_mapping.rs",
+            "crates/overdrive-cli/tests/integration/workload_delete_stream_end.rs",
+            "crates/overdrive-cli/tests/integration/deploy.rs",
+            "crates/overdrive-cli/tests/integration/deploy_udp_walking_skeleton.rs",
+            "crates/overdrive-cli/tests/integration/endpoint_from_config.rs",
+            "crates/overdrive-cli/tests/integration/service_submit_streaming_cli_dispatch.rs",
+            "crates/overdrive-cli/tests/integration/submit_jq_pipeline.rs",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/submit_service_vm_driver_intent.rs",
+            "crates/overdrive-control-plane/tests/integration/submit_udp_service_intent.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "01-02"
+          ],
+          "effort_hours": 12
+        },
+        {
+          "id": "02-02",
+          "name": "Convert cluster_and_node_commands and http_client with the booted-registry control-plane part",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "02-b",
+          "description": "DISTILL 02-b, executor nw-acceptance-designer. Convert baseline rows 11-13 (file 2) and 22-28 (file 6; row 22 is from_config_loads_trust_triple_and_builds_client, D3, owned by this step alone) to host_pure CLI tests over the scripted control plane: cluster_status_renders_typed_output_from_scripted_cluster_info (new part), node_list empty_state_message contains 'self-register' and not 'phase-1-first-workload' (D1), cluster_status_with_no_server_returns_transport_error, from_config_loads_trust_triple_and_builds_client (D3), submit_job_then_describe_round_trips_via_http_client (D5), the Transport/ConfigLoad/TLS-mismatch tests (the TLS-mismatch one serves with CA#1 and writes a trust triple naming CA#2 through TrustCa::Mismatched), and the 400 mapping test (D6); drop node_list_against_in_process_server_returns_ok whole (D4). New control-plane part cluster_status_booted_registry.rs carries mode == single, region == local, broker queued == 0 and cancelled == 0 after settle and the registry containing noop-heartbeat from a booted run_server (D2 drops dispatched >= 1 only). Delete the two allowlist entries (27 to 25), the sources' server boots and the matching nextest filters.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(cluster_and_node_commands) | test(http_client)' exits 0 with the names pinned in the baseline inventory; cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(cluster_status_booted_registry)' exits 0",
+            "Neither file starts the server: grep -rln 'run_server\\|run_with_adapters\\|serve::run\\|serve_fixture' over cluster_and_node_commands.rs and http_client.rs is empty",
+            "Allowlist reads 25; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows 11-13 and 22-28 resolve to a destination or to D1-D6; tests lost 0; D1-D6 covering tests (node_health_writer_runs_at_boot, observation_empty_rows, convergence_loop_spawned_in_production_boot, submit_round_trip, describe_round_trip) exist and are listed",
+            "Each moved or converted test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/http_client.rs",
+          "scenario_name": "Slice 02 specification; CP part cluster_status_booted_registry::cluster_status_against_in_process_server_returns_typed_output_with_reconciler_registry",
+          "files_to_modify": [
+            "crates/overdrive-cli/tests/integration/cluster_and_node_commands.rs",
+            "crates/overdrive-cli/tests/integration/http_client.rs",
+            "crates/overdrive-cli/tests/common/scripted_control_plane.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/cluster_status_booted_registry.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "02-01"
+          ],
+          "effort_hours": 7
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "name": "Server contracts that need no guest: refusals, boot facts, admission and node configuration (slice 03, allowlist 25 to 18)",
+      "slice_gate": "After 03-02: full suites of overdrive-cli and overdrive-control-plane with --features integration-tests,kvm-tests --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; the two off-list files are gone from the CLI; conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "03-01",
+          "name": "Move volume, nested virtualization, guest activation and node boot-fact tests to the control plane; delete the probe-refusal source",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "03-a",
+          "description": "DISTILL 03-a, executor nw-acceptance-designer. Add node_adapters_with_vm(&ServerConfig, VmPorts) and boot_with_node_file(body) to crates/overdrive-control-plane/tests/common/node_adapters.rs (the one place that replaces vm.vmm and vm.beacon) and the CP-local boot/deploy_job/recording_vmm/vm_job module private to the CP integration binary. That module is crates/overdrive-control-plane/tests/integration/nested_virtualization_restart.rs: its shared helpers are gated on integration-tests only (the module line in tests/integration.rs is ungated, unlike the #[cfg(feature = \"kvm-tests\")] mod lines of guest_flow_through_serve and guest_listener_real_boot), and the kvm-tests cfg goes on the test fns that need a real guest, so non-kvm CP importers compile. Move: file 16 volume_boot_probe (4 tests, the volume-pool launch test keeps kvm-tests and profile nested-launch), file 24 nested_virtualization_restart (D22 drops the rendered-wording line), the off-list guest_activation_bound (2 tests, same module) and nested_virtualization_admission (5 tests; HTTP status and typed body, the assert_unknown helper becomes a GET of the describe route answering 404), file 25 node_configuration: 4 boot-fact tests to the control plane (boot through the pub load_node_config then run_server; no covering test exists today). Delete file 10 serve_probe_refusal.rs only: its CLI-U replacement and the four node-file CLI-U refusal tests are ALREADY LANDED and green in crates/overdrive-cli/src/commands/serve.rs and are not edited. Delete the sources, mod lines, the four allowlist entries (10, 16, 24, 25; 25 to 21; the two off-list files leave no entry) and matching nextest filters. Placement per feature-delta.md 'Test placement'.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(volume_boot_probe) | test(nested_virtualization_restart) | test(guest_activation_bound) | test(nested_virtualization_admission) | test(node_configuration)' exits 0 and lists the 4 + 1 + 2 + 5 + 4 = 16 destination fns under their baseline names",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(refusals_before_the_server_starts)' still passes 5 of 5 unchanged (the CLI-U tests landed in DISTILL are not edited)",
+            "crates/overdrive-cli/tests/integration/{serve_probe_refusal,volume_boot_probe,nested_virtualization_restart,guest_activation_bound,nested_virtualization_admission,node_configuration}.rs no longer exist and their mod lines are gone",
+            "Allowlist reads 21; placement-lint, conformance-lint and dst-lint exit 0; D22 is the only drop",
+            "Baseline rows for these files (S3) resolve to a destination or D22; each moved test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section",
+            "The CP boot module is crates/overdrive-control-plane/tests/integration/nested_virtualization_restart.rs, declared in tests/integration.rs inside the mod integration block; its shared helpers carry no kvm-tests cfg and the kvm-tests cfg sits on the test fns that need a real guest, so cargo xtask metal run -- cargo check -p overdrive-control-plane --all-targets --features integration-tests (without kvm-tests) exits 0 and compiles every non-kvm importer"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/nested_virtualization_admission.rs",
+          "scenario_name": "Slice 03 specification: Given node_adapters_with_vm exists; the five nested_virtualization_admission tests assert the HTTP status and typed body",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/tests/common/node_adapters.rs",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/volume_boot_probe.rs",
+            "crates/overdrive-control-plane/tests/integration/nested_virtualization_restart.rs",
+            "crates/overdrive-control-plane/tests/integration/guest_activation_bound.rs",
+            "crates/overdrive-control-plane/tests/integration/nested_virtualization_admission.rs",
+            "crates/overdrive-control-plane/tests/integration/node_configuration.rs",
+            "crates/overdrive-cli/tests/integration/serve_probe_refusal.rs",
+            "crates/overdrive-cli/tests/integration/volume_boot_probe.rs",
+            "crates/overdrive-cli/tests/integration/nested_virtualization_restart.rs",
+            "crates/overdrive-cli/tests/integration/guest_activation_bound.rs",
+            "crates/overdrive-cli/tests/integration/nested_virtualization_admission.rs",
+            "crates/overdrive-cli/tests/integration/node_configuration.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "02-02"
+          ],
+          "effort_hours": 12
+        },
+        {
+          "id": "03-02",
+          "name": "Move the tunnel refusals to the control plane, rewrite walking_skeleton and workload_restart as CLI tests, add the refusal-stdout test",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "03-b",
+          "description": "DISTILL 03-b, executor nw-acceptance-designer. File 7 operator_tunnel_refusals: the four tests move whole to crates/overdrive-control-plane/tests/integration/operator_tunnel_refusals.rs (status, error, message, field via a plain reqwest GET with the upgrade headers, CA pinned through add_root_certificate plus the operator identity, never danger_accept_invalid_certs); the CLI half is the new acceptance/tunnel_cli_surface.rs::a_scripted_tunnel_refusal_prints_nothing_to_stdout (scripted 404 and 409 give CliError::Tunnel{Refused} with the message verbatim and empty stdout; GREEN on arrival, shown RED once with a 101 or 200 answer). File 19 walking_skeleton: stays in the CLI as CLI-S rewrites over scripted bodies (walking_skeleton_ws1_ws2_ws3_post_adr_0020_wire_shape and describe_for_unknown_workload_..._404; D12, D13 and D29 drops) and the config-file persistence test moves to CP trust_triple_survives_shutdown.rs. File 20 workload_restart: three CLI-S rewrites (label preserved from a scripted Restarted or Resumed, output.endpoint equals config, scripted 404 gives HttpStatus{404} and a non-zero cli_error_to_exit_code; D14 drops the three server outcomes). Delete the allowlist entries of files 7, 19 and 20 (21 to 18), the server boots and matching nextest filters.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(operator_tunnel_refusals) | test(trust_triple_survives_shutdown)' exits 0 with the four refusal names plus config_file_remains_on_disk_after_serve_shutdown",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(tunnel_cli_surface) | test(walking_skeleton) | test(workload_restart)' exits 0, including a_scripted_tunnel_refusal_prints_nothing_to_stdout",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_refusals.rs is gone; walking_skeleton.rs and workload_restart.rs boot no server (grep -rln 'run_server\\|run_with_adapters\\|serve::run\\|serve_fixture' over them is empty)",
+            "Allowlist reads 18; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows for files 7, 19, 20 resolve to a destination or to D12-D14, D29; D12, D13, D14, D29 covering tests exist; each test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/operator_tunnel_refusals.rs",
+          "scenario_name": "an_unknown_service_is_refused_naming_it_and_listing_the_declared_services (Slice 03 specification); acceptance::tunnel_cli_surface::a_scripted_tunnel_refusal_prints_nothing_to_stdout",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/operator_tunnel_refusals.rs",
+            "crates/overdrive-control-plane/tests/integration/trust_triple_survives_shutdown.rs",
+            "crates/overdrive-cli/tests/acceptance/tunnel_cli_surface.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_refusals.rs",
+            "crates/overdrive-cli/tests/integration/walking_skeleton.rs",
+            "crates/overdrive-cli/tests/integration/workload_restart.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "03-01"
+          ],
+          "effort_hours": 9
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "name": "Gateway Route surface split across CLI, conformance and control plane (slice 04, allowlist 18 to 17)",
+      "slice_gate": "After 04-01: full suites of overdrive-cli and overdrive-control-plane (--features integration-tests,kvm-tests) and overdrive-system-conformance (--features integration-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "04-01",
+          "name": "Split public_ingress_gateway into CLI scripted tests, conformance gateway-disabled and invalid-id tests and control-plane status wire tests",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "04-a",
+          "description": "DISTILL 04-a, executor nw-acceptance-designer. The nine source tests resolve per the baseline inventory (3 CLI-S whole, 3 splits, 2 CP whole, 1 CONF with a partial drop). CLI-S in crates/overdrive-cli/tests/integration/public_ingress_gateway.rs rewritten against the scripted control plane: both stream modes return DeployResourceOutput::Route in one shot (D15), the three-line render, InvalidSpec for [route] plus [job], an unknown field and a TOML syntax error with the scripted server receiving zero requests, route_deploy_on_a_gateway_disabled_node_maps_409_to_http_status_in_both_stream_modes, a_scripted_status_500_maps_to_http_status, and the operator-client mapping of scripted 201, 409, 400, 200 (D16). New tests/conformance/tests/public_ingress_gateway.rs: the gateway-disabled POST ordering (409 gateway_disabled, valid and unparsable Route, no route or gateway intent key), the invalid-id withdraw on a disabled node (D18), and a_route_post_with_an_invalid_id_answers_400_validation_naming_the_id. New CP gateway_status_wire.rs: the status projection (enabled, configured_address 127.172.0.1:443), the next read recovering after the fault via IssueFaultStore (D17), the issuance-failure body and the disabled fixed body. Delete the allowlist entry (18 to 17) and matching nextest filters.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(public_ingress_gateway)' and cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(gateway_status_wire)' and cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(public_ingress_gateway)' all exit 0 with the part names of 'Split assertion mapping'",
+            "integration/public_ingress_gateway.rs in the CLI boots no server: grep -rln 'run_server\\|run_with_adapters\\|serve::run\\|serve_fixture' over it is empty",
+            "Allowlist reads 17; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows of file 8 (9 tests) resolve to a destination or to D15-D18; the D15-D18 covering tests exist; tests lost 0",
+            "Each moved or converted test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "tests/conformance/tests/public_ingress_gateway.rs",
+          "scenario_name": "route_deploy_on_a_gateway_disabled_node_is_rejected_before_the_spec_is_parsed (Slice 04 specification)",
+          "files_to_modify": [
+            "crates/overdrive-cli/tests/integration/public_ingress_gateway.rs",
+            "crates/overdrive-cli/tests/common/scripted_control_plane.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "tests/conformance/tests/public_ingress_gateway.rs",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/gateway_status_wire.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "03-02"
+          ],
+          "effort_hours": 8
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "name": "VM run and stop: promote the VM helpers, then move vm_stop_restart_and_vmm_death and vm_walking_skeleton (slice 05, allowlist 17 to 15)",
+      "slice_gate": "After 05-03: full suites of overdrive-testing, overdrive-host, overdrive-control-plane and overdrive-cli (--features integration-tests,kvm-tests; host tests need kvm-tests) and overdrive-system-conformance (--features integration-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; grep -n 'fn stage_rootfs_with_extra_binary\\|fn build_spin_binary\\|fn proc_status_ids' over the files 05-01 re-points (vm_walking_skeleton.rs, vm_stop_restart_and_vmm_death.rs, vsock_support.rs, serve_lifetime_fail_stop.rs) empty; conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "05-01",
+          "name": "Promote the VM fixture helpers and process readers into overdrive-testing before file 15 leaves",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "05-a",
+          "description": "DISTILL 05-a, executor nw-acceptance-designer. Test-support only. Extend crates/overdrive-testing/src/vm_fixture.rs with stage_rootfs_with_extra_binary[ies], build_spin_binary, build_static_binary, seal_packet_socket and PACKET_SOCKET_SEAL_SETTLE; add module vmm_process (proc_status_ids, proc_limit, proc_cmdline_args, thread_seccomp_mode, thread_names, find_cloud_hypervisor_pid, hypervisor_argv_for_alloc, vsock_cid, process_alive, wait_process_gone, no_cloud_hypervisor_process_running). Bodies are the five CLI duplicates lifted verbatim (where a copy differs, the vm_walking_skeleton.rs / vsock_support.rs version wins); no new dependency. Re-point the shared_staging_root importers (serve_lifetime_fail_stop, vsock_support) to default_staging_root(). Relocate the CLI-only helpers still imported from file 15 (write_toml, config_path, vm_job_toml, server_tmp_on_staging_root, poll_until_*, TeardownBound; none promoted) into vsock_support.rs, which already imports them and is deleted in slice 09, so no remaining CLI file imports from a file that leaves; every importer of vm_walking_skeleton:: (grep -rn 'vm_walking_skeleton::' crates/overdrive-cli/tests/integration finds vsock_walking_skeleton, vsock_support, vsock_fault_matrix, vsock_density, serve_lifetime_fail_stop, operator_tunnel_teardown, operator_tunnel_support, operator_tunnel_session, operator_tunnel_routing, guest_stack_mtls_egress) is re-pointed to vsock_support.rs in this step. This breaks the vm_walking_skeleton <-> vsock_support cycle. No allowlist change.",
+          "criteria": [
+            "grep -n 'fn stage_rootfs_with_extra_binary\\|fn build_spin_binary\\|fn proc_status_ids' over the four files 05-01 re-points (crates/overdrive-cli/tests/integration/vm_walking_skeleton.rs, vm_stop_restart_and_vmm_death.rs, vsock_support.rs, serve_lifetime_fail_stop.rs) returns nothing; the symbols resolve in crates/overdrive-testing. The private copies in vm_reclamation_tier3.rs, vm_boot_failure_vocabulary.rs and vm_resources_sizing.rs remain until 06-01 and 07-01 delete those files; the whole-crate grep is a 07-01 criterion",
+            "No remaining CLI file imports from a file that leaves: grep -rn 'vm_walking_skeleton::' crates/overdrive-cli/tests returns nothing, and every former importer (vsock_walking_skeleton, vsock_fault_matrix, vsock_density, operator_tunnel_routing, operator_tunnel_session, operator_tunnel_teardown, operator_tunnel_support, guest_stack_mtls_egress, serve_lifetime_fail_stop, vsock_support) takes TeardownBound, write_toml, vm_job_toml and the other relocated helpers from vsock_support.rs",
+            "Every CLI integration test that imported a promoted or relocated helper still passes: cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(vm_walking_skeleton) | test(vm_stop_restart_and_vmm_death) | test(vsock_) | test(operator_tunnel) | test(guest_stack_mtls_egress) | test(serve_lifetime_fail_stop)' exits 0",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests exits 0 and clippy -D warnings on overdrive-testing and overdrive-cli is clean",
+            "Allowlist unchanged at 17; placement-lint, conformance-lint and dst-lint exit 0"
+          ],
+          "test_file": "crates/overdrive-testing/src/vmm_process.rs",
+          "scenario_name": "Slice 05 specification: Given (before file 15 leaves) vm_fixture carries the promoted helpers and overdrive-testing::vmm_process the /proc readers",
+          "files_to_modify": [
+            "crates/overdrive-testing/src/vm_fixture.rs",
+            "crates/overdrive-testing/src/vmm_process.rs",
+            "crates/overdrive-testing/src/lib.rs",
+            "crates/overdrive-cli/tests/integration/vm_walking_skeleton.rs",
+            "crates/overdrive-cli/tests/integration/vm_stop_restart_and_vmm_death.rs",
+            "crates/overdrive-cli/tests/integration/vsock_support.rs",
+            "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs",
+            "crates/overdrive-cli/tests/integration/vsock_walking_skeleton.rs",
+            "crates/overdrive-cli/tests/integration/vsock_fault_matrix.rs",
+            "crates/overdrive-cli/tests/integration/vsock_density.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_support.rs",
+            "crates/overdrive-cli/tests/integration/guest_stack_mtls_egress.rs"
+          ],
+          "depends_on": [
+            "04-01"
+          ],
+          "effort_hours": 8
+        },
+        {
+          "id": "05-02",
+          "name": "Move vm_stop_restart_and_vmm_death to conformance, host, control plane and the CLI render test",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "05-b",
+          "description": "DISTILL 05-b, executor nw-acceptance-designer. File 14 (15 tests): 9 move to tests/conformance/tests/vm_stop_restart_and_vmm_death.rs with the in-file GuestControlVmm, GuestControlBeacon, GuestControlScript and LifecycleTraceLayer doubles injected through NodeAdapters.vm.vmm/.beacon (profile nested-launch-rustc); 4 (hypervisor_runs_bounded_nonroot_and_landlock_confined, confinement_ruleset_follows_declared_rootfs_path_not_a_hardcoded_dir, vm_landlock_rules_are_exactly_the_exclusive_run_dir_write, confined_deploy_leaves_operator_kernel_and_rootfs_mode_and_bytes_unchanged) to crates/overdrive-host/tests/integration/vmm_launch_confinement.rs (kvm-tests, VmFixture and vmm_process readers); host_that_cannot_confine_refuses_the_workload_and_never_starts_unconfined to CP vm_start_failure_classification.rs (a new file created in this step; SimVmm injects ConfinementUnavailable(Landlock); row Failed with VmConfinementUnavailable{Landlock}); confinement_adds_no_new_operator_surface to CLI-S acceptance/render_workload_describe.rs (D25 drops the completion assertion). Delete the CLI source, mod line, allowlist entry (17 to 16) and matching nextest filters.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(vm_stop_restart_and_vmm_death)' lists and passes the 9 conformance tests under their names; cargo xtask metal run -- cargo nextest run -p overdrive-host --features integration-tests,kvm-tests -E 'test(vmm_launch_confinement)' passes the 4 host tests; the CP and CLI-S parts pass in their packages",
+            "crates/overdrive-cli/tests/integration/vm_stop_restart_and_vmm_death.rs and its mod line are gone",
+            "Allowlist reads 16; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows of file 14 (15 tests) resolve to a destination or D25; tests lost 0",
+            "Each moved test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "tests/conformance/tests/vm_stop_restart_and_vmm_death.rs",
+          "scenario_name": "operator_stop_is_terminated_and_consumes_no_restart_budget (Slice 05 specification)",
+          "files_to_modify": [
+            "tests/conformance/tests/vm_stop_restart_and_vmm_death.rs",
+            "crates/overdrive-host/tests/integration.rs",
+            "crates/overdrive-host/tests/integration/vmm_launch_confinement.rs",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/vm_start_failure_classification.rs (create)",
+            "crates/overdrive-cli/tests/acceptance/render_workload_describe.rs",
+            "crates/overdrive-cli/tests/integration/vm_stop_restart_and_vmm_death.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "05-01"
+          ],
+          "effort_hours": 12
+        },
+        {
+          "id": "05-03",
+          "name": "Move vm_walking_skeleton to conformance, host, control plane and a CLI scripted test",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "05-c",
+          "description": "DISTILL 05-c, executor nw-acceptance-designer. File 15 (14 tests): 9 move to tests/conformance/tests/vm_walking_skeleton.rs (profile nested-launch-rustc; the Sim-dataplane variants keep the real dataplane per V8); every_cloud_hypervisor_thread_carries_the_launch_filter_under_its_own_filters to crates/overdrive-host/tests/integration/vmm_launch_seccomp.rs (kvm-tests); the three composition tests (vm_absent_boots_node_with_no_vm_entry_and_classifies_deploy_naming_capability, vm_capability_flag_probe_failure_injected_via_vmm_override_refuses_boot, vm_non_reflink_staging_directory_refuses_boot_via_executed_ficlone) to CP vm_driver_composition_refusals.rs (a new file created in this step; #[serial(env)] for the PATH edit, the third kvm-tests); vm_workload_deploys_through_the_same_verb_as_a_process_workload stays in the CLI as the one CLI-S test of integration/vm_walking_skeleton.rs over the scripted plane (D27). The file's server-booting content, its allowlist entry (16 to 15) and matching nextest filters are removed. DESIGN V9 resolved by DISTILL: the CLI wrapper adds no VM, probe or Landlock wording, so the composition wording is asserted on the typed ControlPlaneError Display.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(vm_walking_skeleton)' passes the 9 conformance tests; the host, CP and CLI-S parts pass in their packages (cargo xtask metal run -- cargo nextest run -p overdrive-host --features integration-tests,kvm-tests -E 'test(vmm_launch_seccomp)' and -p overdrive-control-plane -E 'test(vm_driver_composition_refusals)' and -p overdrive-cli -E 'test(vm_walking_skeleton)')",
+            "crates/overdrive-cli/tests/integration/vm_walking_skeleton.rs holds only the scripted deploy test and boots no server (grep -rln 'run_server\\|run_with_adapters\\|serve::run\\|serve_fixture' over it is empty)",
+            "Allowlist reads 15; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows of file 15 (14 tests) resolve to a destination or D27; tests lost 0",
+            "Each moved test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "tests/conformance/tests/vm_walking_skeleton.rs",
+          "scenario_name": "vm_workload_runs_to_completion_and_exit_code_reaches_operator (Slice 05 specification)",
+          "files_to_modify": [
+            "tests/conformance/tests/vm_walking_skeleton.rs",
+            "crates/overdrive-host/tests/integration.rs",
+            "crates/overdrive-host/tests/integration/vmm_launch_seccomp.rs",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/vm_driver_composition_refusals.rs (create)",
+            "crates/overdrive-cli/tests/integration/vm_walking_skeleton.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "05-02"
+          ],
+          "effort_hours": 12
+        }
+      ]
+    },
+    {
+      "id": "06",
+      "name": "VM reclaim: vm_reclamation_tier3 becomes the conformance vm_reclamation suite (slice 06, allowlist 15 to 14)",
+      "slice_gate": "After 06-01: full suites of overdrive-system-conformance (--features integration-tests) and overdrive-cli (--features integration-tests,kvm-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "06-01",
+          "name": "Move the eleven reclamation tests to tests/conformance/tests/vm_reclamation.rs",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "06-a",
+          "description": "DISTILL 06-a, executor nw-acceptance-designer. File 13 vm_reclamation_tier3.rs (11 tests, S6) moves whole to tests/conformance/tests/vm_reclamation.rs (the one stem rename; test names unchanged, profile nested-launch-rustc). The unclean shutdown is GuestWorld::kill, the reboot GuestWorld::reboot, rows are read with PublicApi::alloc_status. Delete the CLI source, mod line, allowlist entry (15 to 14) and the nextest filter naming it.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(vm_reclamation)' passes the 11 tests under their original names",
+            "crates/overdrive-cli/tests/integration/vm_reclamation_tier3.rs is gone and its mod line removed",
+            "Allowlist reads 14; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows of file 13 (11 tests) resolve to the conformance destination; tests lost 0; each test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "tests/conformance/tests/vm_reclamation.rs",
+          "scenario_name": "restart_under_the_production_composition_reclaims_a_surviving_vm_before_serving (Slice 06 specification)",
+          "files_to_modify": [
+            "tests/conformance/tests/vm_reclamation.rs",
+            "crates/overdrive-cli/tests/integration/vm_reclamation_tier3.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "05-03"
+          ],
+          "effort_hours": 6
+        }
+      ]
+    },
+    {
+      "id": "07",
+      "name": "VM boot failures, sizing and volumes: three files to conformance, control plane and a CLI render table (slice 07, allowlist 14 to 11)",
+      "slice_gate": "After 07-01: full suites of overdrive-control-plane and overdrive-cli (--features integration-tests,kvm-tests) and overdrive-system-conformance (--features integration-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; grep -rn 'fn stage_rootfs_with_extra_binary\\|fn build_spin_binary\\|fn proc_status_ids' crates/overdrive-cli empty; conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "07-01",
+          "name": "Move vm_boot_failure_vocabulary, vm_resources_sizing and volume_survives with the describe render table test",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "07-a",
+          "description": "DISTILL 07-a, executor nw-acceptance-designer. File 31 vm_boot_failure_vocabulary: 8 tests to tests/conformance/tests/vm_boot_failure_vocabulary.rs (typed reason plus assert_no_allocation_scoped_vm_residue; the render halves leave), the RED scaffold scheduled_vm_workload_reaches_running_when_its_first_firing_becomes_due moves with #[should_panic(expected = \"RED scaffold\")] and #[overdrive_test(guest = \"cgroup-default\")] unchanged (AC4.4); unmapped_start_failure_reads_as_unclassified_and_preserves_its_verbatim_cause and absent_vm_capability_names_what_is_missing_not_an_internal_platform_error to CP vm_start_failure_classification.rs and vm_driver_composition_refusals.rs; one table-driven CLI-S test acceptance/render_workload_describe.rs::workload_describe_names_each_vm_boot_failure_cause over eight constructed causes (VmRootfsNotFound, VmHypervisorAbsent, VmBootDeadlineExceeded, VmGuestExitUnreported, VmKernelFormatUnsupported, VmConfinementUnavailable{UidDrop}, and the two DriverInternalError renders) with the contains-human_readable-and-verbatim-detail oracle; D21 drops the VmKernelNotFound row. File 33 vm_resources_sizing (4 tests) to conformance (D26 drops the Memory: render line). File 34 volume_survives (9 tests, profile volume-pool, the real volume pool from NodeAdapters::host, kill_serve_owner becomes GuestWorld::kill, D23 drops the volume-line render). Delete the three sources, mod lines, three allowlist entries (14 to 11) and matching nextest filters.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(vm_boot_failure_vocabulary) | test(vm_resources_sizing) | test(volume_survives)' passes under original names with the RED scaffold still pending (should_panic) and listed",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(workload_describe_names_each_vm_boot_failure_cause)' and -p overdrive-control-plane -E 'test(vm_start_failure_classification) | test(vm_driver_composition_refusals)' exit 0",
+            "crates/overdrive-cli/tests/integration/{vm_boot_failure_vocabulary,vm_resources_sizing,volume_survives}.rs are gone with their mod lines",
+            "Allowlist reads 11; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows of files 31, 33, 34 (24 tests) resolve to a destination or D21, D23, D26; tests lost 0; each moved test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section",
+            "No private copy of the promoted helpers remains anywhere in the CLI: grep -rn 'fn stage_rootfs_with_extra_binary\\|fn build_spin_binary\\|fn proc_status_ids' crates/overdrive-cli returns nothing (the copies in vm_boot_failure_vocabulary.rs and vm_resources_sizing.rs leave with their files here; the vm_reclamation_tier3.rs copies left in 06-01)"
+          ],
+          "test_file": "tests/conformance/tests/vm_boot_failure_vocabulary.rs",
+          "scenario_name": "workload_describe_names_each_vm_boot_failure_cause (Slice 07 specification, CLI-S table); conformance vm_boot_failure_vocabulary, vm_resources_sizing, volume_survives",
+          "files_to_modify": [
+            "tests/conformance/tests/vm_boot_failure_vocabulary.rs",
+            "tests/conformance/tests/vm_resources_sizing.rs",
+            "tests/conformance/tests/volume_survives.rs",
+            "crates/overdrive-control-plane/tests/integration/vm_start_failure_classification.rs",
+            "crates/overdrive-control-plane/tests/integration/vm_driver_composition_refusals.rs",
+            "crates/overdrive-cli/tests/acceptance/render_workload_describe.rs",
+            "crates/overdrive-cli/tests/integration/vm_boot_failure_vocabulary.rs",
+            "crates/overdrive-cli/tests/integration/vm_resources_sizing.rs",
+            "crates/overdrive-cli/tests/integration/volume_survives.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "06-01"
+          ],
+          "effort_hours": 14
+        }
+      ]
+    },
+    {
+      "id": "08",
+      "name": "Vsock and guest stack: five files leave, the serve-lifetime seam lands, the Kill path is deleted, the density benchmark family (slice 08, allowlist 11 to 6)",
+      "slice_gate": "After 08-04: full suites of overdrive-control-plane and overdrive-cli (--features integration-tests,kvm-tests), overdrive-system-conformance and overdrive-bench-families (--features integration-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates, conformance-lint clean; grep -rn 'ServeSignal::Kill\\|ServeExit::Killed\\|kill_for_test\\|kill_serve' crates/overdrive-cli empty (overdrive_control_plane::ServerHandle::kill_for_test stays); conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "08-01",
+          "name": "Move vsock fault matrix, density at 3 VMs, vsock walking skeleton and guest_stack_mtls_egress; add the real-nft fail-stop control-plane test",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "08-a",
+          "description": "DISTILL 08-a, executor nw-acceptance-designer. Move file 17 vsock_fault_matrix (5 tests, profile nested; the 1,100-socket UDP churn and 10 s plateau stay), file 35 vsock_density (2 tests re-parameterised to 3 VMs under nested, names kept, the 64-VM point leaves for the benchmark), file 36 vsock_walking_skeleton (whole; assert_exact_operator_stopped_service_lifecycle_delta moves with guest_stack_mtls_egress into the conformance helper module) and file 22 guest_stack_mtls_egress (the_same_guest_reaches_a_non_mesh_destination_in_the_clear, operator_exit_78_after_ready_is_an_ordinary_result and the_operator_sees_the_microvm_workloads_own_mesh_address_not_its_transit_hop with D24; four decoder tests in tests/conformance/src/wire_capture.rs cfg(test) with proptest case count unchanged; early_observation_failure_awaits_every_cleanup_owner_before_reporting in tests/conformance/src/guest_stack.rs as a pure harness test over scripted cleanup futures; D28 drops the tautological accounting test). Add overdrive_test_default!(host_pure) to tests/conformance/src/lib.rs, and libc, proptest (dev) and x509-parser (if the moved V6SpiffeVerifier needs it) to tests/conformance/Cargo.toml (no overdrive-netlink, no kvm-tests, no serial_test, no overdrive-cli). New control-plane test shared_network_fail_stop_real_nft.rs: the_real_nft_loss_reaches_the_shutdown_request_within_the_deadline and the repaired-loss server halves (RecoveryDeadlineExceeded plus IpRules on ServerHandle::shutdown_requested(), restored program identity). Delete kill_serve_owner (serve_lifetime_support.rs) and Lane::kill_serve (vsock_support.rs): their only callers have left. Delete the four sources, mod lines, four allowlist entries (11 to 7) and matching nextest filters; per-binary slow-timeout entries derived from stated bounds.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(vsock_fault_matrix) | test(vsock_density) | test(vsock_walking_skeleton) | test(guest_stack_mtls_egress) | test(wire_capture) | test(guest_stack)' passes; vsock_density runs at 3 VMs with unique workload_addr and CIDs, serve-down dial refused before and after kill, reboot reclaims and re-places the CID set",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(shared_network_fail_stop_real_nft)' passes on native Metal",
+            "crates/overdrive-cli/tests/integration/{vsock_fault_matrix,vsock_density,vsock_walking_skeleton,guest_stack_mtls_egress}.rs are gone; kill_serve_owner and Lane::kill_serve no longer exist",
+            "Allowlist reads 7; placement-lint, conformance-lint and dst-lint exit 0; cargo tree -p overdrive-system-conformance shows no overdrive-cli and no overdrive-netlink",
+            "Baseline rows of files 17, 35, 36, 22 (17 tests) resolve to a destination, the CP real-nft test or D24, D28; tests lost 0; each moved test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "tests/conformance/tests/vsock_fault_matrix.rs",
+          "scenario_name": "the_serve_owners_death_resets_every_far_end_and_the_next_boot_reclaims_the_vm (Slice 08 specification)",
+          "files_to_modify": [
+            "tests/conformance/tests/vsock_fault_matrix.rs",
+            "tests/conformance/tests/vsock_density.rs",
+            "tests/conformance/tests/vsock_walking_skeleton.rs",
+            "tests/conformance/tests/guest_stack_mtls_egress.rs",
+            "tests/conformance/src/wire_capture.rs",
+            "tests/conformance/src/guest_stack.rs",
+            "tests/conformance/src/lib.rs",
+            "tests/conformance/Cargo.toml",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/shared_network_fail_stop_real_nft.rs",
+            "crates/overdrive-cli/tests/integration/vsock_fault_matrix.rs",
+            "crates/overdrive-cli/tests/integration/vsock_density.rs",
+            "crates/overdrive-cli/tests/integration/vsock_walking_skeleton.rs",
+            "crates/overdrive-cli/tests/integration/guest_stack_mtls_egress.rs",
+            "crates/overdrive-cli/tests/integration/serve_lifetime_support.rs",
+            "crates/overdrive-cli/tests/integration/vsock_support.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "07-01"
+          ],
+          "effort_hours": 16
+        },
+        {
+          "id": "08-02",
+          "name": "Parameterise the serve lifetime owner over the handle's two operations and delete the Kill path",
+          "executor": "nw-software-crafter",
+          "distill_step": "08-b",
+          "description": "DISTILL 08-b, executor nw-software-crafter (production code only; the crafter writes no test body). Implement the approved Gap 1 resolution in crates/overdrive-cli/src/commands/serve_lifetime.rs: ServeLifetime::run keeps its public signature and delegates to a private (non-pub) run_with that takes the handle by value, an async operation borrowing it mutably (ServeHandle::shutdown_requested) and an async operation consuming it (ServeHandle::shutdown); the select and the fail_stop / stop bodies are unchanged and take the same two operations. Internal shape (async closures over a lending borrow, or a private generic inner function) is the crafter's call. P6: the pre-authored CLI-U bodies of the next step call run_with(handle, requested, shutdown) with method paths against R: AsyncFnMut(&mut H) -> ServeShutdownRequest and D: AsyncFnOnce(H) -> Result<(), CliError> (pinned in feature-delta.md 'Spec-only: serve lifetime'); the designer adjusts one call line per test if the private shape differs, so the crafter prefers this shape. In ONE commit also delete ServeSignal::Kill and its as_str arm, ServeExit::Killed and its exit_code arm (137), the Kill arm of stop, and ServeHandle::kill_for_test (serve.rs). Precondition: grep -rn 'ServeSignal::Kill\\|ServeExit::Killed\\|kill_for_test\\|kill_serve' crates/overdrive-cli shows production uses only (kill_serve_owner and Lane::kill_serve left in the previous step). No public item changes, no cfg on production code, no new trait named in the crate API; OsServeSignals and FAIL_STOP_OUTER_BOUND are unchanged; overdrive_control_plane::ServerHandle::kill_for_test stays. Do not add or edit a test.",
+          "criteria": [
+            "grep -rn 'ServeSignal::Kill\\|ServeExit::Killed\\|kill_for_test\\|kill_serve' crates/overdrive-cli returns nothing; overdrive_control_plane::ServerHandle::kill_for_test is still present",
+            "The existing serve_lifetime_fail_stop tests (the four CLI integration tests still in tree) pass unchanged via cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(serve_lifetime_fail_stop)'",
+            "The public API of overdrive-cli is unchanged except for the four deleted items: cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests exits 0 and clippy -D warnings on overdrive-cli is clean",
+            "dst-lint and placement-lint exit 0; the allowlist is unchanged at 7"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs",
+          "scenario_name": "Slice 08 ownership split, step 08-b: run_with and the Kill-path deletion (guarded by the existing serve_lifetime_fail_stop tests)",
+          "files_to_modify": [
+            "crates/overdrive-cli/src/commands/serve_lifetime.rs",
+            "crates/overdrive-cli/src/commands/serve.rs"
+          ],
+          "depends_on": [
+            "08-01"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "08-03",
+          "name": "Paste the three serve lifetime CLI-U tests over the seam and delete serve_lifetime_fail_stop and its support module",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "08-c",
+          "description": "DISTILL 08-c, executor nw-acceptance-designer. Move the doubles into a #[cfg(test)] module of crates/overdrive-cli/src/commands/serve_lifetime.rs and paste the three authored CLI-U bodies from feature-delta.md 'Spec-only: serve lifetime over run_with' (compile fix-ups listed under 'Compile risks' are the designer's, never a change of assertion): a_shared_network_fail_stop_wins_over_a_ready_interrupt_and_exits_status_one, a_shared_network_fail_stop_shutdown_is_abandoned_when_the_ten_second_bound_elapses and an_operator_interrupt_stops_a_healthy_serve_with_status_zero (holds the lifetime pending through an interval before the SIGINT, carries D30's two verdicts: no bound armed while waiting, later SIGINT exits 0). If the crafter's private run_with shape differs from the P6 call shape, edit one call line per test. Delete integration/serve_lifetime_fail_stop.rs (file 30, its server halves already live in the control plane from the previous slice step) and serve_lifetime_support.rs (its last importer leaves in this commit), their mod lines, the allowlist entry (7 to 6) and the matching nextest filters. Each of the three tests is shown RED once with its stimulus withheld, then GREEN.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(a_shared_network_fail_stop_wins_over_a_ready_interrupt_and_exits_status_one) | test(a_shared_network_fail_stop_shutdown_is_abandoned_when_the_ten_second_bound_elapses) | test(an_operator_interrupt_stops_a_healthy_serve_with_status_zero)' passes 3 of 3 in the default lane, with no server started",
+            "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs and serve_lifetime_support.rs are gone; no file under crates/overdrive-cli/tests imports serve_lifetime_support",
+            "Allowlist reads 6; placement-lint, conformance-lint and dst-lint exit 0",
+            "Baseline rows of file 30 (4 tests) resolve to a CLI-U test, the CP shared_network_fail_stop_real_nft test or D30; tests lost 0",
+            "Placement is the crate default host_pure; no sleep is armed by the interrupt test while waiting and the 10 s bound is armed exactly once in the fail-stop tests, observed on the injected clock",
+            "Each of the three tests is shown RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "crates/overdrive-cli/src/commands/serve_lifetime.rs",
+          "scenario_name": "an_operator_interrupt_stops_a_healthy_serve_with_status_zero (Spec-only: serve lifetime over run_with)",
+          "files_to_modify": [
+            "crates/overdrive-cli/src/commands/serve_lifetime.rs",
+            "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs",
+            "crates/overdrive-cli/tests/integration/serve_lifetime_support.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "08-02"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "08-04",
+          "name": "Add the vsock-density benchmark family over shared vm-lifecycle helpers and its catalogue row",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "08-d",
+          "description": "DISTILL 08-d, executor nw-acceptance-designer. Benchmark family per OQ-5 and user rulings P3 (a) and A5: crates/overdrive-bench-families/src/families/vsock_density.rs modelled on families/vm_lifecycle.rs with #[overdrive_bench(family = \"vsock-density\", substrate = native, arms = [\"attachments\"], replicates = 12, ...)] on one fn vsock_density_attachments(rep: &mut Replicate) -> Result<(), ReplicateFailure>; one profile attachments-64; one metric last_deploy_to_last_round_trip_ns; a replicate whose observed distinct attachments differ from 64 returns a ReplicateFailure (recorded and counted, never zero-filled); per-replicate timeout 600 s; smoke(guest = \"cgroup-default\", profile = \"nested\") generates the one-replicate nextest smoke test; no gate and no baseline. P3 (a): extract the helpers vm-lifecycle and vsock-density share (image, trace, serve boot, ~700 lines of private helpers) into one pub(crate) module used by both families, editing the existing family without changing its measured behaviour; the bench crate cannot depend on tests/conformance. One pub mod line in src/lib.rs and a row with the five columns in benchmarks/catalogue.md. The benchmark is run by the user on exclusive native admission (cargo xtask metal run --benchmark vsock-density), never by this step.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-bench-families --features integration-tests -E 'test(vsock_density)' passes the generated smoke replicate in a nested guest within the family's 600 s bound",
+            "V10 recorded: the smoke replicate's measured wall time and whether it fits the nextest budget are written to deliver/validation-budget.md; if it does not fit, the step stops and surfaces it to the user (a smoke at 64 VMs is a cohort in a test lane), it does not cut the count or raise a timeout",
+            "The existing vm-lifecycle family's tests pass unchanged after the helper extraction (cargo xtask metal run -- cargo nextest run -p overdrive-bench-families --features integration-tests -E 'test(vm_lifecycle)')",
+            "benchmarks/catalogue.md carries a vsock-density row with the five columns; cargo xtask metal run -- cargo xtask conformance-lint and placement-lint exit 0; clippy -D warnings on overdrive-bench-families is clean"
+          ],
+          "test_file": "crates/overdrive-bench-families/src/families/vsock_density.rs",
+          "scenario_name": "Slice 08: vsock-density benchmark family smoke replicate (feature-delta.md 'OQ-5: vsock_density split' and 'Contract only: the vsock-density benchmark family')",
+          "files_to_modify": [
+            "crates/overdrive-bench-families/src/families/vsock_density.rs",
+            "crates/overdrive-bench-families/src/families/vm_lifecycle.rs",
+            "crates/overdrive-bench-families/src/lib.rs",
+            "benchmarks/catalogue.md",
+            "docs/feature/cli-tests-own-cli-surface/deliver/validation-budget.md"
+          ],
+          "depends_on": [
+            "08-03"
+          ],
+          "effort_hours": 10
+        }
+      ]
+    },
+    {
+      "id": "09",
+      "name": "Operator tunnel and fixture retirement: the scripted upgrade route, the raw upgrade client, allowlist to zero (slice 09, allowlist 6 to 0)",
+      "slice_gate": "After 09-02: full suites of overdrive-system-conformance (--features integration-tests) and overdrive-cli (--features integration-tests,kvm-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; grep -rn 'overdrive_cli::commands' tests/conformance empty; no CLI test starts the server; conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "09-01",
+          "name": "Add the scripted upgrade route, the three scripted tunnel tests and the conformance UpgradeClient",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "09-a",
+          "description": "DISTILL 09-a, executor nw-acceptance-designer. Land before files 27 and 29 are deleted so the CLI's stdin-to-frame translation and the ConnectionLost mapping are never untested at any commit. Extend crates/overdrive-cli/tests/common/scripted_control_plane.rs with Answer::Upgrade(UpgradeScript::{SendThenEnd, EndAfterHalfClose, DropAfter101}) and client_tunnel_frames() (Addition A1). V6 (validation item, read it first): the helper answers an HTTP/1 upgrade over rustls through the same axum-server stack; if axum-server cannot, it uses a raw tokio-rustls listener (the helper's pinned capability is unchanged, the file still spells no ServerConfig). If V6 forces a raw listener, user ruling P1 applies: the in-crate tokio::io::duplex alternative is then the cheaper cover and is surfaced to the user rather than silently chosen. In acceptance/tunnel_cli_surface.rs add the three scripted tests (two A2 pump tests: end of stdin is sent as HALF_CLOSE, stdin and stdout pumps are independent; and a_scripted_upgrade_then_drop_maps_to_connection_lost with empty stdout), each shown RED once with its stimulus withheld. New tests/conformance/src/tunnel_client.rs: UpgradeClient::from_trust_config(&Path), open(workload, port, alloc: Option<&AllocationId>) -> Result<TunnelSession, Refusal>, TunnelSession writer (send_data chunked at 64 KiB, half_close) and reader next_frame() -> Option<TunnelFrame> (None is EOF with no END, END is Some(TunnelFrame::End)), dropping the session is the vanished operator; reqwest http1_only with the CA pinned (V5). No allowlist change.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(tunnel_cli_surface)' passes the three scripted tunnel tests plus the refusal-stdout test from slice 03, host_pure, with no server",
+            "V6 resolved and recorded in deliver/validation-budget.md: axum-server upgrade route works, or the raw tokio-rustls listener is used (and P1 surfaced to the user); the helper file passes placement-lint",
+            "cargo xtask metal run -- cargo check -p overdrive-system-conformance --all-targets --features integration-tests exits 0 with tunnel_client.rs present; cargo tree -p overdrive-system-conformance shows no overdrive-cli",
+            "Allowlist unchanged at 6; placement-lint, conformance-lint and dst-lint exit 0",
+            "Each of the three scripted tunnel tests is shown RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "crates/overdrive-cli/tests/acceptance/tunnel_cli_surface.rs",
+          "scenario_name": "a_scripted_upgrade_then_drop_maps_to_connection_lost (Spec-only: scripted tunnel tests)",
+          "files_to_modify": [
+            "crates/overdrive-cli/tests/common/scripted_control_plane.rs",
+            "crates/overdrive-cli/tests/acceptance/tunnel_cli_surface.rs",
+            "tests/conformance/src/tunnel_client.rs",
+            "tests/conformance/src/lib.rs",
+            "tests/conformance/Cargo.toml",
+            "docs/feature/cli-tests-own-cli-surface/deliver/validation-budget.md",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "08-04"
+          ],
+          "effort_hours": 10
+        },
+        {
+          "id": "09-02",
+          "name": "Move the three operator tunnel suites to conformance and delete the CLI fixtures; allowlist reaches zero",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "09-b",
+          "description": "DISTILL 09-b, executor nw-acceptance-designer. Move file 26 operator_tunnel_routing (6 tests), file 27 operator_tunnel_session (7 tests, 16 MiB each way stays; the raw client sends explicit HALF_CLOSE) and file 29 operator_tunnel_teardown (6 tests, the 1 GiB ceiling stays; D19 drops the pinned AllocationEnded text) to tests/conformance/tests/ through UpgradeClient, profile nested; the_six_failure_classes_print_six_distinct_messages keeps the five refusal bodies and the mid-session stop ending AllocationEnded (D20 drops its CLI-text half); the stalled-operator teardown test splits: conformance asserts EOF with no END frame and shutdown returns, the CLI half is already a_scripted_upgrade_then_drop_maps_to_connection_lost. Delete the three CLI sources and fixtures serve_fixture.rs (file 9), vsock_support.rs (file 18) and operator_tunnel_support.rs (file 28) with their last importer, their mod lines, the six allowlist entries (6 to 0) and the matching nextest filters. Per-binary slow-timeout entries from stated bounds; no host-kernel-shared entry.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests -E 'test(operator_tunnel_routing) | test(operator_tunnel_session) | test(operator_tunnel_teardown)' passes 19 of 19 under their original names",
+            "crates/overdrive-cli/tests/integration/{operator_tunnel_routing,operator_tunnel_session,operator_tunnel_teardown,operator_tunnel_support,vsock_support,serve_fixture}.rs are gone; grep -rn 'overdrive_cli::commands' tests/conformance returns nothing",
+            "grep -cE '^    \"crates/overdrive-cli/tests/' over CLI_SERVER_BOOT_ALLOWLIST reads 0; cargo xtask metal run -- cargo xtask placement-lint exits 0 with no cli-test-starts-server and no stale-cli-server-boot-allowlist line; conformance-lint and dst-lint exit 0",
+            "Baseline rows of files 26, 27, 29 (19 tests) resolve to the conformance destination, the CLI scripted tunnel test or D19, D20; tests lost 0",
+            "Each moved test RED once with its stimulus withheld, then GREEN, on native Metal; the Metal run id is recorded in docs/feature/cli-tests-own-cli-surface/distill/red-classification.md under a DELIVER section"
+          ],
+          "test_file": "tests/conformance/tests/operator_tunnel_teardown.rs",
+          "scenario_name": "a_guest_that_closes_first_is_not_reported_as_a_platform_fault (Slice 09 specification)",
+          "files_to_modify": [
+            "tests/conformance/tests/operator_tunnel_routing.rs",
+            "tests/conformance/tests/operator_tunnel_session.rs",
+            "tests/conformance/tests/operator_tunnel_teardown.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_support.rs",
+            "crates/overdrive-cli/tests/integration/vsock_support.rs",
+            "crates/overdrive-cli/tests/integration/serve_fixture.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "xtask/src/placement_lint.rs",
+            ".config/nextest.toml",
+            "docs/feature/cli-tests-own-cli-surface/distill/red-classification.md"
+          ],
+          "depends_on": [
+            "09-01"
+          ],
+          "effort_hours": 12
+        }
+      ]
+    },
+    {
+      "id": "10",
+      "name": "Close-out: the lint end shape, guidance, Addition A7 re-placement and move, and the K-check accounting (slice 10, allowlist 0)",
+      "slice_gate": "After 10-03 (execution order 10-01, 10-02, 10-03): full suites of overdrive-cli and overdrive-control-plane (--features integration-tests,kvm-tests), xtask and overdrive-system-conformance (--features integration-tests; xtask declares no kvm-tests), each --no-fail-fast on metal, activation-check lane, workspace check and clippy -D warnings, doctests of touched crates; cargo xtask metal run -- cargo nextest run -p xtask -E 'test(placement_lint)' passes including the workspace guard in its end shape; final conformance wall time appended to deliver/validation-budget.md; five-lens review round.",
+      "steps": [
+        {
+          "id": "10-01",
+          "name": "Re-place workload_describe as host_pure and move guest_end_observed_real_vmm to the control plane (Addition A7)",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "10-b",
+          "description": "DISTILL 10-b, executor nw-acceptance-designer. An independent commit (no dependency on 10-02 for its own correctness); it is ordered BEFORE 10-02 because 10-02 prunes the CLI dev-dependencies and kvm-tests = [] feature that this step's two files still need until they move (design: 'the A7 re-placement and move land before the dev-dependency and kvm-tests = [] pruning'). The 27 #[overdrive_test(guest = \"cgroup-default\")] declarations of crates/overdrive-cli/tests/integration/workload_describe.rs (two in the nested module capacity_wait_empty_state) become #[overdrive_test(host_pure)]; names and bodies unchanged; a file-level placement! does not reach the nested module so each declaration is edited. Move guest_end_observed_real_vmm.rs and guest_end_observed_real_vmm/facts.rs to crates/overdrive-control-plane/tests/integration/ (name the_end_of_a_real_vmm_carries_the_kill_that_ended_it_while_the_exit_gate_is_still_closed kept; gate integration-tests + kvm-tests already declared, no Cargo change; placement guest = cgroup-default, profile = nested-launch unchanged), with the mod line, and any nextest filter naming it. The lower-tier sibling acceptance::vm_driver_end_observed stays in overdrive-worker.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest list -p overdrive-cli --features integration-tests -E 'binary(integration) & test(workload_describe)' names 27 tests and grep -c 'guest = \"cgroup-default\"' crates/overdrive-cli/tests/integration/workload_describe.rs is 0; the 27 pass on native Metal host_pure",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(guest_end_observed_real_vmm)' passes under its original name; grep -rn guest_end_observed crates/overdrive-cli returns nothing and 'mod guest_end_observed_real_vmm;' is removed from the CLI integration.rs",
+            "placement-lint, conformance-lint and dst-lint exit 0; the 28 A7 rows of baseline-inventory.md 'Outside the 174' resolve; tests lost 0, tests added 0"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/guest_end_observed_real_vmm/facts.rs",
+          "scenario_name": "the_end_of_a_real_vmm_carries_the_kill_that_ended_it_while_the_exit_gate_is_still_closed (Addition A7)",
+          "files_to_modify": [
+            "crates/overdrive-cli/tests/integration/workload_describe.rs",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm.rs",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm/facts.rs",
+            "crates/overdrive-cli/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration.rs",
+            "crates/overdrive-control-plane/tests/integration/guest_end_observed_real_vmm.rs",
+            "crates/overdrive-control-plane/tests/integration/guest_end_observed_real_vmm/facts.rs",
+            ".config/nextest.toml"
+          ],
+          "depends_on": [
+            "09-02"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "10-02",
+          "name": "Delete the allowlist, rule and tests; land the end-shape lint tests, guidance edits, nextest catch-all and dev-dependency pruning in one commit",
+          "executor": "nw-software-crafter + nw-acceptance-designer (one commit)",
+          "distill_step": "10-a",
+          "description": "DISTILL 10-a, executors nw-software-crafter AND nw-acceptance-designer, ONE commit, ordering stated: (1) the crafter edits the production items of xtask/src/placement_lint.rs only: remove the allowlist parameter of scan_cli_sources, const CLI_SERVER_BOOT_ALLOWLIST with its doc, the stale-cli-server-boot-allowlist rule with both emit sites and strings, the listed binding and the module-doc bullet; apply guidance edits 1-7 of feature-delta.md 'Guidance edits' (crates/overdrive-cli/CLAUDE.md two sections, .claude/rules/testing.md two places, tests/conformance/CLAUDE.md bullet; after the edit grep -rnE '#428|issues/428' crates/overdrive-cli xtask/src/placement_lint.rs .claude/rules returns nothing describing a pending migration); delete the nextest CLI catch-all package(overdrive-cli) & binary(integration) and any remaining CLI module filters; prune CLI Cargo.toml dev-dependencies and the kvm-tests = [] feature that no CLI test uses (each decided by compile; the A7 re-placement and move of 10-01 must already have landed). (2) The designer then replaces mod tests of placement_lint.rs with the authored end-shape module of 'Spec-only: placement_lint.rs end shape' (six unit tests, two rewritten, and the_workspace_cli_tests_hold_to_the_rule calling scan_cli_sources(&sources) asserting empty findings), BEFORE any cargo check, clippy or nextest run. The two halves are mutually dependent compilation-wise: a cargo check between the two edits is expected to fail and is not a signal; neither half is verified or committed alone; both halves' owned paths go to one des-commit. The crafter does not write, move or edit a test body at any point; the designer does not edit production code.",
+          "criteria": [
+            "cargo xtask metal run -- cargo nextest run -p xtask -E 'test(placement_lint)' passes, including the_workspace_cli_tests_hold_to_the_rule in its end shape (no file under crates/overdrive-cli/tests starts the server), a_file_that_starts_the_server_is_reported_with_the_rule_and_remedy and every_server_boot_surface_is_detected",
+            "grep -n 'CLI_SERVER_BOOT_ALLOWLIST\\|stale-cli-server-boot-allowlist' xtask/src/placement_lint.rs returns nothing and the three allowlist-only tests and const LISTED are gone",
+            "grep -rnE '#428|issues/428' crates/overdrive-cli xtask/src/placement_lint.rs .claude/rules returns nothing that describes a pending migration (AC7.4); the nextest catch-all 'package(overdrive-cli) & binary(integration)' is absent from .config/nextest.toml",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests exits 0 after the dev-dependency and kvm-tests = [] pruning; clippy -D warnings clean on xtask and overdrive-cli; placement-lint, conformance-lint and dst-lint exit 0",
+            "placement-lint still rejects a CLI test that calls run_server (the existing rejection tests)"
+          ],
+          "test_file": "xtask/src/placement_lint.rs",
+          "scenario_name": "the_workspace_cli_tests_hold_to_the_rule (Spec-only: placement_lint.rs end shape)",
+          "files_to_modify": [
+            "xtask/src/placement_lint.rs",
+            "crates/overdrive-cli/CLAUDE.md",
+            ".claude/rules/testing.md",
+            "tests/conformance/CLAUDE.md",
+            ".config/nextest.toml",
+            "crates/overdrive-cli/Cargo.toml"
+          ],
+          "depends_on": [
+            "10-01"
+          ],
+          "effort_hours": 8
+        },
+        {
+          "id": "10-03",
+          "name": "Run the K1-K5 greps and the baseline accounting check; record the close-out evidence",
+          "executor": "nw-acceptance-designer",
+          "distill_step": "10-c",
+          "description": "DISTILL 10-c, executor nw-acceptance-designer. Run the K1-K5 observables and the accounting check against distill/baseline-inventory.md (the 174 and its 'Outside the 174' section) and record the result in deliver/close-out-accounting.md plus the final wall-time figure in deliver/validation-budget.md. K3 reads 0 over the 33 test-bearing files of the 36, the two off-list server-booting files and the two A7 files (no CLI test file carries a guest placement or starts the server). Every baseline row resolves to its named destination in cargo nextest list of the destination package or to its drop id (D1-D30); tests lost 0. Any gap is surfaced to the user, not patched in this step.",
+          "criteria": [
+            "Every one of the 174 baseline rows and the 28 A7 rows resolves to a destination in cargo xtask metal run -- cargo nextest list -p <pkg> of the destination package, with --features integration-tests,kvm-tests for overdrive-cli, overdrive-control-plane, overdrive-host and overdrive-testing and --features integration-tests alone for overdrive-system-conformance, overdrive-bench-families and xtask, or to a drop id D1-D30; the unmapped count is 0 and tests lost is 0",
+            "K3: grep -rln 'guest = \"cgroup-default\"' crates/overdrive-cli/tests returns nothing and cargo xtask metal run -- cargo xtask placement-lint exits 0 with no cli-test-starts-server",
+            "grep -rn 'run_server\\|run_with_adapters\\|serve::run\\|serve_fixture' crates/overdrive-cli/tests returns nothing; cargo tree -p overdrive-system-conformance | grep overdrive-cli returns nothing",
+            "deliver/close-out-accounting.md and deliver/validation-budget.md record the final figures"
+          ],
+          "test_file": "docs/feature/cli-tests-own-cli-surface/deliver/close-out-accounting.md",
+          "scenario_name": "Slice 10 specification: K1-K5 greps and the accounting check against baseline-inventory.md",
+          "files_to_modify": [
+            "docs/feature/cli-tests-own-cli-surface/deliver/close-out-accounting.md",
+            "docs/feature/cli-tests-own-cli-surface/deliver/validation-budget.md"
+          ],
+          "depends_on": [
+            "10-01",
+            "10-02"
+          ],
+          "effort_hours": 3
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "approved",
+    "reviewer": "nw-acceptance-designer-reviewer (B1,B2,H1-H4 resolved)"
+  }
+}
