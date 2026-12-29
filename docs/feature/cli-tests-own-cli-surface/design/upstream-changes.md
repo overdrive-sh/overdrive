@@ -8,7 +8,7 @@ Changes DESIGN makes to the DISCUSS slice plan and acceptance criteria. The DISC
 |---|---|---|---|
 | 01 | files 21, 23 (6 tests); allowlist 36 to 34 | files 21, 23, 32 (7 tests); 36 to 33 | R1's mitigation says slice 01 proves kill-and-reboot, but 21 and 23 never crash a server. File 32 (`vm_crash_mid_launch.rs`, one test) is the smallest consumer of both kill and reboot |
 | 02 | files 1-6, 11, 12; 34 to 26 | unchanged; 33 to 25 | optional cut by file: 02a = helper + 1, 3, 4, 5, 11, 12; 02b = 2, 6 |
-| 03 | files 10, 16, 19, 20, 24, 25 + `guest_activation_bound`; 26 to 20 | adds file 7 and `nested_virtualization_admission` (off-list, confirmed to boot the server through `node_configuration`); 7 allowlist files leave; 25 to 18 | file 7's four tests are control-plane refusals that need no guest and no tunnel client. Optional cut: 03a = 10, 16, 24, 25, gab, nva; 03b = 7, 19, 20 |
+| 03 | files 10, 16, 19, 20, 24, 25 + `guest_activation_bound`; 26 to 20 | adds file 7 and `nested_virtualization_admission` (off-list, confirmed to boot the server through `node_configuration`); 7 allowlist files leave; 25 to 18 | file 7's four tests are control-plane refusals that need no guest and no tunnel client. Optional cut: 03a = 10, 16, 24, 25, gab, nva (25 to 21: only 10, 16, 24, 25 are allowlist entries; gab and nva are off-list); 03b = 7, 19, 20 (21 to 18) |
 | 04 | file 8; 20 to 19 | unchanged; 18 to 17 | file has 9 tests, not 8 |
 | 05 | files 14, 15; 19 to 17 | unchanged; 17 to 15 | file 14 has 15 tests, not 14. Must first promote or relocate the helpers file 15 exports (see slice order table) |
 | 06 | files 13, 32; 17 to 15 | file 13 only; 15 to 14 | file 32 moved to slice 01 |
