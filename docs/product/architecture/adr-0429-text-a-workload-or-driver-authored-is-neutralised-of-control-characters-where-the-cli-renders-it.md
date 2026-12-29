@@ -11,7 +11,7 @@
 - `render_row_cause_detail` (the typed reason's `human_readable()`, which embeds driver and guest text for several causes, and the row's `error`);
 - the termination-history renderer of `workload describe` (each retained entry's reason text, `detail` and `stderr_tail` lines; it replaces the former `last terminated:` block, ADR-0432);
 - `format_job_failed_summary` (`stderr_tail` lines);
-- `format_service_failed_block`, reached from the Service deploy failure path (`commands/deploy.rs`, the `ServiceSubmitEvent::Failed` arm) and printed by `main.rs`: the reason text, the last attempt's reason and `detail`, and `stderr_tail` twice (`last-event:` and `stderr_tail:`).
+- `format_service_failed_block` (`render.rs:1661`), reached from the Service deploy failure path (`commands/deploy.rs`, the `ServiceSubmitEvent::Failed` arm) and printed by `main.rs`: the reason text, the last attempt's reason and `detail` (single-line fields), and the tail twice, as `  last-event: {detail}` and `  stderr_tail: "{detail}"` (`render.rs:1748-1753`). Both print a multi-line tail inline: raw newlines with no indent, and the quoted form does not escape a quote. Under this decision `last-event:` is a single-line field and `stderr_tail:` is a multi-line value under its own header, so the quoted inline form is replaced.
 
 The bytes come from the guest. The capture keeps its last bytes and lines (`BoundedCapture`, `overdrive-core/src/traits/vmm.rs`) and converts with a lossy UTF-8 decode, which preserves ESC, CSI and OSC sequences and a bare carriage return. Two further properties make the text an injection vector beyond terminal escapes:
 
@@ -30,7 +30,7 @@ The probe `last=fail (...)` text (`format_probe_last_status`) and the `startup p
 
 1. Every `char::is_control()` character other than line feed and horizontal tab (C0, DEL, and the C1 range including U+009B) is replaced in the output by a visible, non-control escape of that character. A carriage return is among them, and it is replaced before the text is split into lines, so the CR of a CRLF pair is replaced and not stripped.
 2. A single-line field (`reason:`, `detail:`, `error:` when single-line, `last-event:`, the last attempt's `detail:`) renders its value with line feed also replaced by a visible escape, so no guest text can begin a new output line.
-3. A multi-line value (`stderr_tail`, a multi-line `error`) renders line by line under its own field header, each line behind a fixed continuation indent that is deeper than the indent of any platform field in that output, so no guest line can begin at a platform field's indent.
+3. A multi-line value (`stderr_tail` in the history, the Job summary and the Service failure block; a multi-line `error`) renders line by line under its own field header, each line behind a fixed continuation indent that is deeper than the indent of any platform field in that output, so no guest line can begin at a platform field's indent.
 4. After rendering, no line contains ESC or any control character other than the tab, and no line that carries guest text begins at a platform field's indent.
 
 Stored rows, the wire body, the broadcast events and the API stay verbatim. The neutralising function lives in the CLI crate and is applied at each interpolation of the sink list above; its exact form and the spelling of the escape are the crafter's.

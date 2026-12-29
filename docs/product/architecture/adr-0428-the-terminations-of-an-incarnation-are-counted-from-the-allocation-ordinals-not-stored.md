@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed 2026-12-29, awaiting user approval** (decision D2 of `restart-history-across-replacement`). Its dependency, validation item V-1 of the feature delta, is Held-conditional: it holds under the accepted random-allocation-identity contract (row-derived mint and ordinal floor), which must land first.
+**Proposed 2026-12-29, awaiting user approval** (decision D2 of `restart-history-across-replacement`). Its dependency, validation item V-1 of the feature delta, is Held-conditional: it holds under the accepted random-allocation-identity contract (row-derived mint and ordinal floor), which must land first. A re-trace of V-1 against the then-HEAD mint, recorded in the feature delta, is a hard precondition of any DELIVER step of this decision.
 
 ## Context
 
@@ -16,7 +16,7 @@ Allocation rows are retired at deletion (terminal-alloc-retirement, proposed), a
 
 **The number of terminations of the current incarnation is computed on read from the incarnation's first ordinal and the ordinal of the newest retained termination record. No count is stored.**
 
-`terminations = (newest_record - first_ordinal) + 1`, where `newest_record` is the highest ordinal among the workload's retained records and `first_ordinal` is `max(floor, 1)` of the workload head's floor; it is `0` when no record is retained. `restarts` is `terminations` minus one when no allocation followed the newest ended one (the latest in-scope row is not above `newest_record`): the terminations that a later allocation followed. `restarts` is read while the workload is `Declared` and is absent while it is `Deleting`, because it needs the latest allocation row that retirement removes. The operator-facing `Restarts` is `restarts`; the history shows every termination including the newest.
+`terminations = (newest_record - first_ordinal) + 1`, where `newest_record` is the highest ordinal among the workload's visible records (ADR-0435) and `first_ordinal` is `max(floor, 1)` of the workload head's floor; it is `0` when no record is visible. `restarts = latest_allocation - first_ordinal`, `0` when no allocation row is in scope: under V-1 the incarnation's allocations are `first_ordinal..=latest` and every one after the first is a restart. `restarts` reads no record, so it has no second formula to keep equal to the count's. It is read while the workload is `Declared` and is absent while it is `Deleting`, because it needs the latest allocation row that retirement removes. The operator-facing `Restarts` is `restarts`; the history shows every termination including the newest.
 
 The count is independent of how many records are retained (ADR-0430), of retirement of allocation rows, and of the writer that ended each allocation. It reads the same source as the history, so the two cannot disagree: after the history is retired at deletion (ADR-0431) both are empty.
 
@@ -33,6 +33,6 @@ The count is independent of how many records are retained (ADR-0430), of retirem
 
 Positive: no stored state to lose, double count or merge; a crash at any point leaves the count unchanged because it is a pure function of records that are written atomically with their rows; the count is exact while the workload is `Deleting`.
 
-Negative: the count is coupled to the ordinal's contract and to the record family. If terminal-alloc-retirement lands its proposed removal of the floor, `first_ordinal` becomes 1 and nothing else changes; if a path ever creates an allocation while a lower one is live, this ADR is reopened. The count excludes launches refused at guest-network admission, which write no allocation (ADR-0338; the feature delta's decision D6). `Restarts` is not shown for a `Deleting` workload.
+Negative: the count is coupled to the ordinal's contract and to the record family. If terminal-alloc-retirement lands its proposed removal of the floor, `first_ordinal` becomes 1 and nothing else changes; if a path ever creates an allocation while a lower one is live, this ADR is reopened. The count excludes launches refused at guest-network admission, which write no allocation and are recorded and counted separately (ADR-0338, ADR-0436). `Restarts` is not shown for a `Deleting` workload. On a replicated store the count is eventually exact: a node that has not merged the newest record under-counts until it does (ADR-0435).
 
-Links: `docs/feature/restart-history-across-replacement/feature-delta.md`; ADR-0427, ADR-0430, ADR-0431, ADR-0433, ADR-0338, ADR-0384, ADR-0411; `docs/feature/random-allocation-identity/feature-delta.md`.
+Links: `docs/feature/restart-history-across-replacement/feature-delta.md`; ADR-0427, ADR-0430, ADR-0431, ADR-0433, ADR-0435, ADR-0436, ADR-0338, ADR-0384, ADR-0411; `docs/feature/random-allocation-identity/feature-delta.md`.
