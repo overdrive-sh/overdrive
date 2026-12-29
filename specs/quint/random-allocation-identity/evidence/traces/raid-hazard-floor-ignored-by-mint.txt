@@ -17,16 +17,16 @@ State 1
 
 State 2 [Evaluate]
   rows = <<"Pending">>
-  issued = {1}
-  rowId = <<1>>
+  issued = {2}
+  rowId = <<2>>
   viewCount = 1
-  pool = {2, 3, 4, 5}
+  pool = {1, 3, 4, 5}
 
-State 3 [DeleteBegin]
-  phase = "Deleting"
-
-State 4 [Launch]
+State 3 [Launch]
   rows = <<"Failed">>
+
+State 4 [DeleteBegin]
+  phase = "Deleting"
 
 State 5 [DeleteComplete]
   phase = "Deleted"
@@ -38,7 +38,7 @@ State 6 [Redeclare]
 State 7 [Evaluate]
   rows = <<"Pending">>
   issued = {1, 2}
-  rowId = <<2>>
+  rowId = <<1>>
   mintOk = FALSE
   dupOrd = TRUE
   viewCount = 2

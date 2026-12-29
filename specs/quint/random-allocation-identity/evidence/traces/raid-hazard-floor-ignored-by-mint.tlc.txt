@@ -13,12 +13,12 @@ State 1: <Initial predicate>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_viewCount = 0
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = 1..5
 
-State 2: <raid_bugFloorIgnoredByMint_random_allocation_identity_Evaluate line 491, col 3 to line 665, col 74 of module raid_bugFloorIgnoredByMint>
+State 2: <raid_bugFloorIgnoredByMint_random_allocation_identity_Evaluate line 494, col 3 to line 668, col 74 of module raid_bugFloorIgnoredByMint>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_kept = 0
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Pending">>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_down = FALSE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {1}
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<1>>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {2}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<2>>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_mintOk = TRUE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_phase = "Declared"
@@ -26,14 +26,29 @@ State 2: <raid_bugFloorIgnoredByMint_random_allocation_identity_Evaluate line 49
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_floor = 0
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_viewCount = 1
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {2, 3, 4, 5}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {1, 3, 4, 5}
 
-State 3: <raid_bugFloorIgnoredByMint_random_allocation_identity_DeleteBegin line 361, col 3 to line 390, col 75 of module raid_bugFloorIgnoredByMint>
+State 3: <raid_bugFloorIgnoredByMint_random_allocation_identity_Launch line 248, col 3 to line 303, col 75 of module raid_bugFloorIgnoredByMint>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_kept = 0
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Pending">>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Failed">>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_down = FALSE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {1}
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<1>>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {2}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<2>>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_mintOk = TRUE
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_phase = "Declared"
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupOrd = FALSE
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_floor = 0
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_viewCount = 1
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {1, 3, 4, 5}
+
+State 4: <raid_bugFloorIgnoredByMint_random_allocation_identity_DeleteBegin line 364, col 3 to line 393, col 75 of module raid_bugFloorIgnoredByMint>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_kept = 0
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Failed">>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_down = FALSE
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {2}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<2>>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_mintOk = TRUE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_phase = "Deleting"
@@ -41,29 +56,14 @@ State 3: <raid_bugFloorIgnoredByMint_random_allocation_identity_DeleteBegin line
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_floor = 0
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_viewCount = 1
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {2, 3, 4, 5}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {1, 3, 4, 5}
 
-State 4: <raid_bugFloorIgnoredByMint_random_allocation_identity_Launch line 248, col 3 to line 300, col 75 of module raid_bugFloorIgnoredByMint>
+State 5: <raid_bugFloorIgnoredByMint_random_allocation_identity_DeleteComplete line 681, col 3 to line 718, col 75 of module raid_bugFloorIgnoredByMint>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_kept = 0
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Failed">>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_down = FALSE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {1}
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<1>>
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_mintOk = TRUE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_phase = "Deleting"
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupOrd = FALSE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_floor = 0
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupIssue = FALSE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_viewCount = 1
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {2, 3, 4, 5}
-
-State 5: <raid_bugFloorIgnoredByMint_random_allocation_identity_DeleteComplete line 678, col 3 to line 715, col 75 of module raid_bugFloorIgnoredByMint>
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_kept = 0
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Failed">>
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_down = FALSE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {1}
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<1>>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {2}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<2>>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_mintOk = TRUE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_phase = "Deleted"
@@ -71,14 +71,14 @@ State 5: <raid_bugFloorIgnoredByMint_random_allocation_identity_DeleteComplete l
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_floor = 2
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_viewCount = 1
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {2, 3, 4, 5}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {1, 3, 4, 5}
 
-State 6: <raid_bugFloorIgnoredByMint_random_allocation_identity_Redeclare line 396, col 3 to line 425, col 75 of module raid_bugFloorIgnoredByMint>
+State 6: <raid_bugFloorIgnoredByMint_random_allocation_identity_Redeclare line 399, col 3 to line 428, col 75 of module raid_bugFloorIgnoredByMint>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_kept = 0
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Failed">>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_down = FALSE
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {1}
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<1>>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {2}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<2>>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_mintOk = TRUE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_phase = "Declared"
@@ -86,14 +86,14 @@ State 6: <raid_bugFloorIgnoredByMint_random_allocation_identity_Redeclare line 3
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_floor = 2
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_dupIssue = FALSE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_viewCount = 1
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {2, 3, 4, 5}
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_pool = {1, 3, 4, 5}
 
-State 7: <raid_bugFloorIgnoredByMint_random_allocation_identity_Evaluate line 491, col 3 to line 665, col 74 of module raid_bugFloorIgnoredByMint>
+State 7: <raid_bugFloorIgnoredByMint_random_allocation_identity_Evaluate line 494, col 3 to line 668, col 74 of module raid_bugFloorIgnoredByMint>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_kept = 0
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_rows = <<"Pending">>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_down = FALSE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_issued = {1, 2}
-/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<2>>
+/\ raid_bugFloorIgnoredByMint_random_allocation_identity_rowId = <<1>>
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_mintOk = FALSE
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ raid_bugFloorIgnoredByMint_random_allocation_identity_phase = "Declared"

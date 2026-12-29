@@ -13,11 +13,13 @@
  * whose dispatch creates a `Pending` first row stamped with the action's ordinal and id). The crash points are two
  * variants of an Evaluate that issues:
  *   c2  after the View write, before the first row: the View holds an entry for an id that never got a row
- *   c3  after the first row: the Pending row exists; `Boot` (close_lost_launches) ends it terminal
+ *   c3  after the first row: the Pending row exists; `Boot` (close_lost_launches) ends it Terminated (LaunchLostWithControlPlane)
  * (A crash before the View write changes no state and is not modelled.)
- * Environment actions: Launch (Pending -> Running | Failed), Exit (Running -> Terminated), DeleteBegin (head
+ * Environment actions: Launch (Pending -> Running | Failed; -> Terminated when the head is Deleting: the launch is abandoned
+ * by lane supersession), Exit (Running -> Terminated), DeleteBegin (head
  * Deleting), DeleteComplete (head Deleted, floor raised to 1 + the highest in-scope ordinal), Redeclare (Deleted ->
  * Declared, floor carried), Boot (restart after a crash), Idle. No row is ever removed (no retirement in this feature).
+ * Failed / Terminated are mnemonics: the conformance projection compares the coarse class Pending / Running / Ended.
  * The ordinal is u32 in the design; a workload at u32::MAX is refused at hydration and issues nothing, so MAXORD abstracts nothing about it.
  *
  * Held rows are keyed by ORDINAL (ordinals are unique across all held rows of a workload). Ids and nonces are abstract
@@ -126,11 +128,11 @@ module random_allocation_identity {
     }
   }
 
-  // restart after a crash: close_lost_launches ends every Pending row terminal
+  // restart after a crash: close_lost_launches ends every Pending row terminal (production: Terminated, LaunchLostWithControlPlane)
   action Boot = all {
     down,
     down' = false,
-    rows' = rows.keys().mapBy(k => if (rows.get(k) == "Pending") "Failed" else rows.get(k)),
+    rows' = rows.keys().mapBy(k => if (rows.get(k) == "Pending") "Terminated" else rows.get(k)),
     phase' = phase, floor' = floor, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept,
     issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
     conf_step' = if (REC) variant("Boot", ()) else conf_step,
@@ -140,7 +142,9 @@ module random_allocation_identity {
     not(down),
     rows.keys().contains(ord),
     rows.get(ord) == "Pending",
-    rows' = rows.put(ord, if (ok) "Running" else "Failed"),
+    // while the head is Deleting the launch is abandoned before Running (lane supersession, LaunchSuperseded): Terminated whatever ok.
+    // Not guarded off under Deleting: DeleteComplete needs every row terminal, so the Pending row must be able to end.
+    rows' = rows.put(ord, if (phase == "Deleting") "Terminated" else if (ok) "Running" else "Failed"),
     phase' = phase, floor' = floor, viewCount' = viewCount, rowId' = rowId, pool' = pool, kept' = kept, down' = down,
     issued' = issued, dupIssue' = dupIssue, dupOrd' = dupOrd, mintOk' = mintOk,
     conf_step' = if (REC) variant("Launch", { ord: ord, ok: ok }) else conf_step,
@@ -249,7 +253,7 @@ module random_allocation_identity {
     .then(Evaluate("c3"))
     .expect(down and rows.get(2) == "Pending" and curOrd == 2)
     .then(Boot)
-    .expect(rows.get(2) == "Failed" and curOrd == 2 and nonTerminal(rows) == 0)
+    .expect(rows.get(2) == "Terminated" and curOrd == 2 and nonTerminal(rows) == 0)
     .then(Evaluate("none"))
     .expect(rows.get(3) == "Pending" and curOrd == 3 and nonTerminal(rows) == 1 and Safety)
 

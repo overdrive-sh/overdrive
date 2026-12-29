@@ -28,10 +28,10 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
   decision is: issue one successor iff the head is `Declared` and no in-scope row exists or the current (highest-ordinal)
   row is terminal; its ordinal is `max(floor, 1 + highest in-scope ordinal)`.
 - Completes asynchronously afterwards (environment actions, one each): `Launch(ord, ok)` (Pending to Running or
-  Failed; it releases the one launch park every issuing `Evaluate` leaves after the `Pending` row, and **c3** crashes at
+  Failed, or to `Terminated` whatever `ok` when the head is `Deleting`: the launch is abandoned by lane supersession, not guarded off, because `DeleteComplete` needs every row terminal; it releases the one launch park every issuing `Evaluate` leaves after the `Pending` row, and **c3** crashes at
   that same park), `Exit(ord)` (Running to Terminated), `DeleteBegin` (head Deleting), `DeleteComplete` (head Deleted once every
   row is terminal; the floor is raised to 1 + the highest in-scope ordinal), `Redeclare` (Deleted to Declared, floor
-  carried), `Boot` (process restart; `close_lost_launches` ends every `Pending` row `Failed`).
+  carried), `Boot` (process restart; `close_lost_launches` ends every `Pending` row `Terminated`, `LaunchLostWithControlPlane`).
 - Crash, as two variants of an `Evaluate` that issues: **c2** after the View write and before the first row (the View
   holds an entry for an id that never got a row), **c3** after the first row (the `Pending` row exists). A crash before
   the View write changes no persisted state (the nonce is discarded) and is not modelled. After a crash only `Boot` is
@@ -83,6 +83,7 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 | `close_lost_launches` ends every `Pending` row terminal at boot | `vm_reclamation_boot.rs:240` (feature-delta section 3.2); DISTILL conformance driver step `Boot` |
 | The fixture's conditions make the model's issue predicate (a superset) equal production's before every issuing `Evaluate`: Service-kind workload, restart budget not exhausted, `SimClock` past the backoff, `Exit` injected as a crash exit, no operator stop, placement succeeds (feature-delta section 3.7). A row closed by `Boot` is an abandoned launch (`Terminated`, `LaunchLostWithControlPlane`): the reconciler treats it as never having run, so no backoff or budget applies and production issues the successor at once under the Service-kind, no-stop and placement conditions | the DISTILL conformance driver's precondition assertions on its fixture, checked before each `Evaluate` |
 | An entropy draw never returns a token already drawn (128-bit collisions are unreachable) | ADR-0412 consequences; no spike |
+| A launch parked when the head enters `Deleting` is abandoned before `Running`: `handlers::delete_workload` raises the lane's supersession signal, the driver reads it before creating anything (`vm_driver.rs:~1492`) and the arm ends the `Pending` row `Terminated` / `LaunchSuperseded` (`action_shim/mod.rs:~2437`); the model applies this to every `Launch` while `Deleting` | feature-delta section 3.7 ("A launch parked when the workload enters deletion is abandoned before Running"); the DISTILL conformance driver's `Launch` handler arms `SimDriver::park_next_start(true)` so the sim honours the signal |
 | The delete stages end every row before the head completes, and no allocation is issued while the head is not `Declared` | ADR-0384/0385 (workload-deletion spec `specs/quint/workload-deletion`) |
 
 ## Conformance projection (the driver reads only these; feature-delta section 3.7)
@@ -94,6 +95,8 @@ D1 has no hazard of its own: its never-reused promise holds only through D2's dr
 | `floor` | the workload head's `alloc_floor` through the same `handlers::read_head`; read as its `Display` (base-10) |
 | `viewCount` | the persisted View: `ViewStoreExt::bulk_load::<WorkloadLifecycleView>("workload-lifecycle")` on the `ViewStore` the runtime was built over, count of `restart_counts` keys, read after `persist_view` |
 | the issued ordinal of an `Evaluate` | `ordinal` of the `Start`/`RestartAllocation` the dispatched actions carry, read through the rows once the dispatch has written them |
+
+The `rows` comparison is on the coarse class `Pending` / `Running` / `Ended`; the spec's `Failed` / `Terminated` labels are mnemonics (production's split differs: delta section 3.7).
 
 Model-only (not projected): the id and nonce tokens (`rowId`, `issued`), `pool`, `kept`, `down`, `dupIssue`,
 `dupOrd`, `mintOk`, `conf_step`. `UniqueIds` is a model invariant defended by the D2 hazard; the driver asserts
