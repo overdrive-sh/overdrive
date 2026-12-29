@@ -24,6 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use overdrive_cli::commands::deploy::{DeployArgs, DeployOutput};
+use overdrive_control_plane::api::IdempotencyOutcome;
 use overdrive_testing::placement;
 use tempfile::TempDir;
 
@@ -99,4 +100,10 @@ async fn job_submit_reads_endpoint_from_config_when_no_override_is_provided() {
         "DeployOutput.endpoint must echo the endpoint recorded in the operator config",
     );
     assert_eq!(output.endpoint.scheme(), "https");
+    assert_eq!(output.outcome, IdempotencyOutcome::Inserted, "the acknowledged outcome is mapped");
+    assert_eq!(
+        output.spec_digest,
+        "d".repeat(64),
+        "the control plane's digest is mapped unchanged"
+    );
 }

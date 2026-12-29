@@ -24,7 +24,7 @@ use overdrive_cli::http_client::CliError;
 use overdrive_core::public_ingress::RouteWithdrawOutcome;
 use overdrive_testing::placement;
 
-use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa};
+use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa, point_config_at};
 
 placement!(host_pure);
 
@@ -136,23 +136,7 @@ async fn a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_
 #[tokio::test]
 async fn an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_renders_it() {
     let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Withdrawn"}"#).await;
-    let config = plane.config_path();
-    let original = std::fs::read_to_string(&config).expect("read the trust triple");
-    let mut doc: toml::Value = toml::from_str(&original).expect("parse the trust triple");
-    for context in doc
-        .get_mut("contexts")
-        .and_then(toml::Value::as_array_mut)
-        .expect("contexts array")
-        .iter_mut()
-    {
-        if let Some(table) = context.as_table_mut() {
-            table.insert(
-                "endpoint".to_owned(),
-                toml::Value::String("https://127.0.0.1:1".to_owned()),
-            );
-        }
-    }
-    std::fs::write(&config, toml::to_string(&doc).expect("reserialise")).expect("write the config");
+    point_config_at(&plane.config_path(), "https://127.0.0.1:1");
 
     match withdraw(args("public-api", plane.config_path())).await {
         Err(error @ CliError::Transport { .. }) => {

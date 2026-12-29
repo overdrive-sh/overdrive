@@ -23,32 +23,15 @@
     reason = "the required per-test CONTRACT_SHAPE declaration is a literal protocol marker"
 )]
 
-use std::path::Path;
-
 use overdrive_cli::commands::cluster::StatusArgs;
 use overdrive_cli::commands::node::{ListArgs, NodeListOutput};
 use overdrive_cli::http_client::CliError;
-use overdrive_control_plane::api::{BrokerCountersBody, ClusterStatus, NodeList};
+use overdrive_control_plane::api::{BrokerCountersBody, ClusterStatus, NodeList, NodeRowBody};
 use overdrive_testing::placement;
 
-use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa};
+use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa, point_config_at};
 
 placement!(host_pure);
-
-/// Points the operator config at `new_endpoint`, an address nobody listens on.
-fn point_config_at(config_path: &Path, new_endpoint: &str) {
-    let original = std::fs::read_to_string(config_path).expect("read existing trust-triple config");
-    let mut doc: toml::Value = toml::from_str(&original).expect("parse existing config toml");
-    let contexts =
-        doc.get_mut("contexts").and_then(|c| c.as_array_mut()).expect("contexts array present");
-    for ctx in contexts.iter_mut() {
-        if let Some(tbl) = ctx.as_table_mut() {
-            tbl.insert("endpoint".to_owned(), toml::Value::String(new_endpoint.to_owned()));
-        }
-    }
-    std::fs::write(config_path, toml::to_string(&doc).expect("reserialise config toml"))
-        .expect("write rewritten config");
-}
 
 // -------------------------------------------------------------------
 // (a) cluster::status renders the typed output of a scripted answer
@@ -100,21 +83,24 @@ async fn cluster_status_renders_typed_output_from_scripted_cluster_info() {
 // (b) node::list carries the no-nodes-diagnostic empty-state message
 // -------------------------------------------------------------------
 
-/// Given the control plane answers `GET /v1/nodes` with no rows
+/// Given the control plane answers `GET /v1/nodes` with the one row a booted
+///       node writes (node `local`, region `local`)
 /// When the operator lists nodes
-/// Then the empty-state message names `self-register` and not the stale
+/// Then the CLI maps that one row, and the empty-state message names `self-register` and not the stale
 ///      `phase-1-first-workload` forward-pointer (#219).
 /// CONTRACT_SHAPE: pure-function.
 #[tokio::test]
 async fn node_list_against_in_process_server_returns_boot_time_row_with_no_nodes_diagnostic_message()
  {
     let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    let boot_row = NodeRowBody { node_id: "local".to_owned(), region: "local".to_owned() };
     plane.on(
         "GET",
         "/v1/nodes",
         Answer::Json {
             status: 200,
-            body: serde_json::to_string(&NodeList::default()).expect("the list serialises"),
+            body: serde_json::to_string(&NodeList { rows: vec![boot_row.clone()] })
+                .expect("the list serialises"),
         },
     );
 
@@ -123,6 +109,7 @@ async fn node_list_against_in_process_server_returns_boot_time_row_with_no_nodes
             .await
             .expect("node::list");
 
+    assert_eq!(output.rows, vec![boot_row], "the CLI maps the scripted boot-time row");
     assert!(
         output.empty_state_message.contains("self-register")
             && !output.empty_state_message.contains("phase-1-first-workload"),

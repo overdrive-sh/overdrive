@@ -164,3 +164,31 @@ pub async fn boot(
     let adapters = node_adapters(&config);
     overdrive_control_plane::run_server(config, adapters).await
 }
+
+/// The client the operator config would build: HTTPS, trusting the CA the
+/// control plane wrote into the trust triple under `operator_config_dir`.
+pub fn client_trusting_the_trust_triple(operator_config_dir: &std::path::Path) -> reqwest::Client {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+
+    let text = std::fs::read_to_string(operator_config_dir.join(".overdrive").join("config"))
+        .expect("read the trust triple");
+    let doc: toml::Value = toml::from_str(&text).expect("parse the trust triple");
+    let ca_b64 = doc
+        .get("contexts")
+        .and_then(toml::Value::as_array)
+        .and_then(|contexts| {
+            contexts.iter().find(|c| c.get("name").and_then(toml::Value::as_str) == Some("local"))
+        })
+        .and_then(|context| context.get("ca"))
+        .and_then(toml::Value::as_str)
+        .expect("the local context carries a ca");
+    let ca_pem = BASE64.decode(ca_b64).expect("base64 decode the ca");
+    let cert = reqwest::Certificate::from_pem(&ca_pem).expect("parse the CA PEM");
+    reqwest::Client::builder()
+        .add_root_certificate(cert)
+        .https_only(true)
+        .use_rustls_tls()
+        .build()
+        .expect("build the client")
+}

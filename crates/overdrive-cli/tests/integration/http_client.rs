@@ -36,7 +36,8 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 
 use overdrive_cli::http_client::{ApiClient, CliError};
 use overdrive_control_plane::api::{
-    BrokerCountersBody, ClusterStatus, ErrorBody, SubmitWorkloadRequest, WorkloadDescription,
+    BrokerCountersBody, ClusterStatus, ErrorBody, IdempotencyOutcome, SubmitWorkloadRequest,
+    WorkloadDescription,
 };
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput};
 use overdrive_core::api::describe::DescribeSpecOutput;
@@ -45,7 +46,7 @@ use overdrive_testing::placement;
 use tempfile::TempDir;
 
 use crate::scripted_control_plane::{
-    Answer, ScriptedControlPlane, TrustCa, submit_acknowledgement,
+    Answer, ScriptedControlPlane, TrustCa, point_config_at, submit_acknowledgement,
 };
 
 placement!(host_pure);
@@ -66,21 +67,6 @@ fn cluster_info_answer() -> Answer {
         broker: BrokerCountersBody { queued: 0, cancelled: 0, dispatched: 1 },
     };
     Answer::Json { status: 200, body: serde_json::to_string(&body).expect("status serialises") }
-}
-
-/// Points the operator config at `new_endpoint`, an address nobody listens on.
-fn point_config_at(config_path: &Path, new_endpoint: &str) {
-    let original = std::fs::read_to_string(config_path).expect("read existing trust-triple config");
-    let mut doc: toml::Value = toml::from_str(&original).expect("parse existing config toml");
-    let contexts =
-        doc.get_mut("contexts").and_then(|c| c.as_array_mut()).expect("contexts array present");
-    for ctx in contexts.iter_mut() {
-        if let Some(tbl) = ctx.as_table_mut() {
-            tbl.insert("endpoint".to_owned(), toml::Value::String(new_endpoint.to_owned()));
-        }
-    }
-    std::fs::write(config_path, toml::to_string(&doc).expect("reserialise config toml"))
-        .expect("write rewritten config");
 }
 
 fn payments_spec(replicas: u32) -> JobSpecInput {
@@ -162,6 +148,7 @@ async fn submit_job_then_describe_round_trips_via_http_client() {
         .expect("submit_workload");
     assert_eq!(submit_resp.workload_id, "payments", "the acknowledgement decodes");
     assert_eq!(submit_resp.spec_digest, SCRIPTED_DIGEST);
+    assert_eq!(submit_resp.outcome, IdempotencyOutcome::Inserted, "the outcome decodes");
 
     let described: WorkloadDescription =
         client.describe_workload(&submit_resp.workload_id).await.expect("describe_workload");

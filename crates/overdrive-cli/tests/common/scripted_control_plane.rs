@@ -21,7 +21,7 @@
     reason = "the required per-test CONTRACT_SHAPE declaration is a literal protocol marker"
 )]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -51,16 +51,18 @@ pub enum Answer {
     Json { status: u16, body: String },
     /// 200, `content-type: application/x-ndjson`, one line per element, then a clean end.
     Ndjson { lines: Vec<String> },
-    /// The same stream, but the connection fails after the lines instead of ending.
+    /// The same stream, but the connection fails shortly after the lines instead of ending.
     NdjsonThenBreak { lines: Vec<String> },
 }
+
+/// How long `NdjsonThenBreak` waits after its lines before the connection fails.
+const BREAK_AFTER_FLUSH: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// A request the plane served.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedRequest {
     pub method: String,
     pub path: String,
-    pub query: String,
     pub body: Vec<u8>,
 }
 
@@ -157,6 +159,22 @@ pub fn submit_acknowledgement(workload_id: &str, spec_digest: &str) -> Answer {
     }
 }
 
+/// Points the operator config at `new_endpoint`, so the next handler call
+/// exercises the transport layer against an address nobody listens on.
+pub fn point_config_at(config_path: &Path, new_endpoint: &str) {
+    let original = std::fs::read_to_string(config_path).expect("read existing trust-triple config");
+    let mut doc: toml::Value = toml::from_str(&original).expect("parse existing config toml");
+    let contexts =
+        doc.get_mut("contexts").and_then(|c| c.as_array_mut()).expect("contexts array present");
+    for ctx in contexts.iter_mut() {
+        if let Some(tbl) = ctx.as_table_mut() {
+            tbl.insert("endpoint".to_owned(), toml::Value::String(new_endpoint.to_owned()));
+        }
+    }
+    std::fs::write(config_path, toml::to_string(&doc).expect("reserialise config toml"))
+        .expect("write rewritten config");
+}
+
 fn path_matches(pattern: &str, path: &str) -> bool {
     let mut pattern_segments = pattern.split('/');
     let mut path_segments = path.split('/');
@@ -180,7 +198,6 @@ async fn serve_request(
     script.requests.lock().expect("the request log lock").push(RecordedRequest {
         method: method.clone(),
         path: path.clone(),
-        query: parts.uri.query().unwrap_or_default().to_owned(),
         body,
     });
     let answer = script
@@ -203,7 +220,12 @@ async fn serve_request(
             let broken = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset");
             builder.header(header::CONTENT_TYPE, "application/x-ndjson").body(Body::from_stream(
                 futures::stream::iter(ndjson_chunks(lines))
-                    .chain(futures::stream::once(async move { Err(broken) })),
+                    .chain(futures::stream::once(async move {
+                        // The lines are flushed to the client as their own chunks before the
+                        // connection fails; an error queued straight behind them can drop them.
+                        tokio::time::sleep(BREAK_AFTER_FLUSH).await;
+                        Err(broken)
+                    })),
             ))
         }
         None => builder

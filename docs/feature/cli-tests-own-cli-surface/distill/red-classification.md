@@ -111,3 +111,20 @@ Withheld stimulus: every scripted answer (`ScriptedControlPlane::on` made a no-o
 Gates: clippy `-D warnings` `overdrive-cli`, `overdrive-control-plane` (`--all-targets --features integration-tests,kvm-tests`) `6b4aa9eb1fca99855c1301c8`; clippy xtask `f76d0011c8e00693d93d162c`; `placement-lint` `c259b2e4541d9d4bbe21bc67`; `conformance-lint` `e0168bd32f3f28bf5b7589c2`; `dst-lint` `83dc488edb434009e206fd5d`.
 
 Accounting (baseline rows 11-13, 22-28): 11 split (CP `cluster_status_booted_registry` + CLI-S `cluster_status_renders_typed_output_from_scripted_cluster_info`, D2 drops `dispatched >= 1`); 12 CLI-S (D1); 13 CLI-S; 22 CLI-S (D3); 23 dropped whole (D4); 24 CLI-S (D5); 25, 27, 28 CLI-S; 26 CLI-S (D6). Covering tests for D1-D6 exist: `node_health_writer_runs_at_boot`, `observation_empty_rows`, `convergence_loop_spawned_in_production_boot`, `submit_round_trip`, `describe_round_trip`. Allowlist: 27 to 25. No nextest filter named the two files, so none was deleted. Test support: `scripted_control_plane.rs` unchanged. The CP part's `settled` read waits for `queued == 0` only, since `dispatched >= 1` is dropped (D2).
+
+## DELIVER: slice 02 review fixes (step 02-02)
+
+All runs on native Metal (`substrate=native`). Each changed assertion was shown RED once with its stimulus withheld (temporary edits, reverted from saved copies; none remains), then GREEN.
+
+| Run | Scope | Result |
+|---|---|---|
+| `8c034e1ac7c7136748eab54d` | scripted digest replaced by a constant (`spec_digest` ignored) | 7 FAIL on `the control plane's digest is mapped unchanged` (deploy x2, deploy_udp, endpoint_from_config, http_client, submit_jq, service_kind_vm_workloads) |
+| `d9c350cdba528e2909186811` | scripted outcome `Unchanged`; node list scripted empty; delete stream scripted with no lines before the break | 9 FAIL: 7 on the outcome assertion, node list `rows` `[]` vs the scripted row, delete-stream `seen` `[]` vs `[Accepted]` |
+| `417a7fa83e92101a63b19b8a` | TOML written with `replicas = 4` | FAIL: `the replica count sent is the TOML's` (left 4, right 3) |
+| `f28b66b727f1eb06874a4676` | CP settle condition `dispatched >= 1_000_000` | FAIL: `boot resync pass did not settle within 10s; last broker counters: queued=0 cancelled=0 dispatched=1` (the bound fires; a real boot pass dispatches 1) |
+| `819dab34b1ca5483b4f04d41` | GREEN, 29 CLI tests (deploy, deploy_udp, endpoint_from_config, submit_jq, http_client, cluster_and_node_commands, route_withdraw, workload_delete_stream_end, service_kind_vm_workloads) | 29 passed |
+| `997a7bb14082fa18f08fd35e` | GREEN, the 3 CP parts | 3 passed |
+
+B-H1: the first GREEN attempt failed (runs `5afaf2aec6119cb2fdef0c18` and, on the same tree, `de2af0b1cd4f3e2cb1e085bb`): with the error queued straight behind the lines the CLI saw no event (`seen` empty). `NdjsonThenBreak` now sends the lines, waits 100 ms, then fails the connection; the pre-break `Accepted` reaches the CLI before the transport error.
+
+Gates: clippy `-D warnings` `overdrive-cli`, `overdrive-control-plane` (`--all-targets --features integration-tests,kvm-tests`) `215c43d0690358d362b444fe`; `placement-lint` `54caf5adcf2b7766722fcb19`.

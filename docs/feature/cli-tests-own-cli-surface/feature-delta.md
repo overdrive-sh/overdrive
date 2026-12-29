@@ -546,13 +546,13 @@ Codes: CONF = `tests/conformance/tests/<stem>.rs`; CP = `crates/overdrive-contro
 | `acceptance/service_kind_vm_workloads.rs`: `detached_service_deploy_forwards_vm_driver_without_parallel_request_shape` (312) | split: CLI-S (`output.workload_id`, "Accepted." from a scripted 200) AND CP (persisted `WorkloadIntent::Service.driver == WorkloadDriver::Vm{command,args,kernel,rootfs}` read back from the store; no existing test reads it: core `service_kind_vm_workloads.rs:80` is the pure round-trip only) | CLI deploy; control-plane `submit_workload` plus `LocalIntentStore`; `submit_round_trip.rs:231` is the Job-shaped sibling | CLI-S host_pure (module `placement!(host_pure)` already); CP `guest = "cgroup-default"` | S2 |
 | same file: `streaming_service_deploy_has_driver_projection_parity_with_detached_lane` (334), `streaming_service_success_summary_orders_one_accepted_before_one_stable` (363) | stay CLI-S; the inline `spawn_*_stream_server` copies are replaced by the helper | CLI | host_pure | S2 |
 | `cluster_and_node_commands.rs`: `cluster_status_against_in_process_server_returns_typed_output_with_reconciler_registry` (106) | split: CP (`mode == "single"`, `region == "local"`, broker `queued == 0` and `cancelled == 0` after settle, and the reconciler registry contains `noop-heartbeat`, read from a booted `run_server`; no covering test: `cluster_status_lists_both_reconcilers.rs` hand-builds `AppState`, so it does not assert the booted registry); CLI-S (`cluster status` typed output from a scripted `/v1/cluster/info` body); DROP only `dispatched >= 1` (D2) | control-plane `/v1/cluster/info` | CP guest; CLI-S host_pure | S2 |
-| same: `node_list_against_in_process_server_returns_boot_time_row_with_no_nodes_diagnostic_message` (152) | CLI-S (`empty_state_message` contains "self-register", not "phase-1-first-workload", from a scripted one-row answer; the constant is `overdrive-cli/src/commands/node.rs:60`); DROP `rows.len() == 1` (D1) | CLI | host_pure | S2 |
+| same: `node_list_against_in_process_server_returns_boot_time_row_with_no_nodes_diagnostic_message` (152) | CLI-S (`empty_state_message` contains "self-register", not "phase-1-first-workload", from a scripted one-row answer as the boot writes it (node `local`, region `local`); the constant is `overdrive-cli/src/commands/node.rs:60`); asserts the CLI maps that one row (`output.rows == [scripted row]`); D1 reversed in the slice 02 review, see below | CLI | host_pure | S2 |
 | same: `cluster_status_with_no_server_returns_transport_error` (185) | CLI-S (unreachable endpoint in the trust triple, no server) | CLI | host_pure | S2 |
-| `deploy.rs`: `submit_with_valid_toml_against_in_process_server_returns_submit_output_with_intent_key_and_next_command` (127) | CLI-S (`next_command`, `output.endpoint == config endpoint`, `intent_key` echo of the scripted body); DROP `Inserted` and `spec_digest.len() == 64` (D7) | CLI | host_pure | S2 |
+| `deploy.rs`: `submit_with_valid_toml_against_in_process_server_returns_submit_output_with_intent_key_and_next_command` (127) | CLI-S (`next_command`, `output.endpoint == config endpoint`, `intent_key` echo of the scripted body; `outcome == Inserted` and the scripted `spec_digest` mapped unchanged; the recorded request is one `POST /v1/workloads` whose body is the Job spec read from the TOML: id `payments`, replicas 3); the `spec_digest.len() == 64` check is dropped, the digest's shape is the control plane's (D7, narrowed in the slice 02 review) | CLI | host_pure | S2 |
 | same: `submit_with_zero_replicas_returns_invalid_spec_before_any_http_call` (174), `submit_with_malformed_toml_syntax_returns_invalid_spec` (237), `submit_against_unreachable_endpoint_returns_transport_error_naming_endpoint_with_actionable_suggestions` (268), `submit_transport_error_display_does_not_contain_raw_reqwest_token` (327) | CLI-S (the scripted helper mints the trust triple; "before any HTTP call" asserts the helper saw zero requests) | CLI | host_pure | S2 |
-| same: `submit_accepts_job_section_toml_and_persists_job_discriminator` (360) | CLI-S (the captured request is the Job variant of `SubmitSpecInput`); DROP `Inserted` (D8) | CLI | host_pure | S2 |
-| `deploy_udp_walking_skeleton.rs`: `deploy_udp_service_is_accepted_and_persisted_intent_carries_proto_udp` (117) | split: CLI-S ("Accepted.", `workload_id == "dns-resolver"`); CP (persisted intent has exactly one UDP listener on 5353 and no TCP listener; `vip_allocator_lifecycle.rs:~371` covers the `alloc_status` projection, not the store read or the TCP-absence); DROP `Inserted` (D9) | CLI render; control-plane submit plus store | CLI-S host_pure; CP guest | S2 |
-| `endpoint_from_config.rs`: `job_submit_reads_endpoint_from_config_when_no_override_is_provided` (94) | CLI-S (the scripted server was hit; `output.endpoint` equals the config endpoint); DROP `workload_id`, `Inserted`, digest (D10) | CLI `ApiClient::from_config` | host_pure | S2 |
+| same: `submit_accepts_job_section_toml_and_persists_job_discriminator` (360) | CLI-S (the captured request is the Job variant of `SubmitSpecInput`); `outcome == Inserted` and the digest mapped unchanged (D8 reversed in the slice 02 review). The pinned name is kept; it overstates the test: that the Job discriminator is persisted is proven in `submit_round_trip.rs:231`, this test proves the CLI sends the Job variant | CLI | host_pure | S2 |
+| `deploy_udp_walking_skeleton.rs`: `deploy_udp_service_is_accepted_and_persisted_intent_carries_proto_udp` (117) | split: CLI-S ("Accepted.", `workload_id == "dns-resolver"`); CP (persisted intent has exactly one UDP listener on 5353 and no TCP listener; `vip_allocator_lifecycle.rs:~371` covers the `alloc_status` projection, not the store read or the TCP-absence); `outcome == Inserted` and the digest mapped unchanged (D9 reversed in the slice 02 review) | CLI render; control-plane submit plus store | CLI-S host_pure; CP guest | S2 |
+| `endpoint_from_config.rs`: `job_submit_reads_endpoint_from_config_when_no_override_is_provided` (94) | CLI-S (the scripted server was hit; `output.endpoint` equals the config endpoint); `outcome == Inserted` and the digest mapped unchanged (D10 narrowed in the slice 02 review: `workload_id` stays dropped) | CLI `ApiClient::from_config` | host_pure | S2 |
 | `http_client.rs`: `from_config_loads_trust_triple_and_builds_client` (105) | CLI-S (https `base_url`, pinned CA completes a handshake against a scripted TLS server); DROP `node_list` `rows.len() == 1` (D3) | CLI | host_pure | S2 |
 | same: `node_list_against_in_process_server_returns_ok` (157) | DROP whole test (D4) | n/a | n/a | S2 |
 | same: `submit_job_then_describe_round_trips_via_http_client` (179) | CLI-S (the client encodes `SubmitWorkloadRequest` and decodes `WorkloadDescription` over scripted bodies); DROP `Inserted`, digest, describe spec, digest equality (D5) | CLI | host_pure | S2 |
@@ -705,17 +705,17 @@ Each assertion is dropped only where the named test asserts the same observable.
 
 | # | Dropped assertion (file::test:line) | Covered by |
 |---|---|---|
-| D1 | `cluster_and_node_commands.rs::node_list_against_in_process_server_...:152` `rows.len() == 1` | `integration/node_health_writer_runs_at_boot.rs:44,:120`; `integration/observation_empty_rows.rs:142` |
+| D1 | REVERSED (slice 02 review F1): the CLI-S test scripts the boot-time row and asserts `rows` equals it, so the test's name is true. Formerly: `cluster_and_node_commands.rs::node_list_against_in_process_server_...:152` `rows.len() == 1` | `integration/node_health_writer_runs_at_boot.rs:44,:120`; `integration/observation_empty_rows.rs:142` |
 | D2 | `cluster_and_node_commands.rs::cluster_status_against_in_process_server_...:106` `dispatched >= 1` only (the `noop-heartbeat` registry assertion moves to the CP part of the split, because `cluster_status_lists_both_reconcilers.rs` hand-builds `AppState`) | `integration/workload_lifecycle/convergence_loop_spawned_in_production_boot.rs:218,:245` |
 | D3 | `http_client.rs::from_config_loads_trust_triple_and_builds_client:129` `rows.len() == 1` | as D1 |
 | D4 | `http_client.rs::node_list_against_in_process_server_returns_ok:157` (whole test) | as D1 |
 | D5 | `http_client.rs::submit_job_then_describe_round_trips_via_http_client:179` `Inserted`, digest, describe spec, digest equality | `integration/submit_round_trip.rs:181`; `integration/describe_round_trip.rs:148,:348` |
 | D6 | `http_client.rs::submit_with_invalid_spec_returns_http_status_400_with_error_body:291` server body (`error`, `field=replicas`, message) | `integration/submit_round_trip.rs:280` (error, message); `acceptance/error_mapping_exhaustive.rs:41` (field `replicas`) |
-| D7 | `deploy.rs::submit_with_valid_toml_...:127` `Inserted`, digest length 64 | `integration/submit_round_trip.rs:181`; `acceptance/submit_job_idempotency.rs:288` |
-| D8 | `deploy.rs::submit_accepts_job_section_toml_...:360` `Inserted` | as D7; persisted Job: `submit_round_trip.rs:231` |
-| D9 | `deploy_udp_walking_skeleton.rs::...:117` `Inserted` | as D7 |
-| D10 | `endpoint_from_config.rs::...:94` `workload_id`, `Inserted`, digest | as D7 |
-| D11 | `submit_jq_pipeline.rs::...:107` `Inserted` | as D7 |
+| D7 | NARROWED (slice 02 review F2): `Inserted` is asserted again as the CLI's mapping of the scripted acknowledgement; only digest length 64 stays dropped. `deploy.rs::submit_with_valid_toml_...:127` `Inserted`, digest length 64 | `integration/submit_round_trip.rs:181`; `acceptance/submit_job_idempotency.rs:288` |
+| D8 | REVERSED (F2): `Inserted` and the digest are asserted as mapped from the scripted acknowledgement. `deploy.rs::submit_accepts_job_section_toml_...:360` `Inserted` | as D7; persisted Job: `submit_round_trip.rs:231` |
+| D9 | REVERSED (F2), as D8. `deploy_udp_walking_skeleton.rs::...:117` `Inserted` | as D7 |
+| D10 | NARROWED (F2): `Inserted` and the digest are asserted as mapped; `workload_id` stays dropped. `endpoint_from_config.rs::...:94` `workload_id`, `Inserted`, digest | as D7 |
+| D11 | REVERSED (F2); the 64-char and lowercase-hex checks of the scripted digest are deleted (a scripted digest cannot fail them), replaced by the passthrough check. `submit_jq_pipeline.rs::...:107` `Inserted` | as D7 |
 | D12 | `walking_skeleton.rs::walking_skeleton_ws1_ws2_ws3_...:145`: digest and `Inserted` (165-188), describe digest (247), `Unchanged` resubmit (298-316), 409 (320-341), `cluster_status` reconcilers and broker fields | the CP part of the `cluster_and_node_commands` split (registry, broker); `submit_round_trip.rs:181`; `describe_round_trip.rs:348`; `integration/idempotent_resubmit.rs:187`, `acceptance/submit_job_idempotency.rs:150`; `idempotent_resubmit.rs:274,:458`, `submit_job_idempotency.rs:216`; D2's tests |
 | D13 | `walking_skeleton.rs::describe_for_unknown_workload_...:359` server 404 body | `integration/describe_round_trip.rs:260` |
 | D14 | `workload_restart.rs::...:109,:171,:225` server `Restarted`, `Resumed`, 404 | `acceptance/restart_workload_outcome.rs:156,:134`; `acceptance/restart_workload_unknown.rs:86`; the real stop writing the sentinel: `acceptance/job_stop_intent_key.rs` |
@@ -1740,6 +1740,8 @@ pub struct VmPorts {
 pub fn node_adapters_with_vm(config: &ServerConfig, ports: VmPorts) -> NodeAdapters;
 /// Applies the node file through the pub `load_node_config`, then `run_server` over `node_adapters` / `node_adapters_with_vm`.
 pub async fn boot_with_node_file(body: &str) -> (Result<ServerHandle, ControlPlaneError>, TempDir, PathBuf);
+/// HTTPS client trusting the CA in the trust triple under `operator_config_dir` (slice 02; the one copy the control-plane HTTP parts call).
+pub fn client_trusting_the_trust_triple(operator_config_dir: &Path) -> reqwest::Client;
 ```
 `ServerConfig` here is the control plane's own type in a control-plane test file (the lint scans only `crates/overdrive-cli/tests`). The CP-local `boot`, `deploy_job`, `recording_vmm`, `vm_job` module (private to the CP integration binary) calls `node_adapters_with_vm`; there is exactly one place that replaces `vm.vmm`/`vm.beacon`.
 
@@ -1749,7 +1751,8 @@ pub async fn boot_with_node_file(body: &str) -> (Result<ServerHandle, ControlPla
 pub enum TrustCa { Matching, Mismatched }          // Mismatched: the trust triple pins a second CA minted by mint_ephemeral_ca
 pub enum Answer {
     Json { status: u16, body: String },            // content-type application/json
-    Ndjson { lines: Vec<String> },                 // 200, application/x-ndjson, one line per element
+    Ndjson { lines: Vec<String> },                 // 200, application/x-ndjson, one line per element, then a clean end
+    NdjsonThenBreak { lines: Vec<String> },        // the same lines, then the connection fails (an io error ~100 ms after the lines, so they are flushed first)
     Upgrade(UpgradeScript),                        // HTTP/1 upgrade answered 101   (A1, slice 09)
 }
 pub enum UpgradeScript {                           // (A1, slice 09)
@@ -1757,17 +1760,22 @@ pub enum UpgradeScript {                           // (A1, slice 09)
     EndAfterHalfClose { end: TunnelEnd },          // read client frames; on HALF_CLOSE write END(end)
     DropAfter101,                                  // close the connection with no END
 }
-pub struct RecordedRequest { pub method: String, pub path: String, pub query: String, pub body: Vec<u8> }
+pub struct RecordedRequest { pub method: String, pub path: String, pub body: Vec<u8> }
 pub struct ScriptedControlPlane { /* loopback listener task, tempdir holding the trust triple, request log, upgrade frame log */ }
 impl ScriptedControlPlane {
     pub async fn start(ca: TrustCa) -> Self;
-    /// Registers (or replaces) the answer for `method` + `path`; `:name` segments capture.
+    /// Registers (or replaces) the answer for `method` + `path`; a `:name` segment matches any one segment (nothing is captured).
     pub fn on(&self, method: &'static str, path: &'static str, answer: Answer) -> &Self;
     pub fn config_path(&self) -> PathBuf;          // <tempdir>/.overdrive/config
     pub fn requests(&self) -> Vec<RecordedRequest>; // every request served, in order
     pub fn client_tunnel_frames(&self) -> Vec<TunnelFrame>; // frames the upgrade route decoded from the client
 }
 // Drop aborts the listener; no real server state is read by any scripted test.
+
+/// The 200 acknowledgement of `POST /v1/workloads`, serialised from `SubmitWorkloadResponse { outcome: Inserted, vip: None, .. }`.
+pub fn submit_acknowledgement(workload_id: &str, spec_digest: &str) -> Answer;
+/// Rewrites the `endpoint` of every context in the operator config at `config_path`, so the next handler call hits an address nobody listens on. The one copy; test files call it.
+pub fn point_config_at(config_path: &Path, new_endpoint: &str);
 ```
 Pinned constraints (DESIGN row): the TLS config comes from `load_server_tls_config(&mint_ephemeral_ca())`; the file never spells the identifier `ServerConfig` and names no boot token; the upgrade route goes through the same axum-server stack unless V6 forces a raw tokio-rustls listener (which takes the inferred config and spells no `ServerConfig` either). `placement-lint` on the helper is the check.
 
@@ -1854,3 +1862,10 @@ The user approved everything. Each proposal takes its recommendation:
 - **P4:** accepted. Moved tests are proven RED once by withholding the stimulus. They carry no `should_panic` scaffold.
 - **P5:** accepted. Each slice deletes its allowlist entries and nextest filters in the move commit itself.
 - **P6:** accepted. The designer adjusts the call line if the crafter's private `run_with` shape differs.
+
+### Slice 02 review decisions (2026-12-29)
+
+- S-4 / P-1: the three control-plane parts (`cluster_status_booted_registry`, `submit_udp_service_intent`, `submit_service_vm_driver_intent`) are not merged into one boot. Each maps to one source scenario and one contract shape (a booted status read; a committed UDP intent; a committed VM driver intent), so a failure names the scenario; one boot each is the cost of that.
+- F1: the node-list CLI-S test scripts one row, as the server's boot writes it, and asserts the CLI maps it; D1 is reversed (see the OQ-4 table).
+- F2: the converted deploy tests assert `outcome == Inserted` and the scripted digest as the CLI's mapping of the scripted acknowledgement (D7 to D11 narrowed or reversed, see the OQ-4 table).
+- The `cluster_status_booted_registry` settle condition is `dispatched >= 1 && queued == 0`: a settle condition only, so `queued == 0` is not satisfied by a boot pass that has not started. `dispatched` is still not an assertion (D2).

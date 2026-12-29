@@ -18,8 +18,6 @@
 use std::str::FromStr;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use overdrive_control_plane::api::{SubmitWorkloadRequest, SubmitWorkloadResponse};
 use overdrive_core::aggregate::{
     DriverInput, IntentKey, ResourcesInput, VmInput, WorkloadDriver, WorkloadIntent,
@@ -32,31 +30,6 @@ use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_store_local::LocalIntentStore;
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
-
-/// The client the operator config would build: HTTPS, trusting the CA the
-/// control plane wrote into its trust triple.
-fn client_trusting_the_trust_triple(operator_config_dir: &std::path::Path) -> reqwest::Client {
-    let text = std::fs::read_to_string(operator_config_dir.join(".overdrive").join("config"))
-        .expect("read the trust triple");
-    let doc: toml::Value = toml::from_str(&text).expect("parse the trust triple");
-    let ca_b64 = doc
-        .get("contexts")
-        .and_then(toml::Value::as_array)
-        .and_then(|contexts| {
-            contexts.iter().find(|c| c.get("name").and_then(toml::Value::as_str) == Some("local"))
-        })
-        .and_then(|context| context.get("ca"))
-        .and_then(toml::Value::as_str)
-        .expect("the local context carries a ca");
-    let ca_pem = BASE64.decode(ca_b64).expect("base64 decode the ca");
-    let cert = reqwest::Certificate::from_pem(&ca_pem).expect("parse the CA PEM");
-    reqwest::Client::builder()
-        .add_root_certificate(cert)
-        .https_only(true)
-        .use_rustls_tls()
-        .build()
-        .expect("build the client")
-}
 
 /// The Service the operator's `[service]` + `[vm]` TOML projects to.
 fn vm_service() -> ServiceSpecInput {
@@ -96,7 +69,7 @@ async fn detached_service_deploy_forwards_vm_driver_without_parallel_request_sha
     let config = super::node_adapters::test_config(data_dir.clone(), operator_config_dir.clone());
     let handle = super::node_adapters::boot(config).await.expect("run_server");
     let bound = handle.local_addr().await.expect("bound addr");
-    let client = client_trusting_the_trust_triple(&operator_config_dir);
+    let client = super::node_adapters::client_trusting_the_trust_triple(&operator_config_dir);
 
     let response = client
         .post(format!("https://localhost:{}/v1/workloads", bound.port()))

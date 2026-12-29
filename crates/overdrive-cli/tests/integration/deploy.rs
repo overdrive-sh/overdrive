@@ -24,12 +24,14 @@ use std::path::{Path, PathBuf};
 
 use overdrive_cli::commands::deploy::{DeployArgs, DeployOutput};
 use overdrive_cli::http_client::CliError;
-use overdrive_control_plane::api::SubmitWorkloadRequest;
+use overdrive_control_plane::api::{IdempotencyOutcome, SubmitWorkloadRequest};
 use overdrive_core::api::submit::SubmitSpecInput;
 use overdrive_testing::placement;
 use tempfile::TempDir;
 
-use crate::scripted_control_plane::{ScriptedControlPlane, TrustCa, submit_acknowledgement};
+use crate::scripted_control_plane::{
+    ScriptedControlPlane, TrustCa, point_config_at, submit_acknowledgement,
+};
 
 placement!(host_pure);
 
@@ -44,22 +46,6 @@ fn config_endpoint(config_path: &Path) -> String {
         .and_then(toml::Value::as_str)
         .expect("the first context names an endpoint")
         .to_owned()
-}
-
-/// Points the operator config at `new_endpoint`, so the next handler call
-/// exercises the transport layer against an address nobody listens on.
-fn point_config_at(config_path: &Path, new_endpoint: &str) {
-    let original = std::fs::read_to_string(config_path).expect("read existing trust-triple config");
-    let mut doc: toml::Value = toml::from_str(&original).expect("parse existing config toml");
-    let contexts =
-        doc.get_mut("contexts").and_then(|c| c.as_array_mut()).expect("contexts array present");
-    for ctx in contexts.iter_mut() {
-        if let Some(tbl) = ctx.as_table_mut() {
-            tbl.insert("endpoint".to_owned(), toml::Value::String(new_endpoint.to_owned()));
-        }
-    }
-    std::fs::write(config_path, toml::to_string(&doc).expect("reserialise config toml"))
-        .expect("write rewritten config");
 }
 
 /// Write a valid `payments.toml` into `dir` and return its path.
@@ -114,6 +100,24 @@ async fn submit_with_valid_toml_against_in_process_server_returns_submit_output_
         output.next_command, "overdrive workload describe payments",
         "DeployOutput.next_command must guide the operator to workload describe",
     );
+    assert_eq!(output.outcome, IdempotencyOutcome::Inserted, "the acknowledged outcome is mapped");
+    assert_eq!(
+        output.spec_digest,
+        "b".repeat(64),
+        "the control plane's digest is mapped unchanged"
+    );
+
+    // The CLI sent what the TOML says: one POST whose body is the Job spec read from it.
+    let requests = plane.requests();
+    assert_eq!(requests.len(), 1, "exactly one request is issued; got {requests:?}");
+    assert_eq!((requests[0].method.as_str(), requests[0].path.as_str()), ("POST", "/v1/workloads"));
+    let request: SubmitWorkloadRequest =
+        serde_json::from_slice(&requests[0].body).expect("the body is a SubmitWorkloadRequest");
+    let SubmitSpecInput::Job(job) = &request.spec else {
+        panic!("an id-only TOML must be sent as the Job variant; got {:?}", request.spec);
+    };
+    assert_eq!(job.id, "payments", "the workload id sent is the TOML's");
+    assert_eq!(job.replicas, 3, "the replica count sent is the TOML's");
 }
 
 // -------------------------------------------------------------------
@@ -300,6 +304,9 @@ async fn submit_transport_error_display_does_not_contain_raw_reqwest_token() {
 //     regression for fix-detach-submit-workload-kind
 // -------------------------------------------------------------------
 
+/// A `[job]`-section TOML is sent as the Job variant of the request (the CLI's half of
+/// `fix-detach-submit-workload-kind`). The name is the pinned one and overstates it: that the Job
+/// discriminator is persisted is proven in the control plane (`submit_round_trip`).
 /// Scripted answer: `POST /v1/workloads` answers 200 with an acknowledgement for `regression-kind`.
 #[tokio::test]
 async fn submit_accepts_job_section_toml_and_persists_job_discriminator() {
@@ -331,6 +338,8 @@ memory = '64MiB'
 
     assert_eq!(output.workload_id, "regression-kind");
     assert_eq!(output.intent_key, "workloads/regression-kind");
+    assert_eq!(output.outcome, IdempotencyOutcome::Inserted);
+    assert_eq!(output.spec_digest, "b".repeat(64));
 
     let requests = plane.requests();
     assert_eq!(requests.len(), 1, "exactly one request reaches the control plane: {requests:?}");

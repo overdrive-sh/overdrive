@@ -88,9 +88,16 @@ async fn a_stream_that_delivers_deleted_ends_deleted() {
 #[tokio::test]
 async fn a_connection_that_fails_mid_stream_stays_a_transport_error() {
     let plane = endpoint(&[ACCEPTED], Ending::Breaks).await;
-    let outcome = delete_streaming(args(plane.config_path()), |_| {}).await;
+    let mut seen = Vec::new();
+    let outcome =
+        delete_streaming(args(plane.config_path()), |event| seen.push(event.clone())).await;
     assert!(
         matches!(outcome, Err(CliError::Transport { .. })),
         "a broken stream is an error, not still-deleting; got {outcome:?}"
+    );
+    assert_eq!(
+        seen,
+        vec![DeleteEvent::Accepted { workload_id: "nightly-report".to_owned(), volumes: false }],
+        "the line sent before the break reached the CLI before the transport error",
     );
 }

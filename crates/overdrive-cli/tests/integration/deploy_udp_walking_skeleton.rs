@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use overdrive_cli::commands::deploy::DeployArgs;
-use overdrive_control_plane::api::SubmitWorkloadRequest;
+use overdrive_control_plane::api::{IdempotencyOutcome, SubmitWorkloadRequest};
 use overdrive_core::api::submit::SubmitSpecInput;
 use overdrive_testing::placement;
 use tempfile::TempDir;
@@ -76,6 +76,12 @@ async fn deploy_udp_service_renders_accepted_with_workload_id() {
         "deploy of a UDP Service must render the workload_submit_accepted shape; got:\n{rendered}",
     );
     assert_eq!(output.workload_id, "dns-resolver", "echoed workload_id must equal the spec id");
+    assert_eq!(output.outcome, IdempotencyOutcome::Inserted, "the acknowledged outcome is mapped");
+    assert_eq!(
+        output.spec_digest,
+        "c".repeat(64),
+        "the control plane's digest is mapped unchanged"
+    );
 
     // The CLI-boundary form of "the request carries proto UDP".
     let requests = plane.requests();

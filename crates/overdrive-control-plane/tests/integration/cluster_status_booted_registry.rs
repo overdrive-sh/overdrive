@@ -7,7 +7,10 @@
 //! API over HTTPS with the trust triple the boot wrote, and asserts the typed
 //! `ClusterStatus` body. `dispatched` is not asserted here: that the boot resync
 //! pass dispatches an evaluation is covered by
-//! `workload_lifecycle/convergence_loop_spawned_in_production_boot.rs`.
+//! `workload_lifecycle/convergence_loop_spawned_in_production_boot.rs`. It is
+//! only the settle condition: the read waits until the boot pass has dispatched
+//! (`dispatched >= 1`) and drained (`queued == 0`), so `queued == 0` is not
+//! satisfied by a pass that has not started.
 //!
 //! CONTRACT_SHAPE: pure-function (a booted node in, its status read out; the read
 //! changes nothing). Universe: the `ClusterStatus` body of `GET /v1/cluster/info`.
@@ -19,8 +22,6 @@
 
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use overdrive_control_plane::api::ClusterStatus;
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
@@ -28,45 +29,25 @@ use tempfile::TempDir;
 /// Bound on how long a freshly booted server may take to drain its boot resync pass.
 const BOOT_SETTLE_BOUND: Duration = Duration::from_secs(10);
 
-/// The client the operator config would build: HTTPS, trusting the CA the
-/// control plane wrote into its trust triple.
-fn client_trusting_the_trust_triple(operator_config_dir: &std::path::Path) -> reqwest::Client {
-    let text = std::fs::read_to_string(operator_config_dir.join(".overdrive").join("config"))
-        .expect("read the trust triple");
-    let doc: toml::Value = toml::from_str(&text).expect("parse the trust triple");
-    let ca_b64 = doc
-        .get("contexts")
-        .and_then(toml::Value::as_array)
-        .and_then(|contexts| {
-            contexts.iter().find(|c| c.get("name").and_then(toml::Value::as_str) == Some("local"))
-        })
-        .and_then(|context| context.get("ca"))
-        .and_then(toml::Value::as_str)
-        .expect("the local context carries a ca");
-    let ca_pem = BASE64.decode(ca_b64).expect("base64 decode the ca");
-    let cert = reqwest::Certificate::from_pem(&ca_pem).expect("parse the CA PEM");
-    reqwest::Client::builder()
-        .add_root_certificate(cert)
-        .https_only(true)
-        .use_rustls_tls()
-        .build()
-        .expect("build the client")
-}
+/// Bound on one `GET /v1/cluster/info`, so a hung read ends the loop's bound instead of outliving it.
+const REQUEST_BOUND: Duration = Duration::from_secs(2);
 
-/// Reads `GET /v1/cluster/info` until the broker has nothing queued, bounded by
-/// [`BOOT_SETTLE_BOUND`]; panics naming the last counters otherwise.
+/// Reads `GET /v1/cluster/info` until the boot pass has dispatched and the broker
+/// has nothing queued, bounded by [`BOOT_SETTLE_BOUND`]; panics naming the last
+/// counters otherwise.
 async fn settled_cluster_status(client: &reqwest::Client, port: u16) -> ClusterStatus {
     let started = Instant::now();
     loop {
         let status: ClusterStatus = client
             .get(format!("https://localhost:{port}/v1/cluster/info"))
+            .timeout(REQUEST_BOUND)
             .send()
             .await
             .expect("GET /v1/cluster/info")
             .json()
             .await
             .expect("decode the cluster status");
-        if status.broker.queued == 0 {
+        if status.broker.dispatched >= 1 && status.broker.queued == 0 {
             return status;
         }
         assert!(
@@ -96,7 +77,7 @@ async fn cluster_status_against_in_process_server_returns_typed_output_with_reco
     let config = super::node_adapters::test_config(data_dir, operator_config_dir.clone());
     let handle = super::node_adapters::boot(config).await.expect("run_server");
     let bound = handle.local_addr().await.expect("bound addr");
-    let client = client_trusting_the_trust_triple(&operator_config_dir);
+    let client = super::node_adapters::client_trusting_the_trust_triple(&operator_config_dir);
 
     let status = settled_cluster_status(&client, bound.port()).await;
 

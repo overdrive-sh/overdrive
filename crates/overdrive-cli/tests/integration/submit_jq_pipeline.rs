@@ -29,6 +29,7 @@
 use std::path::{Path, PathBuf};
 
 use overdrive_cli::commands::deploy::{DeployArgs, DeployOutput, should_stream};
+use overdrive_control_plane::api::IdempotencyOutcome;
 use overdrive_testing::placement;
 use tempfile::TempDir;
 
@@ -89,18 +90,8 @@ async fn pipe_redirected_submit_emits_64_char_hex_spec_digest_via_json_lane() {
     .expect("S-CLI-03: pipe-redirected `overdrive deploy ./payments.toml` MUST succeed");
 
     // Step 3 — assert on the field `jq -r .spec_digest` would extract.
-    assert_eq!(
-        output.spec_digest.len(),
-        64,
-        "S-CLI-03 KPI: `jq -r .spec_digest` output must be 64 chars (SHA-256 lowercase-hex); \
-         got {} chars: `{}`",
-        output.spec_digest.len(),
-        output.spec_digest,
-    );
-    assert!(
-        output.spec_digest.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
-        "S-CLI-03 KPI: `jq -r .spec_digest` output must be lowercase ASCII hex; got `{}`",
-        output.spec_digest,
-    );
+    // The digest's shape (64 lowercase hex) is the control plane's to produce; the CLI's
+    // part is to pass it through unchanged.
     assert_eq!(output.spec_digest, scripted_digest, "the digest is the control plane's, unchanged");
+    assert_eq!(output.outcome, IdempotencyOutcome::Inserted, "the acknowledged outcome is mapped");
 }

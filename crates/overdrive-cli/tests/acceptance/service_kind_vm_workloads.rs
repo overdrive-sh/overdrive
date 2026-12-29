@@ -111,6 +111,12 @@ async fn detached_service_deploy_with_vm_driver_reports_accepted_and_workload_id
     .expect("detached VM Service deploy must receive the scripted JSON acknowledgement");
 
     assert_eq!(output.workload_id, "vm-service");
+    assert_eq!(output.outcome, IdempotencyOutcome::Inserted, "the acknowledged outcome is mapped");
+    assert_eq!(
+        output.spec_digest,
+        "a".repeat(64),
+        "the control plane's digest is mapped unchanged"
+    );
     assert!(overdrive_cli::render::workload_submit_accepted(&output).contains("Accepted."));
     the_one_submitted_service(&plane);
 }
