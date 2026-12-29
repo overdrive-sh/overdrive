@@ -1,0 +1,74 @@
+State 1: <Initial predicate>
+/\ th_bugNoEviction_termination_history_rows = << >>
+/\ th_bugNoEviction_termination_history_down = FALSE
+/\ th_bugNoEviction_termination_history_crashes = 0
+/\ th_bugNoEviction_termination_history_recs = {}
+/\ th_bugNoEviction_termination_history_dupRec = FALSE
+/\ th_bugNoEviction_termination_history_ended = {}
+/\ th_bugNoEviction_termination_history_phase = "Declared"
+/\ th_bugNoEviction_termination_history_histGone = FALSE
+/\ th_bugNoEviction_termination_history_floor = 0
+/\ th_bugNoEviction_termination_history_alloc = {}
+/\ th_bugNoEviction_termination_history_pend = {}
+/\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoEviction_termination_history_hiIssued = 0
+
+State 2: <th_bugNoEviction_termination_history_Evaluate line 663, col 3 to line 733, col 58 of module th_bugNoEviction>
+/\ th_bugNoEviction_termination_history_rows = <<"Pending">>
+/\ th_bugNoEviction_termination_history_down = FALSE
+/\ th_bugNoEviction_termination_history_crashes = 0
+/\ th_bugNoEviction_termination_history_recs = {}
+/\ th_bugNoEviction_termination_history_dupRec = FALSE
+/\ th_bugNoEviction_termination_history_ended = {}
+/\ th_bugNoEviction_termination_history_phase = "Declared"
+/\ th_bugNoEviction_termination_history_histGone = FALSE
+/\ th_bugNoEviction_termination_history_floor = 0
+/\ th_bugNoEviction_termination_history_alloc = {1}
+/\ th_bugNoEviction_termination_history_pend = {}
+/\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoEviction_termination_history_hiIssued = 0
+
+State 3: <th_bugNoEviction_termination_history_Launch line 765, col 3 to line 822, col 58 of module th_bugNoEviction>
+/\ th_bugNoEviction_termination_history_rows = <<"Failed">>
+/\ th_bugNoEviction_termination_history_down = FALSE
+/\ th_bugNoEviction_termination_history_crashes = 0
+/\ th_bugNoEviction_termination_history_recs = {1}
+/\ th_bugNoEviction_termination_history_dupRec = FALSE
+/\ th_bugNoEviction_termination_history_ended = {1}
+/\ th_bugNoEviction_termination_history_phase = "Declared"
+/\ th_bugNoEviction_termination_history_histGone = FALSE
+/\ th_bugNoEviction_termination_history_floor = 0
+/\ th_bugNoEviction_termination_history_alloc = {1}
+/\ th_bugNoEviction_termination_history_pend = {}
+/\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoEviction_termination_history_hiIssued = 0
+
+State 4: <th_bugNoEviction_termination_history_Evaluate line 663, col 3 to line 733, col 58 of module th_bugNoEviction>
+/\ th_bugNoEviction_termination_history_rows = <<"Failed", "Failed">>
+/\ th_bugNoEviction_termination_history_down = FALSE
+/\ th_bugNoEviction_termination_history_crashes = 0
+/\ th_bugNoEviction_termination_history_recs = {1, 2}
+/\ th_bugNoEviction_termination_history_dupRec = FALSE
+/\ th_bugNoEviction_termination_history_ended = {1, 2}
+/\ th_bugNoEviction_termination_history_phase = "Declared"
+/\ th_bugNoEviction_termination_history_histGone = FALSE
+/\ th_bugNoEviction_termination_history_floor = 0
+/\ th_bugNoEviction_termination_history_alloc = {1, 2}
+/\ th_bugNoEviction_termination_history_pend = {}
+/\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoEviction_termination_history_hiIssued = 0
+
+State 5: <th_bugNoEviction_termination_history_Evaluate line 663, col 3 to line 733, col 58 of module th_bugNoEviction>
+/\ th_bugNoEviction_termination_history_rows = <<"Failed", "Failed", "Failed">>
+/\ th_bugNoEviction_termination_history_down = FALSE
+/\ th_bugNoEviction_termination_history_crashes = 0
+/\ th_bugNoEviction_termination_history_recs = {1, 2, 3}
+/\ th_bugNoEviction_termination_history_dupRec = FALSE
+/\ th_bugNoEviction_termination_history_ended = {1, 2, 3}
+/\ th_bugNoEviction_termination_history_phase = "Declared"
+/\ th_bugNoEviction_termination_history_histGone = FALSE
+/\ th_bugNoEviction_termination_history_floor = 0
+/\ th_bugNoEviction_termination_history_alloc = {1, 2, 3}
+/\ th_bugNoEviction_termination_history_pend = {}
+/\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoEviction_termination_history_hiIssued = 0

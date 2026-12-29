@@ -1,0 +1,37 @@
+# th-hazard-no-eviction: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  rows = << >>
+  down = FALSE
+  crashes = 0
+  recs = {}
+  dupRec = FALSE
+  ended = {}
+  phase = "Declared"
+  histGone = FALSE
+  floor = 0
+  alloc = {}
+  pend = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  hiIssued = 0
+
+State 2 [Evaluate]
+  rows = <<"Pending">>
+  alloc = {1}
+
+State 3 [Launch]
+  rows = <<"Failed">>
+  recs = {1}
+  ended = {1}
+
+State 4 [Evaluate]
+  rows = <<"Failed", "Failed">>
+  recs = {1, 2}
+  ended = {1, 2}
+  alloc = {1, 2}
+
+State 5 [Evaluate]
+  rows = <<"Failed", "Failed", "Failed">>
+  recs = {1, 2, 3}
+  ended = {1, 2, 3}
+  alloc = {1, 2, 3}

@@ -1,0 +1,24 @@
+# th-hazard-mint-skips: counterexample, 3 state(s) (from the TLC trace)
+
+State 1
+  dupRec = FALSE
+  crashes = 0
+  rows = << >>
+  down = FALSE
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  recs = {}
+  histGone = FALSE
+  ended = {}
+  phase = "Declared"
+  pend = {}
+  floor = 0
+  alloc = {}
+  hiIssued = 0
+
+State 2 [Evaluate]
+  hiIssued = 1
+
+State 3 [Evaluate]
+  rows = (2 :> "Pending")
+  alloc = {2}
+  hiIssued = 2

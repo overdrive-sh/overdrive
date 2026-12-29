@@ -1,0 +1,22 @@
+# th-hazard-record-in-separate-step: counterexample, 2 state(s) (from the TLC trace)
+
+State 1
+  pend = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  floor = 0
+  alloc = {}
+  histGone = FALSE
+  rows = << >>
+  down = FALSE
+  crashes = 0
+  hiIssued = 0
+  recs = {}
+  dupRec = FALSE
+  ended = {}
+  phase = "Declared"
+
+State 2 [Evaluate]
+  pend = {1}
+  alloc = {1}
+  rows = <<"Failed">>
+  ended = {1}

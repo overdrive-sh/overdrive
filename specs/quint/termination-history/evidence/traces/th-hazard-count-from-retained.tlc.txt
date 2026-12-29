@@ -1,0 +1,74 @@
+State 1: <Initial predicate>
+/\ th_bugCountFromRetained_termination_history_dupRec = FALSE
+/\ th_bugCountFromRetained_termination_history_pend = {}
+/\ th_bugCountFromRetained_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCountFromRetained_termination_history_histGone = FALSE
+/\ th_bugCountFromRetained_termination_history_rows = << >>
+/\ th_bugCountFromRetained_termination_history_down = FALSE
+/\ th_bugCountFromRetained_termination_history_ended = {}
+/\ th_bugCountFromRetained_termination_history_phase = "Declared"
+/\ th_bugCountFromRetained_termination_history_crashes = 0
+/\ th_bugCountFromRetained_termination_history_hiIssued = 0
+/\ th_bugCountFromRetained_termination_history_recs = {}
+/\ th_bugCountFromRetained_termination_history_floor = 0
+/\ th_bugCountFromRetained_termination_history_alloc = {}
+
+State 2: <th_bugCountFromRetained_termination_history_Evaluate line 685, col 3 to line 756, col 65 of module th_bugCountFromRetained>
+/\ th_bugCountFromRetained_termination_history_dupRec = FALSE
+/\ th_bugCountFromRetained_termination_history_pend = {}
+/\ th_bugCountFromRetained_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCountFromRetained_termination_history_histGone = FALSE
+/\ th_bugCountFromRetained_termination_history_rows = <<"Failed">>
+/\ th_bugCountFromRetained_termination_history_down = FALSE
+/\ th_bugCountFromRetained_termination_history_ended = {1}
+/\ th_bugCountFromRetained_termination_history_phase = "Declared"
+/\ th_bugCountFromRetained_termination_history_crashes = 0
+/\ th_bugCountFromRetained_termination_history_hiIssued = 0
+/\ th_bugCountFromRetained_termination_history_recs = {1}
+/\ th_bugCountFromRetained_termination_history_floor = 0
+/\ th_bugCountFromRetained_termination_history_alloc = {1}
+
+State 3: <th_bugCountFromRetained_termination_history_Evaluate line 685, col 3 to line 756, col 65 of module th_bugCountFromRetained>
+/\ th_bugCountFromRetained_termination_history_dupRec = FALSE
+/\ th_bugCountFromRetained_termination_history_pend = {}
+/\ th_bugCountFromRetained_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCountFromRetained_termination_history_histGone = FALSE
+/\ th_bugCountFromRetained_termination_history_rows = <<"Failed", "Pending">>
+/\ th_bugCountFromRetained_termination_history_down = FALSE
+/\ th_bugCountFromRetained_termination_history_ended = {1}
+/\ th_bugCountFromRetained_termination_history_phase = "Declared"
+/\ th_bugCountFromRetained_termination_history_crashes = 0
+/\ th_bugCountFromRetained_termination_history_hiIssued = 0
+/\ th_bugCountFromRetained_termination_history_recs = {1}
+/\ th_bugCountFromRetained_termination_history_floor = 0
+/\ th_bugCountFromRetained_termination_history_alloc = {1, 2}
+
+State 4: <th_bugCountFromRetained_termination_history_Launch line 788, col 3 to line 846, col 65 of module th_bugCountFromRetained>
+/\ th_bugCountFromRetained_termination_history_dupRec = FALSE
+/\ th_bugCountFromRetained_termination_history_pend = {}
+/\ th_bugCountFromRetained_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCountFromRetained_termination_history_histGone = FALSE
+/\ th_bugCountFromRetained_termination_history_rows = <<"Failed", "Failed">>
+/\ th_bugCountFromRetained_termination_history_down = FALSE
+/\ th_bugCountFromRetained_termination_history_ended = {1, 2}
+/\ th_bugCountFromRetained_termination_history_phase = "Declared"
+/\ th_bugCountFromRetained_termination_history_crashes = 0
+/\ th_bugCountFromRetained_termination_history_hiIssued = 0
+/\ th_bugCountFromRetained_termination_history_recs = {1, 2}
+/\ th_bugCountFromRetained_termination_history_floor = 0
+/\ th_bugCountFromRetained_termination_history_alloc = {1, 2}
+
+State 5: <th_bugCountFromRetained_termination_history_Evaluate line 685, col 3 to line 756, col 65 of module th_bugCountFromRetained>
+/\ th_bugCountFromRetained_termination_history_dupRec = FALSE
+/\ th_bugCountFromRetained_termination_history_pend = {}
+/\ th_bugCountFromRetained_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCountFromRetained_termination_history_histGone = FALSE
+/\ th_bugCountFromRetained_termination_history_rows = <<"Failed", "Failed", "Failed">>
+/\ th_bugCountFromRetained_termination_history_down = FALSE
+/\ th_bugCountFromRetained_termination_history_ended = {1, 2, 3}
+/\ th_bugCountFromRetained_termination_history_phase = "Declared"
+/\ th_bugCountFromRetained_termination_history_crashes = 0
+/\ th_bugCountFromRetained_termination_history_hiIssued = 0
+/\ th_bugCountFromRetained_termination_history_recs = {2, 3}
+/\ th_bugCountFromRetained_termination_history_floor = 0
+/\ th_bugCountFromRetained_termination_history_alloc = {1, 2, 3}

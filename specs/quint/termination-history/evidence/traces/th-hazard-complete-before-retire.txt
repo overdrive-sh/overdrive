@@ -1,0 +1,34 @@
+# th-hazard-complete-before-retire: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  hiIssued = 0
+  rows = << >>
+  dupRec = FALSE
+  down = FALSE
+  ended = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  phase = "Declared"
+  recs = {}
+  floor = 0
+  alloc = {}
+  pend = {}
+  histGone = FALSE
+  crashes = 0
+
+State 2 [Evaluate]
+  rows = <<"Pending">>
+  alloc = {1}
+
+State 3 [DeleteBegin]
+  phase = "Deleting"
+
+State 4 [Launch]
+  rows = <<"Terminated">>
+  ended = {1}
+  recs = {1}
+
+State 5 [DeleteComplete]
+  ended = {}
+  phase = "Deleted"
+  floor = 2
+  alloc = {}

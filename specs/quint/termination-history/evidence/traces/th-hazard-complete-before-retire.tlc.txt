@@ -1,0 +1,74 @@
+State 1: <Initial predicate>
+/\ th_bugCompleteBeforeRetire_termination_history_hiIssued = 0
+/\ th_bugCompleteBeforeRetire_termination_history_rows = << >>
+/\ th_bugCompleteBeforeRetire_termination_history_dupRec = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_down = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_ended = {}
+/\ th_bugCompleteBeforeRetire_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCompleteBeforeRetire_termination_history_phase = "Declared"
+/\ th_bugCompleteBeforeRetire_termination_history_recs = {}
+/\ th_bugCompleteBeforeRetire_termination_history_floor = 0
+/\ th_bugCompleteBeforeRetire_termination_history_alloc = {}
+/\ th_bugCompleteBeforeRetire_termination_history_pend = {}
+/\ th_bugCompleteBeforeRetire_termination_history_histGone = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_crashes = 0
+
+State 2: <th_bugCompleteBeforeRetire_termination_history_Evaluate line 670, col 3 to line 741, col 68 of module th_bugCompleteBeforeRetire>
+/\ th_bugCompleteBeforeRetire_termination_history_hiIssued = 0
+/\ th_bugCompleteBeforeRetire_termination_history_rows = <<"Pending">>
+/\ th_bugCompleteBeforeRetire_termination_history_dupRec = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_down = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_ended = {}
+/\ th_bugCompleteBeforeRetire_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCompleteBeforeRetire_termination_history_phase = "Declared"
+/\ th_bugCompleteBeforeRetire_termination_history_recs = {}
+/\ th_bugCompleteBeforeRetire_termination_history_floor = 0
+/\ th_bugCompleteBeforeRetire_termination_history_alloc = {1}
+/\ th_bugCompleteBeforeRetire_termination_history_pend = {}
+/\ th_bugCompleteBeforeRetire_termination_history_histGone = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_crashes = 0
+
+State 3: <th_bugCompleteBeforeRetire_termination_history_DeleteBegin line 318, col 3 to line 346, col 68 of module th_bugCompleteBeforeRetire>
+/\ th_bugCompleteBeforeRetire_termination_history_hiIssued = 0
+/\ th_bugCompleteBeforeRetire_termination_history_rows = <<"Pending">>
+/\ th_bugCompleteBeforeRetire_termination_history_dupRec = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_down = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_ended = {}
+/\ th_bugCompleteBeforeRetire_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCompleteBeforeRetire_termination_history_phase = "Deleting"
+/\ th_bugCompleteBeforeRetire_termination_history_recs = {}
+/\ th_bugCompleteBeforeRetire_termination_history_floor = 0
+/\ th_bugCompleteBeforeRetire_termination_history_alloc = {1}
+/\ th_bugCompleteBeforeRetire_termination_history_pend = {}
+/\ th_bugCompleteBeforeRetire_termination_history_histGone = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_crashes = 0
+
+State 4: <th_bugCompleteBeforeRetire_termination_history_Launch line 773, col 3 to line 832, col 68 of module th_bugCompleteBeforeRetire>
+/\ th_bugCompleteBeforeRetire_termination_history_hiIssued = 0
+/\ th_bugCompleteBeforeRetire_termination_history_rows = <<"Terminated">>
+/\ th_bugCompleteBeforeRetire_termination_history_dupRec = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_down = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_ended = {1}
+/\ th_bugCompleteBeforeRetire_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCompleteBeforeRetire_termination_history_phase = "Deleting"
+/\ th_bugCompleteBeforeRetire_termination_history_recs = {1}
+/\ th_bugCompleteBeforeRetire_termination_history_floor = 0
+/\ th_bugCompleteBeforeRetire_termination_history_alloc = {1}
+/\ th_bugCompleteBeforeRetire_termination_history_pend = {}
+/\ th_bugCompleteBeforeRetire_termination_history_histGone = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_crashes = 0
+
+State 5: <th_bugCompleteBeforeRetire_termination_history_DeleteComplete line 571, col 3 to line 606, col 68 of module th_bugCompleteBeforeRetire>
+/\ th_bugCompleteBeforeRetire_termination_history_hiIssued = 0
+/\ th_bugCompleteBeforeRetire_termination_history_rows = <<"Terminated">>
+/\ th_bugCompleteBeforeRetire_termination_history_dupRec = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_down = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_ended = {}
+/\ th_bugCompleteBeforeRetire_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugCompleteBeforeRetire_termination_history_phase = "Deleted"
+/\ th_bugCompleteBeforeRetire_termination_history_recs = {1}
+/\ th_bugCompleteBeforeRetire_termination_history_floor = 2
+/\ th_bugCompleteBeforeRetire_termination_history_alloc = {}
+/\ th_bugCompleteBeforeRetire_termination_history_pend = {}
+/\ th_bugCompleteBeforeRetire_termination_history_histGone = FALSE
+/\ th_bugCompleteBeforeRetire_termination_history_crashes = 0
