@@ -1,107 +1,47 @@
-//! Walking-skeleton gate for phase-1-control-plane-core — step 05-05,
-//! revised 2026-04-26 per ADR-0020.
+//! Walking-skeleton CLI surface for phase-1-control-plane-core: how the CLI
+//! maps what a control plane answers to its typed results, against a scripted
+//! control plane (`crates/overdrive-cli/CLAUDE.md`: no subprocess, no server).
 //!
-//! Per `crates/overdrive-cli/CLAUDE.md` these call the handlers directly
-//! (NO subprocess, NO `Command::new(env!("CARGO_BIN_EXE_overdrive"))`).
-//! The full WS sequence (per
-//! `docs/feature/phase-1-control-plane-core/distill/test-scenarios.md`
-//! §1.1, §1.2, §1.3 — Amendment 2026-04-26 (ADR-0020)):
-//!
-//!   WS-1 (§1.1) — `serve::run` spawns an in-process axum+rustls server
-//!     on an ephemeral port AND writes the resolved-port trust triple to
-//!     disk; `deploy::deploy` POSTs `payments.toml`; the server returns
-//!     `outcome = Inserted` and a `spec_digest` BYTE-IDENTICAL to a
-//!     locally-computed
-//!     `ContentHash::of(rkyv::to_bytes(&Job::from_submit(...)))`.
-//!     `workload::describe` GETs the same digest back.
-//!   WS-2 (§1.2) — `cluster::status` returns four fields
-//!     (`{mode, region, reconcilers, broker}`); `broker.dispatched > 0`
-//!     after a tick proves the reconciler runtime is alive (the ADR-0020
-//!     wiring witness — there is no `commit_index` line).
-//!   WS-3 (§1.3) — `deploy::deploy` of a byte-identical spec returns
-//!     `outcome = Unchanged` and `spec_digest` equal to the first
-//!     submit's digest. A different spec at the same intent key is a
-//!     conflict (HTTP 409), with an actionable error message that does
-//!     not leak a raw Rust panic / reqwest format.
-//!
-//! THIS TEST IS THE WALKING-SKELETON GATE — flipping it GREEN marks the
-//! entire feature walking-skeleton as complete per DWD-05.
+//! The handlers are called directly. The server's half of the skeleton (the
+//! digest, the idempotent outcomes, the 409, the cluster status, the 404 body)
+//! is asserted in `overdrive-control-plane`; the trust triple surviving serve
+//! shutdown is `trust_triple_survives_shutdown` there.
 //!
 //! Acceptance coverage:
-//!   (a) WS-1/WS-2/WS-3 end-to-end via direct handler calls under the
-//!       post-ADR-0020 wire shape (`outcome` + `spec_digest`, no
-//!       `commit_index`)
-//!   (b) unknown job → `CliError::HttpStatus { status: 404, .. }` with
-//!       actionable message naming the job id
-//!   (c) trust-triple config remains on disk after serve shutdown
+//!   (a) deploy then describe through direct handler calls: the submit output
+//!       names the workload and its intent key, the request the CLI sent
+//!       carries the spec, and the describe output counts exactly the rows it
+//!       carries, with the empty-state diagnosis only when there are none
+//!   (b) a describe answered 404 is `CliError::HttpStatus { status: 404, .. }`
+//!       with the server's actionable message
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use overdrive_cli::commands::cluster::StatusArgs as ClusterStatusArgs;
 use overdrive_cli::commands::deploy::DeployArgs;
-use overdrive_cli::commands::serve::ServeHandle;
 use overdrive_cli::commands::workload::{DescribeArgs, WorkloadDescribeOutput};
 use overdrive_cli::http_client::CliError;
-use overdrive_control_plane::api::{AllocStateWire, IdempotencyOutcome};
-use overdrive_core::aggregate::{Job, JobSpecInput};
-use overdrive_testing::overdrive_test;
+use overdrive_control_plane::api::{
+    AllocStateWire, AllocStatusResponse, AllocStatusRowBody, ErrorBody, ResourcesBody,
+    SubmitWorkloadRequest,
+};
+use overdrive_core::api::submit::SubmitSpecInput;
+use overdrive_core::byte_size::ByteSize;
+use overdrive_core::cpu_quantity::CpuQuantity;
+use overdrive_testing::placement;
 use tempfile::TempDir;
 
-/// Spin up a real in-process control-plane server on `127.0.0.1:0`. Returns
-/// `(handle, tmp)`; the `TempDir` lives for the test duration.
-///
-/// `data_dir` and `config_dir` are SEPARATE subdirectories of the
-/// tempdir (`data` and `conf`) per `fix-cli-cannot-reach-control-plane`
-/// Step 01-02 (RCA §WHY 4C). `serve::run` is the sole cert-minting
-/// site in Phase 1 per `fix-remove-phase-1-cluster-init` (#81); the
-/// trust triple it writes at `<config_dir>/.overdrive/config` is the
-/// only config the CLI subsequently reads.
-async fn spawn_server() -> (ServeHandle, TempDir) {
-    let tmp = TempDir::new().expect("tempdir");
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
-    let data_dir = tmp.path().join("data");
-    let config_dir = tmp.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
-    let handle = super::serve_fixture::serve(args, super::serve_fixture::DataplaneChoice::Sim)
-        .await
-        .expect("serve::run");
-    (handle, tmp)
-}
+use crate::scripted_control_plane::{
+    Answer, ScriptedControlPlane, TrustCa, submit_acknowledgement,
+};
 
-/// Path of the trust-triple config written by `serve::run` into
-/// `<config_dir>/.overdrive/config` — given the tempdir root from
-/// [`spawn_server`].
-fn config_path(tmp: &Path) -> PathBuf {
-    tmp.join("conf").join(".overdrive").join("config")
-}
+placement!(host_pure);
+
+const DIGEST: &str = "d3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 const fn payments_toml_spec_str() -> &'static str {
     r#"
 id = "payments"
 replicas = 3
-
-[resources]
-cpu = '500m'
-memory = '512MiB'
-
-[vm]
-command = "/bin/true"
-args = []
-kernel = "/kernel"
-rootfs = "/rootfs"
-"#
-}
-
-/// A spec that differs from `payments_toml_spec_str` by replica count.
-/// Same `id` (`payments`), so it lands at the same intent key
-/// (`jobs/payments`) — the WS-3 conflict scenario.
-const fn payments_altered_toml_spec_str() -> &'static str {
-    r#"
-id = "payments"
-replicas = 5
 
 [resources]
 cpu = '500m'
@@ -121,232 +61,119 @@ fn write_toml(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
-/// Locally compute the canonical `spec_digest` using the same primitives
-/// the server uses in `handlers::describe_workload`:
-///   SHA-256 of `rkyv::to_bytes::<rancor::Error>(&Job::from_submit(spec))`.
-/// Any drift between this and the server-side computation is a bug.
-fn local_spec_digest(spec_toml: &str) -> String {
-    let parsed: JobSpecInput = toml::from_str(spec_toml).expect("parse TOML");
-    let job = Job::from_submit(parsed).expect("Job::from_submit");
-    overdrive_core::aggregate::WorkloadIntent::Job(job)
-        .spec_digest()
-        .expect("spec_digest")
-        .to_string()
+fn row(workload: &str, index: usize) -> AllocStatusRowBody {
+    AllocStatusRowBody {
+        alloc_id: format!("alloc-{workload}-{index}"),
+        workload_id: workload.to_owned(),
+        node_id: "local".to_owned(),
+        state: AllocStateWire::Pending,
+        reason: None,
+        resources: ResourcesBody {
+            cpu: CpuQuantity::from_millis(500),
+            memory: ByteSize::new(512 * 1024 * 1024),
+        },
+        workload_addr: None,
+        started_at: None,
+        exit_code: None,
+        last_transition: None,
+        error: None,
+        last_terminated: None,
+        terminal: None,
+        network_cleanup_pending: false,
+        svid_issue_failures: 0,
+        last_svid_issue_failure: None,
+        restart_count: 0,
+    }
+}
+
+fn snapshot(rows: Vec<AllocStatusRowBody>) -> Answer {
+    let body = AllocStatusResponse {
+        workload_id: Some("payments".to_owned()),
+        spec_digest: Some(DIGEST.to_owned()),
+        replicas_desired: 3,
+        rows,
+        ..AllocStatusResponse::default()
+    };
+    Answer::Json { status: 200, body: serde_json::to_string(&body).expect("the snapshot") }
+}
+
+async fn describe(plane: &ScriptedControlPlane) -> WorkloadDescribeOutput {
+    overdrive_cli::commands::workload::describe(DescribeArgs {
+        id: "payments".to_string(),
+        config_path: plane.config_path(),
+    })
+    .await
+    .expect("workload::describe")
 }
 
 // -------------------------------------------------------------------
-// (a) WALKING-SKELETON GATE — WS-1 / WS-2 / WS-3 end-to-end via direct
-// handler calls under the post-ADR-0020 wire shape.
+// (a) WALKING-SKELETON — deploy then describe via direct handler calls under
+// the post-ADR-0020 wire shape, against scripted answers.
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // The WS gate exercises three scenarios in one body.
 async fn walking_skeleton_ws1_ws2_ws3_post_adr_0020_wire_shape() {
-    // Phase 1: serve — in-process axum+rustls on ephemeral port.
-    // `run_server` writes the resolved-port trust triple to disk, so
-    // `from_config` picks up the live endpoint without further help.
-    // Per `fix-remove-phase-1-cluster-init` (#81), `serve` is the sole
-    // cert-minting site in Phase 1; there is no separate `cluster init`
-    // pre-step.
-    let (handle, server_tmp) = spawn_server().await;
-    let server_cfg = config_path(server_tmp.path());
+    let tmp = TempDir::new().expect("tempdir");
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("POST", "/v1/workloads", submit_acknowledgement("payments", DIGEST));
+    plane.on("GET", "/v1/allocs", snapshot(vec![]));
 
-    // Phase 2 — WS-1: write the job spec, then submit via handler.
-    // Post-ADR-0020 the submit response carries
-    // `{workload_id, spec_digest, outcome}` — no `commit_index`.
-    let spec_path = write_toml(server_tmp.path(), "payments.toml", payments_toml_spec_str());
+    let spec_path = write_toml(tmp.path(), "payments.toml", payments_toml_spec_str());
     let submit_output = overdrive_cli::commands::deploy::deploy(DeployArgs {
-        spec: spec_path.clone(),
-        config_path: server_cfg.clone(),
+        spec: spec_path,
+        config_path: plane.config_path(),
     })
     .await
     .expect("deploy::deploy");
     assert_eq!(submit_output.workload_id, "payments");
     assert_eq!(submit_output.intent_key, "workloads/payments");
 
-    // WS-1 (test-scenarios.md §1.1, ADR-0020 amendment): the submit
-    // output names a spec digest byte-identical to what Ana can
-    // compute locally from the same file, AND the outcome is
-    // `Inserted` (the wire-level "fresh insert" witness — replaces the
-    // dropped `commit_index >= 1` assertion).
-    let expected_digest = local_spec_digest(payments_toml_spec_str());
-    assert_eq!(
-        submit_output.spec_digest, expected_digest,
-        "WS-1: submit response spec_digest MUST be byte-identical to \
-         ContentHash::of(rkyv::to_bytes(&Job::from_submit(parsed))); \
-         post-ADR-0020 the digest is the per-write witness — no \
-         commit_index counter exists.",
-    );
-    assert_eq!(
-        submit_output.outcome,
-        IdempotencyOutcome::Inserted,
-        "WS-1: a fresh submit must report `outcome = Inserted` \
-         (ADR-0015 §4 amended by ADR-0020); this replaces the \
-         dropped `commit_index >= 1` assertion as the wire-level \
-         per-write witness.",
-    );
+    // The request the CLI built carries the operator's spec.
+    let requests = plane.requests();
+    assert_eq!(requests.len(), 1, "one request reaches the control plane: {requests:?}");
+    assert_eq!((requests[0].method.as_str(), requests[0].path.as_str()), ("POST", "/v1/workloads"));
+    let request: SubmitWorkloadRequest =
+        serde_json::from_slice(&requests[0].body).expect("the body is a SubmitWorkloadRequest");
+    let SubmitSpecInput::Job(job) = &request.spec else {
+        panic!("a spec with no [service] section is sent as SubmitSpecInput::Job");
+    };
+    assert_eq!((job.id.as_str(), job.replicas), ("payments", 3));
 
-    // Phase 3 — WS-1: workload describe — returns digest byte-identical to local.
-    let status_output: WorkloadDescribeOutput =
-        overdrive_cli::commands::workload::describe(DescribeArgs {
-            id: "payments".to_string(),
-            config_path: server_cfg.clone(),
-        })
-        .await
-        .expect("workload::describe");
-
-    assert_eq!(status_output.workload_id, "payments", "describe output must echo workload id");
-    // Phase-1 intent: the workload is committed but has not converged to a
-    // Running allocation. The convergence loop wakes on submit (ADR-0273), so
-    // by the time describe lands it may already have written the first
-    // allocation row (a `Failed` row on a node that composes no VM driver);
-    // the row count is therefore not pinned. What is pinned: no allocation is
-    // Running, and the rendering stays consistent with the rows it carries.
-    let snapshot = &status_output.snapshot;
+    // No row yet: the output counts what the snapshot carries and diagnoses the empty state.
+    let empty = describe(&plane).await;
+    assert_eq!(empty.workload_id, "payments", "describe output must echo workload id");
     assert_eq!(
-        status_output.allocations_total,
-        snapshot.rows.len(),
+        empty.allocations_total,
+        empty.snapshot.rows.len(),
         "allocations_total must count exactly the rows in the snapshot",
     );
+    assert_eq!(empty.allocations_total, 0);
+    assert_eq!(empty.spec_digest, DIGEST, "the control plane's digest is mapped unchanged");
     assert!(
-        snapshot.rows.iter().all(|row| row.workload_id == "payments"),
+        empty.empty_state_message.contains("0 allocations for workload"),
+        "empty_state_message must diagnose the zero-allocation state; got: {}",
+        empty.empty_state_message,
+    );
+    assert!(
+        empty.empty_state_message.contains("converged"),
+        "empty_state_message must explain the workload has not yet converged; got: {}",
+        empty.empty_state_message,
+    );
+
+    // A row exists: the diagnosis is gone, and every row belongs to the described workload.
+    plane.on("GET", "/v1/allocs", snapshot(vec![row("payments", 0)]));
+    let populated = describe(&plane).await;
+    assert_eq!(populated.allocations_total, populated.snapshot.rows.len());
+    assert_eq!(populated.allocations_total, 1);
+    assert!(
+        populated.snapshot.rows.iter().all(|row| row.workload_id == "payments"),
         "every allocation row must belong to the described workload; got: {:?}",
-        snapshot.rows,
+        populated.snapshot.rows,
     );
     assert!(
-        snapshot.rows.iter().all(|row| row.state != AllocStateWire::Running),
-        "phase-1: no allocation may be Running (the workload is committed but has not \
-         converged to a Running allocation); got: {:?}",
-        snapshot.rows,
-    );
-    assert_eq!(
-        snapshot.replicas_running, 0,
-        "phase-1: replicas_running must be 0 while no row is Running",
-    );
-    if status_output.allocations_total == 0 {
-        assert!(
-            status_output.empty_state_message.contains("0 allocations for workload"),
-            "empty_state_message must diagnose the zero-allocation state; got: {}",
-            status_output.empty_state_message,
-        );
-        assert!(
-            status_output.empty_state_message.contains("converged"),
-            "empty_state_message must explain the workload has not yet converged; got: {}",
-            status_output.empty_state_message,
-        );
-    } else {
-        assert!(
-            status_output.empty_state_message.is_empty(),
-            "empty_state_message must be empty once allocation rows exist; got: {}",
-            status_output.empty_state_message,
-        );
-    }
-
-    assert_eq!(
-        status_output.spec_digest, expected_digest,
-        "WS-1: spec_digest returned via workload::describe MUST be byte-identical to \
-         ContentHash::of(rkyv::to_bytes(&Job::from_submit(parsed))); this proves \
-         the whole serve → submit → describe round-trip preserves \
-         canonical rkyv bytes (ADR-0002 + ADR-0011). Post-ADR-0020 the digest \
-         is the per-write witness — no commit_index counter exists.",
-    );
-
-    // Phase 4 — WS-2 (test-scenarios.md §1.2, ADR-0020 amendment):
-    // cluster status returns four fields (mode, region, reconcilers,
-    // broker); the post-ADR-0020 wiring witness for "reconciler
-    // runtime is alive" is the `reconcilers` registry list naming
-    // `noop-heartbeat`. The `Commit index:` line was dropped — there
-    // is no fifth field. Broker counters are present and render as
-    // non-negative integers (per the gherkin amendment in
-    // test-scenarios.md §1.2: "every broker counter renders as a
-    // non-negative integer"). A future phase that wires an automatic
-    // broker tick can tighten this to `broker.dispatched > 0`; the
-    // current Phase 1 wiring constructs the broker but does not
-    // auto-drain it (see `EvaluationBroker::drain_pending` — no
-    // caller in Phase 1 production code).
-    let cluster_status = overdrive_cli::commands::cluster::status(ClusterStatusArgs {
-        config_path: server_cfg.clone(),
-    })
-    .await
-    .expect("cluster::status");
-
-    assert_eq!(cluster_status.mode, "single", "WS-2: mode must be 'single' in Phase 1");
-    assert!(
-        !cluster_status.region.is_empty(),
-        "WS-2: cluster status must carry a region; got empty string",
-    );
-    assert!(
-        cluster_status.reconcilers.iter().any(|r| r == "noop-heartbeat"),
-        "WS-2: reconcilers list must include `noop-heartbeat` per ADR-0013 §9 — \
-         this IS the wiring witness for 'reconciler runtime is alive' under \
-         the post-ADR-0020 four-field shape; got: {:?}",
-        cluster_status.reconcilers,
-    );
-    // Broker counters present and non-negative (the four-field shape
-    // contract). `u64` is non-negative by construction; this
-    // existence-check is what the gherkin pins.
-    let _: u64 = cluster_status.broker.queued;
-    let _: u64 = cluster_status.broker.cancelled;
-    let _: u64 = cluster_status.broker.dispatched;
-
-    // Phase 5 — WS-3 (test-scenarios.md §1.3, ADR-0020 amendment):
-    // a byte-identical re-submit returns `outcome = Unchanged` and the
-    // same `spec_digest`. A different spec at the same intent key is
-    // a conflict (HTTP 409), with an actionable error message that
-    // does NOT leak a raw Rust panic / reqwest format.
-    let resubmit_output = overdrive_cli::commands::deploy::deploy(DeployArgs {
-        spec: spec_path,
-        config_path: server_cfg.clone(),
-    })
-    .await
-    .expect("deploy::deploy (resubmit)");
-    assert_eq!(
-        resubmit_output.outcome,
-        IdempotencyOutcome::Unchanged,
-        "WS-3: a byte-identical resubmit must report `outcome = Unchanged` \
-         (ADR-0015 §4 amended by ADR-0020); this replaces the dropped \
-         `commit_index == 17` magic-number framing.",
-    );
-    assert_eq!(
-        resubmit_output.spec_digest, submit_output.spec_digest,
-        "WS-3: spec_digest must be stable across byte-identical \
-         resubmissions — first={}, resubmit={}",
-        submit_output.spec_digest, resubmit_output.spec_digest,
-    );
-
-    let altered_path =
-        write_toml(server_tmp.path(), "payments-altered.toml", payments_altered_toml_spec_str());
-    let conflict_err = overdrive_cli::commands::deploy::deploy(DeployArgs {
-        spec: altered_path,
-        config_path: server_cfg,
-    })
-    .await
-    .expect_err("WS-3: a different spec at the same intent key must conflict");
-    match &conflict_err {
-        CliError::HttpStatus { status, body } => {
-            assert_eq!(*status, 409_u16, "WS-3: conflict must surface as HTTP 409; got {status}");
-            assert!(
-                !body.message.is_empty(),
-                "WS-3: ErrorBody.message must explain the conflict; got empty",
-            );
-            // Sanity: no raw Rust panic or reqwest format leakage.
-            assert!(
-                !body.message.contains("panicked at") && !body.message.contains("reqwest::Error"),
-                "WS-3: error body must not leak a raw Rust panic or reqwest format; got: {}",
-                body.message,
-            );
-        }
-        other => panic!("WS-3: expected CliError::HttpStatus {{ status: 409, .. }}; got {other:?}"),
-    }
-
-    // Phase 6: clean shutdown; trust-triple config persists on disk.
-    handle.shutdown().await.expect("clean shutdown");
-    let post_shutdown_cfg = config_path(server_tmp.path());
-    assert!(
-        post_shutdown_cfg.exists(),
-        "trust-triple config must survive serve shutdown: {}",
-        post_shutdown_cfg.display(),
+        populated.empty_state_message.is_empty(),
+        "empty_state_message must be empty once allocation rows exist; got: {}",
+        populated.empty_state_message,
     );
 }
 
@@ -354,15 +181,23 @@ async fn walking_skeleton_ws1_ws2_ws3_post_adr_0020_wire_shape() {
 // (b) workload::describe for unknown workload → typed 404 with actionable message
 // -------------------------------------------------------------------
 
-#[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 async fn describe_for_unknown_workload_returns_typed_http_status_404_with_actionable_message() {
-    let (handle, server_tmp) = spawn_server().await;
-    let server_cfg = config_path(server_tmp.path());
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    let body = ErrorBody {
+        error: "not_found".to_owned(),
+        message: "workloads/mystery".to_owned(),
+        field: None,
+    };
+    plane.on(
+        "GET",
+        "/v1/allocs",
+        Answer::Json { status: 404, body: serde_json::to_string(&body).expect("the body") },
+    );
 
     let err = overdrive_cli::commands::workload::describe(DescribeArgs {
         id: "mystery".to_string(),
-        config_path: server_cfg,
+        config_path: plane.config_path(),
     })
     .await
     .expect_err("workload::describe must fail for an unknown workload");
@@ -382,28 +217,7 @@ async fn describe_for_unknown_workload_returns_typed_http_status_404_with_action
             "expected CliError::HttpStatus {{ status: 404, .. }} for unknown workload, got {other:?}"
         ),
     }
-
-    handle.shutdown().await.expect("clean shutdown");
-}
-
-// -------------------------------------------------------------------
-// (c) config file remains on disk after serve shutdown
-// -------------------------------------------------------------------
-
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test]
-async fn config_file_remains_on_disk_after_serve_shutdown() {
-    let (handle, server_tmp) = spawn_server().await;
-    let cfg_path = config_path(server_tmp.path());
-    assert!(
-        cfg_path.exists(),
-        "trust-triple config must be written by serve::run at {}",
-        cfg_path.display()
-    );
-    handle.shutdown().await.expect("clean shutdown");
-    assert!(
-        cfg_path.exists(),
-        "trust-triple config must persist after serve shutdown at {}",
-        cfg_path.display()
-    );
+    let requests = plane.requests();
+    assert_eq!(requests.len(), 1, "one request reaches the control plane: {requests:?}");
+    assert_eq!((requests[0].method.as_str(), requests[0].path.as_str()), ("GET", "/v1/allocs"));
 }

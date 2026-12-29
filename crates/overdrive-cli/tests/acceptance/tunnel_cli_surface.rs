@@ -7,13 +7,25 @@
 //! today and guard the table of C1 against drift. Placement: host-pure.
 //! Contract shape: pure-function.
 
+#![allow(
+    clippy::doc_markdown,
+    reason = "the required per-test CONTRACT_SHAPE declaration is a literal protocol marker"
+)]
+
+use std::time::Duration;
+
 use clap::{CommandFactory as _, Parser as _};
 use overdrive_cli::cli::{Cli, Command};
-use overdrive_cli::commands::tunnel::TunnelCliError;
+use overdrive_cli::commands::tunnel::{TunnelArgs, TunnelCliError, tunnel};
 use overdrive_cli::http_client::CliError;
 use overdrive_control_plane::api::ErrorBody;
+use overdrive_control_plane::tunnel::TunnelRefusal;
 use overdrive_control_plane::tunnel::wire::TunnelEnd;
+use overdrive_core::id::WorkloadId;
+use overdrive_core::net::ListenPort;
 use overdrive_testing::placement;
+
+use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa};
 
 placement!(host_pure);
 
@@ -143,4 +155,83 @@ fn the_abnormal_endings_have_pairwise_distinct_texts() {
     .map(ToString::to_string)
     .collect();
     assert_eq!(texts.len(), 4, "{texts:#?}");
+}
+
+/// How long the tunnel verb may take to end against a scripted refusal.
+const BOUND: Duration = Duration::from_secs(30);
+
+/// C1, US-OTT-1, US-OTT-4: a refusal the control plane answers before `101` (an
+/// unknown service, a non-VM workload) ends the verb as `CliError::Tunnel`
+/// carrying the status and the typed body, prints the server's message verbatim
+/// as its text, and writes nothing to stdout, so a pipe reading it sees no byte.
+/// The server's own refusals are asserted in `overdrive-control-plane`
+/// (`operator_tunnel_refusals`).
+/// CONTRACT_SHAPE: bounded-change. Universe: the verb's result, what stdout
+/// received, and the one request the scripted plane served.
+#[tokio::test]
+async fn a_scripted_tunnel_refusal_prints_nothing_to_stdout() {
+    use tokio::io::AsyncReadExt as _;
+
+    let cases = [
+        (
+            404_u16,
+            ErrorBody {
+                error: "not_found".to_owned(),
+                message: "no service named herdr-bxo; declared services: herdr-box".to_owned(),
+                field: None,
+            },
+        ),
+        (
+            409_u16,
+            ErrorBody {
+                error: "tunnel_not_vm_service".to_owned(),
+                message: TunnelRefusal::NotVmService.to_string(),
+                field: None,
+            },
+        ),
+    ];
+    for (status, body) in cases {
+        let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+        plane.on(
+            "GET",
+            "/v1/workloads/:id/tunnel",
+            Answer::Json { status, body: serde_json::to_string(&body).expect("the body") },
+        );
+        let args = TunnelArgs {
+            workload: WorkloadId::new("herdr-bxo").expect("valid id"),
+            port: ListenPort::new(22).expect("non-zero port"),
+            alloc: None,
+            config_path: plane.config_path(),
+        };
+        let (_stdin_peer, stdin) = tokio::io::duplex(1024);
+        let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+        let task = tokio::spawn(async move { tunnel(args, stdin, stdout).await });
+        let result = match tokio::time::timeout(BOUND, task).await.expect("the tunnel ends") {
+            Ok(result) => result,
+            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+            Err(e) => panic!("tunnel task: {e}"),
+        };
+        let mut printed = Vec::new();
+        stdout_peer.read_to_end(&mut printed).await.expect("read stdout");
+
+        let err = result.expect_err("a refusal ends the verb with an error");
+        assert_eq!(err.to_string(), body.message, "{status}: the server's message, verbatim");
+        match err {
+            CliError::Tunnel {
+                source: TunnelCliError::Refused { status: seen, body: seen_body },
+            } => {
+                assert_eq!(seen, status);
+                assert_eq!(seen_body.error, body.error);
+                assert_eq!(seen_body.message, body.message);
+            }
+            other => panic!("{status}: expected CliError::Tunnel(Refused), got {other:?}"),
+        }
+        assert!(printed.is_empty(), "{status}: stdout is empty on a refusal, got {printed:?}");
+        let requests = plane.requests();
+        assert_eq!(requests.len(), 1, "one request reaches the control plane: {requests:?}");
+        assert_eq!(
+            (requests[0].method.as_str(), requests[0].path.as_str()),
+            ("GET", "/v1/workloads/herdr-bxo/tunnel"),
+        );
+    }
 }

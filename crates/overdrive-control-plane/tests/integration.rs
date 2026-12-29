@@ -124,6 +124,10 @@ mod integration {
     // and US-NV-3 / G-1 (the nested admission gate).
     mod nested_virtualization_admission;
     mod node_configuration;
+    // cli-tests-own-cli-surface: the operator-tunnel refusals that need no guest, and the trust
+    // triple a boot writes outliving the server's shutdown.
+    mod operator_tunnel_refusals;
+    mod trust_triple_survives_shutdown;
     // node-local-persistent-volume (GH #348, ADR-0314) — the volume pool boot gate.
     mod volume_boot_probe;
 

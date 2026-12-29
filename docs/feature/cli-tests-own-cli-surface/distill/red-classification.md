@@ -174,3 +174,27 @@ RED run `55a4a316ca311ceee6ed93c4`: 16 run, 0 passed, 16 failed. GREEN run `ef59
 - The allowlist reads 21.
 
 No nextest filter named any of the six moved files (the CLI catch-all matched them), so no filter was deleted.
+
+## DELIVER step 03-02: tunnel refusals, walking_skeleton, workload_restart
+
+Every test went RED once with its stimulus withheld (a temporary edit, reverted), then GREEN, on native Metal.
+
+| Test | Stimulus withheld | RED failure (MISSING_FUNCTIONALITY) | Run |
+|---|---|---|---|
+| `tunnel_cli_surface::a_scripted_tunnel_refusal_prints_nothing_to_stdout` | the refusal: the scripted answer is a 200 instead of the 404/409 | status `200`, expected `404` | `c36b8dc7a206d27f2e0c4260` |
+| `walking_skeleton::walking_skeleton_ws1_ws2_ws3_post_adr_0020_wire_shape` | the scripted submit acknowledgement | `HttpStatus 404 not_scripted` | `c36b8dc7a206d27f2e0c4260` |
+| `workload_restart::workload_restart_for_declared_workload_returns_restart_output` | the `Restarted` answer (scripted `Resumed`) | label `Resumed`, expected `Restarted` | `c36b8dc7a206d27f2e0c4260` |
+| `workload_restart::workload_restart_for_unknown_workload_returns_typed_404_and_nonzero_exit` | the 404 answer | `not_scripted`, expected `not_found` | `c36b8dc7a206d27f2e0c4260` |
+| `walking_skeleton::describe_for_unknown_workload_returns_typed_http_status_404_with_actionable_message` | the 404 answer | `not_scripted`, expected `not_found` | `a2b710b135aa0fa272954aae` |
+| `workload_restart::workload_restart_of_stopped_workload_returns_resumed` | the `Resumed` answer (scripted `Restarted`) | label `Restarted`, expected `Resumed` | `a2b710b135aa0fa272954aae` |
+| CP `operator_tunnel_refusals::an_unknown_service_...`, `a_job_is_refused_...`, `a_service_with_no_running_instance_...` | the declared Service or Job | `404 not_found` instead of the refusal | `b0479c48fbacc543857a7e53` |
+| CP `trust_triple_survives_shutdown::config_file_remains_on_disk_after_serve_shutdown` | the file (removed before shutdown) | persistence assertion | `b0479c48fbacc543857a7e53` |
+| CP `operator_tunnel_refusals::a_request_that_is_not_an_http1_upgrade_is_refused_before_selection` | the non-upgrade request (the upgrade headers are sent) | `409`, expected `400` | `ce3e6948dcd4707239bd1298` |
+
+GREEN: control plane 5 of 5, run `63b1f1fc26b19bcf1769f10a`; CLI 12 of 12 (the three files and the tunnel surface), run `4115680b43268cbecad6363f`.
+
+**Baseline rows.** Rows 31-34 (`operator_tunnel_refusals`): the four tests are CP under their names; row 31's empty-stdout assertion is the CLI-S `a_scripted_tunnel_refusal_prints_nothing_to_stdout`, which asserts it for a scripted 404 and a scripted 409. Row 40 (`walking_skeleton_ws1_...`): CLI-S, with D12 and D29 dropping the digest and outcome, resubmit, 409, cluster status, and the race-window rows assertions (covering tests named in the OQ-4 list). Row 41: CLI-S, D13. Row 42: CP `config_file_remains_on_disk_after_serve_shutdown`. Rows 43-45 (`workload_restart`): CLI-S, D14 drops the three server outcomes.
+
+The scripted plane's upgrade route was not needed: a non-101 JSON answer is what `open_tunnel` turns into `TunnelCliError::Refused`.
+
+**Step 03-02 gates.** Every gate went through `cargo xtask metal run --`: clippy `-D warnings`, `--all-targets`, `integration-tests,kvm-tests`, on `overdrive-cli`, `overdrive-control-plane` and `xtask`, run `990cc8144ff21b9eb0d6c5f7`; `placement-lint` `72773082f9cb264d0f283ebc`, `conformance-lint` `132f480916cc36c2acc3eb96`, `dst-lint` `33c2217afd2edc7a80421254` exit 0; the `placement_lint` unit tests, 10 of 10, run `a5ec09534a02ddff7b299a40`. The allowlist reads 18. `walking_skeleton.rs` and `workload_restart.rs` hold no `run_server|run_with_adapters|serve::run|serve_fixture` token. `serve_with_volume_pool` and `serve_with_vm_and_volume_pool` are deleted from `serve_fixture.rs` (no caller after 03-01); `serve_with_vm` stays because the VM files still call it. No nextest filter named the three moved files, so none was deleted.
