@@ -44,8 +44,9 @@ use overdrive_core::aggregate::lineage::{
     AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1,
 };
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent, WorkloadKind,
+    DriverInput, IntentKey, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
 };
+use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::codec::VersionedEnvelope as _;
 use overdrive_core::cpu_quantity::CpuQuantity;
@@ -102,8 +103,10 @@ fn floor_of(n: u32) -> AllocFloor {
     AllocFloor::from_str(&n.to_string()).expect("a u32 floor")
 }
 
-fn payments_job() -> Job {
-    Job::from_submit(JobSpecInput {
+/// A Service: a crashed row is restartable, so a start would issue an allocation. (A Job's only
+/// terminal row is a natural exit, which issues nothing, so exhaustion would not apply to it.)
+fn payments_service() -> Service {
+    Service::from_submit(ServiceSpecInput {
         id: WORKLOAD.to_owned(),
         replicas: 1,
         resources: ResourcesInput {
@@ -118,6 +121,10 @@ fn payments_job() -> Job {
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+        listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
     })
     .expect("a valid spec")
 }
@@ -145,19 +152,23 @@ async fn read_head<S: IntentStore + ?Sized>(store: &S) -> WorkloadHeadV1 {
         .expect("latest head")
 }
 
-/// A terminated allocation row of the workload, numbered `ordinal`, under an opaque id.
+/// A crashed allocation row of the workload (a restart candidate), numbered `ordinal`, under an opaque id.
 fn row(n: u32) -> AllocStatusRow {
     AllocStatusRow {
         alloc_id: AllocationId::new(&format!("alloc-{}", "a".repeat(32))).expect("opaque id"),
         workload_id: workload(),
         node_id: node(),
-        state: AllocState::Terminated,
+        state: AllocState::Failed,
         updated_at: LogicalTimestamp { counter: 1, writer: node() },
-        reason: Some(TransitionReason::Started),
+        reason: Some(TransitionReason::WorkloadCrashedImmediately {
+            exit_code: Some(23),
+            signal: None,
+            stderr_tail: None,
+        }),
         detail: None,
         terminal: None,
         stderr_tail: None,
-        kind: WorkloadKind::Job,
+        kind: WorkloadKind::Service,
         listeners: Vec::new(),
         started_at: Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
         workload_addr: None,
@@ -227,7 +238,7 @@ async fn hydrate_for(cause: Cause) -> Result<(), String> {
     let tmp = TempDir::new().expect("tmpdir");
     let intent_path = tmp.path().join("intent.redb");
     let store = LocalIntentStore::open(&intent_path).expect("intent store");
-    declare_workload(&store, &WorkloadIntent::Job(payments_job())).await;
+    declare_workload(&store, &WorkloadIntent::Service(payments_service())).await;
     let obs = SimObservationStore::single_peer(node());
     persist(&store, &obs, cause).await;
     hydrate(&store, &obs, &intent_path).await
@@ -242,7 +253,6 @@ async fn hydration_succeeds_for_the_control_one_ordinal_below_the_last() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "hydrate_actual must never refuse on an ordinal")]
 async fn hydration_succeeds_for_a_stored_row_at_the_last_ordinal() {
     if let Err(refusal) = hydrate_for(Cause::StoredRow).await {
         panic!("{NEVER_REFUSES}: a stored row at u32::MAX was refused with {refusal}");
@@ -250,7 +260,6 @@ async fn hydration_succeeds_for_a_stored_row_at_the_last_ordinal() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "hydrate_actual must never refuse on an ordinal")]
 async fn hydration_succeeds_for_a_head_floor_at_the_last_ordinal() {
     if let Err(refusal) = hydrate_for(Cause::HeadFloor).await {
         panic!("{NEVER_REFUSES}: a head floor at u32::MAX was refused with {refusal}");
@@ -301,7 +310,7 @@ async fn app_state(tmp: &TempDir) -> AppState {
 async fn response_for(cause: Cause) -> AllocStatusResponse {
     let tmp = TempDir::new().expect("tmpdir");
     let state = app_state(&tmp).await;
-    declare_workload(&*state.store, &WorkloadIntent::Job(payments_job())).await;
+    declare_workload(&*state.store, &WorkloadIntent::Service(payments_service())).await;
     persist(&*state.store, state.obs.as_ref(), cause).await;
     alloc_status(State(state.clone()), Query(AllocStatusQuery { job: Some(WORKLOAD.to_owned()) }))
         .await
@@ -320,7 +329,6 @@ async fn the_control_does_not_report_ordinals_exhausted() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "GET /v1/allocs must report ordinals_exhausted: true")]
 async fn a_stored_row_at_the_last_ordinal_is_reported_exhausted() {
     let response = response_for(Cause::StoredRow).await;
     assert!(
@@ -330,7 +338,6 @@ async fn a_stored_row_at_the_last_ordinal_is_reported_exhausted() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "GET /v1/allocs must report ordinals_exhausted: true")]
 async fn a_head_floor_at_the_last_ordinal_is_reported_exhausted() {
     let response = response_for(Cause::HeadFloor).await;
     assert!(
@@ -378,7 +385,7 @@ async fn begin_deletion<S: IntentStore + ?Sized>(store: &S) {
 async fn deletion_outcome(cause: Cause) -> WorkloadHeadV1 {
     let tmp = TempDir::new().expect("tmpdir");
     let state = app_state(&tmp).await;
-    declare_workload(&*state.store, &WorkloadIntent::Job(payments_job())).await;
+    declare_workload(&*state.store, &WorkloadIntent::Service(payments_service())).await;
     persist(&*state.store, state.obs.as_ref(), cause).await;
     begin_deletion(&*state.store).await;
     complete_deletion(&state).await;
@@ -433,7 +440,7 @@ async fn deleting_a_workload_whose_head_floor_is_the_last_ordinal_completes_satu
 async fn a_redeclared_id_whose_floor_is_the_last_ordinal_is_deletable() {
     let tmp = TempDir::new().expect("tmpdir");
     let state = app_state(&tmp).await;
-    declare_workload(&*state.store, &WorkloadIntent::Job(payments_job())).await;
+    declare_workload(&*state.store, &WorkloadIntent::Service(payments_service())).await;
     raise_floor(&*state.store, u32::MAX).await;
     let declared = read_head(&*state.store).await;
     assert_eq!(declared.phase, LifecyclePhase::Declared, "the redeclared id is declared");
@@ -448,7 +455,6 @@ async fn a_redeclared_id_whose_floor_is_the_last_ordinal_is_deletable() {
 /// A redeclared id at the last ordinal hydrates, so the evaluation reaches the start decision
 /// that withholds the start (the reconcile half is in `overdrive-reconcilers`).
 #[tokio::test]
-#[should_panic(expected = "hydrate_actual must never refuse on an ordinal")]
 async fn a_redeclared_id_whose_floor_is_the_last_ordinal_hydrates() {
     if let Err(refusal) = hydrate_for(Cause::HeadFloor).await {
         panic!("{NEVER_REFUSES}: the redeclared id was refused with {refusal}");
