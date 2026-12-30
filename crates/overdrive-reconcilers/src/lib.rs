@@ -88,6 +88,7 @@ pub use workload_lifecycle::{
     WorkloadLifecycleView, backoff_for_attempt, current_alloc, generation_replacement_pending,
     project_probe_descriptors, project_service_listen_ports, remaining_teardown_stages,
     restart_after_failure, restart_decision, start_blocked_only_by_capacity,
+    start_withheld_by_exhausted_ordinals,
 };
 
 // `ServiceLifecycleReconciler` lives in `crate::service_lifecycle` (a sibling

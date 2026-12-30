@@ -432,6 +432,12 @@ pub struct AllocStatusResponse {
     /// the workload is not waiting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capacity_wait: Option<CapacityWait>,
+    /// True when no new allocation will be issued because the workload's
+    /// allocation ordinals are exhausted. Derived at read time from the
+    /// workload head's floor and its rows; never persisted. Additive: `false`
+    /// when absent.
+    #[serde(default)]
+    pub ordinals_exhausted: bool,
     /// The node-local persistent volume the workload declares (GH #348,
     /// ADR-0310), projected at read time from the workload intent; never
     /// persisted. Additive: absent when the workload declares no volume.

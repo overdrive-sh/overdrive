@@ -2176,6 +2176,7 @@ async fn assert_wait_predicate_true(rig: &Rig, allocs: &[AllocationId]) {
             &row_refs,
             &view,
             0,
+            overdrive_core::aggregate::lineage::AllocFloor::ZERO,
             &observation,
         ),
         "the wait predicate must be true after an admission refusal: it returned false over rows {rows:?}"

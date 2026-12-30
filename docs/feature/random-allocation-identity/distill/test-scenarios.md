@@ -109,3 +109,38 @@ Method: the production change of 02-01, 02-02, 03-01 and 04-01 was applied toget
 * Also repaired: `hydration_characterization_golden` was red since the shape cut (the golden lacked `ordinal` and `ordinal_floor`); regenerated.
 
 The `alloc_floor + 1` comment on the model's `floor` initial state in `specs/quint/workload-deletion/workload_deletion.qnt` (line 182) is stale after 02-01; it is a DESIGN artifact and is not edited here.
+
+## Ordinal exhaustion withholds only the start (authored for the user-approved contract of 2026-12-30)
+
+Contract: feature-delta.md sections 3.1, 3.3 and 11. Both causes (a stored row at `u32::MAX`; a head floor at `u32::MAX`) run beside a control at `u32::MAX - 1`. Fault stimulus: the row through the observation store, the floor through the head the submit path writes; oracle: actions, View, the `ordinals_exhausted` wire field, the rendered line and the deletion outcome; tier: default lane. The rendered line the describe test pins is `Exhausted  no new allocation will be issued: this workload's allocation ordinals are exhausted.`
+
+Replaced by name (their hydrate-refusal assertion is superseded): `hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ordinal` is now `hydration_succeeds_for_a_stored_row_at_the_last_ordinal`; `hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal` is now `hydration_succeeds_for_a_head_floor_at_the_last_ordinal`.
+
+Scaffolds (behaviour-neutral, exact shapes of section 3): `Withheld::OrdinalsExhausted` (never answered), `ordinal_floor` on `start_decision` and `start_blocked_only_by_capacity` (placed after `desired_generation`, before `observation`), `start_withheld_by_exhausted_ordinals` (returns false), `AllocStatusResponse.ordinals_exhausted` (always false; `api/openapi.yaml` regenerated).
+
+Green today (hold under the old behaviour and keep holding): the three control tests per surface, every stop / replacement-stop / `FinalizeFailed` test at both causes and the control, the deletion-completion tests at both causes and the control, the redeclared-id-is-deletable test, the below-the-ceiling issue-rule proptest, and the describe guard.
+
+Pending-RED, activator 05-02 (each `#[should_panic(expected = ..)]` names the failure its body produces today):
+
+```
+overdrive-control-plane tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs
+  hydration_succeeds_for_a_stored_row_at_the_last_ordinal
+  hydration_succeeds_for_a_head_floor_at_the_last_ordinal
+  a_redeclared_id_whose_floor_is_the_last_ordinal_hydrates
+  a_stored_row_at_the_last_ordinal_is_reported_exhausted
+  a_head_floor_at_the_last_ordinal_is_reported_exhausted
+overdrive-reconcilers tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs
+  a_fresh_start_over_a_stored_row_at_the_last_ordinal_is_withheld
+  a_restart_over_a_stored_row_at_the_last_ordinal_is_withheld
+  a_fresh_start_over_a_head_floor_at_the_last_ordinal_is_withheld
+  a_restart_over_a_head_floor_at_the_last_ordinal_is_withheld
+  a_redeclared_id_whose_floor_is_the_last_ordinal_issues_nothing
+  predicates_agree_for_a_stored_row_at_the_last_ordinal
+  predicates_agree_for_a_head_floor_at_the_last_ordinal
+  no_floor_and_rows_input_panics_or_wraps
+overdrive-cli tests/acceptance/workload_describe_exhausted_ordinals.rs
+  describe_shows_the_exhaustion_line_for_an_exhausted_service_and_job
+  the_exhaustion_section_adds_exactly_one_line_and_changes_nothing_else
+```
+
+Deletion teardown (obligation 4) is driven through the production completion executor dispatched by the action shim over the real intent store and a seeded simulated observation store; the reconcile half of teardown is not gated by the start decision.

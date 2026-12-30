@@ -1119,6 +1119,7 @@ impl WorkloadLifecycle {
             &allocs_vec,
             view,
             desired.generation,
+            actual.ordinal_floor,
             &actual.guest_attachments,
         ) {
             StartDecision::NoStart(withheld) => {
@@ -1152,7 +1153,7 @@ impl WorkloadLifecycle {
         view: &WorkloadLifecycleView,
     ) -> (Vec<Action>, WorkloadLifecycleView) {
         match withheld {
-            Withheld::NothingOwed => (Vec::new(), view.clone()),
+            Withheld::NothingOwed | Withheld::OrdinalsExhausted => (Vec::new(), view.clone()),
             // R1 (no replacement pending): converged, emit nothing. R2 (a replacement
             // pending, ADR-0073 § 5): end the current Running instance before the fresh
             // placement so the new instance is a genuine replacement. The R2 stop tick
@@ -1692,12 +1693,36 @@ pub fn start_blocked_only_by_capacity(
     rows: &[&AllocStatusRow],
     view: &WorkloadLifecycleView,
     desired_generation: u64,
+    ordinal_floor: AllocFloor,
     observation: &GuestAttachmentObservation,
 ) -> bool {
     matches!(
-        start_decision(kind, run_desired, rows, view, desired_generation, observation),
+        start_decision(
+            kind,
+            run_desired,
+            rows,
+            view,
+            desired_generation,
+            ordinal_floor,
+            observation
+        ),
         StartDecision::BlockedOnlyByCapacity
     )
+}
+
+/// Whether this workload's start is withheld because its allocation ordinals are
+/// exhausted: the one predicate `GET /v1/allocs` and `overdrive workload describe`
+/// read, beside [`start_blocked_only_by_capacity`], over the same start decision.
+#[must_use]
+pub const fn start_withheld_by_exhausted_ordinals(
+    _kind: WorkloadKind,
+    _run_desired: bool,
+    _rows: &[&AllocStatusRow],
+    _view: &WorkloadLifecycleView,
+    _desired_generation: u64,
+    _ordinal_floor: AllocFloor,
+) -> bool {
+    false
 }
 
 /// Why a workload is not started, and what the reconciler owes it instead.
@@ -1715,6 +1740,10 @@ enum Withheld<'a> {
     NaturalExit(&'a AllocStatusRow),
     /// The restart budget of the count basis is spent: finalise it.
     BudgetSpent { basis: &'a AllocStatusRow, attempts: u32 },
+    /// A launch is owed but no ordinal exists above the held rows and the floor:
+    /// the start alone is withheld, with no action and the View unchanged.
+    #[expect(dead_code, reason = "the start decision does not yet answer this case")]
+    OrdinalsExhausted,
 }
 
 /// A successor for the current row after a failure.
@@ -1819,6 +1848,7 @@ fn start_decision<'a>(
     rows: &[&'a AllocStatusRow],
     view: &WorkloadLifecycleView,
     desired_generation: u64,
+    _ordinal_floor: AllocFloor,
     observation: &GuestAttachmentObservation,
 ) -> StartDecision<'a> {
     let launch = match start_rules(kind, run_desired, rows, view, desired_generation) {

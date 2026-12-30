@@ -1,45 +1,67 @@
-//! A workload whose allocation ordinals are used up is refused at hydration, not numbered past
-//! the end.
+//! A workload whose allocation ordinals are used up has only its start withheld.
 //!
-//! Allocation ordinals are `u32`. A workload head persisted through the intent store carries the
-//! incarnation floor the next allocation is numbered above. A floor at `u32::MAX` leaves no
-//! successor to issue, so `WorkloadLifecycle::hydrate_actual` ends the evaluation with
-//! `HydrateError::OrdinalExhausted { workload_id }`; the runtime's existing hydrate-error
-//! contract then writes no View and dispatches nothing.
+//! Allocation ordinals are `u32`. A workload is ordinal-exhausted when a start would issue an
+//! allocation and neither the head's incarnation floor nor the greatest stored ordinal leaves a
+//! successor: either of them is `u32::MAX`. Hydration never refuses on an ordinal; the one
+//! start decision withholds only the issue of a new allocation, and every other outcome of the
+//! evaluation (stop, replacement stop, finalisation, deletion teardown) runs unchanged.
 //!
-//! The head is the one the submit path writes, read back and re-persisted with a raised floor
-//! through the intent-store port. A floor below the ceiling hydrates, so the refusal is the
-//! ceiling's and not an unconditional one.
+//! Both causes are persisted through the production codec and ports (a stored row through the
+//! observation store, a floor through the head the submit path writes) and each runs beside a
+//! healthy control at `u32::MAX - 1`. The reconcile-level obligations live in
+//! `overdrive-reconcilers` (`workload_lifecycle_ordinal_exhaustion`); the renderer line lives in
+//! `overdrive-cli` (`workload_describe_exhausted_ordinals`).
 //!
-//! The second half of the guard is a stored allocation row whose ordinal is `u32::MAX`: the
-//! observation store is node-local, so such a row can only come from a corrupted or hand-edited
-//! file that still decodes, and hydration refuses it the same way.
+//! The two earlier tests of this file asserted a hydrate-time refusal of the workload and are
+//! replaced, not salvaged:
+//! `hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ordinal` became
+//! `hydration_succeeds_for_a_stored_row_at_the_last_ordinal`, and
+//! `hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal` became
+//! `hydration_succeeds_for_a_head_floor_at_the_last_ordinal`.
+//!
+//! Pending tests carry `#[should_panic(expected = ..)]` with the failure the body produces
+//! today; the activator of each is the step that makes exhaustion withhold only the start.
 //!
 //! CONTRACT_SHAPE: bounded-change.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown, clippy::expect_fun_call)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use axum::extract::{Query, State};
+use overdrive_control_plane::AppState;
+use overdrive_control_plane::action_shim::dispatch_with_guest_network_provisioner_for_test;
+use overdrive_control_plane::api::AllocStatusResponse;
+use overdrive_control_plane::handlers::{AllocStatusQuery, alloc_status};
+use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::TransitionReason;
-use overdrive_core::aggregate::WorkloadKind;
-use overdrive_core::aggregate::lineage::{AllocFloor, WorkloadHeadEnvelope};
+use overdrive_core::UnixInstant;
+use overdrive_core::aggregate::lineage::{
+    AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1,
+};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent,
+    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::codec::VersionedEnvelope as _;
 use overdrive_core::cpu_quantity::CpuQuantity;
-use overdrive_core::id::{AllocationId, AllocationOrdinal, NodeId, WorkloadId};
-use overdrive_core::reconcilers::{HydrateError, HydrationContext, TargetResource};
+use overdrive_core::id::{
+    AllocationId, AllocationOrdinal, ContentHash, CorrelationKey, NodeId, WorkloadId,
+};
+use overdrive_core::reconcilers::{Action, HydrationContext, TargetResource, TickContext};
 use overdrive_core::testing::workload::declare_workload;
-use overdrive_core::traits::driver::DriverRegistry;
+use overdrive_core::traits::driver::{Driver, DriverRegistry, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore, TransitionSource,
 };
 use overdrive_reconcilers::{AnyReconciler, WorkloadLifecycle};
+use overdrive_sim::adapters::clock::SimClock;
+use overdrive_sim::adapters::driver::SimDriver;
 use overdrive_sim::adapters::observation_store::SimObservationStore;
 use overdrive_sim::adapters::read_ports::{
     SimHeldSvidView, SimListenerFacts, SimServiceVipView, SimWorkflowLiveSet,
@@ -53,68 +75,31 @@ placement!(host_pure);
 
 const WORKLOAD: &str = "payments-v2";
 
-/// Re-persist the workload's head with `floor` as its incarnation floor.
-async fn raise_floor(store: &LocalIntentStore, workload: &WorkloadId, floor: u32) {
-    let key = IntentKey::for_workload_head(workload);
-    let bytes = store.get(key.as_bytes()).await.expect("read head").expect("the head exists");
-    let mut head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
-        .expect("decode head")
-        .into_latest()
-        .expect("latest head");
-    head.alloc_floor = AllocFloor::from_str(&floor.to_string()).expect("a u32 floor");
-    let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
-        .expect("archive head");
-    store.put(key.as_bytes(), &archived).await.expect("persist head");
+/// What leaves the workload without a successor ordinal, or the control that still has one.
+#[derive(Clone, Copy, Debug)]
+enum Cause {
+    /// A stored allocation row numbered `u32::MAX`.
+    StoredRow,
+    /// A head whose incarnation floor is `u32::MAX`.
+    HeadFloor,
+    /// A stored row and a floor both at `u32::MAX - 1`: one ordinal remains.
+    Control,
 }
 
-/// Hydrate `WorkloadLifecycle`'s actual projection for `workload` over `store`.
-async fn hydrate(
-    store: &LocalIntentStore,
-    intent_redb_path: &std::path::Path,
-    workload: &WorkloadId,
-) -> Result<(), HydrateError> {
-    let obs = SimObservationStore::single_peer(NodeId::new("local").expect("node id"));
-    hydrate_over(store, &obs, intent_redb_path, workload).await
+fn workload() -> WorkloadId {
+    WorkloadId::new(WORKLOAD).expect("a valid workload id")
 }
 
-/// Hydrate `WorkloadLifecycle`'s actual projection for `workload` over `store` and `obs`.
-async fn hydrate_over(
-    store: &LocalIntentStore,
-    obs: &SimObservationStore,
-    intent_redb_path: &std::path::Path,
-    workload: &WorkloadId,
-) -> Result<(), HydrateError> {
-    let drivers = DriverRegistry::new();
-    let sim_host = SimVmHostState::new();
-    let listener_facts = SimListenerFacts::new(BTreeMap::new());
-    let service_vip_view = SimServiceVipView::new(BTreeMap::new());
-    let workflow_live_set = SimWorkflowLiveSet::new(BTreeSet::new());
-    let held_svid_view = SimHeldSvidView::new(BTreeMap::new());
-    let node = NodeId::new("local").expect("node id");
-    let gateway = overdrive_control_plane::GatewayAppStateComposition::disabled();
-    let ctx = HydrationContext {
-        intent_store: store,
-        observation_store: obs,
-        drivers: &drivers,
-        vm_host_state: &sim_host,
-        listener_facts: &listener_facts,
-        service_vip_view: &service_vip_view,
-        workflow_live_set: &workflow_live_set,
-        held_svid_view: &held_svid_view,
-        guest_attachments: &overdrive_sim::adapters::SimGuestAttachmentView::new(
-            overdrive_core::guest_network::GuestAttachmentOccupancy { held: 0, retiring: 0 },
-            BTreeMap::new(),
-        ),
-        gateway_identity: gateway.identity_view(),
-        programmed_services: &overdrive_sim::adapters::dataplane::SimDataplane::new(),
-        volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
-        frontend_addrs: &overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAddrAllocator::new(),
-        node_id: &node,
-        intent_redb_path,
-    };
-    let reconciler = AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical());
-    let target = TargetResource::new(&format!("workload/{workload}")).expect("valid target");
-    reconciler.hydrate_actual(&ctx, &target).await.map(|_| ())
+fn node() -> NodeId {
+    NodeId::new("local").expect("node id")
+}
+
+fn ordinal(n: u32) -> AllocationOrdinal {
+    n.to_string().parse().expect("an ordinal")
+}
+
+fn floor_of(n: u32) -> AllocFloor {
+    AllocFloor::from_str(&n.to_string()).expect("a u32 floor")
 }
 
 fn payments_job() -> Job {
@@ -137,103 +122,335 @@ fn payments_job() -> Job {
     .expect("a valid spec")
 }
 
-/// Persist a terminated allocation row of `workload` numbered `ordinal`.
-async fn write_row(obs: &SimObservationStore, workload: &WorkloadId, ordinal: &str) {
-    let node = NodeId::new("local").expect("node id");
-    let row = AllocStatusRow {
+/// Re-persist the workload's head with `floor` as its incarnation floor, through the port.
+async fn raise_floor<S: IntentStore + ?Sized>(store: &S, floor: u32) {
+    let key = IntentKey::for_workload_head(&workload());
+    let bytes = store.get(key.as_bytes()).await.expect("read head").expect("the head exists");
+    let mut head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
+        .expect("decode head")
+        .into_latest()
+        .expect("latest head");
+    head.alloc_floor = floor_of(floor);
+    let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
+        .expect("archive head");
+    store.put(key.as_bytes(), &archived).await.expect("persist head");
+}
+
+async fn read_head<S: IntentStore + ?Sized>(store: &S) -> WorkloadHeadV1 {
+    let key = IntentKey::for_workload_head(&workload());
+    let bytes = store.get(key.as_bytes()).await.expect("head read").expect("a head");
+    rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
+        .expect("the head decodes through its envelope")
+        .into_latest()
+        .expect("latest head")
+}
+
+/// A terminated allocation row of the workload, numbered `ordinal`, under an opaque id.
+fn row(n: u32) -> AllocStatusRow {
+    AllocStatusRow {
         alloc_id: AllocationId::new(&format!("alloc-{}", "a".repeat(32))).expect("opaque id"),
-        workload_id: workload.clone(),
-        node_id: node.clone(),
+        workload_id: workload(),
+        node_id: node(),
         state: AllocState::Terminated,
-        updated_at: LogicalTimestamp { counter: 1, writer: node },
+        updated_at: LogicalTimestamp { counter: 1, writer: node() },
         reason: Some(TransitionReason::Started),
         detail: None,
         terminal: None,
         stderr_tail: None,
-        kind: WorkloadKind::Service,
+        kind: WorkloadKind::Job,
         listeners: Vec::new(),
-        started_at: None,
+        started_at: Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: AllocationOrdinal::from_str(ordinal).expect("an ordinal"),
-    };
-    obs.write_alloc_lifecycle(row, TransitionSource::Reconciler).await.expect("obs write");
+        ordinal: ordinal(n),
+    }
 }
 
-/// A stored allocation whose ordinal is the last one leaves no successor to number, so
-/// hydration refuses the workload; one ordinal below the ceiling it still hydrates.
-#[tokio::test]
-async fn hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ordinal() {
+async fn write_row(obs: &dyn ObservationStore, n: u32) {
+    obs.write_alloc_lifecycle(row(n), TransitionSource::Reconciler).await.expect("obs write");
+}
+
+/// Persist `cause` through the production ports: the head floor through the intent store, the
+/// stored row through the observation store.
+async fn persist<S: IntentStore + ?Sized>(store: &S, obs: &dyn ObservationStore, cause: Cause) {
+    match cause {
+        Cause::StoredRow => write_row(obs, u32::MAX).await,
+        Cause::HeadFloor => raise_floor(store, u32::MAX).await,
+        Cause::Control => {
+            write_row(obs, u32::MAX - 1).await;
+            raise_floor(store, u32::MAX - 1).await;
+        }
+    }
+}
+
+/// Hydrate `WorkloadLifecycle`'s actual projection for the workload; the error, if any, as text.
+async fn hydrate(
+    store: &LocalIntentStore,
+    obs: &SimObservationStore,
+    intent_redb_path: &std::path::Path,
+) -> Result<(), String> {
+    let drivers = DriverRegistry::new();
+    let sim_host = SimVmHostState::new();
+    let listener_facts = SimListenerFacts::new(BTreeMap::new());
+    let service_vip_view = SimServiceVipView::new(BTreeMap::new());
+    let workflow_live_set = SimWorkflowLiveSet::new(BTreeSet::new());
+    let held_svid_view = SimHeldSvidView::new(BTreeMap::new());
+    let node = node();
+    let gateway = overdrive_control_plane::GatewayAppStateComposition::disabled();
+    let ctx = HydrationContext {
+        intent_store: store,
+        observation_store: obs,
+        drivers: &drivers,
+        vm_host_state: &sim_host,
+        listener_facts: &listener_facts,
+        service_vip_view: &service_vip_view,
+        workflow_live_set: &workflow_live_set,
+        held_svid_view: &held_svid_view,
+        guest_attachments: &overdrive_sim::adapters::SimGuestAttachmentView::new(
+            overdrive_core::guest_network::GuestAttachmentOccupancy { held: 0, retiring: 0 },
+            BTreeMap::new(),
+        ),
+        gateway_identity: gateway.identity_view(),
+        programmed_services: &overdrive_sim::adapters::dataplane::SimDataplane::new(),
+        volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
+        frontend_addrs: &overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAddrAllocator::new(),
+        node_id: &node,
+        intent_redb_path,
+    };
+    let reconciler = AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical());
+    let target = TargetResource::new(&format!("workload/{}", workload())).expect("valid target");
+    reconciler.hydrate_actual(&ctx, &target).await.map(|_| ()).map_err(|error| format!("{error:?}"))
+}
+
+async fn hydrate_for(cause: Cause) -> Result<(), String> {
     let tmp = TempDir::new().expect("tmpdir");
     let intent_path = tmp.path().join("intent.redb");
     let store = LocalIntentStore::open(&intent_path).expect("intent store");
-    let workload = declare_workload(&store, &WorkloadIntent::Job(payments_job())).await;
+    declare_workload(&store, &WorkloadIntent::Job(payments_job())).await;
+    let obs = SimObservationStore::single_peer(node());
+    persist(&store, &obs, cause).await;
+    hydrate(&store, &obs, &intent_path).await
+}
 
-    // Healthy baseline: a stored ordinal one below the ceiling still hydrates.
-    let below = SimObservationStore::single_peer(NodeId::new("local").expect("node id"));
-    write_row(&below, &workload, &(u32::MAX - 1).to_string()).await;
-    hydrate_over(&store, &below, &intent_path, &workload)
-        .await
-        .expect("a stored ordinal below u32::MAX leaves a successor to number");
+const NEVER_REFUSES: &str = "hydrate_actual must never refuse on an ordinal";
 
-    // The fault: the stored row holds the last ordinal.
-    let at_ceiling = SimObservationStore::single_peer(NodeId::new("local").expect("node id"));
-    write_row(&at_ceiling, &workload, &u32::MAX.to_string()).await;
-    let refused = hydrate_over(&store, &at_ceiling, &intent_path, &workload).await;
+/// Control: one ordinal below the ceiling still leaves a successor, so hydration succeeds.
+#[tokio::test]
+async fn hydration_succeeds_for_the_control_one_ordinal_below_the_last() {
+    hydrate_for(Cause::Control).await.expect("a stored row and a floor at u32::MAX - 1 hydrate");
+}
 
-    match refused {
-        Err(HydrateError::OrdinalExhausted { workload_id }) => {
-            assert_eq!(workload_id, workload, "the refusal names the exhausted workload");
-        }
-        other => panic!(
-            "hydrate_actual must refuse a workload whose greatest stored allocation ordinal is \
-             u32::MAX with OrdinalExhausted, got {other:?}",
-        ),
+#[tokio::test]
+#[should_panic(expected = "hydrate_actual must never refuse on an ordinal")]
+async fn hydration_succeeds_for_a_stored_row_at_the_last_ordinal() {
+    if let Err(refusal) = hydrate_for(Cause::StoredRow).await {
+        panic!("{NEVER_REFUSES}: a stored row at u32::MAX was refused with {refusal}");
     }
 }
 
 #[tokio::test]
-async fn hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal() {
+#[should_panic(expected = "hydrate_actual must never refuse on an ordinal")]
+async fn hydration_succeeds_for_a_head_floor_at_the_last_ordinal() {
+    if let Err(refusal) = hydrate_for(Cause::HeadFloor).await {
+        panic!("{NEVER_REFUSES}: a head floor at u32::MAX was refused with {refusal}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The wire field: GET /v1/allocs?job=<id>
+// ---------------------------------------------------------------------------
+
+async fn app_state(tmp: &TempDir) -> AppState {
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
+    runtime.register(overdrive_control_plane::workload_lifecycle()).await.expect("register");
+    let store_path = tmp.path().join("intent.redb");
+    let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node()));
+    let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
+    let allocator =
+        overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
+    AppState::new(
+        store,
+        store_path,
+        obs,
+        Arc::new(runtime),
+        driver,
+        Arc::new(SimClock::new()) as Arc<dyn overdrive_core::traits::clock::Clock>,
+        Arc::new(overdrive_sim::adapters::dataplane::SimDataplane::new()),
+        Arc::new(overdrive_sim::adapters::ca::SimCa::new(Arc::new(
+            overdrive_sim::adapters::entropy::SimEntropy::new(0),
+        ))),
+        Arc::new(overdrive_control_plane::identity_mgr::IdentityMgr::new(None)),
+        NodeId::new("writer-1").expect("node id"),
+        allocator,
+        overdrive_control_plane::test_empty_listener_facts(),
+        Ipv4Addr::LOCALHOST,
+        crate::acceptance::serve_ports::worker(),
+        crate::acceptance::serve_ports::owner(),
+        crate::acceptance::serve_ports::exec_gate(),
+        crate::acceptance::serve_ports::pool(),
+        false,
+    )
+}
+
+async fn response_for(cause: Cause) -> AllocStatusResponse {
     let tmp = TempDir::new().expect("tmpdir");
-    let intent_path = tmp.path().join("intent.redb");
-    let store = LocalIntentStore::open(&intent_path).expect("intent store");
-    let job = Job::from_submit(JobSpecInput {
-        id: WORKLOAD.to_owned(),
-        replicas: 1,
-        resources: ResourcesInput {
-            cpu: CpuQuantity::from_millis(500),
-            memory: ByteSize::new(134_217_728),
-        },
-        driver: DriverInput::Vm(overdrive_core::aggregate::VmInput {
-            volume: None,
-            command: "/usr/local/bin/payments".to_owned(),
-            args: vec![],
-            kernel: "/kernel".to_owned(),
-            rootfs: "/rootfs".to_owned(),
-            nested_virtualization: false,
-        }),
-    })
-    .expect("a valid spec");
-    let workload = declare_workload(&store, &WorkloadIntent::Job(job)).await;
-
-    // Healthy baseline: a floor below the ceiling still hydrates.
-    raise_floor(&store, &workload, u32::MAX - 1).await;
-    hydrate(&store, &intent_path, &workload)
+    let state = app_state(&tmp).await;
+    declare_workload(&*state.store, &WorkloadIntent::Job(payments_job())).await;
+    persist(&*state.store, state.obs.as_ref(), cause).await;
+    alloc_status(State(state.clone()), Query(AllocStatusQuery { job: Some(WORKLOAD.to_owned()) }))
         .await
-        .expect("a floor below u32::MAX leaves a successor to number, so hydration succeeds");
+        .expect("alloc_status")
+        .0
+}
 
-    // The fault: the floor reaches the last ordinal.
-    raise_floor(&store, &workload, u32::MAX).await;
-    let refused = hydrate(&store, &intent_path, &workload).await;
+/// Control: a workload with a successor ordinal does not report exhaustion.
+#[tokio::test]
+async fn the_control_does_not_report_ordinals_exhausted() {
+    let response = response_for(Cause::Control).await;
+    assert!(
+        !response.ordinals_exhausted,
+        "GET /v1/allocs must report ordinals_exhausted: false for a workload one ordinal below the last"
+    );
+}
 
-    match refused {
-        Err(HydrateError::OrdinalExhausted { workload_id }) => {
-            assert_eq!(workload_id, workload, "the refusal names the exhausted workload");
-        }
-        other => panic!(
-            "hydrate_actual must refuse a workload whose incarnation floor is u32::MAX with \
-             OrdinalExhausted, got {other:?}",
-        ),
+#[tokio::test]
+#[should_panic(expected = "GET /v1/allocs must report ordinals_exhausted: true")]
+async fn a_stored_row_at_the_last_ordinal_is_reported_exhausted() {
+    let response = response_for(Cause::StoredRow).await;
+    assert!(
+        response.ordinals_exhausted,
+        "GET /v1/allocs must report ordinals_exhausted: true for a stored row at u32::MAX"
+    );
+}
+
+#[tokio::test]
+#[should_panic(expected = "GET /v1/allocs must report ordinals_exhausted: true")]
+async fn a_head_floor_at_the_last_ordinal_is_reported_exhausted() {
+    let response = response_for(Cause::HeadFloor).await;
+    assert!(
+        response.ordinals_exhausted,
+        "GET /v1/allocs must report ordinals_exhausted: true for a head floor at u32::MAX"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Deletion teardown still completes, with the floor saturated at u32::MAX
+// ---------------------------------------------------------------------------
+
+/// Dispatch one `CompleteWorkloadDeletion` through the action shim, the production executor path.
+async fn complete_deletion(state: &AppState) {
+    let correlation = CorrelationKey::derive(
+        "workload-lifecycle/payments-v2",
+        &ContentHash::from_bytes([0x44; 32]),
+        "complete-workload-deletion",
+    );
+    let action = Action::CompleteWorkloadDeletion { workload_id: workload(), correlation };
+    let now = Instant::now();
+    let tick = TickContext {
+        now,
+        now_unix: UnixInstant::from_unix_duration(Duration::from_secs(0)),
+        tick: 0,
+        deadline: now + Duration::from_secs(1),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+    };
+    let owner = crate::acceptance::serve_ports::owner();
+    dispatch_with_guest_network_provisioner_for_test(vec![action], state, &tick, owner.as_ref())
+        .await
+        .expect("the completion executor answers Ok");
+}
+
+/// Mark the head `Deleting`, as the delete route leaves it.
+async fn begin_deletion<S: IntentStore + ?Sized>(store: &S) {
+    let key = IntentKey::for_workload_head(&workload());
+    let mut head = read_head(store).await;
+    head.phase = LifecyclePhase::Deleting;
+    let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
+        .expect("archive head");
+    store.put(key.as_bytes(), &archived).await.expect("persist head");
+}
+
+async fn deletion_outcome(cause: Cause) -> WorkloadHeadV1 {
+    let tmp = TempDir::new().expect("tmpdir");
+    let state = app_state(&tmp).await;
+    declare_workload(&*state.store, &WorkloadIntent::Job(payments_job())).await;
+    persist(&*state.store, state.obs.as_ref(), cause).await;
+    begin_deletion(&*state.store).await;
+    complete_deletion(&state).await;
+    read_head(&*state.store).await
+}
+
+#[tokio::test]
+async fn deleting_the_control_completes_with_the_floor_at_the_last_ordinal() {
+    let head = deletion_outcome(Cause::Control).await;
+    assert!(
+        matches!(head.phase, LifecyclePhase::Deleted { .. }),
+        "the control's deletion completes"
+    );
+    assert_eq!(
+        head.alloc_floor,
+        floor_of(u32::MAX),
+        "the floor rises one above the greatest ordinal"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_workload_whose_stored_row_holds_the_last_ordinal_completes_saturated() {
+    let head = deletion_outcome(Cause::StoredRow).await;
+    assert!(
+        matches!(head.phase, LifecyclePhase::Deleted { .. }),
+        "the deletion runs to completion"
+    );
+    assert_eq!(
+        head.alloc_floor,
+        floor_of(u32::MAX),
+        "the floor saturates at u32::MAX, never wraps"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_workload_whose_head_floor_is_the_last_ordinal_completes_saturated() {
+    let head = deletion_outcome(Cause::HeadFloor).await;
+    assert!(
+        matches!(head.phase, LifecyclePhase::Deleted { .. }),
+        "the deletion runs to completion"
+    );
+    assert_eq!(
+        head.alloc_floor,
+        floor_of(u32::MAX),
+        "the floor saturates at u32::MAX, never wraps"
+    );
+}
+
+/// A redeclare of an id whose floor is `u32::MAX` carries the floor on its `Declared` head with
+/// no in-scope row; it is declared, and it is deletable, running to completion saturated.
+#[tokio::test]
+async fn a_redeclared_id_whose_floor_is_the_last_ordinal_is_deletable() {
+    let tmp = TempDir::new().expect("tmpdir");
+    let state = app_state(&tmp).await;
+    declare_workload(&*state.store, &WorkloadIntent::Job(payments_job())).await;
+    raise_floor(&*state.store, u32::MAX).await;
+    let declared = read_head(&*state.store).await;
+    assert_eq!(declared.phase, LifecyclePhase::Declared, "the redeclared id is declared");
+    assert_eq!(declared.alloc_floor, floor_of(u32::MAX), "the floor is carried by the new head");
+    begin_deletion(&*state.store).await;
+    complete_deletion(&state).await;
+    let deleted = read_head(&*state.store).await;
+    assert!(matches!(deleted.phase, LifecyclePhase::Deleted { .. }), "the redeclared id deletes");
+    assert_eq!(deleted.alloc_floor, floor_of(u32::MAX), "the floor stays saturated");
+}
+
+/// A redeclared id at the last ordinal hydrates, so the evaluation reaches the start decision
+/// that withholds the start (the reconcile half is in `overdrive-reconcilers`).
+#[tokio::test]
+#[should_panic(expected = "hydrate_actual must never refuse on an ordinal")]
+async fn a_redeclared_id_whose_floor_is_the_last_ordinal_hydrates() {
+    if let Err(refusal) = hydrate_for(Cause::HeadFloor).await {
+        panic!("{NEVER_REFUSES}: the redeclared id was refused with {refusal}");
     }
 }

@@ -51,6 +51,7 @@ mod acceptance {
     mod launch_abandoned_count;
     mod restart_generation_reconcile;
     mod start_blocked_only_by_capacity;
+    mod workload_lifecycle_ordinal_exhaustion;
     mod workload_lifecycle_ordinal_rule;
     mod workload_volume_projection;
 }

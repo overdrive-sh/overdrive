@@ -2131,12 +2131,14 @@ pub async fn alloc_status(
     // The reconciler's own `run_desired`: a Schedule intent has no `job`
     // (`read_job` yields `None`), so it never starts and never waits.
     let run_desired = !matches!(intent, WorkloadIntent::Schedule(_)) && !stop_present;
+    let ordinal_floor = head.alloc_floor;
     let capacity_wait = start_blocked_only_by_capacity(
         kind,
         run_desired,
         &row_refs,
         &lifecycle_view,
         generation,
+        ordinal_floor,
         &observation,
     )
     .then_some(api::CapacityWait {
@@ -2186,6 +2188,7 @@ pub async fn alloc_status(
         probes,
         probe_results,
         capacity_wait,
+        ordinals_exhausted: false,
         volume: declared_volume(&intent),
         lifecycle,
     }))

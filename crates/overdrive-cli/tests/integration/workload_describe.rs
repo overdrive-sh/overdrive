@@ -101,6 +101,7 @@ fn fixture_response(
         probes: vec![],
         probe_results: vec![],
         capacity_wait: None,
+        ordinals_exhausted: false,
         volume: None,
         lifecycle: WorkloadLifecycleBody::Declared,
     }

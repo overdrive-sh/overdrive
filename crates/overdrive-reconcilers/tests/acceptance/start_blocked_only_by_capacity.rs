@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
+use overdrive_core::aggregate::lineage::AllocFloor;
 use overdrive_core::aggregate::{Job, Node, Vm, WorkloadDriver, WorkloadKind};
 use overdrive_core::guest_network::{GuestAttachmentOccupancy, MAX_GUEST_NETWORK_ATTACHMENTS};
 use overdrive_core::id::{AllocationId, NodeId, Region, WorkloadId};
@@ -283,6 +284,7 @@ impl Scenario {
             &refs,
             &view,
             generation,
+            AllocFloor::ZERO,
             &observation,
         )
     }
@@ -1012,6 +1014,7 @@ fn predicate(generated: &Generated, observation: &GuestAttachmentObservation) ->
         &refs,
         &view,
         generated.generation,
+        AllocFloor::ZERO,
         observation,
     )
 }

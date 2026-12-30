@@ -92,6 +92,7 @@ mod acceptance {
     mod workload_describe_startup_stop;
     // node-local-persistent-volume (GH #348): the volume section of describe.
     mod workload_describe_capacity_wait;
+    mod workload_describe_exhausted_ordinals;
     mod workload_describe_volume;
     // workload-deletion — the lifecycle block of describe.
     mod workload_describe_lifecycle;

@@ -285,6 +285,7 @@ fn alloc_status_response_round_trips_with_empty_and_populated_rows() {
         probes: vec![],
         probe_results: vec![],
         capacity_wait: None,
+        ordinals_exhausted: false,
         volume: None,
         lifecycle: WorkloadLifecycleBody::Declared,
     };
