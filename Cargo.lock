@@ -2365,14 +2365,11 @@ dependencies = [
  "hyper",
  "hyper-util",
  "insta",
- "libc",
  "nix 0.30.1",
  "overdrive-control-plane",
  "overdrive-core",
- "overdrive-dataplane",
  "overdrive-gateway",
  "overdrive-host",
- "overdrive-netlink",
  "overdrive-reconcilers",
  "overdrive-sim",
  "overdrive-store-local",
@@ -2382,10 +2379,8 @@ dependencies = [
  "reqwest",
  "rkyv",
  "rustls",
- "rustls-pemfile",
  "serde",
  "serde_json",
- "serial_test",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -2393,7 +2388,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "x509-parser",
 ]
 
 [[package]]

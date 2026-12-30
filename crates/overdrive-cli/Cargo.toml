@@ -35,27 +35,11 @@ path = "bin/coinflip_helper.rs"
 workspace = true
 
 [features]
-# Opt-in gate for slow / real-infra tests in this crate. Off by
-# default so `cargo nextest run --workspace` stays under the 60s
-# slow-test budget; CI exercises the gate in a dedicated
-# `integration` job. Per `.claude/rules/testing.md`. Forwards to
-# `overdrive-control-plane/integration-tests` — its `integration-tests`-only
-# test support (`HostDataplaneComposer::with_probe_fault`, the composition
-# accessors) is gated there, and a
-# `-p overdrive-cli --features
-# integration-tests` invocation does not otherwise unify the
-# same-named feature across the dependency graph (unlike a
-# `--workspace --features integration-tests` invocation, which enables
-# the bare flag per-member directly).
-integration-tests = ["overdrive-control-plane/integration-tests"]
-# Capability-scoped sibling of `integration-tests` (first declared at
-# overdrive-host, step 01-06 of microvm-driver-cloud-hypervisor) —
-# gates every real-Cloud-Hypervisor-boot Tier-3 test in this crate.
-# NOT declared workspace-wide: Cloud Hypervisor microVMs need
-# x86_64 + nested KVM, which Lima on Apple Silicon cannot provide, so
-# these tests run on a real x86_64 box (`cargo xtask metal run --`),
-# never in the macOS/Lima dev loop. See `.claude/rules/testing.md`
-# § "Running tests — bare-metal KVM box".
+# Workspace-wide convention: every member declares `integration-tests`
+# (`.claude/rules/testing.md` § "Integration vs unit gating").
+integration-tests = []
+# No CLI test is gated by this feature. It is kept so the documented
+# `--features integration-tests,kvm-tests` metal command form stays valid for this crate.
 kvm-tests = []
 
 [dependencies]
@@ -134,7 +118,6 @@ axum-server.workspace         = true
 hyper.workspace               = true
 hyper-util.workspace          = true
 async-trait.workspace         = true
-overdrive-control-plane.path = "../overdrive-control-plane"
 tempfile.workspace           = true
 base64.workspace             = true
 # Per ADR-0019 the operator config is TOML; the `toml` runtime dep
@@ -150,25 +133,11 @@ base64.workspace             = true
 # byte-identity with the server's response.
 rkyv.workspace               = true
 # `overdrive-store-local` is used ONLY by integration-test oracles that read
-# production durable inputs independently of the client response under test.
-# The walking skeleton reads `LocalIntentStore` after `serve::run` shuts down;
-# S-GTI-07 opens a reflink snapshot of `LocalObservationStore` so its genuine
-# pre-change API/render contract cannot inherit collateral response fields.
-# Both patterns mirror the independent-store read in
+# production durable inputs independently of the client response under test
+# (`tests/integration/deploy_schedule.rs` reads `LocalIntentStore`). The pattern
+# mirrors the independent-store read in
 # `crates/overdrive-control-plane/tests/acceptance/submit_job_idempotency.rs`.
 overdrive-store-local.path   = "../overdrive-store-local"
-# S-GTI-02 reads the real kernel nft rule set through the same typed netlink
-# decoder production uses. This is an independent readiness oracle over
-# kernel state, not an implementation-authored lifecycle event.
-overdrive-netlink.path       = "../overdrive-netlink"
-# GH #295 native-metal shared-guest-network conformance uses only the
-# dataplane-owned semantic TCX query/detach/endpoint/counter boundary.
-overdrive-dataplane.path     = "../overdrive-dataplane"
-# The S-GTI-05 prerequisite preflights the exact production outbound TPROXY
-# expression against the delta-scoped INPUT-hook incompatibility fixture and
-# inspects its complete typed worker error chain without claiming the later
-# lifecycle scenario complete.
-overdrive-worker.path        = "../overdrive-worker"
 # `overdrive-sim` provides the simulation adapters CLI integration tests
 # replace by name in the host bundle they pass to
 # `serve::run_with_adapters` (ADR-0219): the `SimDataplaneComposer` over a
@@ -177,28 +146,12 @@ overdrive-worker.path        = "../overdrive-worker"
 # HTTPS / CLI / observation-row surface, architecture.md § 4.7), `SimKek`,
 # and `SimVmm` with `SimBeaconIo`.
 overdrive-sim.path           = "../overdrive-sim"
-# `overdrive-testing` provides the shared 01-04 real-boot VM fixture
-# (`vm_fixture::VmFixture::provision`) — stages a pinned kernel + ext4
-# rootfs (`overdrive-init` baked in) + confirms `cloud-hypervisor` on a
-# reflink-capable directory. `overdrive-cli` is the first CLI-side
-# consumer; the real-boot VM tests (`guest_stack_mtls_egress.rs`,
-# `guest_end_observed_real_vmm.rs`) call it so a
-# `[vm]`+`[job]` boot never hand-stages its own artifacts. Dev-dep
-# only, per `.claude/rules/development.md` § "Shared real-infra test
-# fixtures — overdrive-testing".
+# `overdrive-testing` provides the `#[overdrive_test(...)]` placement
+# declarations the CLI's tests carry (`placement!(host_pure)`,
+# `overdrive_test_default!(host_pure)`). Dev-dep only, per
+# `.claude/rules/development.md` § "Shared real-infra test fixtures —
+# overdrive-testing".
 overdrive-testing.path       = "../overdrive-testing"
-# `serial_test` serialises tests that mutate process-wide environment
-# variables. Rust edition 2024 + `unsafe_op_in_unsafe_fn = deny` makes
-# `std::env::set_var` / `std::env::remove_var` explicit unsafe, but
-# that only guards the function signature — racing calls across
-# parallel nextest threads would still clobber one another. The
-# `#[serial(env)]` attribute gives per-group mutual exclusion.
-serial_test.workspace        = true
-# AF_PACKET wire capture for S-GTI-03 uses the same libc socket boundary as the
-# existing dataplane/worker Tier-3 confidentiality oracles.
-libc.workspace               = true
-rustls-pemfile.workspace     = true
-x509-parser.workspace        = true
 # `proptest` drives the S-03-08 KPI K3 byte-equality property over
 # rendered Exit column vs persisted exit_code (1024 cases). Per
 # `.claude/rules/testing.md` § "Property-based testing (proptest)"

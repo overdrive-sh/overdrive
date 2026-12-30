@@ -26,7 +26,9 @@ not runtime-tunable per command.
 
 Tests do NOT pass an endpoint to handlers. They invoke the handler with
 just `config_path`, whose trust triple names a scripted control plane
-(the `tests/integration/workload_delete_stream_end.rs` pattern). To
+(the shared helper `tests/common/scripted_control_plane.rs`, which
+scripts JSON status answers, NDJSON streams, a trust triple minted from a
+second CA, and an HTTP/1 upgrade answer). To
 exercise `CliError::Transport`, the config names an unreachable endpoint
 (`127.0.0.1:1`).
 
@@ -37,9 +39,11 @@ CLI maps control-plane answers to its errors. They never start a server.
 Server and system behaviour is tested in the owning crate, or in
 `tests/conformance` through the server's public API
 (`.claude/rules/testing.md` § "Classify external execution before writing
-it"). Existing test files here that start the server are legacy being
-moved out under [#428](https://github.com/overdrive-sh/overdrive/issues/428);
-do not copy them.
+it"). `cargo xtask placement-lint` rejects a file under `tests/` that
+starts the server (`cli-test-starts-server`). A refusal that `serve` makes
+before it starts the server (cgroup probe, node file) is tested in a
+`#[cfg(test)]` module of `src/commands/serve.rs`, which calls
+`run_with_adapters` and starts nothing.
 
 ### Operator flows that need a different endpoint
 

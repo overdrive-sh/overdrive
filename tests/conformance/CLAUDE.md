@@ -31,6 +31,10 @@ These rules apply to everything under `tests/conformance/` and specialize
 - Starting a replacement server means constructing the exported handler again
   against the retained production data directory. It does not mean invoking
   the operator CLI or manufacturing persisted state.
+- A crashed server is `ServerHandle::kill_for_test` (feature
+  `integration-tests`) followed by constructing the exported handler again over
+  the retained data directory; a graceful restart is `shutdown` followed by the
+  same.
 
 ## Host and kernel fixtures
 

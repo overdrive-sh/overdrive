@@ -21,9 +21,7 @@
 //! it"):
 //!
 //! - `placement-lint: cli-test-starts-server <path> <remedy>` for a Rust file
-//!   under `crates/overdrive-cli/tests/` that boots the server in-process;
-//! - `placement-lint: stale-cli-server-boot-allowlist <path> <remedy>` for a
-//!   file on [`CLI_SERVER_BOOT_ALLOWLIST`] that no longer boots it.
+//!   under `crates/overdrive-cli/tests/` that boots the server in-process.
 //!
 //! It reads Linux test binaries (ELF) through the wrapper and writes nothing.
 //! A binary the wrapper cannot read is an error, never a skipped file.
@@ -158,17 +156,6 @@ fn list_tests() -> Result<Vec<u8>> {
 /// The tests of `overdrive-cli`, relative to the workspace root.
 const CLI_TESTS_DIR: &str = "crates/overdrive-cli/tests";
 
-/// The legacy files under [`CLI_TESTS_DIR`] that still boot the server
-/// in-process.
-///
-/// GH #428 tracks moving each one to the crate that owns the behaviour or to
-/// `tests/conformance`, or rewriting it against a scripted control plane. Its
-/// done condition is that this list is empty. Do not add to it: a new test of
-/// server or system behaviour goes to its owning crate or `tests/conformance`.
-/// A file that no longer boots the server is reported as stale; delete its
-/// entry.
-const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[];
-
 const CLI_SERVER_BOOT_REMEDY: &str = "move the test to the crate that owns the behaviour or to \
      tests/conformance, or script the control plane (see testing.md \"overdrive-cli tests \
      cover the CLI's own surface only\")";
@@ -254,10 +241,8 @@ fn flatten(stream: TokenStream, out: &mut Vec<Token>) {
 }
 
 /// The findings over `(workspace-relative path, source)` pairs of the CLI's
-/// tests, sorted by path: a file that starts the server and is not on
-/// `allowlist`, and an `allowlist` entry that no longer starts it (or whose
-/// file is gone).
-fn scan_cli_sources(sources: &[(String, String)], allowlist: &[&str]) -> Result<Vec<String>> {
+/// tests, sorted by path: a file that starts the server.
+fn scan_cli_sources(sources: &[(String, String)]) -> Result<Vec<String>> {
     let mut tokenized = Vec::with_capacity(sources.len());
     for (path, source) in sources {
         tokenized
@@ -266,23 +251,8 @@ fn scan_cli_sources(sources: &[(String, String)], allowlist: &[&str]) -> Result<
     let starters = server_starters(&tokenized);
     let mut findings = Vec::new();
     for (path, _) in &tokenized {
-        let boots = starters.contains(&path.as_str());
-        let listed = allowlist.contains(&path.as_str());
-        if boots && !listed {
+        if starters.contains(&path.as_str()) {
             findings.push(format!("cli-test-starts-server {path} {CLI_SERVER_BOOT_REMEDY}"));
-        } else if !boots && listed {
-            findings.push(format!(
-                "stale-cli-server-boot-allowlist {path} the file no longer starts the server; \
-                 remove it from CLI_SERVER_BOOT_ALLOWLIST in xtask/src/placement_lint.rs (GH #428)"
-            ));
-        }
-    }
-    for entry in allowlist {
-        if !sources.iter().any(|(path, _)| path == entry) {
-            findings.push(format!(
-                "stale-cli-server-boot-allowlist {entry} the file does not exist; remove it from \
-                 CLI_SERVER_BOOT_ALLOWLIST in xtask/src/placement_lint.rs (GH #428)"
-            ));
         }
     }
     findings.sort();
@@ -312,14 +282,13 @@ fn read_rust_sources(dir: &Path, out: &mut Vec<(String, String)>) -> Result<()> 
 fn scan_cli_tests(dir: &Path) -> Result<Vec<String>> {
     let mut sources = Vec::new();
     read_rust_sources(dir, &mut sources)?;
-    scan_cli_sources(&sources, CLI_SERVER_BOOT_ALLOWLIST)
+    scan_cli_sources(&sources)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const LISTED: &str = "crates/overdrive-cli/tests/integration/listed.rs";
     const UNLISTED: &str = "crates/overdrive-cli/tests/integration/unlisted.rs";
 
     const BOOTS: &str = "async fn t() { let _ = run_server(config, adapters).await; }";
@@ -328,15 +297,15 @@ mod tests {
         mod serve_fixture;\n\
         async fn t() { let reason = \"run_server\"; scripted_control_plane().await; }";
 
-    fn scan(files: &[(&str, &str)], allowlist: &[&str]) -> Vec<String> {
+    fn scan(files: &[(&str, &str)]) -> Vec<String> {
         let sources: Vec<(String, String)> =
             files.iter().map(|(path, source)| ((*path).to_owned(), (*source).to_owned())).collect();
-        scan_cli_sources(&sources, allowlist).expect("sources tokenize")
+        scan_cli_sources(&sources).expect("sources tokenize")
     }
 
     #[test]
     fn a_file_that_starts_the_server_is_reported_with_the_rule_and_remedy() {
-        let findings = scan(&[(UNLISTED, BOOTS)], &[]);
+        let findings = scan(&[(UNLISTED, BOOTS)]);
 
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].starts_with(&format!("cli-test-starts-server {UNLISTED} ")));
@@ -351,7 +320,7 @@ mod tests {
             "async fn t() { run_with_adapters(args, fs, build).await; }",
             "use overdrive_control_plane::ServerConfig;\nfn c() { ServerConfig::new(); }",
         ] {
-            assert_eq!(scan(&[(UNLISTED, boot)], &[]).len(), 1, "{boot}");
+            assert_eq!(scan(&[(UNLISTED, boot)]).len(), 1, "{boot}");
         }
     }
 
@@ -360,10 +329,15 @@ mod tests {
         let support = "crates/overdrive-cli/tests/integration/lane_support.rs";
         let user = "use super::lane_support::Lane;\nasync fn t() { Lane::boot().await; }";
 
-        let findings = scan(&[(support, BOOTS), (UNLISTED, user)], &[support]);
+        let findings = scan(&[(support, BOOTS), (UNLISTED, user)]);
 
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].starts_with(&format!("cli-test-starts-server {UNLISTED} ")));
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings.iter().any(|f| f.starts_with(&format!("cli-test-starts-server {support} ")))
+        );
+        assert!(
+            findings.iter().any(|f| f.starts_with(&format!("cli-test-starts-server {UNLISTED} ")))
+        );
     }
 
     #[test]
@@ -372,44 +346,32 @@ mod tests {
         let user =
             "use overdrive_cli::commands::deploy::deploy;\nasync fn t() { deploy(a).await; }";
 
-        let findings = scan(&[(booting, BOOTS), (UNLISTED, user)], &[booting]);
+        let findings = scan(&[(booting, BOOTS), (UNLISTED, user)]);
 
-        assert_eq!(findings, Vec::<String>::new());
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].starts_with(&format!("cli-test-starts-server {booting} ")));
+        assert!(!findings.iter().any(|f| f.contains(UNLISTED)), "{findings:?}");
     }
 
     #[test]
     fn a_scripted_control_plane_comments_strings_and_a_module_declaration_pass() {
-        assert_eq!(scan(&[(UNLISTED, SCRIPTED)], &[]), Vec::<String>::new());
+        assert_eq!(scan(&[(UNLISTED, SCRIPTED)]), Vec::<String>::new());
     }
 
     #[test]
     fn a_tls_stacks_own_server_config_is_not_the_servers() {
         let source = "use rustls::ServerConfig;\nfn c() { ServerConfig::builder(); }";
 
-        assert_eq!(scan(&[(UNLISTED, source)], &[]), Vec::<String>::new());
+        assert_eq!(scan(&[(UNLISTED, source)]), Vec::<String>::new());
     }
 
-    #[test]
-    fn an_allowlisted_file_that_starts_the_server_passes() {
-        assert_eq!(scan(&[(LISTED, BOOTS)], &[LISTED]), Vec::<String>::new());
-    }
-
-    #[test]
-    fn an_allowlisted_file_that_no_longer_starts_the_server_is_stale() {
-        let findings = scan(&[(LISTED, SCRIPTED)], &[LISTED]);
-
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].starts_with(&format!("stale-cli-server-boot-allowlist {LISTED} ")));
-    }
-
-    #[test]
-    fn an_allowlisted_file_that_is_gone_is_stale() {
-        let findings = scan(&[], &[LISTED]);
-
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].starts_with(&format!("stale-cli-server-boot-allowlist {LISTED} ")));
-    }
-
+    /// The standing guard: no file under `crates/overdrive-cli/tests` starts the server.
+    ///
+    /// Scope: this scans `crates/overdrive-cli/tests` only. The `#[cfg(test)]` modules of
+    /// `crates/overdrive-cli/src` are outside it by design: the refusals in `commands/serve.rs`
+    /// call `run_with_adapters` over simulated ports and a builder that never builds, so they refuse
+    /// before any server starts (OQ-7, A6). A test that boots a server from `src` is not caught by
+    /// this lint and is rejected at review.
     #[test]
     fn the_workspace_cli_tests_hold_to_the_rule() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(CLI_TESTS_DIR);
@@ -425,7 +387,7 @@ mod tests {
             })
             .collect();
 
-        let findings = scan_cli_sources(&sources, CLI_SERVER_BOOT_ALLOWLIST).expect("tokenizes");
+        let findings = scan_cli_sources(&sources).expect("tokenizes");
 
         assert_eq!(findings, Vec::<String>::new());
     }

@@ -45,13 +45,12 @@ conformance").
 **`overdrive-cli` tests cover the CLI's own surface only:** argument parsing,
 output rendering, and how the CLI maps control-plane answers to its errors.
 They run the CLI code against values or a scripted control plane (the
-`workload_delete_stream_end.rs` pattern), never against a started server. A
+shared helper `tests/common/scripted_control_plane.rs`), never against a started server. A
 test that starts `serve` in-process is proving server or system behaviour: it
 belongs in the owning crate's tests, or in `tests/conformance` when the
 contract spans several owners, and it drives the server's public API, not CLI
-command handlers. The CLI test files that still start the server are legacy
-being moved out under [#428](https://github.com/overdrive-sh/overdrive/issues/428);
-do not copy them.
+command handlers. `cargo xtask placement-lint` rejects a test file under
+`crates/overdrive-cli/tests/` that starts the server.
 
 **A mixed test is split, never moved whole.** A test that asserts a
 cross-owner correctness contract and also measures a latency or throughput
@@ -2129,9 +2128,7 @@ places (`unplaced <binary-id> <test>`), a binary with a default beside a
 non-host-pure record (`conflict <binary-id>`) and a lane test whose fixture is
 not a listed test of its package (`missing-fixture <binary-id> <test>
 <fixture>`). It also reports a Rust file under `crates/overdrive-cli/tests/`
-that boots the server in-process (`cli-test-starts-server <path>`), and a file
-on its GH #428 allowlist that no longer does
-(`stale-cli-server-boot-allowlist <path>`). A listing that fails, or a binary
+that boots the server in-process (`cli-test-starts-server <path>`). A listing that fails, or a binary
 it cannot read, is an error. It runs in pre-push and in CI, so an unplaced test
 is found before any Metal run.
 

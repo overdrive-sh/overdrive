@@ -46,7 +46,7 @@ path = "src/main.rs"
 # `cargo {check,test,mutants} --features integration-tests` resolves
 # uniformly under per-package scoping. Here it gates source-local
 # File/process-boundary acceptance complements; genuine guest boot remains
-# `overdrive-host`/`overdrive-cli`'s `kvm-tests` gate, not a gate on this crate.
+# `overdrive-host`'s `kvm-tests` gate, not a gate on this crate.
 integration-tests = []
 # netns-density-295: the in-guest real-kernel cells (`transport::real_kernel`,
 # `guest_flow::real_kernel`), gated

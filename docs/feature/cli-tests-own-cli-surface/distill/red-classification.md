@@ -475,3 +475,17 @@ The 27 `workload_describe` tests have unchanged bodies, so their RED is not appl
 RED run `5b203db4db00f38c4cf18b86`. GREEN: moved test `6a6c6b82b31d51a9df993fad` (1 of 1, control-plane binary); `workload_describe` `be8add14a7d2e862b9fde321` (27 of 27, host_pure).
 
 Gates: clippy `-D warnings` with `integration-tests,kvm-tests`: overdrive-cli `75498006822a5895a8fe3a73`, overdrive-control-plane `02fd63dc8602ea5d32174f1c`; `placement-lint` `29c163bdd04db75d95917db0`, `conformance-lint` `bf4d01a0c2063b267e1e6c2b`, `dst-lint` `f192c51277589a95a5668648`, all exit 0.
+
+## DELIVER: step 10-02 (placement-lint end shape; allowlist, nextest catch-all and unused CLI dev-dependencies removed)
+
+Native Metal (`substrate=native`). `mod tests` of `xtask/src/placement_lint.rs` replaced by the authored end shape (six unit tests, two rewritten, plus `the_workspace_cli_tests_hold_to_the_rule` calling `scan_cli_sources(&sources)`); `LISTED` and the three allowlist-only tests deleted. Tests lost: 3 (allowlist-only, with their rule). Tests added: 0.
+
+Stimulus added: a temporary `crates/overdrive-cli/tests/zz_temp_boot.rs` calling `run_server`, deleted after the run.
+
+| Test | RED | Class |
+|---|---|---|
+| `the_workspace_cli_tests_hold_to_the_rule` | `left: ["cli-test-starts-server crates/overdrive-cli/tests/zz_temp_boot.rs ..."]`, `right: []` | MISSING_FUNCTIONALITY (the guard rejects the planted file; GREEN once removed) |
+
+RED run `9ab1baf5437000d7c49b7fe2` (`placement_lint` filter: 6 passed, 1 failed). `placement-lint` on the same tree reported `cli-test-starts-server crates/overdrive-cli/tests/zz_temp_boot.rs` (run `8be4d91eba239c48d351e6d3`; the follow-on compile error is the stub file's own).
+
+GREEN: whole xtask suite `9b90a8110b6431f2c199370e` (317 of 317); `cargo check --workspace --all-targets --features integration-tests,kvm-tests` `50cd685ee2cc18f0ab738b4e`; clippy `-D warnings` on xtask and overdrive-cli `b69860f69fa37375a080a01b`; `placement-lint` `5d60e7f7c37aca3c1f2a19b6`, `conformance-lint` `d010e987f06b841fc21bbc19`, `dst-lint` `e45453fde101d50a4f3709bb`, all exit 0. The greps for `CLI_SERVER_BOOT_ALLOWLIST`, `stale-cli-server-boot-allowlist`, a pending `#428` migration and the nextest CLI catch-all are empty.

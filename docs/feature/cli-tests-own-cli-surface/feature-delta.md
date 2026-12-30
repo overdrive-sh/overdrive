@@ -1597,6 +1597,10 @@ mod tests {
 
 Before slice 10 the guard test passes only because the allowlist exempts the remaining files; this end shape is RED against any tree where a CLI test still boots the server, which is exactly its purpose (it reports one finding per CLI file that still boots the server, so it is RED on any tree before slice 09 completes).
 
+### Slice 10 note: `kvm-tests = []` kept on `overdrive-cli`
+
+The planned prune of `kvm-tests = []` from `crates/overdrive-cli/Cargo.toml` is reversed: the feature stays as a deliberate no-op that gates no CLI test. Live references pass `-p overdrive-cli --features integration-tests,kvm-tests` (`infra/metal/README.md`, `website/content/docs/how-to/run-verification-on-metal.mdx`, `.claude/rules/testing.md` twice, and the random-allocation-identity feature's roadmap commands), and `placement-lint` lists tests with `overdrive-cli/kvm-tests`; removing it would fail all of them with "does not contain this feature". The `integration-tests` forward and the unused dev-dependencies are still pruned. The stale comment in `crates/overdrive-init/Cargo.toml` that named the CLI's `kvm-tests` gate is corrected.
+
 ### Derived: `vsock_density` at 3 VMs (slice 08)
 
 The two source bodies (`vsock_density.rs:192`, `:269`) are re-pointed, not rewritten. Edit set for the acceptance designer: (1) `ATTACHMENTS = 64` becomes `3` and the 600 s bounds become the bound `vsock_walking_skeleton` carries; (2) `Lane` becomes `GuestWorld` (`kill_serve` becomes `GuestWorld::kill`, the next boot becomes `GuestWorld::reboot`); (3) placement becomes `profile = "nested"`; (4) assertions are kept as written: unique per-VM `workload_addr`, unique CIDs, each tag served once from `node_side_addr`, serve-down dial refused with no host-socket reach before and after `kill`, reboot reclaims every VM and re-places the CID set. A guard that the count is a distinct-path count: the first test asserts `distinct attachments == ATTACHMENTS` and `ATTACHMENTS >= 3` so shrinking it to 2 (a pair, which does not distinguish "unique" from "a pair") fails.
