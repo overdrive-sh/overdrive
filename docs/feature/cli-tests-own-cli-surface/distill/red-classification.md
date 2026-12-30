@@ -320,3 +320,21 @@ Native Metal runs, `integration-tests` (conformance, CLI acceptance) or `integra
 
 Notes. (1) The H1 RED closes the staging directory, not the Landlock grant: Cloud Hypervisor derives the disk grant from the actual disk path, so no test-side edit can make the grant wrong, and the DAC denial is the only test-side way to stop the confined hypervisor reaching its rootfs. (2) The same edit made `hypervisor_runs_bounded_nonroot_and_landlock_confined` and `vm_landlock_rules_are_exactly_the_exclusive_run_dir_write` fail on `/proc` reads of the dead hypervisor, which shows they also require a live process; their assertions are unchanged. (3) M3: S-VM-12 is gated on `kvm-tests` again, in an inline `cloud_hypervisor_absent` module with its helpers; it ran in the `f49338fee092928af66fda15` and `2690d8adf63b2eaae28f5534` runs. (4) No assertion changed in the refactors (M1 pollers, M2 per-caller terminal semantics, S-1/S-2 promoted helpers, B-1 mount guard, `process_alive` in `vm_crash_mid_launch`); the GREEN runs above cover them.
 
+
+## DELIVER: step 06-01 (vm_reclamation_tier3 → tests/conformance/tests/vm_reclamation.rs)
+
+Native Metal (`substrate=native`), conformance with `integration-tests`. The eleven tests keep their names and every assertion. The unclean shutdown is `GuestWorld::kill` where a VMM must survive (S-VM-30, 23, 81, 28, 84c); the three tests with nothing left running shut the server down gracefully (S-VM-25a, 84a, 84b). The reboot is `GuestWorld::reboot`. Rows are read with `PublicApi`, and every allocation id comes from a row. The hidden-hypervisor boot of S-VM-30 is a `CloudHypervisorVmm` pointed at a missing binary, so the VMM probe fails and the node boots with no `Vm` driver (the old test hid `cloud-hypervisor` from `PATH`).
+
+| Tests | Stimulus withheld | RED (run `7f4fffecf14b999afe2b21b3`) | Class |
+|---|---|---|---|
+| all eleven | the workload submission (`deploy_vm_job` does not submit) | each: `workload status must succeed while polling: HTTP 404 Not Found: {"error":"not_found","message":"workloads/<id>"}`; 11 failed, 0 passed | MISSING_FUNCTIONALITY |
+
+The one temporary edit (`deploy_vm_job` skips `submit_workload`) is the stimulus every test shares; it was reverted (`grep -c RED-WITHHELD` is 0) before GREEN.
+
+GREEN: run `92216cedfa26520f95dd07ac`, 11 passed in 47.0 s. `restarted_vm_boots_from_a_clean_unmodified_rootfs_copy` (it now calls the shared `PublicApi::poll_until_fresh_vm_running`) passes in run `a8938d1d29318e274c54bde9`.
+
+Shared-poller change: `tests/conformance/src/vm_job.rs` gains `poll_until_every_row_terminal` (the old per-file poller waited for every row terminal; `poll_until_terminal` reads the first row) and `poll_until_fresh_vm_running`, which moved from `vm_stop_restart_and_vmm_death.rs` so the helper has one copy.
+
+Other changes: the CLI source and its `mod` line are gone; `CLI_SERVER_BOOT_ALLOWLIST` reads 14; the `host-kernel-shared` nextest override that named the file is deleted (each test now runs in its own guest). Two doc references to the old file were updated (`overdrive-cli/Cargo.toml`, `overdrive-sim/src/invariants/vm_reclamation.rs`) and the doc in `vm_stop_restart_and_vmm_death.rs`.
+
+Gates on the final tree: clippy `-D warnings` on overdrive-system-conformance with `integration-tests` (`f534895819bdc75542870d52`) and without (`0be6e3d33065fe623a045663`), overdrive-cli with `integration-tests,kvm-tests` (`54ef908ff67978bd05b537df`), xtask (`d6714bde415132c119103dcf`); `placement-lint` (`47270051a86cd875ebc36e12`), `conformance-lint` (`4a925b7c9d4e8f6c722f64e5`) and `dst-lint` (`73bdaf751a3abff12408a1d7`) exit 0.

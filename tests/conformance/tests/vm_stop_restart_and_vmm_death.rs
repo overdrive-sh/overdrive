@@ -337,44 +337,6 @@ async fn poll_exact_allocation_state(
     }
 }
 
-/// Polls until Platform Reclamation retains the predecessor and a distinct VM
-/// allocation reaches Running with fresh-row history fields.
-async fn poll_until_fresh_vm_running(
-    api: &PublicApi,
-    workload_id: &str,
-    predecessor_id: &str,
-    max_wait: Duration,
-) -> AllocStatusResponse {
-    let deadline = tokio::time::Instant::now() + max_wait;
-    loop {
-        let out = api.describe_once(workload_id).await;
-        let predecessor_retained = out.rows.iter().any(|row| {
-            row.alloc_id == predecessor_id
-                && row.state == AllocStateWire::Terminated
-                && matches!(
-                    row.reason,
-                    Some(TransitionReason::Stopped { by: StoppedBy::PlatformReclaimed })
-                )
-        });
-        let fresh_running = out.rows.iter().any(|row| {
-            row.alloc_id != predecessor_id
-                && row.state == AllocStateWire::Running
-                && row.restart_count == 0
-                && row.last_terminated.is_none()
-        });
-        if predecessor_retained && fresh_running {
-            return out;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "workload {workload_id} did not retain predecessor {predecessor_id} and publish a \
-             fresh Running VM within {max_wait:?}; rows={:?}",
-            out.rows,
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-}
-
 /// A compact `(length, content-hash)` fingerprint of the operator's rootfs
 /// artifact, STREAMED through a hasher so a 64 MiB ext4 image never lands two
 /// full copies in memory. Dependency-free (`DefaultHasher`) — a real mutation
@@ -408,7 +370,7 @@ fn rootfs_fingerprint(path: &Path) -> (u64, u64) {
 ///
 /// * marker PRESENT — a prior life's write survived, i.e. this boot adopted a
 ///   MUTATED clone. The clean-copy invariant is violated; exit `66` so the
-///   allocation lands a crash terminal `poll_until_fresh_vm_running` never reaches.
+///   allocation lands a crash terminal `PublicApi::poll_until_fresh_vm_running` never reaches.
 ///   This branch must NEVER fire on a fresh clone.
 /// * marker ABSENT — a fresh clone. WRITE the marker (the "modified its
 ///   rootfs" Given), then RE-READ it to confirm the write actually landed on
@@ -1039,7 +1001,7 @@ async fn unresponsive_guest_is_stopped_within_bounded_grace_never_a_crash() {
 /// run-once contract. It proves the same observable invariant through Platform
 /// Reclamation of the predecessor followed by ADR-0105's fresh successor in
 /// the existing `RestartAllocation` (DD-1) — the exact boot-epoch sequence
-/// `vm_reclamation_tier3.rs`'s transitioned S-VM-28 drives. That replacement
+/// `vm_reclamation.rs`'s transitioned S-VM-28 drives. That replacement
 /// re-invokes `CloudHypervisorVmm::create`, whose per-launch
 /// `ficlone_rootfs` clones the read-only master afresh (removing any prior
 /// clone first) and never mutates the master. This is a PROOF of that
@@ -1118,13 +1080,10 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     // The replacement guest booted from a fresh clone: it found NO marker and
     // spun again -> Running under a fresh identity. Had it booted the mutated
     // clone, it would exit 66 (crash) and this poll would time out.
-    let restarted = poll_until_fresh_vm_running(
-        world.public_api(),
-        &submit,
-        &predecessor_id,
-        Duration::from_secs(120),
-    )
-    .await;
+    let restarted = world
+        .public_api()
+        .poll_until_fresh_vm_running(&submit, &predecessor_id, Duration::from_secs(120))
+        .await;
     let predecessor_row = restarted
         .rows
         .iter()

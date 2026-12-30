@@ -177,8 +177,8 @@ overdrive-sim.path           = "../overdrive-sim"
 # (`vm_fixture::VmFixture::provision`) — stages a pinned kernel + ext4
 # rootfs (`overdrive-init` baked in) + confirms `cloud-hypervisor` on a
 # reflink-capable directory. `overdrive-cli` is the first CLI-side
-# consumer; the real-boot VM tests (`vm_reclamation_tier3.rs`,
-# `vm_boot_failure_vocabulary.rs`, `vm_resources_sizing.rs`) call it so a
+# consumer; the real-boot VM tests (`vm_boot_failure_vocabulary.rs`,
+# `vm_resources_sizing.rs`) call it so a
 # `[vm]`+`[job]` boot never hand-stages its own artifacts. Dev-dep
 # only, per `.claude/rules/development.md` § "Shared real-infra test
 # fixtures — overdrive-testing".

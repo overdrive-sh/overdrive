@@ -170,7 +170,6 @@ const CLI_TESTS_DIR: &str = "crates/overdrive-cli/tests";
 const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     // The files GH #428 lists.
     "crates/overdrive-cli/tests/integration/serve_fixture.rs",
-    "crates/overdrive-cli/tests/integration/vm_reclamation_tier3.rs",
     "crates/overdrive-cli/tests/integration/vsock_fault_matrix.rs",
     "crates/overdrive-cli/tests/integration/vsock_support.rs",
     // Files that boot the server and are not in GH #428's list. They need the

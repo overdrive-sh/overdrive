@@ -24,7 +24,7 @@
 //! touch the host half (`kill_scope`, then `discard_artifacts` only when the kill succeeded), observing
 //! each result. The row
 //! write and broker evaluations the executors also perform are outside `VmHostObservation`'s
-//! universe and are Tier-3-covered (`vm_reclamation_tier3.rs`).
+//! universe and are Tier-3-covered (`tests/conformance/tests/vm_reclamation.rs`).
 //!
 //! Safety, after every row and sweep: no action names a supervised, non-terminal VM and its scope
 //! and artifacts are intact (`brief.md` §105a.10 AC4). Liveness, from the `heal` row: the latest

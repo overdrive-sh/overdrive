@@ -7,6 +7,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use overdrive_control_plane::api::{AllocStateWire, AllocStatusResponse, AllocStatusRowBody};
+use overdrive_core::TransitionReason;
+use overdrive_core::transition_reason::StoppedBy;
 
 use crate::PublicApi;
 
@@ -178,5 +180,70 @@ impl PublicApi {
              row: {:?}",
             last.rows.first(),
         );
+    }
+
+    /// Poll until the workload has rows and every row is terminal; panics on a timeout.
+    ///
+    /// Unlike [`Self::poll_until_terminal`], which reads the first row only, this waits out a
+    /// workload whose history holds more than one allocation (a predecessor and its replacement),
+    /// so a caller that stops the workload knows its hypervisor is reaped.
+    pub async fn poll_until_every_row_terminal(
+        &self,
+        workload_id: &str,
+        max_wait: Duration,
+    ) -> AllocStatusResponse {
+        let deadline = tokio::time::Instant::now() + max_wait;
+        loop {
+            let last = self.describe_once(workload_id).await;
+            if !last.rows.is_empty() && last.rows.iter().all(|row| is_terminal_state(row.state)) {
+                return last;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "workload {workload_id} did not settle every retained allocation row terminal \
+                 within {max_wait:?}; rows={:?}",
+                last.rows,
+            );
+            tokio::time::sleep(STATE_POLL_INTERVAL).await;
+        }
+    }
+
+    /// Poll until Platform Reclamation retains `predecessor_id` as `Terminated` and a distinct
+    /// allocation is `Running` with fresh-row history (no restarts, no prior termination);
+    /// panics on a timeout.
+    pub async fn poll_until_fresh_vm_running(
+        &self,
+        workload_id: &str,
+        predecessor_id: &str,
+        max_wait: Duration,
+    ) -> AllocStatusResponse {
+        let deadline = tokio::time::Instant::now() + max_wait;
+        loop {
+            let out = self.describe_once(workload_id).await;
+            let predecessor_retained = out.rows.iter().any(|row| {
+                row.alloc_id == predecessor_id
+                    && row.state == AllocStateWire::Terminated
+                    && matches!(
+                        row.reason,
+                        Some(TransitionReason::Stopped { by: StoppedBy::PlatformReclaimed })
+                    )
+            });
+            let fresh_running = out.rows.iter().any(|row| {
+                row.alloc_id != predecessor_id
+                    && row.state == AllocStateWire::Running
+                    && row.restart_count == 0
+                    && row.last_terminated.is_none()
+            });
+            if predecessor_retained && fresh_running {
+                return out;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "workload {workload_id} did not retain predecessor {predecessor_id} and publish a \
+                 fresh Running VM within {max_wait:?}; rows={:?}",
+                out.rows,
+            );
+            tokio::time::sleep(STATE_POLL_INTERVAL).await;
+        }
     }
 }

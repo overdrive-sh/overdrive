@@ -126,13 +126,6 @@ mod integration {
     //     with an image the host cannot load.
     mod vm_boot_failure_vocabulary;
 
-    // microvm-driver-cloud-hypervisor step 02-03 (ADR-0083 §D7, brief.md
-    // §105a, GH #42) — the Tier-3 suite for the `VmReclamation`
-    // reconciler's two executors: S-VM-21/22/25 (both shapes)/23/30/81.
-    // See the file's own module doc for the scenario map and the
-    // cgroup-child-blocker fixture-construction rationale.
-    mod vm_reclamation_tier3;
-
     // microvm-driver-cloud-hypervisor step 06-01 (AC-17, US-VM-5, ADR-0082
     // §D2, GH #42) — the Tier-3 guest-observed vCPU-sizing proof:
     //   * S-VM-69 — cpu = '2' boots a guest reporting exactly 2 online
