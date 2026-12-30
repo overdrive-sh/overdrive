@@ -169,6 +169,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-29T23:47:38Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-29T23:59:31Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "GREEN",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: 4 of 7 activated tests cannot pass; fixture defects in alloc_status_creation_order.rs (all rows ordinal first()) and allocation_selection_by_ordinal.rs (workload-lifecycle reconciler not registered, view seed is a no-op); needs nw-acceptance-designer",
+      "t": "2026-12-30T00:08:32Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: 4 of 7 activated tests cannot pass; fixture defects in alloc_status_creation_order.rs (all rows ordinal first()) and allocation_selection_by_ordinal.rs (workload-lifecycle reconciler not registered, view seed is a no-op); needs nw-acceptance-designer",
+      "t": "2026-12-30T00:08:33Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-30T00:19:20Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-30T00:26:31Z"
     }
   ]
 }

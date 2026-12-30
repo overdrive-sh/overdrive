@@ -680,9 +680,8 @@ async fn workload_terminal_from_snapshot(
     head: &WorkloadHead,
 ) -> Option<JobSubmitEvent> {
     let rows = obs.alloc_status_rows().await.ok()?;
-    let latest = in_scope_alloc_rows(head, workload_id, &rows)
-        .into_iter()
-        .max_by_key(|r| r.updated_at.counter)?;
+    let scoped = in_scope_alloc_rows(head, workload_id, &rows);
+    let latest = current_alloc(&scoped)?;
     let cond = latest.terminal.as_ref()?;
     let duration = format!("{}@{}", latest.updated_at.counter, latest.updated_at.writer.as_str());
     let stderr_tail = latest.stderr_tail.clone();
@@ -735,9 +734,8 @@ async fn best_effort_attempt_count(
     head: &WorkloadHead,
 ) -> u32 {
     let Ok(rows) = obs.alloc_status_rows().await else { return 1 };
-    let latest = in_scope_alloc_rows(head, workload_id, &rows)
-        .into_iter()
-        .max_by_key(|r| r.updated_at.counter);
+    let scoped = in_scope_alloc_rows(head, workload_id, &rows);
+    let latest = current_alloc(&scoped);
     latest.map_or(1, |row| {
         let target = TargetResource::new(&format!("workload/{workload_id}")).ok();
         target.as_ref().map_or(1, |t| runtime.attempt_index_for_alloc(t, &row.alloc_id))

@@ -7,7 +7,7 @@ use super::TunnelRefusal;
 
 /// Selects the allocation a tunnel dials: the pinned one when eligible
 /// (`AllocNotRunning` otherwise, never another instance), else the eligible
-/// row with the greatest `updated_at` (ties: greatest `AllocationId`).
+/// row with the greatest `updated_at` (ties: greatest ordinal).
 ///
 /// Eligible: a row of `workload` on `node`, `Running`, with a workload
 /// address. The row read is a hint; the owner's dial is the authority.
@@ -42,10 +42,10 @@ pub fn select_tunnel_allocation(
 
 /// Whether `candidate` is chosen over `best`: the greater `updated_at`
 /// (counter, then writer) wins; an identical timestamp falls to the greater
-/// `AllocationId`.
+/// ordinal.
 fn supersedes(candidate: &AllocStatusRow, best: &AllocStatusRow) -> bool {
     if candidate.updated_at == best.updated_at {
-        return candidate.alloc_id > best.alloc_id;
+        return candidate.ordinal > best.ordinal;
     }
     candidate.updated_at.dominates(&best.updated_at)
 }

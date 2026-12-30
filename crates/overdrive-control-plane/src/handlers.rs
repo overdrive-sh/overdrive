@@ -2053,8 +2053,10 @@ pub async fn alloc_status(
         .map_err(|e| ControlPlaneError::internal("alloc_status_rows", e))?;
     // Only the current incarnation's rows: the one head read above scopes
     // both the lifecycle phase and the rows (ADR-0384).
-    let workload_rows: Vec<AllocStatusRow> =
+    let mut workload_rows: Vec<AllocStatusRow> =
         in_scope_alloc_rows(&head, &workload_id, raw_rows.iter()).into_iter().cloned().collect();
+    // One workload's rows list oldest first: by ordinal, never by id text.
+    workload_rows.sort_by_key(|row| row.ordinal);
     let alloc_ids: Vec<_> = workload_rows.iter().map(|row| row.alloc_id.clone()).collect();
     let observation = state.guest_pool.observe(&alloc_ids);
 
@@ -2317,6 +2319,9 @@ fn issued_certificates_for_rows(
 /// durable inputs (`row.terminal`) so a future per-job budget policy
 /// change does not require a row migration.
 ///
+/// `rows` arrive in ordinal order, so the scan runs newest first and the
+/// newest allocation holding a claim decides.
+///
 /// `used` reflects the attempts count from `BackoffExhausted`, or the
 /// policy ceiling for `ServiceFailed { EarlyExit }` and
 /// `ServiceFailed { StartupProbeFailed }`, else 0; `max` is sourced from
@@ -2325,7 +2330,7 @@ fn issued_certificates_for_rows(
 /// field cannot drift from the runtime policy.
 fn restart_budget_from_rows(rows: &[AllocStatusRow]) -> RestartBudget {
     let exhausted_attempts =
-        rows.iter().find_map(|row| match &row.terminal {
+        rows.iter().rev().find_map(|row| match &row.terminal {
             Some(TerminalCondition::BackoffExhausted { attempts }) => Some(*attempts),
             Some(TerminalCondition::ServiceFailed {
                 reason:
@@ -2525,7 +2530,7 @@ pub async fn gateway_status(
 /// Service (operator-tcp-tunnel C2). Upgrades to `overdrive-tunnel/1`.
 ///
 /// Instance selection: the Running instance on this node with the greatest
-/// `updated_at`, ties by the greatest `AllocationId`; `alloc` pins one.
+/// `updated_at`, ties by the greatest ordinal; `alloc` pins one.
 #[utoipa::path(
     get,
     path = "/v1/workloads/{id}/tunnel",
