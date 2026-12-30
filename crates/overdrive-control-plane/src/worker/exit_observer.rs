@@ -257,7 +257,7 @@ pub fn spawn_with_runtime(
                     // No prior row, or the same-attempt terminal fence made
                     // this late exit an exact no-op.
                 }
-                RetryOutcome::Failed { error, attempts, prior_state } => {
+                RetryOutcome::Failed { error, attempts, prior } => {
                     // Fires the Running-confirmed gate exposed by
                     // Driver::start. Required for liveness — the
                     // watcher parks on this gate before emitting
@@ -292,7 +292,7 @@ pub fn spawn_with_runtime(
                          escalating via degraded LifecycleEvent",
                     );
                     let lifecycle =
-                        build_escalation_event(&event, prior_state, &error, attempts, driver_kind);
+                        build_escalation_event(&event, prior, &error, attempts, driver_kind);
                     if let Err(err) = events.send(lifecycle) {
                         tracing::debug!(
                             target: "overdrive::exit_observer",
@@ -344,11 +344,10 @@ enum RetryOutcome {
     Failed {
         error: HandleError,
         attempts: u32,
-        /// Best-effort prior wire state read from `find_prior_row`
-        /// before the failed write. Used to set `from` on the degraded
-        /// `LifecycleEvent`. `Pending` is the defensive default if the
-        /// prior-row read itself failed.
-        prior_state: AllocStateWire,
+        /// Best-effort read of the allocation's own row after the failed
+        /// write: its workload and wire state, used to set `workload_id` and
+        /// `from` on the degraded `LifecycleEvent`.
+        prior: PriorRead,
     },
 }
 
@@ -389,18 +388,14 @@ async fn run_with_retry(
                 if lost_races < MAX_LOST_RACE_ATTEMPTS {
                     continue;
                 }
-                let prior_state = read_prior_state(obs, &event.alloc).await;
-                return RetryOutcome::Failed {
-                    error: HandleError::LostRace,
-                    attempts,
-                    prior_state,
-                };
+                let prior = read_prior_state(obs, &event.alloc).await;
+                return RetryOutcome::Failed { error: HandleError::LostRace, attempts, prior };
             }
             Err(HandleError::Observation(err)) => {
                 let retryable = err.is_retryable();
                 let backoff = RETRY_BACKOFFS.get(store_errors).copied();
                 store_errors = store_errors.saturating_add(1);
-                let prior_state = read_prior_state(obs, &event.alloc).await;
+                let prior = read_prior_state(obs, &event.alloc).await;
                 if let (true, Some(backoff)) = (retryable, backoff) {
                     tracing::warn!(
                         target: "overdrive::exit_observer",
@@ -416,7 +411,7 @@ async fn run_with_retry(
                 return RetryOutcome::Failed {
                     error: HandleError::Observation(err),
                     attempts,
-                    prior_state,
+                    prior,
                 };
             }
         }
@@ -430,14 +425,29 @@ async fn run_with_retry(
 /// escalates through the degraded path rather than dropping the exit.
 const MAX_LOST_RACE_ATTEMPTS: u32 = 3;
 
-/// Best-effort prior-state read for the degraded `LifecycleEvent`'s
-/// `from` field. Failures are absorbed to `Pending` (defensive default
-/// per RCA: if even the read failed, the observer cannot establish a
-/// prior state, but the escalation event must still surface).
-async fn read_prior_state(obs: &dyn ObservationStore, alloc: &AllocationId) -> AllocStateWire {
+/// What the degraded escalation knows of an allocation's own row.
+struct PriorRead {
+    workload_id: WorkloadId,
+    state: AllocStateWire,
+}
+
+/// Workload named by an escalation whose row could not be read.
+const UNKNOWN_WORKLOAD: &str = "unknown-job";
+
+/// Best-effort read of the allocation's own row for the degraded
+/// `LifecycleEvent`. When the row is absent or the read fails, the
+/// observer cannot establish a workload or prior state, so the
+/// escalation names the `unknown-job` sentinel from `Pending`; the
+/// streaming filters drop it, and the event still surfaces.
+async fn read_prior_state(obs: &dyn ObservationStore, alloc: &AllocationId) -> PriorRead {
     match obs.alloc_status_row(alloc).await {
-        Ok(Some(row)) => row.state.into(),
-        Ok(None) | Err(_) => AllocStateWire::Pending,
+        Ok(Some(row)) => PriorRead { workload_id: row.workload_id, state: row.state.into() },
+        Ok(None) | Err(_) => PriorRead {
+            workload_id: WorkloadId::new(UNKNOWN_WORKLOAD).unwrap_or_else(|_| {
+                unreachable!("the unknown-job sentinel is a valid workload id")
+            }),
+            state: AllocStateWire::Pending,
+        },
     }
 }
 
@@ -449,7 +459,7 @@ async fn read_prior_state(obs: &dyn ObservationStore, alloc: &AllocationId) -> A
 /// alloc silently stuck `Running`.
 fn build_escalation_event(
     event: &ExitEvent,
-    prior_state: AllocStateWire,
+    prior: PriorRead,
     error: &HandleError,
     attempts: u32,
     driver_kind: DriverType,
@@ -457,16 +467,8 @@ fn build_escalation_event(
     let detail = format!("obs write failed after {attempts} attempts: {error}");
     LifecycleEvent {
         alloc_id: event.alloc.clone(),
-        // Best-effort workload_id: the observer did not successfully read a
-        // prior row (or the read pre-empted the write failure path), so
-        // the wire-format `WorkloadId` is the same defensive fallback the
-        // alloc_id naming convention encodes (`alloc-<jobid>-N`). Phase
-        // 1 wires workload_id from the AllocationId by stripping the
-        // `alloc-` prefix and trailing `-N`; if that parse fails (alloc
-        // id was not built by the action shim's standard pattern), use
-        // an "unknown" sentinel so the event still broadcasts.
-        workload_id: extract_job_id_or_unknown(&event.alloc),
-        from: prior_state,
+        workload_id: prior.workload_id,
+        from: prior.state,
         to: AllocStateWire::Failed,
         reason: TransitionReason::DriverInternalError { detail },
         detail: None,
@@ -485,21 +487,6 @@ fn build_escalation_event(
         // `Action::FinalizeFailed` if appropriate.
         terminal: None,
     }
-}
-
-/// Best-effort `WorkloadId` extraction from an [`AllocationId`] when the
-/// observer's prior-row read failed. The action shim's allocation IDs
-/// follow `alloc-<jobid>-<index>` (e.g. `alloc-payments-0`); strip the
-/// known prefix and the trailing `-N` to recover `<jobid>`. Falls back
-/// to `unknown-job` if the parse fails.
-fn extract_job_id_or_unknown(alloc: &AllocationId) -> WorkloadId {
-    let raw = alloc.as_str();
-    let stripped = raw.strip_prefix("alloc-").unwrap_or(raw);
-    let trimmed = stripped.rsplit_once('-').map_or(stripped, |(prefix, _suffix)| prefix);
-    WorkloadId::new(trimmed).unwrap_or_else(|_| {
-        #[allow(clippy::expect_used)]
-        WorkloadId::new("unknown-job").expect("constant valid job id")
-    })
 }
 
 /// Map an `ExitEvent` to an `AllocStatusRow` and write it to `obs`.

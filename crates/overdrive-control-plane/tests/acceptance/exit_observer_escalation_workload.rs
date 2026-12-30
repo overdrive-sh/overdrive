@@ -410,7 +410,6 @@ fn assert_degraded_failure(event: &LifecycleEvent) {
 /// A refused exit write over a readable row escalates under the workload the row names, even
 /// though the allocation id says nothing about its workload.
 #[tokio::test]
-#[should_panic(expected = "the degraded event must name the workload of the allocation's own row")]
 async fn a_refused_exit_write_over_a_readable_row_escalates_under_the_rows_workload() {
     let rig = Rig::new(ReadAfterRefusedWrite::Readable).await;
 
@@ -526,17 +525,11 @@ async fn escalation_without_a_row_reaches_no_real_workload(read: ReadAfterRefuse
 }
 
 #[tokio::test]
-#[should_panic(
-    expected = "an escalation whose row cannot be read carries the unknown-job sentinel"
-)]
 async fn a_refused_exit_write_over_an_absent_row_escalates_under_the_unknown_job_sentinel() {
     escalation_without_a_row_reaches_no_real_workload(ReadAfterRefusedWrite::NoRow).await;
 }
 
 #[tokio::test]
-#[should_panic(
-    expected = "an escalation whose row cannot be read carries the unknown-job sentinel"
-)]
 async fn a_refused_exit_write_and_a_failing_row_read_escalate_under_the_unknown_job_sentinel() {
     escalation_without_a_row_reaches_no_real_workload(ReadAfterRefusedWrite::Failing).await;
 }
