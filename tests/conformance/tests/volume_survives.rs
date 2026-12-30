@@ -45,6 +45,7 @@ use nix::sys::signal::{Signal, kill as send_signal};
 use nix::unistd::Pid;
 use overdrive_control_plane::api::{AllocStateWire, AllocStatusResponse};
 use overdrive_core::TransitionReason;
+use overdrive_core::aggregate::WorkloadSpecInput;
 use overdrive_core::id::AllocationId;
 use overdrive_system_conformance::PublicApi;
 use overdrive_system_conformance::guest_world::GuestWorld;
@@ -53,8 +54,8 @@ use overdrive_testing::vm_fixture::{
     VmFixture, default_staging_root, install_guest_binary, with_mounted_rootfs_copy,
 };
 use overdrive_testing::vmm_process::{
-    find_cloud_hypervisor_pid, hypervisor_argv_for_alloc, no_cloud_hypervisor_process_running,
-    vsock_cid,
+    hypervisor_argv_for_alloc, hypervisor_pid_for_alloc, no_cloud_hypervisor_process_for_alloc,
+    no_cloud_hypervisor_process_for_workload, vsock_cid,
 };
 use tempfile::TempDir;
 
@@ -148,9 +149,31 @@ fn volume_declaration() -> serde_json::Value {
     serde_json::json!({ "size": "1GiB" })
 }
 
+/// The startup probes `overdrive deploy` sends for a Service that declares a listener and no
+/// `[[health_check.startup]]` section: the parser's D15 default `GuestListeners` descriptor. The
+/// journeys obtain it from the production parser itself (`WorkloadSpecInput::from_toml_str`), so
+/// they run under the same startup gate an operator's deploy applies.
+fn default_startup_probes() -> serde_json::Value {
+    let spec = format!(
+        "[service]\nid = \"startup-gate\"\nreplicas = 1\n\n[[listener]]\nport = {LISTENER_PORT}\n\
+         protocol = \"tcp\"\n\n[vm]\ncommand = \"/sbin/listen\"\nargs = []\n\
+         kernel = \"/kernel\"\nrootfs = \"/rootfs\"\n\n[resources]\ncpu = \"500m\"\n\
+         memory = \"128MiB\"\n"
+    );
+    match WorkloadSpecInput::from_toml_str(&spec).expect("the default-gate spec parses") {
+        WorkloadSpecInput::Service(service) => {
+            assert_eq!(service.startup_probes.len(), 1, "the D15 default gate is one descriptor");
+            serde_json::to_value(&service.startup_probes).expect("encode the startup probes")
+        }
+        other => panic!("a [service] spec parsed as {:?}", other.kind()),
+    }
+}
+
 /// A single-replica Service request: `workload restart` and a stop-then-resume place a successor
 /// only for a Service (a Job's restart after its stop is a no-op). The one declared listener is the
 /// Service admission shape; the guest scripts open it (a background `nc` loop on `LISTENER_PORT`).
+/// The startup probes are the production parser's default gate for a Service with a listener (see
+/// [`default_startup_probes`]), not the explicit opt-out.
 fn service_request(
     id: &str,
     command: &str,
@@ -171,7 +194,7 @@ fn service_request(
         "resources": { "cpu": "500m", "memory": "128MiB" },
         "vm": vm,
         "listeners": [{ "port": LISTENER_PORT, "protocol": "tcp" }],
-        "startup_probes": [],
+        "startup_probes": default_startup_probes(),
         "readiness_probes": [],
         "liveness_probes": [],
     }})
@@ -234,6 +257,11 @@ fn volume_device() -> PathBuf {
         .collect();
     assert_eq!(nodes.len(), 1, "exactly one volume node: {nodes:?}");
     nodes.into_iter().next().expect("one node")
+}
+
+/// The allocation id of a row's `alloc_id` text.
+fn alloc_id(alloc: &str) -> AllocationId {
+    AllocationId::new(alloc).expect("server allocation id is valid")
 }
 
 const VOLUME_NODE_PREFIX: &str = "overdrive-ovd--";
@@ -497,7 +525,7 @@ async fn a_record_the_guest_flushed_survives_a_killed_vmm() {
     let first_alloc = running_alloc(&first);
     let device = volume_device();
     wait_for_records(&device, 1, Duration::from_secs(60)).await;
-    kill(find_cloud_hypervisor_pid());
+    kill(hypervisor_pid_for_alloc(&alloc_id(&first_alloc)));
     running_other_than(api, &id, Some(&first_alloc), Duration::from_secs(150)).await;
     assert_eq!(wait_for_records(&device, 2, Duration::from_secs(60)).await, expected(2));
     journey.finish(&id).await;
@@ -557,7 +585,7 @@ async fn a_replacement_waits_for_the_claim_while_the_old_writers_io_drains() {
     };
     // The guest's write loop has a write in flight: once suspended, the device holds it.
     dmsetup("suspend");
-    kill(find_cloud_hypervisor_pid());
+    kill(hypervisor_pid_for_alloc(&alloc_id(&first_alloc)));
     restart(api, &id).await;
     tokio::time::sleep(Duration::from_secs(8)).await;
     assert_claim_held_by_a_dead_writer(&device, &first_alloc);
@@ -762,7 +790,7 @@ async fn a_workload_stop_during_a_held_claim_returns_promptly_with_no_failed_row
         );
     };
     // The old writer's flush is held: its claim outlives its process.
-    let old_vmm = find_cloud_hypervisor_pid();
+    let old_vmm = hypervisor_pid_for_alloc(&alloc_id(&first_alloc));
     suspend_with_a_flush_held(&name, old_vmm).await;
     kill(old_vmm);
     restart(api, &id).await;
@@ -803,7 +831,7 @@ async fn a_workload_stop_during_a_held_claim_returns_promptly_with_no_failed_row
     );
     assert!(device.exists(), "the stop keeps the volume");
     assert!(
-        no_cloud_hypervisor_process_running(),
+        no_cloud_hypervisor_process_for_workload(&id),
         "the stopped workload has no VMM process while the claim is held: the replacement never started"
     );
     assert_claim_held_by_a_dead_writer(&device, &first_alloc);
@@ -835,7 +863,7 @@ async fn a_workload_stop_during_a_held_claim_returns_promptly_with_no_failed_row
         after_drain.rows
     );
     assert!(
-        no_cloud_hypervisor_process_running(),
+        no_cloud_hypervisor_process_for_workload(&id),
         "no VMM process starts for the stopped workload after the claim clears"
     );
 
@@ -871,7 +899,7 @@ async fn a_node_boots_past_a_vm_stuck_in_exit_left_over_by_a_serve_crash() {
     let device = volume_device();
     wait_for_records(&device, 1, Duration::from_secs(60)).await;
     let name = device.file_name().expect("node name").to_string_lossy().into_owned();
-    let old_vmm = find_cloud_hypervisor_pid();
+    let old_vmm = hypervisor_pid_for_alloc(&alloc_id(&first_alloc));
     // The stuck VMM's CID, read from its own `--vsock cid=` argument while it is alive: a killed
     // VMM held in exit is a zombie whose command line is gone.
     let stuck_cid = vsock_cid(&cloud_hypervisor_argv(&first_alloc).join(" "));
@@ -973,11 +1001,14 @@ async fn a_node_boots_past_a_vm_stuck_in_exit_left_over_by_a_serve_crash() {
 async fn a_workload_stop_during_guest_boot_terminates_the_vmm_and_keeps_the_volume() {
     let journey = Journey::new().await;
     let api = journey.api();
-    assert!(no_cloud_hypervisor_process_running(), "no VMM exists before the deploy");
+    assert!(
+        no_cloud_hypervisor_process_for_workload("vol-stop-boot"),
+        "no VMM exists before the deploy"
+    );
     let id = journey.deploy("vol-stop-boot").await;
     // The VMM exists and no allocation is Running yet: the launch is in its guest-boot wait.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    while no_cloud_hypervisor_process_running() {
+    while no_cloud_hypervisor_process_for_workload(&id) {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the launch must create its VMM before the stop ({id})"
@@ -998,7 +1029,7 @@ async fn a_workload_stop_during_guest_boot_terminates_the_vmm_and_keeps_the_volu
     api.stop_workload(&id).await;
 
     let gone = tokio::time::Instant::now() + Duration::from_secs(30);
-    while !no_cloud_hypervisor_process_running() {
+    while !no_cloud_hypervisor_process_for_workload(&id) {
         assert!(
             tokio::time::Instant::now() < gone,
             "a stop during guest boot must terminate the VMM process ({id}); path: {path}"
@@ -1038,11 +1069,11 @@ fn open_exclusive(device: &Path) -> std::io::Result<std::fs::File> {
         .open(device)
 }
 
-/// The old writer's claim is held although its process is gone: no VMM process exists, and a
+/// The old writer's claim is held although its process is gone: no VMM process exists for the allocation, and a
 /// second `O_EXCL` open of the device is refused with `EBUSY`.
 fn assert_claim_held_by_a_dead_writer(device: &Path, old_alloc: &str) {
     assert!(
-        no_cloud_hypervisor_process_running(),
+        no_cloud_hypervisor_process_for_alloc(&alloc_id(old_alloc)),
         "the old writer's VMM process for {old_alloc} is gone while its claim is held"
     );
     let error = open_exclusive(device)
@@ -1185,7 +1216,7 @@ async fn a_claim_taken_after_the_claim_wait_fails_the_launch_as_a_held_volume() 
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
-    let no_vmm_left = no_cloud_hypervisor_process_running();
+    let no_vmm_left = no_cloud_hypervisor_process_for_alloc(&alloc_id(&raced));
     let device = volume_device();
     holder.release();
     let block = read_block(&device, 0);

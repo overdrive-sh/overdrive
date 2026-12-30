@@ -1916,6 +1916,22 @@ Numbered, self-contained, none a blocker. Each needs the user's ruling before DE
 
 No contradiction between DISCUSS and DESIGN, no unmapped baseline fn, no untracked deferral or scope limitation was found. No GitHub issue was created.
 
+### Slice 07 review decisions
+
+All approved by the user.
+
+- F1 / B-1: the volume Service requests send the startup probes the production parser synthesises, not the explicit opt-out `[]`. `volume_survives.rs::default_startup_probes` parses a minimal `[service]` spec with one `[[listener]]` and no `[[health_check.startup]]` through `WorkloadSpecInput::from_toml_str` and serialises its `startup_probes` (the D15 `GuestListeners` descriptor, `workload_spec.rs::parse_startup_probes`), so the moved journeys run under the startup gate `overdrive deploy` applies.
+- F2 / F4: the render halves dropped from the CLI sources are restored in `render_workload_describe.rs::workload_describe_renders_the_ratified_parts_of_each_boot_failure_cause`: the kernel-format render never contains "uefitoobig", "uefi", "firmware" or "too big" and reads as a "format" problem; the boot-deadline render contains `30000`; a multi-line console tail appears line by line for the never-beacons (`VmBootDeadlineExceeded`) and dies-before-beacon (`VmGuestExitUnreported`) causes (the `render.rs:537-541` multi-line branch). The table test and the new test carry `CONTRACT_SHAPE: pure-function` and an outcome anchor.
+- F3: every VM deploy checks the server's acknowledgement. `PublicApi::deploy_vm_job` and `deploy_vm_job_sized` submit through `submit_workload`, which asserts status 200, `workload_id` equal to the submitted id, and outcome `inserted`. This replaces the dropped `assert_eq!(submit.workload_id, WORKLOAD_ID)`.
+- F5 / S-1: the volume tests locate and check VMMs per allocation or per workload (`hypervisor_pid_for_alloc`, `no_cloud_hypervisor_process_for_alloc`, `no_cloud_hypervisor_process_for_workload` in `overdrive-testing/src/vmm_process.rs`), not by a host-global scan. `assert_no_allocation_scoped_vm_residue` and `no_cloud_hypervisor_process_for_alloc` had two copies (conformance and control plane); the one copy lives in `vmm_process.rs`.
+- S-2: `staging_tempdir` lives in `tests/conformance/src/guest_world.rs` and the two conformance VM files that copied it use it.
+- F6: `Journey::finish` (stop the workload, wait for every row terminal, tear down) and the `kill_server` assertion `residue.gateway.is_none()` are approved additions. The VMM is spawned with `kill_on_drop(false)` and the guest is the cleanup boundary, so a VMM still running when the body ends outlives the server and fails the teardown's restored-host check.
+- B-H1: the graceful drain of a still-running VM at server shutdown is no longer exercised by the volume journeys: each ends by stopping its workload before the shutdown. Stated, not hidden; no test is added.
+- F7 / D26: the golden-asserting test is `acceptance/render_workload_describe.rs::non_pending_allocations_render_byte_identically`, which compares the render to `ND295_SERVICE_GOLDEN` (`Memory:        1KiB` at `:1278`) and `ND295_JOB_GOLDEN` (`:1307`). The condition is met and the drop stands.
+- S-3: the distinctness negatives are kept.
+- S-5: the S-VM-40 RED scaffold is kept with `#[should_panic(expected = "RED scaffold")]` per AC4.4.
+- S-4: the live references to the moved files are updated: the `conformance-lint: sim-arbiter-ok` pairing path in `quint_node_volume.rs` (now `tests/conformance/tests/volume_survives.rs::a_workload_stop_during_guest_boot_terminates_the_vmm_and_keeps_the_volume`) and its `:64` note, `examples/node-local-volume/README.md`, `overdrive-cli/Cargo.toml`, `vsock_support.rs`, `vmm_process.rs`, `vm_driver_stop_totality.rs` and `overdrive-core/tests/acceptance.rs`.
+
 ## Wave: DISTILL / [REF] User rulings on the DISTILL proposals (2026-12-28)
 
 The user approved everything. Each proposal takes its recommendation:

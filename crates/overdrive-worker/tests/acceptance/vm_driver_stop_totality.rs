@@ -1652,7 +1652,7 @@ async fn live_allocations_reports_membership_and_release_supervision_is_idempote
 // `DriverError::ResizeUnsupported` naming GH #92 (ADR-0082 §D4
 // Amendment 2026-08-18). The sizing-parity half of S-VM-72 (guest
 // vCPU + memory on the single private backing) is the Tier-3 metal
-// case in `overdrive-cli/tests/integration/vm_resources_sizing.rs`;
+// case in `tests/conformance/tests/vm_resources_sizing.rs`;
 // this port-to-port half belongs where the `Driver`/`Vmm` surface is
 // composed — `overdrive-cli` has no `overdrive-worker` dependency and
 // so cannot reach `VmDriver`, the impl under test. `SimVmm`-backed,

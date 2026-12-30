@@ -19,37 +19,30 @@
 use std::path::Path;
 use std::time::Duration;
 
+use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::id::AllocationId;
-use overdrive_core::vm::config::VmRunDir;
+use overdrive_core::vm::config::{RootfsPlan, VmRunDir, clone_staging_dir};
 
-/// The full NUL-joined argv of the live `cloud-hypervisor` process serving
-/// THIS allocation, located by the allocation's own [`VmRunDir`] path.
+/// The directory the driver creates each allocation's run directory under.
+const VM_RUN_ROOT: &str = "/run/overdrive/vm";
+
+/// The pid and space-joined argv of a live `cloud-hypervisor` process whose argv contains `needle`,
+/// or `None`.
 ///
-/// [`find_cloud_hypervisor_pid`] cannot be used where more than one VM is
-/// booted concurrently — its own contract pins "exactly one VM is booted at
-/// the time of the call", and it would return whichever allocation's
-/// `/proc` entry was yielded first. This is the allocation-scoped shape
-/// `vm_boot_failure_vocabulary.rs` already proved out (a file-local copy —
-/// sibling test modules cannot see each other's private items).
-///
-/// Matches on `argv[0]`, never the `TASK_COMM_LEN`-truncated
-/// `/proc/<pid>/comm` (15 chars, shorter than the 16-char binary name).
-pub fn hypervisor_argv_for_alloc(alloc: &AllocationId) -> String {
-    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), alloc);
-    let needle = run_dir.path().to_string_lossy().into_owned();
+/// Matches on `argv[0]`, never the `TASK_COMM_LEN`-truncated `/proc/<pid>/comm` (15 chars,
+/// shorter than the 16-char binary name).
+fn live_hypervisor_containing(needle: &str) -> Option<(u32, String)> {
     for entry_result in std::fs::read_dir("/proc").expect("read /proc") {
         let entry = match entry_result {
             Ok(entry) => entry,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read /proc entry while locating allocation {alloc}: {error}"),
+            Err(error) => panic!("read /proc entry while locating {needle}: {error}"),
         };
-        if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
-            continue;
-        }
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
         let cmdline = match std::fs::read(entry.path().join("cmdline")) {
             Ok(cmdline) => cmdline,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read /proc cmdline while locating allocation {alloc}: {error}"),
+            Err(error) => panic!("read /proc cmdline while locating {needle}: {error}"),
         };
         let argv0 = cmdline.split(|&byte| byte == 0).next().unwrap_or(&[]);
         let argv0 = String::from_utf8_lossy(argv0);
@@ -57,11 +50,91 @@ pub fn hypervisor_argv_for_alloc(alloc: &AllocationId) -> String {
             continue;
         }
         let argv = String::from_utf8_lossy(&cmdline).replace('\0', " ");
-        if argv.contains(&needle) {
-            return argv;
+        if argv.contains(needle) {
+            return Some((pid, argv));
         }
     }
-    panic!("no live cloud-hypervisor process found whose argv references {needle}")
+    None
+}
+
+/// The run-directory path of `alloc`: the needle every per-VM socket path of the allocation
+/// carries in the hypervisor's argv.
+fn alloc_needle(alloc: &AllocationId) -> String {
+    VmRunDir::for_alloc(Path::new(VM_RUN_ROOT), alloc).path().to_string_lossy().into_owned()
+}
+
+/// The full space-joined argv of the live `cloud-hypervisor` process serving THIS allocation,
+/// located by the allocation's own [`VmRunDir`] path.
+///
+/// [`find_cloud_hypervisor_pid`] cannot be used where more than one VM is booted concurrently:
+/// its own contract pins "exactly one VM is booted at the time of the call".
+pub fn hypervisor_argv_for_alloc(alloc: &AllocationId) -> String {
+    let (_, argv) = live_hypervisor_containing(&alloc_needle(alloc))
+        .unwrap_or_else(|| panic!("no live cloud-hypervisor process found for {alloc}"));
+    argv
+}
+
+/// The pid of the live `cloud-hypervisor` process serving THIS allocation; panics when none.
+pub fn hypervisor_pid_for_alloc(alloc: &AllocationId) -> u32 {
+    let (pid, _) = live_hypervisor_containing(&alloc_needle(alloc))
+        .unwrap_or_else(|| panic!("no live cloud-hypervisor process found for {alloc}"));
+    pid
+}
+
+/// `true` when no `cloud-hypervisor` process is alive for THIS allocation: no live argv references
+/// the allocation's run directory, where every per-VM socket path of the allocation lives.
+///
+/// Scoped to the allocation rather than the host: sibling VM tests may run their own hypervisors,
+/// and a host-global scan would fail on THEIR processes while proving nothing about this start.
+pub fn no_cloud_hypervisor_process_for_alloc(alloc: &AllocationId) -> bool {
+    live_hypervisor_containing(&alloc_needle(alloc)).is_none()
+}
+
+/// `true` when no `cloud-hypervisor` process is alive for ANY allocation of `workload_id`
+/// (allocation ids are `alloc-<workload id>-<n>`), including a successor whose row does not exist
+/// yet.
+pub fn no_cloud_hypervisor_process_for_workload(workload_id: &str) -> bool {
+    live_hypervisor_containing(&format!("{VM_RUN_ROOT}/alloc-{workload_id}-")).is_none()
+}
+
+/// Every allocation-scoped VM resource a rejected or aborted start must leave behind: none. Named
+/// once so every test asserts the SAME four facts: no hypervisor process, no per-launch rootfs
+/// clone (under the platform staging dir below `data_dir`), no run directory, no cgroup scope.
+pub fn assert_no_allocation_scoped_vm_residue(
+    alloc: &AllocationId,
+    rootfs_master: &Path,
+    data_dir: &Path,
+) {
+    let rootfs_plan = RootfsPlan::for_alloc(
+        rootfs_master.to_path_buf(),
+        0,
+        alloc,
+        &clone_staging_dir(data_dir),
+        Path::new("/run/overdrive/vm/clone-index"),
+    );
+    let run_dir = VmRunDir::for_alloc(Path::new(VM_RUN_ROOT), alloc);
+    let scope_dir = CgroupPath::for_alloc(alloc).resolve(Path::new("/sys/fs/cgroup"));
+
+    assert!(
+        no_cloud_hypervisor_process_for_alloc(alloc),
+        "a rejected VM start must leave no hypervisor process behind for {}",
+        run_dir.path().display(),
+    );
+    assert!(
+        !rootfs_plan.clone_dest().exists(),
+        "a rejected VM start must leave no per-launch rootfs clone at {}",
+        rootfs_plan.clone_dest().display(),
+    );
+    assert!(
+        !run_dir.path().exists(),
+        "a rejected VM start must leave no run directory at {}",
+        run_dir.path().display(),
+    );
+    assert!(
+        !scope_dir.exists(),
+        "a rejected VM start must leave no cgroup scope at {}",
+        scope_dir.display(),
+    );
 }
 
 /// Finds the single running `cloud-hypervisor` process's pid by scanning

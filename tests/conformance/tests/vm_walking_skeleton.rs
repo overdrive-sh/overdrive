@@ -31,7 +31,7 @@ use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::id::AllocationId;
 use overdrive_core::vm::config::{MemoryPlan, RootfsPlan, VmRunDir, clone_staging_dir};
 use overdrive_system_conformance::PublicApi;
-use overdrive_system_conformance::guest_world::GuestWorld;
+use overdrive_system_conformance::guest_world::{GuestWorld, staging_tempdir};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::{
     VmFixture, build_exit_code_binary, build_spin_binary, build_static_binary,
@@ -43,13 +43,6 @@ use overdrive_testing::vmm_process::{
 };
 
 const MEMORY_128_MIB: u64 = 134_217_728;
-
-fn staging_tempdir(prefix: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(prefix)
-        .tempdir_in(default_staging_root())
-        .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)")
-}
 
 fn fixture() -> VmFixture {
     VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture")

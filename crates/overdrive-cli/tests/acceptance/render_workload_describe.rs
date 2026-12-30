@@ -1637,6 +1637,10 @@ fn failed_vm_describe(reason: &TransitionReason, detail: &str) -> WorkloadDescri
 /// Each VM boot-failure cause reaches the operator named in the ratified
 /// vocabulary AND with the verbatim driver diagnostic. `VmKernelNotFound`
 /// is deliberately absent from the table.
+///
+/// Outcome anchor: the operator reads which cause ended a VM allocation's boot, by name, with the
+/// driver's own words (S-VM-40 to S-VM-47 boot-failure vocabulary; D21).
+/// CONTRACT_SHAPE: pure-function.
 #[test]
 fn workload_describe_names_each_vm_boot_failure_cause() {
     let rows: Vec<(&str, TransitionReason, &str)> = vec![
@@ -1728,5 +1732,76 @@ fn workload_describe_names_each_vm_boot_failure_cause() {
             rendered.contains(*detail),
             "{name}: the render must carry the verbatim driver detail ({detail:?}):\n{rendered}",
         );
+    }
+}
+
+/// The parts of the boot-failure renders the name-and-detail table does not pin: the kernel-format
+/// cause never tells the operator to shrink a firmware, the boot-deadline cause names its deadline,
+/// and a multi-line console tail reaches the operator line by line (the renderer indents a
+/// multi-line `error` under an `error:` heading).
+///
+/// Outcome anchor: the operator reads a kernel-format problem as a format problem, the boot
+/// deadline in milliseconds, and the guest's own last console lines (S-VM-41, S-VM-43, S-VM-44; D21).
+/// CONTRACT_SHAPE: pure-function.
+#[test]
+fn workload_describe_renders_the_ratified_parts_of_each_boot_failure_cause() {
+    // The kernel-format cause reads as a FORMAT problem and never as the hypervisor's misleading
+    // firmware-size framing.
+    let format_reason = TransitionReason::VmKernelFormatUnsupported {
+        path: "/srv/vm/vmlinuz.bzimage".to_string(),
+        arch: "x86_64".to_string(),
+        detail: "not a bzImage: x86_64 boot magic missing".to_string(),
+    };
+    let rendered = overdrive_cli::render::workload_describe(&failed_vm_describe(
+        &format_reason,
+        "kernel image validation rejected /srv/vm/vmlinuz.bzimage",
+    ));
+    let lowered = rendered.to_lowercase();
+    for lie in ["uefitoobig", "uefi", "firmware", "too big"] {
+        assert!(
+            !lowered.contains(lie),
+            "the rendered cause must never tell the operator to shrink a firmware that is not the \
+             problem (found {lie:?}):\n{rendered}",
+        );
+    }
+    assert!(lowered.contains("format"), "the cause must read as a FORMAT problem:\n{rendered}");
+    assert!(
+        rendered.contains("/srv/vm/vmlinuz.bzimage") && rendered.contains("x86_64"),
+        "the render must name the configured path and the arch:\n{rendered}",
+    );
+
+    // The boot-deadline cause names the deadline, and a multi-line console tail appears line by
+    // line; the guest that dies before beaconing carries its own tail the same way.
+    let tail = "[    0.412] VFS: Cannot open root device \"vda\"\n\
+                [    0.413] Kernel panic - not syncing: VFS: Unable to mount root fs\n\
+                [    0.414] Rebooting in 1 seconds..";
+    let multi_line: [(&str, TransitionReason); 2] = [
+        (
+            "VmBootDeadlineExceeded",
+            TransitionReason::VmBootDeadlineExceeded {
+                deadline_ms: 30_000,
+                console_tail: Some(tail.to_string()),
+            },
+        ),
+        (
+            "VmGuestExitUnreported",
+            TransitionReason::VmGuestExitUnreported { vmm_exit_code: Some(0), vmm_signal: None },
+        ),
+    ];
+    for (name, reason) in &multi_line {
+        let rendered =
+            overdrive_cli::render::workload_describe(&failed_vm_describe(reason, tail));
+        if matches!(reason, TransitionReason::VmBootDeadlineExceeded { .. }) {
+            assert!(
+                rendered.contains("30000"),
+                "{name}: the render must name the deadline in milliseconds:\n{rendered}",
+            );
+        }
+        for line in tail.lines().map(str::trim_end).filter(|line| !line.is_empty()) {
+            assert!(
+                rendered.contains(line),
+                "{name}: the render must carry captured console line {line:?}:\n{rendered}",
+            );
+        }
     }
 }

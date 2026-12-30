@@ -32,6 +32,20 @@ use overdrive_host::RealCgroupFs;
 use overdrive_sim::adapters::SimKek;
 use overdrive_testing::vm_fixture::default_staging_root;
 
+/// A scratch directory on the reflink-capable staging root (never tmpfs: cloud-hypervisor disk I/O
+/// needs `O_DIRECT`, which tmpfs cannot support).
+///
+/// # Panics
+///
+/// Panics when the staging root cannot hold a directory.
+#[must_use]
+pub fn staging_tempdir(prefix: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(default_staging_root())
+        .expect("tempdir on the shared reflink-capable staging root")
+}
+
 use crate::{CleanupObservation, PublicApi, assert_kvm_substrate, wait_until};
 
 /// The shutdown deadline of one graceful stop of the server.

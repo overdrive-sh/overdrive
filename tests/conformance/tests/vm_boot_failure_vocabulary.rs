@@ -41,8 +41,13 @@ use overdrive_core::id::AllocationId;
 use overdrive_core::traits::driver::ConfinementControl;
 use overdrive_core::vm::config::{HostArch, RootfsPlan, VmRunDir, clone_staging_dir};
 use overdrive_host::CloudHypervisorVmm;
-use overdrive_system_conformance::guest_world::{AdapterAdjust, BootOptions, GuestWorld};
+use overdrive_system_conformance::guest_world::{
+    AdapterAdjust, BootOptions, GuestWorld, staging_tempdir,
+};
 use overdrive_testing::overdrive_test;
+use overdrive_testing::vmm_process::{
+    assert_no_allocation_scoped_vm_residue, no_cloud_hypervisor_process_for_alloc,
+};
 use overdrive_testing::vm_fixture::{
     VmFixture, build_exit_code_binary, build_spin_binary, default_staging_root,
     stage_rootfs_with_extra_binary,
@@ -62,15 +67,6 @@ const TERMINAL_WAIT: Duration = Duration::from_secs(60);
 /// assertion is pinned to what production computed.
 const fn host_arch() -> HostArch {
     if cfg!(target_arch = "aarch64") { HostArch::Aarch64 } else { HostArch::X86_64 }
-}
-
-/// A scratch directory on the reflink-capable staging root (never tmpfs: cloud-hypervisor disk I/O
-/// needs `O_DIRECT`, which tmpfs cannot support).
-fn staging_tempdir(prefix: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(prefix)
-        .tempdir_in(default_staging_root())
-        .expect("tempdir on the shared reflink-capable staging root")
 }
 
 /// Copies the shared fixture's kernel into a per-test directory so a test may delete or replace ITS
@@ -113,80 +109,6 @@ fn build_rootfs_with_init(dir: &Path, name: &str, init_binary: &Path) -> PathBuf
         .expect("spawn mkfs.ext4 for the custom-init rootfs image");
     assert!(status.success(), "mkfs.ext4 must format the custom-init rootfs image");
     path
-}
-
-/// `true` when no Cloud Hypervisor process is alive **for this allocation**: no live
-/// `cloud-hypervisor` argv references `run_dir`, where every per-VM socket path of the allocation
-/// lives.
-///
-/// Scoped to the allocation rather than the host: sibling VM tests may run their own hypervisors, and
-/// a host-global scan would fail on THEIR processes while proving nothing about this start. Matches
-/// on `argv`, not the `TASK_COMM_LEN`-truncated `/proc/<pid>/comm`.
-fn no_cloud_hypervisor_process_for_alloc(run_dir: &Path) -> bool {
-    let needle = run_dir.to_string_lossy().into_owned();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return true;
-    };
-    for entry in entries {
-        let Ok(entry) = entry else { continue };
-        if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
-            continue;
-        }
-        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
-            continue;
-        };
-        let mut argv = cmdline.split(|&byte| byte == 0);
-        let argv0 = String::from_utf8_lossy(argv.next().unwrap_or(&[])).into_owned();
-        if Path::new(&argv0).file_name() != Some(std::ffi::OsStr::new("cloud-hypervisor")) {
-            continue;
-        }
-        if String::from_utf8_lossy(&cmdline).contains(&needle) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Every allocation-scoped VM resource a rejected or aborted start must leave behind: none. Named
-/// once so every test asserts the SAME four facts (hypervisor process, per-launch rootfs clone, run
-/// directory, cgroup scope).
-fn assert_no_allocation_scoped_vm_residue(
-    alloc: &AllocationId,
-    rootfs_master: &Path,
-    data_dir: &Path,
-) {
-    // The per-launch clone lands in the platform staging dir under the server's data dir, so verify
-    // the cleanup removed it FROM THERE, not beside the operator's master.
-    let rootfs_plan = RootfsPlan::for_alloc(
-        rootfs_master.to_path_buf(),
-        0,
-        alloc,
-        &clone_staging_dir(data_dir),
-        Path::new("/run/overdrive/vm/clone-index"),
-    );
-    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), alloc);
-    let scope_dir = CgroupPath::for_alloc(alloc).resolve(Path::new("/sys/fs/cgroup"));
-
-    assert!(
-        no_cloud_hypervisor_process_for_alloc(run_dir.path()),
-        "a rejected VM start must leave no hypervisor process behind for {}",
-        run_dir.path().display(),
-    );
-    assert!(
-        !rootfs_plan.clone_dest().exists(),
-        "a rejected VM start must leave no per-launch rootfs clone at {}",
-        rootfs_plan.clone_dest().display(),
-    );
-    assert!(
-        !run_dir.path().exists(),
-        "a rejected VM start must leave no run directory at {}",
-        run_dir.path().display(),
-    );
-    assert!(
-        !scope_dir.exists(),
-        "a rejected VM start must leave no cgroup scope at {}",
-        scope_dir.display(),
-    );
 }
 
 /// The first allocation row of the workload.
@@ -693,7 +615,7 @@ async fn job_plus_vm_spec_is_accepted_and_its_allocation_reaches_running() {
     let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), &alloc);
     let scope_dir = CgroupPath::for_alloc(&alloc).resolve(Path::new("/sys/fs/cgroup"));
     assert!(
-        !no_cloud_hypervisor_process_for_alloc(run_dir.path()),
+        !no_cloud_hypervisor_process_for_alloc(&alloc),
         "a Running VM allocation must have a live hypervisor process for {}",
         run_dir.path().display(),
     );

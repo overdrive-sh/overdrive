@@ -1642,7 +1642,7 @@ pub(super) async fn poll_until_running(
 }
 
 /// The ONE row-selection rule and the ONE timeout message every poller in
-/// this file shares (the shape `vm_boot_failure_vocabulary.rs` settled on).
+/// this file shares (the shape `PublicApi::poll_first_row` in `tests/conformance/src/vm_job.rs` settled on).
 ///
 /// Fails fast on a terminal first row it does not want. An allocation never
 /// leaves `Terminated` or `Failed` (`AllocState::is_terminal`; a restart is a

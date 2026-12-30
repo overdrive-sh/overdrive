@@ -6,7 +6,7 @@ is still there, with its data, after a restart and after a stop and resume.
 
 **Status.** This runs end to end through `overdrive serve` and `overdrive deploy`
 on a node with the volume pool. The journeys in
-`crates/overdrive-cli/tests/integration/volume_survives.rs` exercise the same
+`tests/conformance/tests/volume_survives.rs` exercise the same
 path on the real pool. What the example demonstrates: declare a volume, see it in `describe`, restart the
 workload, and read back the data the guest wrote earlier.
 

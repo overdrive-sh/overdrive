@@ -356,8 +356,8 @@ mod acceptance {
     // vCPU-derivation `@property` `@tier1`. `vcpus_for` is
     // `max(1, round_up(cpu / 1000))` saturated into `NonZeroU8`, for
     // any u32 including 0 and non-multiples of 1000; never zero. The
-    // Tier-3 guest-observed halves (S-VM-69/70) live in overdrive-cli's
-    // `tests/integration/vm_resources_sizing.rs`.
+    // Tier-3 guest-observed halves (S-VM-69/70) live in the conformance
+    // suite's `tests/conformance/tests/vm_resources_sizing.rs`.
     mod vm_reclamation_plan_purity; // S-VM-31, S-VM-32, S-VM-92 — ADR-0083 §D7, brief §105a
     mod vm_resources_derivation; // S-VM-73 — ADR-0082 §D2 / US-VM-5
 

@@ -33,14 +33,13 @@ use std::time::Duration;
 use overdrive_control_plane::api::{AllocStateWire, AllocStatusRowBody};
 use overdrive_core::TransitionReason;
 use overdrive_core::aggregate::DriverInput;
-use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::id::AllocationId;
 use overdrive_core::traits::driver::ConfinementControl;
-use overdrive_core::vm::config::{RootfsPlan, VmRunDir, clone_staging_dir};
 use overdrive_sim::SimVmm;
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
+use overdrive_testing::vmm_process::assert_no_allocation_scoped_vm_residue;
 use serial_test::serial;
 
 use super::node::{boot, deploy_job, vm_job};
@@ -158,72 +157,6 @@ const UNMAPPED_DIAGNOSTIC_A: &str =
     "cloud-hypervisor: vmm control plane rejected the launch payload (response tag 0x5c)";
 const UNMAPPED_DIAGNOSTIC_B: &str =
     "cloud-hypervisor: microvm refused to arm -- unexpected device-model state 0x91";
-
-/// `true` when no Cloud Hypervisor process is alive for this allocation: no live `cloud-hypervisor`
-/// argv references `run_dir`, where every per-VM socket path of the allocation lives. Scoped to the
-/// allocation so a sibling test's hypervisor cannot fail it.
-fn no_cloud_hypervisor_process_for_alloc(run_dir: &Path) -> bool {
-    let needle = run_dir.to_string_lossy().into_owned();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return true;
-    };
-    for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
-            continue;
-        }
-        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
-            continue;
-        };
-        let mut argv = cmdline.split(|&byte| byte == 0);
-        let argv0 = String::from_utf8_lossy(argv.next().unwrap_or(&[])).into_owned();
-        if Path::new(&argv0).file_name() != Some(std::ffi::OsStr::new("cloud-hypervisor")) {
-            continue;
-        }
-        if String::from_utf8_lossy(&cmdline).contains(&needle) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Every allocation-scoped VM resource a rejected start must leave behind: none (hypervisor
-/// process, per-launch rootfs clone, run directory, cgroup scope).
-pub(super) fn assert_no_allocation_scoped_vm_residue(
-    alloc: &AllocationId,
-    rootfs_master: &Path,
-    data_dir: &Path,
-) {
-    let rootfs_plan = RootfsPlan::for_alloc(
-        rootfs_master.to_path_buf(),
-        0,
-        alloc,
-        &clone_staging_dir(data_dir),
-        Path::new("/run/overdrive/vm/clone-index"),
-    );
-    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), alloc);
-    let scope_dir = CgroupPath::for_alloc(alloc).resolve(Path::new("/sys/fs/cgroup"));
-
-    assert!(
-        no_cloud_hypervisor_process_for_alloc(run_dir.path()),
-        "a rejected VM start must leave no hypervisor process behind for {}",
-        run_dir.path().display(),
-    );
-    assert!(
-        !rootfs_plan.clone_dest().exists(),
-        "a rejected VM start must leave no per-launch rootfs clone at {}",
-        rootfs_plan.clone_dest().display(),
-    );
-    assert!(
-        !run_dir.path().exists(),
-        "a rejected VM start must leave no run directory at {}",
-        run_dir.path().display(),
-    );
-    assert!(
-        !scope_dir.exists(),
-        "a rejected VM start must leave no cgroup scope at {}",
-        scope_dir.display(),
-    );
-}
 
 /// One unclassified run: boot a node whose `Vmm` refuses EVERY `create` with `diagnostic`
 /// verbatim, deploy a `[job]` + `[vm]` workload naming `kernel`, and wait for the `Failed` row.

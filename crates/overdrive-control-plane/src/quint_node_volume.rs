@@ -61,7 +61,7 @@
 //! **Documented blind spots.** (1) `alive` is projected for a booting launch from the recording
 //! `Vmm` double (`SimVmm`), the named arbiter of the VMM process (B-2): the owner does not hold it, so
 //! the read carries the `sim-arbiter-ok` marker and is paired with the Tier-3 test S-VOL-T3-13
-//! (`volume_survives.rs`, a stop during guest boot terminates the VMM and keeps the volume). (2) `charged`, `cnt` and `old` (the shared restart budget rule's
+//! (`tests/conformance/tests/volume_survives.rs`, a stop during guest boot terminates the VMM and keeps the volume). (2) `charged`, `cnt` and `old` (the shared restart budget rule's
 //! inputs, `restart_budget.qnt`) are model-only in the delta (the budget is the reconciler's private
 //! `restart_counts`); the rule's outcome is observed through `BackoffExhausted` (`exhausted`, the spec's `exh`),
 //! and a charge through the typed `VmVolumeUnavailable` reason of the failed launch's row (asserted by the driver, below). (3) `LaunchCheck` asserts the launch reached `Vmm::create`
@@ -1210,7 +1210,7 @@ impl NodeVolumeDriver {
     /// Whether a created, not terminated VMM of the allocation exists.
     fn vmm_live(&self, alloc: &AllocationId) -> std::result::Result<bool, DriverError> {
         let node = self.node("project")?;
-        // conformance-lint: sim-arbiter-ok the VMM process is a driven-port fact the owner does not hold (`alive[a]` while booting); Tier-3 pairing test S-VOL-T3-13, crates/overdrive-cli/tests/integration/volume_survives.rs::a_workload_stop_during_guest_boot_terminates_the_vmm_and_keeps_the_volume
+        // conformance-lint: sim-arbiter-ok the VMM process is a driven-port fact the owner does not hold (`alive[a]` while booting); Tier-3 pairing test S-VOL-T3-13, tests/conformance/tests/volume_survives.rs::a_workload_stop_during_guest_boot_terminates_the_vmm_and_keeps_the_volume
         Ok(node.host.pids_of(alloc).iter().any(|pid| node.vmm.is_live(*pid)))
     }
 

@@ -35,6 +35,10 @@ pub struct RowPoll {
 impl PublicApi {
     /// Submit one single-replica VM Job (`job` + `vm` + `resources`) through the public API and
     /// return its id. Each allocation sources its own kernel and rootfs from its `vm` block.
+    ///
+    /// Every VM deploy checks the server's acknowledgement: [`PublicApi::submit_workload`] asserts
+    /// the response is `200`, names the submitted `id` as its `workload_id`, and reports the
+    /// outcome `inserted`.
     pub async fn deploy_vm_job(
         &self,
         id: &str,

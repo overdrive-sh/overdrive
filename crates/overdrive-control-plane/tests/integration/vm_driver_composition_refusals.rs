@@ -327,7 +327,7 @@ mod cloud_hypervisor_absent {
         );
 
         // A dispatch-time registry miss runs no driver, so it leaks nothing.
-        super::super::vm_start_failure_classification::assert_no_allocation_scoped_vm_residue(
+        overdrive_testing::vmm_process::assert_no_allocation_scoped_vm_residue(
             &alloc, &rootfs, &data_dir,
         );
 
