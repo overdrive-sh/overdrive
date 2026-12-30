@@ -268,3 +268,342 @@ async fn stop<H>(
     shutdown(handle).await?;
     Ok(ServeExit::Stopped { signal })
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::doc_markdown,
+    reason = "test code: `expect` names the broken precondition; CONTRACT_SHAPE is the contract-shape tag"
+)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use async_trait::async_trait;
+    use overdrive_core::guest_network::{
+        ServeShutdownRequest, SharedGuestNetworkComponent, SharedGuestNetworkFailStop,
+        SharedGuestNetworkFailStopCause,
+    };
+    use overdrive_core::traits::clock::Clock;
+    use overdrive_sim::adapters::clock::SimClock;
+    use tokio::sync::{Notify, mpsc, oneshot};
+
+    use super::*;
+    /// A [`ServeSignals`] source whose signals are delivered by the test through a
+    /// [`SignalDriver`]. A signal sent before the lifetime starts is ready on the
+    /// lifetime's first poll.
+    struct DrivenSignals {
+        rx: mpsc::UnboundedReceiver<ServeSignal>,
+        consumed: Arc<AtomicUsize>,
+    }
+
+    /// The test's handle for delivering operator signals and observing whether
+    /// the lifetime consumed any.
+    #[derive(Clone)]
+    struct SignalDriver {
+        tx: mpsc::UnboundedSender<ServeSignal>,
+        consumed: Arc<AtomicUsize>,
+    }
+
+    fn driven_signals() -> (DrivenSignals, SignalDriver) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let consumed = Arc::new(AtomicUsize::new(0));
+        (DrivenSignals { rx, consumed: Arc::clone(&consumed) }, SignalDriver { tx, consumed })
+    }
+
+    impl SignalDriver {
+        /// Deliver one operator signal.
+        fn deliver(&self, signal: ServeSignal) {
+            self.tx.send(signal).expect("the lifetime's signal source is alive");
+        }
+
+        /// How many delivered signals the lifetime has consumed.
+        fn consumed(&self) -> usize {
+            self.consumed.load(Ordering::SeqCst)
+        }
+    }
+
+    impl ServeSignals for DrivenSignals {
+        async fn recv(&mut self) -> ServeSignal {
+            match self.rx.recv().await {
+                Some(signal) => {
+                    self.consumed.fetch_add(1, Ordering::SeqCst);
+                    signal
+                }
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    /// A [`Clock`] over [`SimClock`] that records every requested sleep and
+    /// notifies the test each time one is armed. Logical time passes only when
+    /// the test calls [`RecordingClock::advance`].
+    #[derive(Clone)]
+    struct RecordingClock {
+        sim: SimClock,
+        armed: Arc<std::sync::Mutex<Vec<Duration>>>,
+        notify: Arc<Notify>,
+    }
+
+    impl RecordingClock {
+        fn new() -> Self {
+            Self {
+                sim: SimClock::new(),
+                armed: Arc::new(std::sync::Mutex::new(Vec::new())),
+                notify: Arc::new(Notify::new()),
+            }
+        }
+
+        /// Every sleep duration requested so far, in request order.
+        fn armed(&self) -> Vec<Duration> {
+            self.armed.lock().expect("armed-sleep log").clone()
+        }
+
+        /// Resolve once at least one sleep has been armed.
+        async fn wait_armed(&self) {
+            loop {
+                let notified = self.notify.notified();
+                if !self.armed.lock().expect("armed-sleep log").is_empty() {
+                    return;
+                }
+                notified.await;
+            }
+        }
+
+        /// Advance logical time, waking every sleep whose deadline has passed.
+        fn advance(&self, by: Duration) {
+            self.sim.tick(by);
+        }
+    }
+
+    #[async_trait]
+    impl Clock for RecordingClock {
+        fn now(&self) -> Instant {
+            self.sim.now()
+        }
+
+        fn unix_now(&self) -> Duration {
+            self.sim.unix_now()
+        }
+
+        async fn sleep(&self, duration: Duration) {
+            self.armed.lock().expect("armed-sleep log").push(duration);
+            self.notify.notify_waiters();
+            self.sim.sleep(duration).await;
+        }
+    }
+
+    const OBSERVATION_BOUND: Duration = Duration::from_secs(30);
+
+    fn ip_rules_request() -> ServeShutdownRequest {
+        ServeShutdownRequest::SharedGuestNetwork(SharedGuestNetworkFailStop {
+            component: SharedGuestNetworkComponent::IpRules,
+            cause: SharedGuestNetworkFailStopCause::RecoveryDeadlineExceeded,
+            attempts: 3,
+            elapsed: Duration::from_secs(8),
+        })
+    }
+
+    /// How the scripted handle's graceful shutdown ends.
+    enum Ending {
+        Immediately,
+        AfterBoundArmed,
+        Never,
+    }
+
+    /// The test's side of a scripted handle: it sends the internal request when the test says so,
+    /// and is told when the lifetime owner is parked waiting for one.
+    struct Control {
+        request: oneshot::Sender<ServeShutdownRequest>,
+        parked: Arc<Notify>,
+    }
+
+    /// The handle's two operations, scripted: the internal request arrives only when the test sends
+    /// it; shutdown ends as `ending` says.
+    struct ScriptedHandle {
+        request: Option<oneshot::Receiver<ServeShutdownRequest>>,
+        parked: Arc<Notify>,
+        ending: Ending,
+        clock: RecordingClock,
+    }
+
+    impl ScriptedHandle {
+        fn new(clock: &RecordingClock, ending: Ending) -> (Control, Self) {
+            let (tx, rx) = oneshot::channel();
+            let parked = Arc::new(Notify::new());
+            let control = Control { request: tx, parked: Arc::clone(&parked) };
+            (control, Self { request: Some(rx), parked, ending, clock: clock.clone() })
+        }
+
+        async fn requested(&mut self) -> ServeShutdownRequest {
+            // Polled by the lifetime owner's select: from here it is waiting on this operation.
+            self.parked.notify_one();
+            match self.request.take() {
+                Some(rx) => match rx.await {
+                    Ok(request) => request,
+                    Err(_) => std::future::pending().await,
+                },
+                None => std::future::pending().await,
+            }
+        }
+
+        async fn shutdown(self) -> Result<(), CliError> {
+            match self.ending {
+                Ending::Immediately => Ok(()),
+                Ending::AfterBoundArmed => {
+                    self.clock.wait_armed().await;
+                    Ok(())
+                }
+                Ending::Never => std::future::pending().await,
+            }
+        }
+    }
+
+    /// An operator SIGINT on a healthy serve is the normal graceful shutdown: exit status 0 and no
+    /// fail-stop outer bound armed. The lifetime is held pending through an interval first, so the
+    /// test also covers the wait: no fail-stop request arrives, logical time passes well beyond the
+    /// outer bound, and during the wait nothing arms a timer and the owner does not end (D30,
+    /// the two CLI-owned verdicts of `a_repaired_shared_network_loss_never_ends_serve`).
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn an_operator_interrupt_stops_a_healthy_serve_with_status_zero() {
+        let clock = RecordingClock::new();
+        let (signals, driver) = driven_signals();
+        let (control, handle) = ScriptedHandle::new(&clock, Ending::Immediately);
+        let lifetime = tokio::spawn(ServeLifetime::new(signals, Arc::new(clock.clone())).run_with(
+            handle,
+            ScriptedHandle::requested,
+            ScriptedHandle::shutdown,
+        ));
+
+        // The owner is parked on its select (it has polled the handle's request operation).
+        tokio::time::timeout(OBSERVATION_BOUND, control.parked.notified())
+            .await
+            .expect("the lifetime owner parks waiting for a request or a signal");
+
+        // The wait: logical time passes well past the fail-stop outer bound and the owner is
+        // scheduled repeatedly; with no request and no signal it keeps serving and arms nothing.
+        clock.advance(FAIL_STOP_OUTER_BOUND * 3);
+        for _ in 0..32 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            clock.armed().is_empty(),
+            "a lifetime that is waiting arms no fail-stop outer bound"
+        );
+        assert!(
+            !lifetime.is_finished(),
+            "with no request and no signal the lifetime keeps serving"
+        );
+        assert_eq!(driver.consumed(), 0, "no signal was delivered, so none was consumed");
+
+        // Only now the operator interrupts.
+        driver.deliver(ServeSignal::Interrupt);
+        let exit = tokio::time::timeout(OBSERVATION_BOUND, lifetime)
+            .await
+            .expect("the lifetime ends once the operator interrupts")
+            .expect("the lifetime task joins")
+            .expect("a graceful stop is Ok");
+
+        assert!(
+            matches!(exit, ServeExit::Stopped { signal: ServeSignal::Interrupt }),
+            "an operator SIGINT ends a healthy serve lifetime as Stopped(Interrupt): {exit:?}"
+        );
+        assert_eq!(exit.exit_code(), 0, "a healthy SIGINT shutdown exits with status 0");
+        assert!(
+            clock.armed().is_empty(),
+            "a healthy SIGINT shutdown arms no fail-stop outer bound"
+        );
+        assert_eq!(driver.consumed(), 1, "the one SIGINT delivered after the wait was consumed");
+        drop(control);
+    }
+
+    /// The internal fail-stop request wins over an operator signal that is ready at the same poll,
+    /// arms the ten-second outer bound once, drains, and maps to exit status 1.
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn a_shared_network_fail_stop_wins_over_a_ready_interrupt_and_exits_status_one() {
+        let clock = RecordingClock::new();
+        let (signals, driver) = driven_signals();
+        let (control, handle) = ScriptedHandle::new(&clock, Ending::AfterBoundArmed);
+        control.request.send(ip_rules_request()).expect("the handle is alive");
+        driver.deliver(ServeSignal::Interrupt);
+
+        let exit = tokio::time::timeout(
+            OBSERVATION_BOUND,
+            ServeLifetime::new(signals, Arc::new(clock.clone())).run_with(
+                handle,
+                ScriptedHandle::requested,
+                ScriptedHandle::shutdown,
+            ),
+        )
+        .await
+        .expect("the lifetime ends")
+        .expect("a fail-stop is never Err");
+
+        match &exit {
+            ServeExit::SharedGuestNetworkFailStop { request, cleanup } => {
+                assert_eq!(request, &ip_rules_request(), "the delivered request is the outcome's");
+                assert_eq!(
+                    *cleanup,
+                    FailStopCleanup::DrainedBeforeExit,
+                    "an unobstructed shutdown drains"
+                );
+            }
+            other @ ServeExit::Stopped { .. } => {
+                panic!("the internal request must win over the ready SIGINT: {other:?}")
+            }
+        }
+        assert_eq!(driver.consumed(), 0, "the SIGINT ready at the same poll was never consumed");
+        assert_eq!(
+            clock.armed(),
+            vec![FAIL_STOP_OUTER_BOUND],
+            "exactly the ten-second bound is armed"
+        );
+        assert_eq!(exit.exit_code(), 1, "a shared-network fail-stop maps to exit status 1");
+    }
+
+    /// When the ten-second outer bound elapses on the injected clock before shutdown completes,
+    /// the lifetime stops waiting, reports the abandonment, and still maps to exit status 1.
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn a_shared_network_fail_stop_shutdown_is_abandoned_when_the_ten_second_bound_elapses() {
+        let clock = RecordingClock::new();
+        let (signals, _driver) = driven_signals();
+        let (control, handle) = ScriptedHandle::new(&clock, Ending::Never);
+        let lifetime = tokio::spawn(ServeLifetime::new(signals, Arc::new(clock.clone())).run_with(
+            handle,
+            ScriptedHandle::requested,
+            ScriptedHandle::shutdown,
+        ));
+        control.request.send(ip_rules_request()).expect("the handle is alive");
+
+        tokio::time::timeout(OBSERVATION_BOUND, clock.wait_armed())
+            .await
+            .expect("the lifetime arms the outer bound when shutdown starts");
+        assert_eq!(clock.armed(), vec![FAIL_STOP_OUTER_BOUND]);
+        clock.advance(FAIL_STOP_OUTER_BOUND);
+
+        let exit = tokio::time::timeout(OBSERVATION_BOUND, lifetime)
+            .await
+            .expect("the lifetime ends once the bound elapses")
+            .expect("the lifetime task joins")
+            .expect("a fail-stop is never Err");
+        assert!(
+            matches!(
+                exit,
+                ServeExit::SharedGuestNetworkFailStop {
+                    cleanup: FailStopCleanup::AbandonedAtExit,
+                    ..
+                }
+            ),
+            "shutdown is abandoned when ten seconds elapse on the injected clock: {exit:?}"
+        );
+        assert_eq!(
+            exit.exit_code(),
+            1,
+            "an abandoned fail-stop shutdown still maps to exit status 1"
+        );
+    }
+}

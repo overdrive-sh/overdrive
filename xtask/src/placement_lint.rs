@@ -177,7 +177,6 @@ const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_support.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
-    "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs",
 ];
 
 const CLI_SERVER_BOOT_REMEDY: &str = "move the test to the crate that owns the behaviour or to \

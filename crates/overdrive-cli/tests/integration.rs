@@ -120,13 +120,6 @@ mod integration {
     // `workload {describe,restart,stop}` and joins the module to
     // `host-kernel-shared`. See the module doc + `distill/test-scenarios.md`.
 
-    // netns-density-295 correctness-recovery proof over the `serve` lifetime
-    // port (`commands::serve_lifetime`), in-process, native metal only:
-    //   * §3.6 — the lifetime owner consumes the typed shared-network
-    //     fail-stop request (selection, ten-second outer bound, status 1).
-    mod serve_lifetime_fail_stop;
-    mod serve_lifetime_support;
-
     // netns-density-295 vsock native-metal lanes through `overdrive serve` +
     // `overdrive deploy`: the walking skeleton (P6-S13, 14-01), the native
     // fault matrix (P6-S14, 14-02) and the density / fail-closed cells

@@ -390,3 +390,19 @@ GREEN: vsock set run `ed16f94a798258d8ff5e7be0` (7 of 8; `a_guest_reset_ends_the
 Gates: clippy `-D warnings` on overdrive-cli and overdrive-control-plane with `integration-tests,kvm-tests` (`4b0f01532f839403825d6ee7`), overdrive-system-conformance with (`3a8ff356c9de26e09d5658f9`) and without `integration-tests` (`0669e03545fc82e48da62fa1`), xtask (`91e3b5723bf872f4a2f5956c`); placement-lint (`4541c020d017d02b5fb9359b`), conformance-lint (`d2c2d8463addf9ded1830d32`), dst-lint (`c52e263706d4397bd21209ff`). `CLI_SERVER_BOOT_ALLOWLIST` reads 7.
 
 Shapes added: `GuestWorld::boot_seeded` (a seeded data directory before the first start, for the remote identity), `GuestLane::{boot_with_remote_identity, deploy_hold_service, deploy_v6_peer, deploy_v6_client, stop, snapshot, running_alloc, running_alloc_with_console, wait_console, world_mut}`. `UplinkGuard` moved unmodified (it still shells out to `ip`, marked `subprocess-ok`); its rebuild on `NetNs`/`TestCidrLease` is open.
+
+## DELIVER: step 08-03 (serve lifetime over `run_with`)
+
+Native Metal (`substrate=native`). The 4 baseline rows of `serve_lifetime_fail_stop` resolve as: `an_operator_interrupt_stops_a_healthy_serve_with_status_zero`, `a_shared_network_fail_stop_wins_over_a_ready_interrupt_and_exits_status_one` and `a_shared_network_fail_stop_shutdown_is_abandoned_when_the_ten_second_bound_elapses` to the three CLI-U tests in `serve_lifetime.rs`; the server halves of `a_repaired_shared_network_loss_never_ends_serve` to the control-plane `shared_network_fail_stop_real_nft` tests (08-01), its two CLI-owned verdicts (no bound armed while waiting, a later SIGINT exits 0) to D30 in the interrupt test. Tests lost: 0. `CLI_SERVER_BOOT_ALLOWLIST` reads 6.
+
+| Test | Stimulus withheld | RED | Class |
+|---|---|---|---|
+| `an_operator_interrupt_stops_a_healthy_serve_with_status_zero` | the SIGINT delivered before the wait (no wait interval) | `with no request and no signal the lifetime keeps serving` | MISSING_FUNCTIONALITY |
+| `a_shared_network_fail_stop_wins_over_a_ready_interrupt_and_exits_status_one` | the internal request never sent | `the lifetime ends: Elapsed(())` (the interrupt wins and shutdown waits for a bound that is never armed) | MISSING_FUNCTIONALITY |
+| `a_shared_network_fail_stop_shutdown_is_abandoned_when_the_ten_second_bound_elapses` | the clock never advanced | `the lifetime ends once the bound elapses: Elapsed(())` | MISSING_FUNCTIONALITY |
+
+RED run `b0dbd526c98e97d850eafefb` (3 failed, 0 passed); the temporary edits were reverted (`RED-WITHHELD` count 0). The production-mutation check of the first test (a `clock.sleep` armed while waiting) was not run. GREEN: compile and first pass `3fc689218295afe419a93d37` (3 of 3), final tree `2929196d4d4ef1df224425f8` (3 of 3, default lane, no server).
+
+Compile fix-up (no assertion changed): the `other` arm of the fail-stop `match` names `ServeExit::Stopped { .. }` for `clippy::match_wildcard_for_single_variants`.
+
+Gates: clippy `-D warnings` on overdrive-cli and xtask with `integration-tests,kvm-tests` (`946c5c8e48460bc49aa4d646`) and overdrive-cli with no features (`af6896453b83f6f94c06199b`); `placement-lint` (`c8da4698f291b403eeec1169`), `conformance-lint` (`1ae2a8d2d4a073ce6c15b8c8`), `dst-lint` (`3548cfafcfe681302b955e5b`) exit 0.
