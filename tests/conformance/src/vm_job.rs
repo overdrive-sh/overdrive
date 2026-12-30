@@ -42,11 +42,25 @@ impl PublicApi {
         kernel: &Path,
         rootfs: &Path,
     ) -> String {
+        self.deploy_vm_job_sized(id, command, kernel, rootfs, "500m", "128MiB").await
+    }
+
+    /// [`Self::deploy_vm_job`] with the declared `[resources]` figures (`cpu` as `"2000m"`,
+    /// `memory` as `"2147483648B"`) chosen by the caller.
+    pub async fn deploy_vm_job_sized(
+        &self,
+        id: &str,
+        command: &str,
+        kernel: &Path,
+        rootfs: &Path,
+        cpu: &str,
+        memory: &str,
+    ) -> String {
         let body = serde_json::json!({ "spec": {
             "kind": "job",
             "id": id,
             "replicas": 1,
-            "resources": { "cpu": "500m", "memory": "128MiB" },
+            "resources": { "cpu": cpu, "memory": memory },
             "vm": { "command": command, "args": [], "kernel": kernel, "rootfs": rootfs },
         }});
         self.submit_workload(id, &body).await;

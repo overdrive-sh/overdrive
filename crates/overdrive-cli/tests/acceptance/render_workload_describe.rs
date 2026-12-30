@@ -43,6 +43,8 @@ use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::dataplane::Proto;
 use overdrive_core::id::{CertSerial, SpiffeId};
+use overdrive_core::traits::driver::ConfinementControl;
+use overdrive_core::transition_reason::TransitionReason;
 use overdrive_core::wall_clock::UnixInstant;
 use std::num::NonZeroU16;
 use std::time::Duration;
@@ -1610,5 +1612,121 @@ fn confinement_adds_no_new_operator_surface() {
                  in a new field; offending line {line:?} in:\n{rendered}",
             );
         }
+    }
+}
+
+// -------------------------------------------------------------------
+// VM boot-failure causes — the operator view names each typed cause.
+// -------------------------------------------------------------------
+
+/// A one-row Failed snapshot whose row carries the structured `reason`
+/// and the verbatim driver diagnostic in `error`, the way the live
+/// path populates a failed VM allocation.
+fn failed_vm_describe(reason: &TransitionReason, detail: &str) -> WorkloadDescribeOutput {
+    let mut row = row_with_state("alloc-vm-job-0", AllocStateWire::Failed, Some(detail), None);
+    row.reason = Some(reason.clone());
+    WorkloadDescribeOutput {
+        workload_id: "vm-job".to_string(),
+        spec_digest: "d7b885".to_string() + &"0".repeat(58),
+        allocations_total: 1,
+        empty_state_message: String::new(),
+        snapshot: AllocStatusResponse { rows: vec![row], ..Default::default() },
+    }
+}
+
+/// Each VM boot-failure cause reaches the operator named in the ratified
+/// vocabulary AND with the verbatim driver diagnostic. `VmKernelNotFound`
+/// is deliberately absent from the table.
+#[test]
+fn workload_describe_names_each_vm_boot_failure_cause() {
+    let rows: Vec<(&str, TransitionReason, &str)> = vec![
+        (
+            "VmRootfsNotFound",
+            TransitionReason::VmRootfsNotFound { path: "/srv/vm/missing-rootfs.ext4".to_string() },
+            "open /srv/vm/missing-rootfs.ext4: No such file or directory (os error 2)",
+        ),
+        (
+            "VmHypervisorAbsent",
+            TransitionReason::VmHypervisorAbsent {
+                searched: vec!["/usr/local/bin/cloud-hypervisor".to_string()],
+            },
+            "spawn /usr/local/bin/cloud-hypervisor: No such file or directory (os error 2)",
+        ),
+        (
+            "VmBootDeadlineExceeded",
+            TransitionReason::VmBootDeadlineExceeded {
+                deadline_ms: 30_000,
+                console_tail: Some("Kernel panic - not syncing: VFS".to_string()),
+            },
+            "guest sent no ready beacon before the boot deadline elapsed",
+        ),
+        (
+            "VmGuestExitUnreported",
+            TransitionReason::VmGuestExitUnreported { vmm_exit_code: Some(0), vmm_signal: None },
+            "the VMM process exited cleanly before the guest reported an exit",
+        ),
+        (
+            "VmKernelFormatUnsupported",
+            TransitionReason::VmKernelFormatUnsupported {
+                path: "/srv/vm/vmlinuz.bzimage".to_string(),
+                arch: "aarch64".to_string(),
+                detail: "not an arm64 Image".to_string(),
+            },
+            "kernel image validation rejected /srv/vm/vmlinuz.bzimage",
+        ),
+        (
+            "VmConfinementUnavailable",
+            TransitionReason::VmConfinementUnavailable {
+                control: ConfinementControl::UidDrop,
+                detail: "rootfs master is on a different filesystem than the VM data \
+                         directory (EXDEV); cannot stage a confined clone"
+                    .to_string(),
+            },
+            "clone of /srv/vm/rootfs.ext4 into /var/lib/overdrive/vm failed with EXDEV",
+        ),
+        (
+            "DriverInternalError (unclassified start failure)",
+            TransitionReason::DriverInternalError {
+                detail: "cloud-hypervisor exited with status 1 during vm.create".to_string(),
+            },
+            "cloud-hypervisor exited with status 1 during vm.create",
+        ),
+        (
+            "DriverInternalError (absent VM capability)",
+            TransitionReason::DriverInternalError {
+                detail: "vm capability probe did not pass on this node; no VM driver is \
+                         registered"
+                    .to_string(),
+            },
+            "vm capability probe did not pass on this node; no VM driver is registered",
+        ),
+    ];
+    assert_eq!(rows.len(), 8, "the table must carry exactly the eight causes");
+
+    for (name, reason, detail) in &rows {
+        let label = reason.human_readable();
+        let embeds_detail = matches!(reason, TransitionReason::DriverInternalError { .. });
+        if !embeds_detail {
+            assert!(
+                !detail.contains(&label),
+                "{name}: test integrity: the verbatim detail must NOT already contain the \
+                 named cause {label:?}, or the label assertion proves nothing",
+            );
+        }
+        let rendered =
+            overdrive_cli::render::workload_describe(&failed_vm_describe(reason, detail));
+        assert!(
+            rendered.contains("Failed"),
+            "{name}: the allocation must read as Failed:\n{rendered}",
+        );
+        assert!(
+            rendered.contains(&label),
+            "{name}: the render must name the typed cause ({label:?}), not only the \
+             diagnostic:\n{rendered}",
+        );
+        assert!(
+            rendered.contains(*detail),
+            "{name}: the render must carry the verbatim driver detail ({detail:?}):\n{rendered}",
+        );
     }
 }

@@ -65,6 +65,7 @@ mod cloud_hypervisor_absent {
     use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput, VmInput};
     use overdrive_core::byte_size::ByteSize;
     use overdrive_core::cpu_quantity::CpuQuantity;
+    use overdrive_core::id::AllocationId;
     use overdrive_testing::overdrive_test;
     use serial_test::serial;
 
@@ -204,6 +205,130 @@ mod cloud_hypervisor_absent {
             "the classification must NAME the absent capability (\"no vm driver composed on this \
              node\"), not a generic/unnamed failure -- got reason={:?}",
             row.reason,
+        );
+
+        node.shutdown().await.expect("clean shutdown");
+    }
+
+    /// S-VM-82 — a `[job]` + `[vm]` deploy to a booted node whose VM capability probe did not pass
+    /// reaches `Failed` with a cause that NAMES the absent VM capability and WHERE the specific probe
+    /// reason was recorded, instead of a bare internal-shaped error. The class stays
+    /// `DriverInternalError` (no variant is minted); only the registry-miss detail carries the
+    /// capability naming and the boot-log pointer.
+    ///
+    /// Message-actionability only: S-VM-12 owns that the node boots, the deploy is admitted and the
+    /// allocation fails. The node is produced the same way, by hiding `cloud-hypervisor` from `PATH`
+    /// across the composition root's synchronous discover and probe. That exercises capability
+    /// ABSENCE, not a probe that ran and FAILED; the registry-miss arm cannot distinguish them.
+    ///
+    /// ```gherkin
+    /// Given the node booted on a host where the VM capability probe does not pass
+    /// When Ana deploys a [job] + [vm] spec
+    /// Then the allocation is Failed and the cause names the absent VM capability and where the
+    ///   specific probe reason was recorded
+    /// And the cause is the existing unclassified cause, no variant minted
+    /// ```
+    /// CONTRACT_SHAPE: bounded-change.
+    #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[serial(env)]
+    async fn absent_vm_capability_names_what_is_missing_not_an_internal_platform_error() {
+        /// The phrase that names WHAT is missing.
+        const ABSENT_CAPABILITY_PHRASE: &str = "vm capability probe did not pass";
+        /// The pointer to WHERE the specific probe reason was recorded: the startup-log event
+        /// `compose_vm_driver` emits.
+        const RECORDED_REASON_POINTER: &str = "driver.vm.not_composed";
+        /// The unclassified cause's wording prefix.
+        const UNCLASSIFIED_LABEL: &str = "driver internal error";
+
+        // Test integrity: neither phrase may already be part of the unclassified label, or the
+        // containment checks below would pass for free.
+        assert!(!UNCLASSIFIED_LABEL.contains(ABSENT_CAPABILITY_PHRASE));
+        assert!(!UNCLASSIFIED_LABEL.contains(RECORDED_REASON_POINTER));
+
+        let tmp = tempfile::Builder::new()
+            .prefix("vm-no-capability-")
+            .tempdir_in(overdrive_testing::vm_fixture::default_staging_root())
+            .expect("tempdir on the staging root");
+        let (data_dir, config_dir) = super::node_dirs(tmp.path());
+        let config = test_config(data_dir.clone(), config_dir.clone());
+
+        let original_path = std::env::var_os("PATH");
+        let broken_path = path_without_cloud_hypervisor();
+        // SAFETY: `#[serial(env)]` guarantees exclusive access to `PATH` for the duration of this test.
+        unsafe {
+            std::env::set_var("PATH", &broken_path);
+        }
+        let adapters = node_adapters(&config);
+        let booted = run_server(config, adapters).await;
+        // SAFETY: restoring the pre-test PATH, still inside the `#[serial(env)]` window. The composition
+        // root's discover and probe already ran inside the `run_server(..).await` above; the deploy below
+        // never reads `PATH`.
+        unsafe {
+            match &original_path {
+                Some(p) => std::env::set_var("PATH", p),
+                None => std::env::remove_var("PATH"),
+            }
+        }
+        let handle = booted.unwrap_or_else(|error| {
+            panic!("a node with no cloud-hypervisor installed must still boot: {error}")
+        });
+        let node = Node::attach(handle, &config_dir).await;
+
+        // The artifact paths are inert: with no `Vm` entry the action shim's `drivers.get(..) ->
+        // None` arm fires at dispatch, before any driver runs, so neither is ever opened.
+        let kernel = tmp.path().join("kernel");
+        let rootfs = tmp.path().join("rootfs.ext4");
+        let id = "vm-no-capability";
+        deploy_job(
+            &node,
+            id,
+            vm_job_naming(id, &kernel, &rootfs),
+            "deploy of a [vm] spec must be ACCEPTED even when no Vm driver is composed",
+        )
+        .await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let row = loop {
+            let snapshot = node.describe(id).await;
+            if let Some(row) = snapshot.rows.first()
+                && row.state == AllocStateWire::Failed
+            {
+                break row.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a [vm] deploy on a node with NO Vm driver entry must reach Failed; last row: {:?}",
+                snapshot.rows.first(),
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        let alloc = AllocationId::new(&row.alloc_id).expect("server allocation id is valid");
+        let reason =
+            row.reason.clone().expect("a failed VM allocation must carry a structured reason");
+        let detail = row.error.clone().expect("the registry-miss detail must be preserved");
+
+        // No variant is minted: the registry miss is the EXISTING unclassified cause carrying its
+        // enriched detail.
+        assert_eq!(
+            reason,
+            TransitionReason::DriverInternalError { detail: detail.clone() },
+            "S-VM-82: a registry miss must be the EXISTING unclassified cause, no TransitionReason \
+             variant minted",
+        );
+        assert!(
+            detail.contains(ABSENT_CAPABILITY_PHRASE),
+            "S-VM-82: the detail must NAME the absent VM capability: {detail}",
+        );
+        assert!(
+            detail.contains(RECORDED_REASON_POINTER),
+            "S-VM-82: the detail must point at WHERE the specific probe reason was recorded \
+             ({RECORDED_REASON_POINTER:?}): {detail}",
+        );
+
+        // A dispatch-time registry miss runs no driver, so it leaks nothing.
+        super::super::vm_start_failure_classification::assert_no_allocation_scoped_vm_residue(
+            &alloc, &rootfs, &data_dir,
         );
 
         node.shutdown().await.expect("clean shutdown");

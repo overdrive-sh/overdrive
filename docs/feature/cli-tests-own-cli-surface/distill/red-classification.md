@@ -342,3 +342,22 @@ Gates on the final tree: clippy `-D warnings` on overdrive-system-conformance wi
 ### Slice 06 review fixes (B-1)
 
 The survival check `assert_vm_survived_server_loss` runs between the loss of the server and the reboot. RED: every `GuestWorld::kill` was replaced by a stop of the workload, a wait for every row terminal and a graceful shutdown; S-VM-30, 23, 81, 28 and 84c all failed on `the scope of <alloc> must survive the loss of the server`, run `8aba7b59bacca8c55c467a3e`, 0 passed, 5 failed (MISSING_FUNCTIONALITY of the survival, not a setup error). The edit was reverted. GREEN: run `a968564ceb43e659a372fee4`, 34 passed across `vm_reclamation`, `vm_stop_restart_and_vmm_death`, `vm_crash_mid_launch` and the two gateway tests. Gates: clippy `-D warnings` on overdrive-system-conformance without `integration-tests` `1bbb25138961be5cf74f831d`, with `92d9b407c98c075817862bb7`; `conformance-lint` `a9a8dc6a453f17b8114c5c36`; `placement-lint` `3e7867b6af14cdd22e878497`.
+
+
+## DELIVER: step 07-01 (vm_boot_failure_vocabulary, vm_resources_sizing, volume_survives)
+
+Native Metal (`substrate=native`). Resolution of the 24 baseline rows (111 to 134): 8 vocabulary tests, the RED scaffold, 4 sizing tests and 9 volume tests are conformance (`tests/conformance/tests/{vm_boot_failure_vocabulary,vm_resources_sizing,volume_survives}.rs`, same names; volume tests carry `profile = "volume-pool"` and use the production composition's volume pool); row 117 goes to `vm_start_failure_classification.rs` and row 120 to `vm_driver_composition_refusals.rs` in the control plane; the eight render halves are rows of the new CLI-S table test `workload_describe_names_each_vm_boot_failure_cause`; D21 (`VmKernelNotFound` render), D23 (volume line) and D26 (`Memory:` line) are dropped as the plan states. `kill_serve_owner` is `GuestWorld::kill`. No test is lost.
+
+| Tests | Stimulus withheld | RED (run `ee1264028ce1d890349b4c44`) | Class |
+|---|---|---|---|
+| all 23 moved tests that run (8 vocabulary, 4 sizing, 9 volume, 2 control plane) | the workload submission (`deploy_vm_job_sized`, the two volume deploy helpers and the control plane `deploy_job` do not submit) | each: `describe <id>` answers 404 or the workload poll fails; `24 tests run: 1 passed, 23 failed` (the one pass is the `should_panic` RED scaffold, which stays pending and listed) | MISSING_FUNCTIONALITY |
+
+The temporary edits (`tests/conformance/src/vm_job.rs`, `volume_survives.rs`, `crates/overdrive-control-plane/tests/common/node.rs`) were restored from copies before GREEN.
+
+GREEN: run `f70d147fc4213a4e23164962`, `24 tests run: 24 passed`. The CLI table test passes in run `dcd03a135278af9e60395f5e` (`-p overdrive-cli --features integration-tests,kvm-tests`). The CLI table test is pure and new; its stimulus-withheld RED was not run separately.
+
+Volume journeys leave a VMM running when the body ends; the first GREEN attempt failed in teardown (`host links, namespaces, scopes, run directories and clone staging restored exceeded 15s`, run `f577437a59f35d9f9241effb`) until each journey stopped its workloads and waited for every row terminal before `tear_down` (`Journey::finish`). `tests/conformance/src/vm_job.rs` gains `PublicApi::deploy_vm_job_sized`; `deploy_vm_job` delegates to it.
+
+Other changes: the three CLI sources, their `mod` lines and the three allowlist entries are gone (`CLI_SERVER_BOOT_ALLOWLIST` reads 11); the two `host-kernel-shared` nextest overrides naming the CLI files are deleted, the volume slow-timeout now names the conformance binary, and the two other conformance binaries join the guest slow-timeout filter. No `serve_fixture` or `serve_lifetime_support` item lost its last caller (`serve_args`, `serve`, `serve_with_vm`, `DataplaneChoice`, `VmPorts` and `kill_serve_owner` all still have callers). `grep -rn 'fn stage_rootfs_with_extra_binary\|fn build_spin_binary\|fn proc_status_ids' crates/overdrive-cli` returns nothing.
+
+Gates on the final tree: clippy `-D warnings` on overdrive-cli, overdrive-control-plane and xtask with `integration-tests,kvm-tests` (`66842db7d6e9347b160dae16`); overdrive-system-conformance with `integration-tests` (`c38674038c878e53726d28f8`) and without (`f5730c9426970510afd83ddf`); `placement-lint` (`b5c5f36bfd6769fdeecdc875`), `conformance-lint` (`125f73c5dc3b5f9b89470303`) and `dst-lint` (`0a3123926e5f19c4236b6e2f`) exit 0.

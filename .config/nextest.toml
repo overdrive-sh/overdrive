@@ -530,30 +530,6 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 filter = 'package(overdrive-cli) & binary(integration) & (test(/shared_network_native_faults::/) | test(/intercept_mark_fail_closed::/))'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
-# microvm-driver-cloud-hypervisor step 03-06 (AC-09 / DWD-24, GH #42) —
-# `overdrive-cli`'s vm_boot_failure_vocabulary.rs → `host-kernel-shared`,
-# by MODULE. Same shared-real-host-cgroupfs reason as the other
-# `host-kernel-shared` modules, plus a mechanism this file measured directly: a sibling
-# `serve` boot's VM-reclamation pass (`vm_reclamation_boot::converge`)
-# discards every `/run/overdrive/vm/<alloc>` run-dir orphan that has no
-# row in ITS OWN store — and a concurrently-booting test's serve has an
-# empty store, so it reaps the LIVE VM another test is booting.
-#
-# Measured, not inferred. Unserialized, the boot-deadline scenario
-# (`guest_that_never_beacons_...`) failed in 0.82s with
-# `VmGuestExitUnreported { vmm_exit_code: None, vmm_signal: Some(9) }`
-# and "no stderr captured" — a sub-second SIGKILL, never the 30s
-# deadline it asserts on. The same test alone passes in 30.7s with
-# `VmBootDeadlineExceeded { deadline_ms: 30000, .. }`. The reap is
-# correct production behaviour (one `overdrive serve` per node); running
-# several serves against one host is the test-harness artefact, and this
-# group is the only level that can prevent it — `#[serial(cgroup)]` on
-# every test in the file synchronises within a process, and nextest
-# gives each test its own. Matched BY-MODULE, rename-proof.
-[[profile.default.overrides]]
-filter = 'package(overdrive-cli) & binary(integration) & test(vm_boot_failure_vocabulary)'
-test-group = 'host-kernel-shared'
-
 # GH #284's qualified-metal ownership regression uses the existing injected
 # production clock to withhold registered predecessor reclamation until the
 # replacement bind/create is observed, then proves old cleanup, replacement
@@ -569,22 +545,6 @@ test-group = 'host-kernel-shared'
 filter = 'package(overdrive-cli) & binary(integration) & test(predecessor_cleanup_cannot_bind_or_remove_replacement_vm_artifacts)'
 slow-timeout = { period = "60s", terminate-after = 6 }
 retries = 0
-
-# microvm-driver-cloud-hypervisor step 06-01 (AC-17 / US-VM-5, GH #42) —
-# `overdrive-cli`'s vm_resources_sizing.rs → `host-kernel-shared`, by
-# MODULE. Same shared-real-host-cgroupfs + sibling-serve-reclamation
-# reasons as the vm_* modules above: each S-VM-69/70 test boots a
-# real `overdrive serve` against the machine-global
-# `/sys/fs/cgroup/overdrive.slice` tree and a real Cloud Hypervisor VM.
-# Measured, not inferred — under default concurrency the two tests raced
-# and a sibling serve's reclamation SIGKILL corrupted the guest exit into
-# `VmGuestExitUnreported { vmm_signal: Some(9) }` (the exact 0.82s artefact
-# the vm_boot_failure_vocabulary note above records). `#[serial(cgroup)]`
-# on every test is the same in-process-only guard that cannot reach across
-# nextest's per-test processes. Matched BY-MODULE, rename-proof.
-[[profile.default.overrides]]
-filter = 'package(overdrive-cli) & binary(integration) & test(vm_resources_sizing)'
-test-group = 'host-kernel-shared'
 
 # S-02-09 K1 honesty 100-trial test (workload-kind-discriminator slice
 # 02-07). Each trial spawns a real `/bin/bash` workload via the
@@ -807,15 +767,15 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 # 120 s on a terminal allocation (guest_public_dns, nested_virtualization_guest) or
 # 90 s + 60 s + 90 s (vm_crash_mid_launch); 10 x 60 s covers each with its boot.
 [[profile.default.overrides]]
-filter = 'package(overdrive-system-conformance) & (binary(guest_public_dns) | binary(nested_virtualization_guest) | binary(vm_crash_mid_launch))'
+filter = 'package(overdrive-system-conformance) & (binary(guest_public_dns) | binary(nested_virtualization_guest) | binary(vm_crash_mid_launch) | binary(vm_boot_failure_vocabulary) | binary(vm_resources_sizing))'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
-# Node-local persistent volume journeys (GH #348, `volume_survives.rs`): each test boots
+# Node-local persistent volume journeys (GH #348, conformance `volume_survives.rs`): each test boots
 # the volume-pool guest, then `serve`, deploys a VM workload and drives one or more
 # restarts, each waiting for a nested guest boot (up to 120 s) beside an 8 s settle or a
 # 30 s claim wait. A journey runs several minutes, so it gets ten slow periods.
 [[profile.default.overrides]]
-filter = 'package(overdrive-cli) & binary(integration) & test(/volume_survives::/)'
+filter = 'package(overdrive-system-conformance) & binary(volume_survives)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # public-ingress-gateway (AT-PIG-E2E-1 and the native arms of S-PIG-56, 60, 69,

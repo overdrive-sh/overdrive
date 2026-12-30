@@ -180,9 +180,6 @@ const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     "crates/overdrive-cli/tests/integration/operator_tunnel_support.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
     "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs",
-    "crates/overdrive-cli/tests/integration/vm_boot_failure_vocabulary.rs",
-    "crates/overdrive-cli/tests/integration/vm_resources_sizing.rs",
-    "crates/overdrive-cli/tests/integration/volume_survives.rs",
     "crates/overdrive-cli/tests/integration/vsock_density.rs",
     "crates/overdrive-cli/tests/integration/vsock_walking_skeleton.rs",
 ];

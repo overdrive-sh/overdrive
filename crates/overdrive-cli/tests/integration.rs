@@ -82,9 +82,6 @@ mod integration {
     // step 02-02 acceptance criteria + ADR-0047 §1 / §4.
     mod workload_describe;
 
-    // Gated behind `kvm-tests` by the file-level cfg, like its siblings.
-    mod volume_survives;
-
     // public-ingress-gateway — the operator CLI's Route surface against a scripted control plane.
     mod public_ingress_gateway;
 
@@ -115,28 +112,6 @@ mod integration {
     // A `[vm]` spec deploys through the same verb as any other workload, over a scripted control
     // plane. The VM journey itself runs in `tests/conformance`.
     mod vm_walking_skeleton;
-    // AC-09 named VM boot-failure vocabulary (DWD-24).
-    //   * Step 03-05 / S-VM-34 — real serve + deploy + workload describe
-    //     proof for an absent configured rootfs, including exact cause
-    //     vocabulary and zero leaked allocation-scoped VM resources.
-    //   * Step 03-06 / S-VM-33, S-VM-35, S-VM-36, S-VM-41 — the remaining
-    //     four named Slice-02 causes across that same production path:
-    //     a kernel deleted after composition, a hypervisor removed after
-    //     composition, a guest that never beacons, and a kernel replaced
-    //     with an image the host cannot load.
-    mod vm_boot_failure_vocabulary;
-
-    // microvm-driver-cloud-hypervisor step 06-01 (AC-17, US-VM-5, ADR-0082
-    // §D2, GH #42) — the Tier-3 guest-observed vCPU-sizing proof:
-    //   * S-VM-69 — cpu = '2' boots a guest reporting exactly 2 online
-    //     CPUs, observed FROM INSIDE the guest (available_parallelism →
-    //     exit code → beacon EXIT), never against VmConfig.vcpus.
-    //   * S-VM-70 — cpu = '250m' (sub-core) floors at 1 online CPU and the
-    //     allocation reaches Running.
-    // Gated behind `kvm-tests` (real Cloud Hypervisor boot). The pure
-    // derivation `@property` half (S-VM-73) lives in overdrive-core's
-    // `tests/acceptance/vm_resources_derivation.rs`.
-    mod vm_resources_sizing;
 
     // guest-stack-transparent-mtls-intercept (GH #222) — Tier-3 metal EGRESS
     // ATs (S-GTI-01..08 + S-GTI-12 teardown lock). Gated behind `kvm-tests` (real Cloud Hypervisor
