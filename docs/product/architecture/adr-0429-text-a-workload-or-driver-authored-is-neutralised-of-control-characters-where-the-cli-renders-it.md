@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed 2026-12-29, awaiting user approval** (decision D7 of `restart-history-across-replacement`). It is independent of ADR-0427, ADR-0428, ADR-0430, ADR-0431 and ADR-0432: it may be accepted, rejected or deferred without affecting them, and they do not depend on it. It amends no accepted ADR.
+**Accepted 2026-12-30** (decision D7 of `restart-history-across-replacement`; user ruling 2026-12-30: render-time neutralisation approved unchanged). It is independent of ADR-0427, ADR-0428, ADR-0430, ADR-0431 and ADR-0432: it may be accepted, rejected or deferred without affecting them, and they do not depend on it. It amends no accepted ADR.
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed 2026-12-29, awaiting user approval** (decision D5 of `restart-history-across-replacement`). On approval it supersedes ADR-0078 D1 to D5 in the parts that define `last_terminated`, `restart_count`, `CrashFacts` and their wire and CLI projections; ADR-0078's problem statement and its ruling that a crash must be observable stand. ADR-0078 is implemented, so the supersession is recorded there with a date.
+**Accepted 2026-12-30** (decision D5 of `restart-history-across-replacement`; user rulings 2026-12-30: D5 approved, and ruling 10 approves the in-place layout changes: `AllocStatusRow` loses `last_terminated` and `restart_count` and gains `ended_at`, `TransitionReason` gains `LaunchDispositionLost`, fixtures regenerated, redb files discarded). It supersedes ADR-0078 D1 to D5 in the parts that define `last_terminated`, `restart_count`, `CrashFacts` and their wire and CLI projections; ADR-0078's problem statement and its ruling that a crash must be observable stand. ADR-0078 is implemented, so the supersession is recorded there with a date.
 
 ## Context
 

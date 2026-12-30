@@ -3,6 +3,9 @@
 ## Status
 
 Accepted. 2026-08-01.
+
+> **Superseded in part, 2026-12-30** by [ADR-0432](adr-0432-the-allocation-row-no-longer-carries-last-terminated-and-restart-count.md) (decision D5 of `restart-history-across-replacement`): D1 to D5 are superseded in the parts that define `last_terminated`, `restart_count`, `CrashFacts` and their wire and CLI projections. A restart writes a fresh allocation id (ADR-0105, ADR-0411), so the same-key derivation never produced a count or a snapshot in production. The durable record of each termination is now an immutable termination record ([ADR-0427](adr-0427-a-termination-of-an-allocation-is-an-immutable-record-written-in-the-same-write-that-ends-it.md)), counted from ordinals ([ADR-0428](adr-0428-the-terminations-of-an-incarnation-are-counted-from-the-allocation-ordinals-not-stored.md)); the rejected Alt-C is taken in its bounded form. This ADR's problem statement and its ruling that a crash must be observable stand.
+
 Decision-makers: Morgan (nw-solution-architect, DESIGN wave). Mode: propose.
 Tags: phase-1, observation-store, lww, crash-observability, rkyv-schema-evolution,
 operator-surface, application-arch.

@@ -40,9 +40,10 @@ occupancy is at the cap the reconciler emits no placement, and when a slot frees
 ## Consequences
 
 - Positive: a capacity race costs the workload no budget and leaves no failed record.
-- Negative: a refusal leaves no durable occurrence; only the `guest_network.admission_refusal` log event records it. This is intended: nothing
-  depends on its occurrence (a convergent record cannot answer "did it happen" applies to crashes, which write rows; a refusal charges and
-  loses nothing).
+- Negative: a refusal writes no allocation row and leaves no occurrence. Its occurrence is an operator-observable fact: it is counted durably, with
+  the newest cause and time, in a per-node, per-incarnation tally cell shown on its own `Refused placements` line, still uncharged and outside the
+  termination count ([ADR-0436](adr-0436-a-placement-refused-at-guest-network-admission-is-counted-uncharged-on-its-own-line-with-its-newest-cause.md),
+  accepted 2026-12-30). This replaces the earlier sentence that nothing depends on a refusal's occurrence; the decision above is unchanged.
 - Negative: a restart-arm refusal can issue one more id when its own predecessor's release lowers the occupancy.
 
 ## Links

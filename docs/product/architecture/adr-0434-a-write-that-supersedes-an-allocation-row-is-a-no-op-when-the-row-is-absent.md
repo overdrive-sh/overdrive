@@ -2,13 +2,13 @@
 
 ## Status
 
-**Proposed 2026-12-29, awaiting user approval** (decision D9 of `restart-history-across-replacement`).
+**Proposed, owned by `terminal-alloc-retirement`; moved out of `restart-history-across-replacement` (user ruling Y2, 2026-12-30). Not accepted by that feature, which neither carries nor depends on it.** The state this decision defends is created only by row retirement, so the basis, its model and its checks belong to the feature that creates the state. Obligation on terminal-alloc-retirement: this decision (the required basis on `write_alloc_lifecycle`, both adapters, every caller, the `StopAllocation` re-read) must land before or with that feature's first allocation-row deletion; that feature's owner accepts or revises it with its own decision record. That feature is not edited here.
 
 ## Context
 
 Every allocation row reaches the store through `write_alloc_lifecycle`. Most writers (the exit observer, the stop and finalise arms, reclamation, the boot closer, `EndLaunch`) read the allocation's prior row and write over it; the first-row writers (the `Pending` launch record, and the first `Running` or `Failed` row of a launch that holds no guest lease and so has no `Pending` row) hold none. The start arms' final `Running`/`Failed` write follows a `Pending` write the same writer made, so it holds that row although the prior it read is `None`.
 
-The termination record (ADR-0427) is appended when a write is the first terminal write of an allocation, and an absent superseded row has so far read as "first". Terminal-alloc-retirement (proposed) deletes terminal allocation rows, all of them at workload deletion. A superseding writer whose read precedes the retirement and whose write follows it would recreate the retired row and append a record to a deleted workload. At HEAD no row is deleted, so the state is production-reachable only once retirement lands, and it is retirement that creates it; until then the rule is exercised by store conformance on both adapters only. Both placements (this feature, or terminal-alloc-retirement) are equally correct once both features have landed; the placement is a user decision (feature delta, § User decisions). The decision below holds under either placement.
+The termination record (ADR-0427) is appended when a write is the first terminal write of an allocation, and an absent superseded row reads as "first". Terminal-alloc-retirement (proposed) deletes terminal allocation rows, all of them at workload deletion. A superseding writer whose read precedes the retirement and whose write follows it would recreate the retired row and, with ADR-0427 in place, append a termination record to a deleted workload. At HEAD no row is deleted, so the state is production-reachable only once retirement lands, and it is retirement that creates it.
 
 ## Decision
 
@@ -32,6 +32,6 @@ The termination record (ADR-0427) is appended when a write is the first terminal
 
 Positive: a retired allocation is not recreated by a late write, which is the property terminal-alloc-retirement states for allocation rows; D1's record rule needs no knowledge of retirement.
 
-Negative: a required parameter on every caller of the write route (about twelve production call sites, the test callers and both adapters); an absent row and a last-write-wins loss are indistinguishable to the caller (both `Ok(None)`). If terminal-alloc-retirement lands first it carries this parameter and this feature adds D1 over it; whichever lands second adapts its text.
+Negative: a required parameter on every caller of the write route (about twelve production call sites, the test callers and both adapters); an absent row and a last-write-wins loss are indistinguishable to the caller (both `Ok(None)`). Retirement lands it before its first row deletion; `restart-history-across-replacement` ships without it and its ADR-0427 rule reads an absent superseded row as a first write, which is exact while no row is deleted.
 
-Links: `docs/feature/restart-history-across-replacement/feature-delta.md` (§ 3.1); ADR-0427, ADR-0431, ADR-0433; `docs/feature/terminal-alloc-retirement/feature-delta.md`.
+Links: `docs/feature/restart-history-across-replacement/feature-delta.md` (§ Interaction with terminal-alloc-retirement); ADR-0427; `docs/feature/terminal-alloc-retirement/feature-delta.md`.

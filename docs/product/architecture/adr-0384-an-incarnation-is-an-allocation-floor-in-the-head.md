@@ -21,6 +21,8 @@ The head holds an allocation floor, and the floor alone identifies the current i
 - **An incarnation id beside the floor in the head.** Rejected: no reader or writer uses it; the floor already distinguishes every incarnation, and an unread field is a second copy of what the floor says.
 - **Time-based scoping (rows older than the create).** Rejected: depends on clocks across nodes and crash timing.
 
+> Note (2026-12-30): [ADR-0437](adr-0437-a-workload-head-carries-an-incarnation-identity-that-every-history-record-carries.md) adds an incarnation identity beside the floor. This ADR rejected "an incarnation id beside the floor" because nothing read one; the termination-history families of `restart-history-across-replacement` are the readers (a placement refusal consumes no ordinal, so the floor cannot scope it). The floor itself, its unit and its scoping of allocation rows are unchanged.
+
 ## Consequences
 
 Positive: no schema change to any row; no row deleted (D15). Negative: the scope rests on the allocation-id grammar (the same coupling as `current_alloc`); a row whose suffix does not parse is out of scope; terminal rows of deleted incarnations remain until #320.

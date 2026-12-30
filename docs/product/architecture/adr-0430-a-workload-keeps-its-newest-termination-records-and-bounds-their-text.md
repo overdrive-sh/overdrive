@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed 2026-12-29, awaiting user approval** (decision D3 of `restart-history-across-replacement`). The numeric bounds are the user's to approve.
+**Accepted 2026-12-30** (decision D3 of `restart-history-across-replacement`; user ruling 8: the bounds are 10 records per workload and 4096 bytes per text). The bounds have no configuration surface; making them configurable is tracked in GH #429.
 
 ## Context
 
@@ -10,11 +10,11 @@ A crash loop must not grow storage without bound, and must not lose the "how man
 
 ## Decision
 
-1. **The visible history of a workload is the newest `TERMINATION_RECORDS_PER_WORKLOAD` termination records, proposed 10, of its current incarnation, ordered by ordinal** (ADR-0435 states how visibility is decided). The write that appends a record reclaims, in the same mutation, the oldest records beyond the bound. The reclamation is by the record's own writer and never crosses a writer's key. The record being appended is never the one reclaimed: an allocation ends for the first time while it is the highest allocation of the incarnation, so its ordinal exceeds every retained ordinal.
-2. **Every text a record carries is bounded by the record constructor, `TerminationRecord::from_ended_row`, to `TERMINATION_TEXT_MAX_BYTES`, proposed 4096, per string.** This covers `detail`, `stderr_tail` and every `String` payload of the typed `reason` (through a pure, exhaustive `TransitionReason::capped`, so a new reason variant does not compile until it declares its strings); a `Vec<String>` payload keeps whole leading elements up to the bound in total. The cut keeps the end of the text and is made at a `char` boundary: the cut point moves forward to the next boundary, never panics for any input including a zero bound, a multibyte character or a lossy-decode U+FFFD straddling the cut is an ordinary character, and the record's `text_truncated` flag is computed after the boundary adjustment and is true exactly when any string came out shorter than it went in. The row keeps its own text unchanged. Producers are not trusted to cap: the constructor is the single choke point.
+1. **The visible history of a workload is the newest `TERMINATION_RECORDS_PER_WORKLOAD` termination records, 10 (GH #429), of its current incarnation, ordered by ordinal** (ADR-0435 states how visibility is decided). The write that appends a record reclaims, in the same mutation, the oldest records beyond the bound. The reclamation is by the record's own writer and never crosses a writer's key. The record being appended is never the one reclaimed: an allocation ends for the first time while it is the highest allocation of the incarnation, so its ordinal exceeds every retained ordinal.
+2. **Every text a record carries is bounded by the record constructor, `TerminationRecord::from_ended_row`, to `TERMINATION_TEXT_MAX_BYTES`, 4096 (GH #429), per string.** This covers `detail`, `stderr_tail` and every `String` payload of the typed `reason` (through a pure, exhaustive `TransitionReason::capped`, so a new reason variant does not compile until it declares its strings); a `Vec<String>` payload keeps whole leading elements up to the bound in total. The cut keeps the end of the text and is made at a `char` boundary: the cut point moves forward to the next boundary, never panics for any input including a zero bound, a multibyte character or a lossy-decode U+FFFD straddling the cut is an ordinary character, and the record's `text_truncated` flag is computed after the boundary adjustment and is true exactly when any string came out shorter than it went in. The row keeps its own text unchanged. Producers are not trusted to cap: the constructor is the single choke point.
 3. The "how often" signal is the visible records' end times together with the exact count. Nothing is collapsed or merged.
 
-Worst-case storage per workload is the bound times five capped strings (two texts, at most three strings in a reason variant at HEAD) plus fixed fields: about 21 KiB per record and about 205 KiB per workload at the proposed values; a typical record is under 1 KiB. A workload that crash-loops ten thousand times holds ten records and a count of ten thousand.
+Worst-case storage per workload is the bound times five capped strings (two texts, at most three strings in a reason variant at HEAD) plus fixed fields: about 21 KiB per record and about 205 KiB per workload at the approved values; a typical record is under 1 KiB. A workload that crash-loops ten thousand times holds ten records and a count of ten thousand.
 
 ## Alternatives considered
 
@@ -29,6 +29,6 @@ Worst-case storage per workload is the bound times five capped strings (two text
 
 Positive: fixed per-workload bound; no mutation after write; the count and the visible set can be checked against each other; one function owns every cap, with proptest obligations (valid UTF-8, at most the bound, a suffix of the input, flagged iff shorter, idempotent, multibyte and U+FFFD inputs, a bound smaller than one character).
 
-Negative: the 11th-oldest termination's detail is gone from the store (its occurrence is counted); truncated text is flagged, not hidden; the bounds have no configuration surface (the feature delta surfaces this as a scope limitation); `TransitionReason::capped` is an exhaustive match that every new variant touches.
+Negative: the 11th-oldest termination's detail is gone from the store (its occurrence is counted); truncated text is flagged, not hidden; the bounds have no configuration surface (a scope limitation tracked in GH #429); `TransitionReason::capped` is an exhaustive match that every new variant touches.
 
 Links: `docs/feature/restart-history-across-replacement/feature-delta.md`; ADR-0427, ADR-0428, ADR-0429, ADR-0435, ADR-0078.
