@@ -294,6 +294,22 @@ mod tests {
 
     placement!(host_pure);
 
+    /// The id of the one fresh successor `actions` replaces `predecessor` with: whatever the
+    /// reconciler minted this tick, never spelled in a test.
+    fn restart_successor_of(actions: &[Action], predecessor: &AllocationId) -> AllocationId {
+        let successors: Vec<AllocationId> = actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::RestartAllocation { alloc_id, spec, .. } if alloc_id == predecessor => {
+                    Some(spec.alloc.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(successors.len(), 1, "exactly one fresh-successor re-drive: {actions:#?}");
+        successors[0].clone()
+    }
+
     /// Mirrors `build_app_state` in
     /// `tests/acceptance/runtime_registers_noop_heartbeat.rs` — the
     /// established `AppState::new` fixture shape for this crate's own
@@ -526,35 +542,18 @@ mod tests {
         let lifecycle = WorkloadLifecycle::canonical();
         let (first_actions, next_view) =
             lifecycle.reconcile(&lifecycle_desired, &lifecycle_actual, &view, &tick);
-        let successor_one =
-            AllocationId::new("alloc-vm-boot-desired-workload-1").expect("valid successor");
-        assert_eq!(
-            first_actions
-                .iter()
-                .filter(|action| matches!(
-                    action,
-                    Action::RestartAllocation { alloc_id, spec, .. }
-                        if alloc_id == &alloc && spec.alloc == successor_one
-                ))
-                .count(),
-            1,
-        );
+        let successor_one = restart_successor_of(&first_actions, &alloc);
+        assert_ne!(successor_one, alloc, "the successor is a new allocation id");
         assert_eq!(next_view.restart_counts.get(&successor_one), Some(&0));
+        let repeated_tick = TickContext {
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([1; 16]),
+            ..tick
+        };
         let (repeated_actions, repeated_view) =
-            lifecycle.reconcile(&lifecycle_desired, &lifecycle_actual, &next_view, &tick);
-        let successor_two =
-            AllocationId::new("alloc-vm-boot-desired-workload-2").expect("valid successor");
-        assert_eq!(
-            repeated_actions
-                .iter()
-                .filter(|action| matches!(
-                    action,
-                    Action::RestartAllocation { alloc_id, spec, .. }
-                        if alloc_id == &alloc && spec.alloc == successor_two
-                ))
-                .count(),
-            1,
-        );
+            lifecycle.reconcile(&lifecycle_desired, &lifecycle_actual, &next_view, &repeated_tick);
+        let successor_two = restart_successor_of(&repeated_actions, &alloc);
+        assert_ne!(successor_two, successor_one, "a repeated re-drive issues a further new id");
+        assert_ne!(successor_two, alloc);
         assert_eq!(repeated_view.restart_counts.get(&successor_one), Some(&0));
         assert_eq!(repeated_view.restart_counts.get(&successor_two), Some(&0));
     }
@@ -583,7 +582,7 @@ mod tests {
         use overdrive_core::TransitionReason;
         use overdrive_core::aggregate::{Job, Vm, WorkloadDriver, WorkloadIntent, WorkloadKind};
         use overdrive_core::id::{AllocationId, WorkloadId};
-        use overdrive_core::reconcilers::{Action, TargetResource, TickContext};
+        use overdrive_core::reconcilers::{TargetResource, TickContext};
         use overdrive_core::testing::workload::declare_workload;
         use overdrive_core::traits::driver::Resources;
         use overdrive_core::traits::observation_store::{
@@ -702,38 +701,19 @@ mod tests {
         };
         let (first_actions, next_view) =
             lifecycle.reconcile(&lifecycle_desired, &lifecycle_actual, &view, &tick);
-        let successor_one =
-            AllocationId::new("alloc-vm-boot-desired-workload-1").expect("valid successor");
-        let first_redrives = first_actions
-            .iter()
-            .filter(|action| {
-                matches!(
-                    action,
-                    Action::RestartAllocation { alloc_id, spec, .. }
-                        if alloc_id == &alloc && spec.alloc == successor_one
-                )
-            })
-            .count();
-        assert_eq!(
-            first_redrives, 1,
-            "one Platform Reclamation claim emits exactly one fresh-successor lifecycle re-drive: {first_actions:#?}"
-        );
+        // Exactly one fresh-successor re-drive for one Platform Reclamation claim.
+        let successor_one = restart_successor_of(&first_actions, &alloc);
+        assert_ne!(successor_one, alloc, "the successor is a new allocation id");
+        let repeated_tick = TickContext {
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([1; 16]),
+            ..tick
+        };
         let (repeated_actions, repeated_view) =
-            lifecycle.reconcile(&lifecycle_desired, &lifecycle_actual, &next_view, &tick);
-        let successor_two =
-            AllocationId::new("alloc-vm-boot-desired-workload-2").expect("valid successor");
-        assert_eq!(
-            repeated_actions
-                .iter()
-                .filter(|action| matches!(
-                    action,
-                    Action::RestartAllocation { alloc_id, spec, .. }
-                        if alloc_id == &alloc && spec.alloc == successor_two
-                ))
-                .count(),
-            1,
-            "same boot re-drive must advance above the issued successor: {repeated_actions:#?}"
-        );
+            lifecycle.reconcile(&lifecycle_desired, &lifecycle_actual, &next_view, &repeated_tick);
+        // The same boot re-drive issues another fresh successor, distinct from the issued one.
+        let successor_two = restart_successor_of(&repeated_actions, &alloc);
+        assert_ne!(successor_two, successor_one, "{repeated_actions:#?}");
+        assert_ne!(successor_two, alloc);
         let AnyReconcilerView::WorkloadLifecycle(repeated_view) = repeated_view else {
             panic!("workload lifecycle returned the wrong View variant")
         };

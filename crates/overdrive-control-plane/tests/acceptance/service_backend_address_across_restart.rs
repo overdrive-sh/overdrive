@@ -163,8 +163,6 @@ async fn drive(seed: u64) {
         "service-map",
     );
 
-    let predecessor = AllocationId::new("alloc-addr-restart-0").unwrap();
-    let successor = AllocationId::new("alloc-addr-restart-1").unwrap();
     let target = TargetResource::new("workload/addr-restart").unwrap();
     let workload = ReconcilerName::new("workload-lifecycle").unwrap();
     let service = ReconcilerName::new("service-lifecycle").unwrap();
@@ -194,6 +192,8 @@ async fn drive(seed: u64) {
     // publishes exactly it.
     tick!(&workload);
     let rows = obs.alloc_status_rows().await.unwrap();
+    assert_eq!(rows.len(), 1, "seed={seed}: the first placement wrote one row, got {rows:?}");
+    let predecessor = rows[0].alloc_id.clone();
     let first_addr = running_addr(&rows, &predecessor);
     assert!(
         GUEST_NODE_PREFIX.contains(&first_addr),
@@ -226,7 +226,13 @@ async fn drive(seed: u64) {
 
     // After the restart the successor's own address is the published backend.
     let rows = obs.alloc_status_rows().await.unwrap();
-    let successor_addr = running_addr(&rows, &successor);
+    let successors: Vec<AllocationId> = rows
+        .iter()
+        .filter(|row| row.alloc_id != predecessor)
+        .map(|row| row.alloc_id.clone())
+        .collect();
+    assert_eq!(successors.len(), 1, "seed={seed}: the restart placed one successor, got {rows:?}");
+    let successor_addr = running_addr(&rows, &successors[0]);
     assert!(
         GUEST_NODE_PREFIX.contains(&successor_addr),
         "seed={seed}: {successor_addr} is a guest address"

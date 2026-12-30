@@ -140,14 +140,9 @@ impl VmHostState for CoupledHost {
     }
 }
 
-/// The guest of the allocation's VMM dials the node beacon intake with READY
+/// The guest of the node's one allocation's VMM dials the node beacon intake with READY
 /// carrying its lease's launch token, and stays connected after EXEC.
-async fn guest(
-    io: &SimBeaconIo,
-    pool: &GuestAddressPool,
-    vmm: &RecordedVmm,
-    alloc: &AllocationId,
-) -> BeaconConnKey {
+async fn guest(io: &SimBeaconIo, pool: &GuestAddressPool, vmm: &RecordedVmm) -> BeaconConnKey {
     let pid = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(control) = vmm.controls.lock().first() {
@@ -158,7 +153,8 @@ async fn guest(
     })
     .await
     .expect("the allocation's VMM is created");
-    let lease = pool.lease_observation().leases.get(alloc).cloned().expect("the lease is held");
+    let lease =
+        pool.lease_observation().leases.values().next().cloned().expect("the lease is held");
     let key = BeaconConnKey { peer_cid: lease.cid(), peer_port: VsockPort::new(49_152) };
     let ready =
         format!("READY pid=1 port=8080 launch={}", lease.launch().expect("the lease was launched"));
@@ -377,7 +373,6 @@ async fn drive(seed: u64) {
     })
     .unwrap();
     declare_workload(&*state.store, &WorkloadIntent::Service(svc)).await;
-    let alloc = AllocationId::new("alloc-vm-finalize-ownership-0").unwrap();
     let target = TargetResource::new("workload/vm-finalize-ownership").unwrap();
     let workload = ReconcilerName::new("workload-lifecycle").unwrap();
     let deadline = clock.now() + Duration::from_secs(30);
@@ -391,9 +386,11 @@ async fn drive(seed: u64) {
             deadline,
             guest_owner.as_ref(),
         ),
-        guest(&beacon_io, &pool, &vmm, &alloc),
+        guest(&beacon_io, &pool, &vmm),
     );
     start.unwrap();
+    // The allocation the workload's launch was issued under, read from its row.
+    let alloc = obs.alloc_status_rows().await.unwrap()[0].alloc_id.clone();
     let control = vmm.controls.lock()[0].clone();
     assert!(vmm.inner.is_live(control.pid), "seed={seed}: live VMM control");
     assert_eq!(obs.alloc_status_rows().await.unwrap()[0].state, AllocState::Running);

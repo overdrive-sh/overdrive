@@ -522,6 +522,9 @@ struct World {
     /// Restart commits this world made (cross-checked against the intent store).
     commits: u64,
     node: Option<Node>,
+    /// Boots so far: each boot draws from entropy of its own, as a restarted process does, so a
+    /// later boot never replays an earlier boot's draws.
+    boots: std::sync::atomic::AtomicU64,
 }
 
 fn workload_id() -> WorkloadId {
@@ -561,6 +564,7 @@ impl World {
             tick_n: 0,
             commits: 0,
             node: None,
+            boots: std::sync::atomic::AtomicU64::new(0),
         };
         world.node = Some(world.boot_node().await);
         world.line(format!("boot 1; schedule={:?}", world.sched));
@@ -573,7 +577,9 @@ impl World {
         let mut runtime = ReconcilerRuntime::new(
             self.tmp.path(),
             Arc::clone(&self.views) as Arc<dyn ViewStore>,
-            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(
+                self.boots.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+            )),
         )
         .expect("reconciler runtime");
         runtime.register(workload_lifecycle()).await.expect("register workload-lifecycle");
@@ -1738,6 +1744,15 @@ async fn crash_restart_successor_abandoned(seed: u64, interruption: Interruption
     let Some(held) = w.until_entered(&park, PAST_BACKOFF).await else {
         panic!("setup: the crash restart's launch reaches the driver (seed {seed})");
     };
+    // The launch held at the driver is the one id the View issued beside the crashed allocation.
+    let issued_beside_crashed: Vec<AllocationId> =
+        w.restart_counts().into_keys().filter(|id| *id != crashed).collect();
+    let [abandoned] = issued_beside_crashed.as_slice() else {
+        panic!(
+            "setup: the crash restart issued exactly one id beside the crashed allocation (seed {seed}): {issued_beside_crashed:?}"
+        );
+    };
+    let abandoned = abandoned.clone();
     match interruption {
         Interruption::Shutdown => {
             w.runtime().supersede_all_lanes();
@@ -1756,7 +1771,6 @@ async fn crash_restart_successor_abandoned(seed: u64, interruption: Interruption
             .await;
     }
     let counts = w.restart_counts();
-    let abandoned = AllocationId::new(&format!("alloc-{WORKLOAD}-1")).expect("alloc id");
     let relaunched = w.running().await.remove(0).alloc_id;
     if counts.get(&abandoned) != Some(&1) || counts.get(&relaunched) != Some(&1) {
         w.fail(&format!(
@@ -1767,7 +1781,7 @@ async fn crash_restart_successor_abandoned(seed: u64, interruption: Interruption
         .await;
     }
     let failed = w.failed().await;
-    if failed.len() != 1 || failed[0].alloc_id.as_str() != format!("alloc-{WORKLOAD}-0") {
+    if failed.len() != 1 || failed[0].alloc_id != crashed {
         w.fail(
             "only the crashed allocation may be Failed: the abandoned launch writes no Failed row",
         )

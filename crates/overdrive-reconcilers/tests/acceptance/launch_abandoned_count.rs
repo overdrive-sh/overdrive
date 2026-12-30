@@ -45,7 +45,7 @@ use overdrive_core::aggregate::{Job, Node, Vm, WorkloadDriver, WorkloadKind};
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
-use overdrive_core::id::{AllocationId, NodeId, Region, SpiffeId, WorkloadId};
+use overdrive_core::id::{AllocationId, AllocationOrdinal, NodeId, Region, SpiffeId, WorkloadId};
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext};
 use overdrive_core::traits::GuestAttachmentObservation;
 use overdrive_core::traits::driver::Resources;
@@ -64,8 +64,31 @@ use proptest::prelude::*;
 
 const WORKLOAD: &str = "payments";
 
+/// The id of the fixture row labelled `suffix`: an input the test supplies, never an id the
+/// reconciler minted.
 fn aid(suffix: u32) -> AllocationId {
     AllocationId::new(&format!("alloc-{WORKLOAD}-{suffix}")).expect("valid allocation id")
+}
+
+/// The ordinal of the launch in `slot`: slots are oldest first, so ordinal order is launch order.
+fn ordinal_of_slot(slot: u32) -> AllocationOrdinal {
+    (slot + 1).to_string().parse().expect("a slot ordinal is in range")
+}
+
+/// `row` as the allocation the reconciler issued under `id`: the row of a launch the test fed
+/// back after an evaluation issued it.
+fn issued_as(mut row: AllocStatusRow, id: &AllocationId) -> AllocStatusRow {
+    row.alloc_id = id.clone();
+    row
+}
+
+/// The one allocation id `evaluation` issued, which is none of `earlier`: the reconciler mints a
+/// new id for each launch, and a test reads it from the action rather than spelling it.
+fn the_one_new_id(evaluation: &Evaluation, earlier: &[&AllocationId], what: &str) -> AllocationId {
+    let issued = evaluation.issued();
+    assert_eq!(issued.len(), 1, "{what}: {:?}", evaluation.actions);
+    assert!(!earlier.contains(&&issued[0]), "{what}: {} is not a new id", issued[0]);
+    issued[0].clone()
 }
 
 fn wid() -> WorkloadId {
@@ -134,7 +157,7 @@ fn base(suffix: u32, kind: WorkloadKind) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_slot(suffix),
     }
 }
 
@@ -303,7 +326,11 @@ fn evaluate(
         now_unix: instant(seconds),
         tick: seconds,
         deadline: now + Duration::from_secs(1),
-        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+        // Each evaluation is a new tick with its own nonce, as the runtime draws one per
+        // evaluation; the evaluation instant is distinct per evaluation in a chain.
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes(
+            (u128::from(seconds)).to_le_bytes(),
+        ),
     };
     let (actions, view) = WorkloadLifecycle::canonical().reconcile(&desired, &actual, view, &tick);
     Evaluation { actions, view }
@@ -328,17 +355,18 @@ fn crashed_predecessor_view(attempts: u32) -> WorkloadLifecycleView {
 fn operator_restart_after_an_abandoned_crash_restart(why: Abandon) {
     let mut rows = vec![ran(0, WorkloadKind::Service, Class::Crashed)];
     let first = evaluate(WorkloadKind::Service, &rows, &crashed_predecessor_view(0), 0, 100);
-    assert_eq!(first.issued(), vec![aid(1)], "setup: the crash is restarted as one new launch");
-    rows.push(abandoned(1, WorkloadKind::Service, why));
+    let crash_restart =
+        the_one_new_id(&first, &[&aid(0)], "setup: the crash is restarted as one new launch");
+    rows.push(issued_as(abandoned(1, WorkloadKind::Service, why), &crash_restart));
     // The operator's restart commits generation 1.
     let second = evaluate(WorkloadKind::Service, &rows, &first.view, 1, 200);
-    assert_eq!(
-        second.issued(),
-        vec![aid(2)],
-        "setup: the committed generation relaunches over the abandoned row as one new launch"
+    let replacement = the_one_new_id(
+        &second,
+        &[&aid(0), &crash_restart],
+        "setup: the committed generation relaunches over the abandoned row as one new launch",
     );
     assert_eq!(
-        second.count_of(&aid(2)),
+        second.count_of(&replacement),
         Some(0),
         "an operator restart over a crash restart that never ran must carry the count of the \
          launch that ran (0), forgiving the crash, not the abandoned launch's count"
@@ -372,20 +400,23 @@ fn relaunch_after_consecutive_abandoned_launches(
     let mut view = crashed_predecessor_view(0);
     let mut seconds = 100;
     let mut last = None;
+    let mut seen = vec![aid(0)];
     for index in 1..=abandoned_rows + 1 {
         let evaluation = evaluate(WorkloadKind::Service, &rows, &view, 0, seconds);
-        assert_eq!(
-            evaluation.issued(),
-            vec![aid(index)],
-            "setup: evaluation {index} relaunches the workload as one new launch"
+        let earlier: Vec<&AllocationId> = seen.iter().collect();
+        let id = the_one_new_id(
+            &evaluation,
+            &earlier,
+            &format!("setup: evaluation {index} relaunches the workload as one new launch"),
         );
         view = evaluation.view.clone();
         if index <= abandoned_rows {
             let why = Abandon::BOTH[(index % 2) as usize];
-            rows.push(abandoned(index, WorkloadKind::Service, why));
+            rows.push(issued_as(abandoned(index, WorkloadKind::Service, why), &id));
         }
         seconds += 100;
-        last = Some((evaluation, aid(index)));
+        seen.push(id.clone());
+        last = Some((evaluation, id));
     }
     last.expect("at least one evaluation ran")
 }
@@ -436,13 +467,13 @@ fn a_crash_restart_abandoned_at_the_ceiling_is_restarted_again() {
             "an abandoned launch at the ceiling must not exhaust the budget ({why:?}), got {:?}",
             evaluation.finalised()
         );
-        assert_eq!(
-            evaluation.issued(),
-            vec![aid(2)],
-            "the crash restart abandoned at the ceiling must be restarted again ({why:?})"
+        let relaunch = the_one_new_id(
+            &evaluation,
+            &[&aid(0), &aid(1)],
+            "the crash restart abandoned at the ceiling must be restarted again",
         );
         assert_eq!(
-            evaluation.count_of(&aid(2)),
+            evaluation.count_of(&relaunch),
             Some(RESTART_BACKOFF_CEILING),
             "the relaunch carries the failed launch's count plus one ({why:?})"
         );
@@ -459,16 +490,16 @@ fn a_crash_restart_abandoned_at_the_ceiling_is_restarted_again() {
 fn a_launch_abandoned_before_anything_ran_is_relaunched_with_count_zero() {
     for why in Abandon::BOTH {
         let first = evaluate(WorkloadKind::Service, &[], &WorkloadLifecycleView::default(), 0, 100);
-        assert_eq!(first.issued(), vec![aid(0)], "setup: the first placement issues one launch");
-        let rows = [abandoned(0, WorkloadKind::Service, why)];
+        let placed = the_one_new_id(&first, &[], "setup: the first placement issues one launch");
+        let rows = [issued_as(abandoned(0, WorkloadKind::Service, why), &placed)];
         let second = evaluate(WorkloadKind::Service, &rows, &first.view, 0, 200);
-        assert_eq!(
-            second.issued(),
-            vec![aid(1)],
-            "setup: the abandoned first launch is relaunched as one new launch"
+        let relaunch = the_one_new_id(
+            &second,
+            &[&placed],
+            "setup: the abandoned first launch is relaunched as one new launch",
         );
         assert_eq!(
-            second.count_of(&aid(1)),
+            second.count_of(&relaunch),
             Some(0),
             "a launch abandoned before anything ran must be relaunched as a fresh placement \
              carrying count 0 ({why:?})"
@@ -490,21 +521,21 @@ fn a_shutdown_abandoned_replacement_is_relaunched_as_a_generation_replacement_wi
             view.issued_generation.insert(aid(0), 0);
             // The operator's restart commits generation 1: the replacement is issued.
             let first = evaluate(WorkloadKind::Service, &rows, &view, 1, 100);
-            assert_eq!(
-                first.issued(),
-                vec![aid(1)],
-                "setup: the restart commit issues one replacement"
+            let replacement = the_one_new_id(
+                &first,
+                &[&aid(0)],
+                "setup: the restart commit issues one replacement",
             );
             // Its launch ends before it runs (node shutdown, or lost with the control plane).
-            rows.push(abandoned(1, WorkloadKind::Service, why));
+            rows.push(issued_as(abandoned(1, WorkloadKind::Service, why), &replacement));
             let second = evaluate(WorkloadKind::Service, &rows, &first.view, 1, 200);
-            assert_eq!(
-                second.issued(),
-                vec![aid(2)],
-                "setup: the abandoned replacement is relaunched as one new launch"
+            let relaunch = the_one_new_id(
+                &second,
+                &[&aid(0), &replacement],
+                "setup: the abandoned replacement is relaunched as one new launch",
             );
             assert_eq!(
-                second.count_of(&aid(2)),
+                second.count_of(&relaunch),
                 Some(stopped_count),
                 "a shutdown-abandoned replacement must be relaunched as a generation replacement \
                  carrying the stopped row's count ({stopped_count}, {why:?})"
@@ -533,10 +564,10 @@ fn a_job_whose_launch_never_ran_is_relaunched_and_not_finalised() {
              ({why:?}), got {:?}",
             evaluation.finalised()
         );
-        assert_eq!(
-            evaluation.issued(),
-            vec![aid(1)],
-            "a Job whose launch never ran must be relaunched exactly once ({why:?})"
+        the_one_new_id(
+            &evaluation,
+            &[&aid(0)],
+            "a Job whose launch never ran must be relaunched exactly once",
         );
     }
 }

@@ -790,18 +790,16 @@ impl Fixture {
         self.note(line);
     }
 
-    /// The `provision` entries at or after journal index `from` whose
-    /// allocation belongs to `workload` (`alloc-<workload>-<attempt>`).
-    fn provisions_of(&self, workload: &str, from: usize) -> Vec<(AllocationId, Ipv4Addr)> {
-        let prefix = format!("alloc-{workload}-");
+    /// The `provision` entries at or after journal index `from`. A caller passes the index
+    /// from before one workload's evaluation, so every entry after it belongs to that workload;
+    /// an allocation id is opaque and names no workload.
+    fn provisions_since(&self, from: usize) -> Vec<(AllocationId, Ipv4Addr)> {
         self.journal
             .entries()
             .into_iter()
             .skip(from)
             .filter_map(|entry| match entry {
-                Entry::Provision { alloc, address } if alloc.as_str().starts_with(&prefix) => {
-                    Some((alloc, address))
-                }
+                Entry::Provision { alloc, address } => Some((alloc, address)),
                 _ => None,
             })
             .collect()
@@ -813,7 +811,7 @@ impl Fixture {
         let from = self.journal.len();
         self.operator_deploys_service(workload).await;
         self.converge(workload).await;
-        let provisions = self.provisions_of(workload, from);
+        let provisions = self.provisions_since(from);
         let [(alloc, address)] = provisions.as_slice() else {
             self.harness_failure(&format!(
                 "the placement of {workload} did not acquire exactly one attachment: {provisions:?}"

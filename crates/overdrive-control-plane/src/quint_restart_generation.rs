@@ -57,7 +57,7 @@
 //! |---|---|
 //! | `dg` | `WorkloadLifecycle::hydrate_desired(..).generation` |
 //! | `stopped` | `WorkloadLifecycle::hydrate_desired(..).desired_to_stop` |
-//! | `minted[a]`, `ig[a]` | `ReconcilerRuntime::issued_generation_for_alloc` |
+//! | `minted[a]`, `ig[a]` | `ReconcilerRuntime::issued_generation_for_alloc`, ids enumerated through `ReconcilerRuntime::view_for_workload_lifecycle` |
 //! | `cnt[a]` | `ReconcilerRuntime::attempt_index_for_alloc - 1` |
 //! | `basisA` (the count basis, RB-13) | the newest row that is not `is_launch_abandoned`, derived from `alloc_status_rows` by the projection |
 //! | `hasRow(a)`, the row's state | `ObservationStore::alloc_status_rows` |
@@ -236,11 +236,6 @@ fn reconciler_name() -> ReconcilerName {
 
 fn node_id() -> NodeId {
     NodeId::new(NODE).expect("a valid node id")
-}
-
-/// The production allocation id of the `n`th attempt (the id form the model's attempts are keyed by).
-fn candidate(n: i64) -> AllocationId {
-    AllocationId::new(&format!("alloc-{WORKLOAD}-{n}")).expect("a valid allocation id")
 }
 
 // ----- driven-port doubles ---------------------------------------------------------
@@ -1028,12 +1023,13 @@ impl RgCore {
     /// id names yet.
     fn label_new_allocation(&mut self, a: i64) -> std::result::Result<(), Why> {
         let serve = self.serve()?;
-        let fresh: Vec<AllocationId> = (0..=NA + 2)
-            .map(candidate)
-            .filter(|alloc| {
-                serve.state.runtime.issued_generation_for_alloc(&target(), alloc).is_some()
-                    && !self.alloc_of.values().any(|known| known == alloc)
-            })
+        let fresh: Vec<AllocationId> = serve
+            .state
+            .runtime
+            .view_for_workload_lifecycle(&target())
+            .issued_generation
+            .into_keys()
+            .filter(|alloc| !self.alloc_of.values().any(|known| known == alloc))
             .collect();
         match fresh.as_slice() {
             [one] => {
@@ -1462,11 +1458,14 @@ impl RgState {
         if core.job {
             // A finished Job issues no id and writes no unlabelled row: an id in the View's issued
             // set, or an observed row, that no model allocation names is a divergence, not a skip.
-            for n in 0..=NA + 2 {
-                let issued = candidate(n);
-                if serve.state.runtime.issued_generation_for_alloc(&target(), &issued).is_some()
-                    && !core.alloc_of.values().any(|known| known == &issued)
-                {
+            for issued in serve
+                .state
+                .runtime
+                .view_for_workload_lifecycle(&target())
+                .issued_generation
+                .into_keys()
+            {
+                if !core.alloc_of.values().any(|known| known == &issued) {
                     return Err(fail(format!(
                         "the Job issued allocation id {issued}, which no model allocation names"
                     )));

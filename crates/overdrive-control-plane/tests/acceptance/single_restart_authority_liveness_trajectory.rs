@@ -79,7 +79,11 @@ fn tick_at(now_unix_secs: u64) -> TickContext {
         now_unix: UnixInstant::from_unix_duration(Duration::from_secs(now_unix_secs)),
         tick: now_unix_secs,
         deadline: now + Duration::from_secs(1),
-        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+        // One tick per evaluation, each with its own nonce: the runtime draws a nonce per
+        // evaluation, and the evaluation instants of a trajectory are distinct.
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes(
+            u128::from(now_unix_secs).to_le_bytes(),
+        ),
     }
 }
 
@@ -244,10 +248,12 @@ fn liveness_restart_loop_trajectory_exhausts_to_service_failed() {
     // ServiceLifecycle's private counter View (never carries budget).
     let sl_view = ServiceLifecycleView::default();
 
-    // Cycles 0..CEILING each restart; the CEILING-th cycle finalises.
+    // Cycles 0..CEILING each restart; the CEILING-th cycle finalises. The first allocation is a
+    // fixture; every later one is the successor the previous cycle's restart issued.
+    let mut current = allocation_id(0);
+    let mut seen = vec![current.clone()];
     for cycle in 0..=RESTART_BACKOFF_CEILING {
         let now_secs = 100 + u64::from(cycle) * 10; // advance well past the 1s backoff window
-        let current = allocation_id(cycle);
 
         // --- ServiceLifecycle: liveness threshold → StopAllocation ---
         let (sl_actions, _sl_next) = sl.reconcile(
@@ -290,7 +296,6 @@ fn liveness_restart_loop_trajectory_exhausts_to_service_failed() {
         wl_view = wl_next;
 
         if cycle < RESTART_BACKOFF_CEILING {
-            let successor = allocation_id(cycle + 1);
             let restarts: Vec<_> = wl_actions
                 .iter()
                 .filter(|a| matches!(a, Action::RestartAllocation { .. }))
@@ -300,19 +305,20 @@ fn liveness_restart_loop_trajectory_exhausts_to_service_failed() {
                 1,
                 "cycle {cycle}: below ceiling WorkloadLifecycle restarts under its single budget; got {wl_actions:?}",
             );
-            match restarts[0] {
+            let successor = match restarts[0] {
                 Action::RestartAllocation { alloc_id, spec, .. } => {
                     assert_eq!(
                         alloc_id, &current,
                         "cycle {cycle}: current accepted row is predecessor"
                     );
-                    assert_eq!(
-                        spec.alloc, successor,
+                    assert!(
+                        !seen.contains(&spec.alloc),
                         "cycle {cycle}: replacement uses fresh successor"
                     );
+                    spec.alloc.clone()
                 }
                 other => panic!("expected RestartAllocation, got {other:?}"),
-            }
+            };
             assert_eq!(
                 wl_view.restart_counts.get(&successor).copied(),
                 Some(cycle + 1),
@@ -333,6 +339,8 @@ fn liveness_restart_loop_trajectory_exhausts_to_service_failed() {
             );
             // The accepted successor becomes the current Running fixture for
             // the next cadence; the predecessor remains historical.
+            seen.push(successor.clone());
+            current = successor;
         } else {
             // Ceiling: cause-aware exhaustion terminal, NOT BackoffExhausted.
             let terminal = wl_actions.iter().find_map(|a| match a {
@@ -363,7 +371,7 @@ fn liveness_restart_loop_trajectory_exhausts_to_service_failed() {
 
     // The unified budget was drawn down entirely by liveness kills.
     assert_eq!(
-        wl_view.restart_counts.get(&allocation_id(RESTART_BACKOFF_CEILING)).copied(),
+        wl_view.restart_counts.get(&current).copied(),
         Some(RESTART_BACKOFF_CEILING),
         "the current successor carries the one workload budget at exhaustion",
     );

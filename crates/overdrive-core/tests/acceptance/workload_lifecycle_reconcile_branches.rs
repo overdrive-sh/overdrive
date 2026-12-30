@@ -199,6 +199,20 @@ fn tick_at_unix(now: Instant, now_unix: UnixInstant, tick: u64) -> TickContext {
 // the Stop branch must be SKIPPED — falling through to the Run /
 // Absent branches. Under `||` the Stop branch would fire incorrectly.
 
+/// The allocation id the single `RestartAllocation` in `actions` replaces its predecessor with:
+/// whatever the reconciler minted this tick, never spelled in a test.
+fn restart_successor(actions: &[Action]) -> AllocationId {
+    let successors: Vec<AllocationId> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::RestartAllocation { spec, .. } => Some(spec.alloc.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(successors.len(), 1, "exactly one RestartAllocation; got {actions:?}");
+    successors[0].clone()
+}
+
 #[test]
 fn stop_branch_skipped_when_stop_intent_set_but_no_job() {
     // desired_to_stop = true, job = None — the Stop branch is
@@ -945,14 +959,14 @@ fn fresh_failure_writes_seen_at_into_next_view() {
          svid-lifecycle EnqueueEvaluation \
          per ADR-0067 D5b (Service-kind restart); got {actions:?}"
     );
-    let successor = aid("alloc-payments-1");
-    match &actions[0] {
+    let successor = match &actions[0] {
         Action::RestartAllocation { alloc_id, spec, .. } => {
             assert_eq!(alloc_id.as_str(), "alloc-payments-0");
-            assert_eq!(spec.alloc, successor);
+            assert_ne!(spec.alloc, *alloc_id, "the successor is a new allocation id");
+            spec.alloc.clone()
         }
         other => panic!("expected RestartAllocation, got {other:?}"),
-    }
+    };
 
     // Restart count incremented from 0 to 1.
     assert_eq!(
@@ -1033,14 +1047,15 @@ fn subsequent_tick_within_backoff_window_emits_nothing() {
     let tick_1 = tick_at_unix(now_1, now_unix_1, 0);
 
     let r = WorkloadLifecycle::canonical();
-    let (_actions_1, next_view_1) = r.reconcile(&desired, &actual, &view_1, &tick_1);
+    let (actions_1, next_view_1) = r.reconcile(&desired, &actual, &view_1, &tick_1);
+    let successor = restart_successor(&actions_1);
 
     // The successor accepted the failed/terminated outcome and is now the
     // numeric-current candidate whose carried policy gates tick 2.
     let mut actual_2 = actual;
     actual_2.allocations = one_alloc_map(
-        "alloc-payments-1",
-        alloc_with_state("alloc-payments-1", "payments", "local", AllocState::Terminated),
+        successor.as_str(),
+        alloc_with_state(successor.as_str(), "payments", "local", AllocState::Terminated),
     );
 
     // Tick 2: advance now_unix by less than RESTART_BACKOFF_DURATION.
@@ -1061,8 +1076,8 @@ fn subsequent_tick_within_backoff_window_emits_nothing() {
     // Count NOT bumped during a gated tick — the alloc was never
     // restarted on this tick.
     assert_eq!(
-        next_view_2.restart_counts.get(&aid("alloc-payments-1")).copied(),
-        next_view_1.restart_counts.get(&aid("alloc-payments-1")).copied(),
+        next_view_2.restart_counts.get(&successor).copied(),
+        next_view_1.restart_counts.get(&successor).copied(),
         "restart count must not advance on a gated tick",
     );
 
@@ -1070,8 +1085,8 @@ fn subsequent_tick_within_backoff_window_emits_nothing() {
     // gated tick. (Advancing it on a gated tick would let failures
     // slip past the ceiling indefinitely.)
     assert_eq!(
-        next_view_2.last_failure_seen_at.get(&aid("alloc-payments-1")).copied(),
-        next_view_1.last_failure_seen_at.get(&aid("alloc-payments-1")).copied(),
+        next_view_2.last_failure_seen_at.get(&successor).copied(),
+        next_view_1.last_failure_seen_at.get(&successor).copied(),
         "last_failure_seen_at must not advance on a gated tick",
     );
 }
@@ -1137,14 +1152,15 @@ fn tick_after_backoff_elapsed_emits_restart_and_advances_seen_at() {
     let tick_1 = tick_at_unix(now_1, now_unix_1, 0);
 
     let r = WorkloadLifecycle::canonical();
-    let (_actions_1, next_view_1) = r.reconcile(&desired, &actual, &view_1, &tick_1);
+    let (actions_1, next_view_1) = r.reconcile(&desired, &actual, &view_1, &tick_1);
+    let successor = restart_successor(&actions_1);
 
     // The accepted successor, not its historical predecessor, owns the next
     // failure observation and becomes the next RestartAllocation predecessor.
     let mut actual_2 = actual;
     actual_2.allocations = one_alloc_map(
-        "alloc-payments-1",
-        alloc_with_state("alloc-payments-1", "payments", "local", AllocState::Terminated),
+        successor.as_str(),
+        alloc_with_state(successor.as_str(), "payments", "local", AllocState::Terminated),
     );
 
     // Tick 2: advance now_unix strictly past RESTART_BACKOFF_DURATION.
@@ -1161,21 +1177,23 @@ fn tick_after_backoff_elapsed_emits_restart_and_advances_seen_at() {
         3,
         "tick 2 after backoff elapsed must emit one RestartAllocation + service-lifecycle EnqueueEvaluation per GAP-9 + svid-lifecycle EnqueueEvaluation per ADR-0067 D5b (Service-kind restart); got {actions_2:?}",
     );
-    match &actions_2[0] {
+    let second_successor = match &actions_2[0] {
         Action::RestartAllocation { alloc_id, spec, kind, ordinal: _ } => {
-            assert_eq!(alloc_id, &aid("alloc-payments-1"));
-            assert_eq!(spec.alloc, aid("alloc-payments-2"));
+            assert_eq!(alloc_id, &successor);
+            assert_ne!(spec.alloc, successor, "the second successor is a new allocation id");
+            assert_ne!(spec.alloc, aid("alloc-payments-0"), "...distinct from every earlier id");
             assert_eq!(*kind, overdrive_core::aggregate::WorkloadKind::Service);
+            spec.alloc.clone()
         }
         other => panic!("expected RestartAllocation, got {other:?}"),
-    }
+    };
 
     // Count bumped by exactly 1.
-    let count_1 = next_view_1.restart_counts.get(&aid("alloc-payments-1")).copied().unwrap_or(0);
-    let count_2 = next_view_2.restart_counts.get(&aid("alloc-payments-2")).copied().unwrap_or(0);
+    let count_1 = next_view_1.restart_counts.get(&successor).copied().unwrap_or(0);
+    let count_2 = next_view_2.restart_counts.get(&second_successor).copied().unwrap_or(0);
     assert_eq!(count_2, count_1 + 1, "restart count must advance by exactly 1 on a non-gated tick");
     assert_eq!(
-        next_view_2.restart_counts.get(&aid("alloc-payments-1")).copied(),
+        next_view_2.restart_counts.get(&successor).copied(),
         Some(count_1),
         "the predecessor reservation remains immutable issued-ID history",
     );
@@ -1185,7 +1203,7 @@ fn tick_after_backoff_elapsed_emits_restart_and_advances_seen_at() {
     // records a fresh failure observation, and the deadline is
     // recomputed from it on subsequent reads.
     assert_eq!(
-        next_view_2.last_failure_seen_at.get(&aid("alloc-payments-2")).copied(),
+        next_view_2.last_failure_seen_at.get(&second_successor).copied(),
         Some(now_unix_2),
         "deadline must roll forward to new tick.now + RESTART_BACKOFF_DURATION",
     );

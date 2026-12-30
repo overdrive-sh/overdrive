@@ -298,8 +298,8 @@ fn view_with_restart_counts(observed: u64, alloc_id: &str, n: u32) -> WorkloadLi
 }
 
 /// The `issued_generation` entry recorded for `alloc_id`.
-fn issued_for(view: &WorkloadLifecycleView, alloc_id: &str) -> Option<u64> {
-    view.issued_generation.get(&aid(alloc_id)).copied()
+fn issued_for(view: &WorkloadLifecycleView, alloc_id: &AllocationId) -> Option<u64> {
+    view.issued_generation.get(alloc_id).copied()
 }
 
 fn alloc_map(rows: Vec<AllocStatusRow>) -> BTreeMap<AllocationId, AllocStatusRow> {
@@ -379,12 +379,15 @@ fn restart_allocations(actions: &[Action]) -> Vec<&Action> {
     actions.iter().filter(|a| matches!(a, Action::RestartAllocation { .. })).collect()
 }
 
-fn assert_restart_pair(action: &Action, predecessor: &str, successor: &str) {
+/// Assert `action` replaces `predecessor` with a distinct successor, and return the successor's
+/// id as the action carries it. The id is never spelled in a test: it is whatever the
+/// reconciler minted for this tick.
+fn assert_restart_pair(action: &Action, predecessor: &str) -> AllocationId {
     match action {
         Action::RestartAllocation { alloc_id, spec, .. } => {
             assert_eq!(alloc_id, &aid(predecessor));
-            assert_eq!(spec.alloc, aid(successor));
-            assert_ne!(alloc_id, &spec.alloc);
+            assert_ne!(alloc_id, &spec.alloc, "the successor is a new allocation id");
+            spec.alloc.clone()
         }
         other => panic!("expected RestartAllocation, got {other:?}"),
     }
@@ -420,11 +423,11 @@ fn s_bir_restart_stopped_places_fresh_instance_and_stamps() {
         1,
         "stopped-origin restart (R4) must replace into exactly one fresh instance; got {actions:?}",
     );
-    assert_restart_pair(restarts[0], "alloc-payments-0", "alloc-payments-1");
-    assert_eq!(next.restart_counts.get(&aid("alloc-payments-1")), Some(&0));
-    assert!(!next.last_failure_seen_at.contains_key(&aid("alloc-payments-1")));
+    let successor = assert_restart_pair(restarts[0], "alloc-payments-0");
+    assert_eq!(next.restart_counts.get(&successor), Some(&0));
+    assert!(!next.last_failure_seen_at.contains_key(&successor));
     assert_eq!(
-        issued_for(&next, "alloc-payments-1"),
+        issued_for(&next, &successor),
         Some(1),
         "the placement tick must record issued_generation = desired.generation (1) for the \
          fresh instance",
@@ -520,11 +523,11 @@ fn s_bir_restart_running_place_places_fresh_and_stamps() {
 
     let restarts = restart_allocations(&actions);
     assert_eq!(restarts.len(), 1, "R3 replaces into exactly one fresh instance; got {actions:?}");
-    assert_restart_pair(restarts[0], "alloc-coinflip-0", "alloc-coinflip-1");
-    assert_eq!(next.restart_counts.get(&aid("alloc-coinflip-1")), Some(&0));
-    assert!(!next.last_failure_seen_at.contains_key(&aid("alloc-coinflip-1")));
+    let successor = assert_restart_pair(restarts[0], "alloc-coinflip-0");
+    assert_eq!(next.restart_counts.get(&successor), Some(&0));
+    assert!(!next.last_failure_seen_at.contains_key(&successor));
     assert_eq!(
-        issued_for(&next, "alloc-coinflip-1"),
+        issued_for(&next, &successor),
         Some(1),
         "the placement tick (R3) is the only tick that records issued_generation = desired",
     );
@@ -577,11 +580,11 @@ fn s_bir_coalesce_place_one_instance_stamps_to_latest_generation() {
 
     let restarts = restart_allocations(&actions);
     assert_eq!(restarts.len(), 1, "two requests coalesce into exactly ONE replacement");
-    assert_restart_pair(restarts[0], "alloc-payments-0", "alloc-payments-1");
-    assert_eq!(next.restart_counts.get(&aid("alloc-payments-1")), Some(&0));
-    assert!(!next.last_failure_seen_at.contains_key(&aid("alloc-payments-1")));
+    let successor = assert_restart_pair(restarts[0], "alloc-payments-0");
+    assert_eq!(next.restart_counts.get(&successor), Some(&0));
+    assert!(!next.last_failure_seen_at.contains_key(&successor));
     assert_eq!(
-        issued_for(&next, "alloc-payments-1"),
+        issued_for(&next, &successor),
         Some(2),
         "stamp is observed = desired (= 2), NOT observed + 1 — the level-triggered coalesce",
     );
@@ -690,18 +693,19 @@ fn s_bir_regression_stopped_crash_restarts_not_wedged() {
         1,
         "exactly one crash-restart for the current instance; got {actions:?}"
     );
-    match restarts[0] {
-        Action::RestartAllocation { alloc_id, .. } => {
+    let successor = match restarts[0] {
+        Action::RestartAllocation { alloc_id, spec, .. } => {
             assert_eq!(
                 alloc_id.as_str(),
                 "alloc-payments-1",
                 "crash-restart targets the CURRENT (crashed) instance, not the superseded payments-0",
             );
+            spec.alloc.clone()
         }
         other => panic!("expected RestartAllocation, got {other:?}"),
-    }
+    };
     assert_eq!(
-        next.restart_counts.get(&aid("alloc-payments-2")),
+        next.restart_counts.get(&successor),
         Some(&3),
         "the crash-restart branch charges the successor attempts + 1 (2 -> 3); a generation \
          replacement would carry the count unchanged",
@@ -745,18 +749,19 @@ fn s_bir_regression_numeric_crash_restarts_numeric_max_not_lexical() {
         "the numeric-max current instance (payments-10) must be crash-restarted, NOT wedged by \
          the lexically-later payments-2/Operator row; got {actions:?}",
     );
-    match restarts[0] {
-        Action::RestartAllocation { alloc_id, .. } => {
+    let successor = match restarts[0] {
+        Action::RestartAllocation { alloc_id, spec, .. } => {
             assert_eq!(
                 alloc_id.as_str(),
                 "alloc-payments-10",
                 "current_alloc selects the NUMERIC max suffix (10), not the lexical max (2)",
             );
+            spec.alloc.clone()
         }
         other => panic!("expected RestartAllocation for payments-10, got {other:?}"),
-    }
+    };
     assert_eq!(
-        next.restart_counts.get(&aid("alloc-payments-11")),
+        next.restart_counts.get(&successor),
         Some(&3),
         "the crash-restart branch charges the successor attempts + 1 (2 -> 3)",
     );
@@ -793,18 +798,19 @@ fn s_bir_regression_running_crash_restarts_not_wedged() {
         "the crashed coinflip-1 must crash-restart, not wedge on the superseded coinflip-0/Operator; \
          got {actions:?}",
     );
-    match restarts[0] {
-        Action::RestartAllocation { alloc_id, .. } => {
+    let successor = match restarts[0] {
+        Action::RestartAllocation { alloc_id, spec, .. } => {
             assert_eq!(
                 alloc_id.as_str(),
                 "alloc-coinflip-1",
                 "crash-restart targets the current instance"
             );
+            spec.alloc.clone()
         }
         other => panic!("expected RestartAllocation, got {other:?}"),
-    }
+    };
     assert_eq!(
-        next.restart_counts.get(&aid("alloc-coinflip-2")),
+        next.restart_counts.get(&successor),
         Some(&3),
         "the crash-restart branch charges the successor attempts + 1 (2 -> 3)",
     );
@@ -888,15 +894,15 @@ fn s_roh_a_02_liveness_terminated_restarts_under_single_budget() {
         "a liveness-terminated row below ceiling is restartable — exactly one RestartAllocation; \
          got {actions:?}",
     );
-    assert_restart_pair(restarts[0], "alloc-payments-0", "alloc-payments-1");
+    let successor = assert_restart_pair(restarts[0], "alloc-payments-0");
     assert_eq!(
-        next.restart_counts.get(&aid("alloc-payments-1")).copied(),
+        next.restart_counts.get(&successor).copied(),
         Some(3),
         "the fresh successor carries the one shared workload budget increment (2 -> 3)",
     );
     assert_eq!(next.restart_counts.get(&aid("alloc-payments-0")), Some(&2));
     assert_eq!(
-        next.last_failure_seen_at.get(&aid("alloc-payments-1")),
+        next.last_failure_seen_at.get(&successor),
         Some(&UnixInstant::from_unix_duration(Duration::ZERO))
     );
     assert!(
@@ -1110,9 +1116,9 @@ fn s_roh_a_08_crash_and_liveness_share_one_budget() {
     let (crash_out, after_crash) = run(&crash_desired, &crash_actual, &view);
     let crash_restarts = restart_allocations(&crash_out);
     assert_eq!(crash_restarts.len(), 1);
-    assert_restart_pair(crash_restarts[0], "alloc-payments-0", "alloc-payments-1");
+    let crash_successor = assert_restart_pair(crash_restarts[0], "alloc-payments-0");
     assert_eq!(
-        after_crash.restart_counts.get(&aid("alloc-payments-1")).copied(),
+        after_crash.restart_counts.get(&crash_successor).copied(),
         Some(3),
         "a crash replacement carries and increments the shared budget (2 -> 3)",
     );
@@ -1126,7 +1132,7 @@ fn s_roh_a_08_crash_and_liveness_share_one_budget() {
     let (liveness_desired, liveness_actual) = states(
         "payments",
         1,
-        vec![alloc_liveness_terminated("alloc-payments-1", "payments", "local")],
+        vec![alloc_liveness_terminated(crash_successor.as_str(), "payments", "local")],
     );
     let later_tick =
         fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(10)));
@@ -1138,14 +1144,19 @@ fn s_roh_a_08_crash_and_liveness_share_one_budget() {
     );
     let liveness_restarts = restart_allocations(&liveness_out);
     assert_eq!(liveness_restarts.len(), 1);
-    assert_restart_pair(liveness_restarts[0], "alloc-payments-1", "alloc-payments-2");
+    let liveness_successor = assert_restart_pair(liveness_restarts[0], crash_successor.as_str());
+    assert_ne!(
+        liveness_successor,
+        aid("alloc-payments-0"),
+        "the second successor is distinct from every earlier allocation id",
+    );
     assert_eq!(
-        after_liveness.restart_counts.get(&aid("alloc-payments-2")).copied(),
+        after_liveness.restart_counts.get(&liveness_successor).copied(),
         Some(4),
         "a liveness replacement draws the same workload budget (3 -> 4)",
     );
     assert_eq!(after_liveness.restart_counts.get(&aid("alloc-payments-0")), Some(&2));
-    assert_eq!(after_liveness.restart_counts.get(&aid("alloc-payments-1")), Some(&3));
+    assert_eq!(after_liveness.restart_counts.get(&crash_successor), Some(&3));
 }
 
 proptest! {
@@ -1191,16 +1202,16 @@ proptest! {
              lexically-later superseded operator-stop); actions={:?}",
             actions
         );
-        if let Action::RestartAllocation { alloc_id, .. } = restarts[0] {
-            prop_assert_eq!(
-                alloc_id.as_str(),
-                current.as_str(),
-                "current_alloc selects the NUMERIC max suffix, not the lexical max",
-            );
-        }
-        let successor = format!("alloc-payments-{}", current_suffix + 1);
+        let Action::RestartAllocation { alloc_id, spec, .. } = restarts[0] else {
+            unreachable!("filtered to RestartAllocation")
+        };
         prop_assert_eq!(
-            next.restart_counts.get(&aid(&successor)).copied(),
+            alloc_id.as_str(),
+            current.as_str(),
+            "current_alloc selects the NUMERIC max suffix, not the lexical max",
+        );
+        prop_assert_eq!(
+            next.restart_counts.get(&spec.alloc).copied(),
             Some(attempts + 1),
             "the crash-restart branch charges the successor attempts + 1",
         );

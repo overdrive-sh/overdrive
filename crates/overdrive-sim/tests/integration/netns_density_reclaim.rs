@@ -77,7 +77,7 @@
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::guest_transport::GuestFlowPorts;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -261,9 +261,27 @@ impl Journal {
             .collect()
     }
 
-    /// Journal indices of every provision after `from` of an allocation other
-    /// than `except` whose id starts with `prefix`.
-    fn provisions_after(&self, from: usize, prefix: &str, except: &AllocationId) -> Vec<usize> {
+    /// The allocation of every provision at or after `from`.
+    fn provisioned_since(&self, from: usize) -> Vec<AllocationId> {
+        self.0
+            .lock()
+            .iter()
+            .skip(from)
+            .filter_map(|entry| match entry {
+                Entry::Provision { alloc, .. } => Some(alloc.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Journal indices of every provision after `from` of an allocation in
+    /// `allocs` other than `except`.
+    fn provisions_after(
+        &self,
+        from: usize,
+        allocs: &BTreeSet<AllocationId>,
+        except: &AllocationId,
+    ) -> Vec<usize> {
         self.0
             .lock()
             .iter()
@@ -271,7 +289,7 @@ impl Journal {
             .skip(from)
             .filter(|(_, entry)| {
                 matches!(entry, Entry::Provision { alloc, .. }
-                    if alloc != except && alloc.as_str().starts_with(prefix))
+                    if alloc != except && allocs.contains(alloc))
             })
             .map(|(index, _)| index)
             .collect()
@@ -445,6 +463,9 @@ struct Fixture {
     reconciler: ReconcilerName,
     tick: AtomicU64,
     notes: Mutex<Vec<String>>,
+    /// The workload each provisioned allocation belongs to, learned from the evaluation that
+    /// provisioned it; an allocation id is opaque and names no workload.
+    workloads: Mutex<BTreeMap<AllocationId, String>>,
 }
 
 impl Fixture {
@@ -548,6 +569,7 @@ impl Fixture {
             reconciler: ReconcilerName::new("workload-lifecycle").expect("reconciler name"),
             tick: AtomicU64::new(0),
             notes: Mutex::new(Vec::new()),
+            workloads: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -651,6 +673,7 @@ impl Fixture {
     async fn converge(&self, workload: &str) -> Result<(), String> {
         let n = self.tick.fetch_add(1, Ordering::SeqCst);
         let now = self.clock.now();
+        let journal_start = self.journal.len();
         let target = TargetResource::new(&format!("workload/{workload}")).expect("target");
         let outcome = Box::pin(run_convergence_tick_with_guest_network_provisioner_for_test(
             &self.state,
@@ -663,10 +686,23 @@ impl Fixture {
         ))
         .await
         .map_err(|error| format!("{error:?}"));
+        for alloc in self.journal.provisioned_since(journal_start) {
+            self.workloads.lock().entry(alloc).or_insert_with(|| workload.to_owned());
+        }
         if let Err(error) = &outcome {
             self.note(format!("evaluation of {workload} at {}: {error}", self.unix_now()));
         }
         outcome
+    }
+
+    /// The allocations the evaluations of `workload` have provisioned so far.
+    fn allocs_of(&self, workload: &str) -> BTreeSet<AllocationId> {
+        self.workloads
+            .lock()
+            .iter()
+            .filter(|(_, owner)| owner.as_str() == workload)
+            .map(|(alloc, _)| alloc.clone())
+            .collect()
     }
 
     async fn dispatch(&self, actions: Vec<Action>) -> Result<(), ShimError> {
@@ -708,11 +744,7 @@ impl Fixture {
             self.harness_failure(&format!("placement of {workload} failed: {error}"));
         }
         let alloc = self.running_alloc(workload).await;
-        if self
-            .journal
-            .provisions_after(0, &format!("alloc-{workload}-"), &placeholder())
-            .is_empty()
-        {
+        if self.journal.provisions_after(0, &self.allocs_of(workload), &placeholder()).is_empty() {
             self.harness_failure(&format!("{workload} acquired no attachment"));
         }
         alloc
@@ -904,7 +936,6 @@ async fn leftover_networks_on_every_path(seed: u64) {
         },
     ];
     let workloads = [restarted.clone(), stopped.clone(), deleted.clone()];
-    let successor_prefix = format!("alloc-{restarted}-");
 
     let started = fixture.unix_now().as_unix_duration();
     let mut released_at: Option<Duration> = None;
@@ -940,8 +971,11 @@ async fn leftover_networks_on_every_path(seed: u64) {
             // Evaluation errors are observed through the journal, not here.
             fixture.converge(workload).await.unwrap_or(());
             if *workload == restarted && leftovers[0].reclaims_from.is_none() {
-                let successors =
-                    fixture.journal.provisions_after(before, &successor_prefix, &pred_restarted);
+                let successors = fixture.journal.provisions_after(
+                    before,
+                    &fixture.allocs_of(&restarted),
+                    &pred_restarted,
+                );
                 if !successors.is_empty() {
                     // This evaluation was the restart; its one predecessor
                     // cleanup attempt ends with it.
@@ -1030,12 +1064,12 @@ fn assert_left_to_restart(
     fixture: &Fixture,
     pred: &AllocationId,
     due: UnixInstant,
-    successor_prefix: &str,
+    workload: &str,
     from: usize,
 ) {
     let torn = fixture.journal.teardowns(pred, 0);
     let retired = fixture.journal.lease_events(LEASE_RETIRED, pred);
-    let successors = fixture.journal.provisions_after(from, successor_prefix, pred);
+    let successors = fixture.journal.provisions_after(from, &fixture.allocs_of(workload), pred);
     assert!(
         torn.is_empty() && retired.is_empty() && successors.is_empty(),
         "seed={}: at the cap, {pred} whose restart is not yet due (due {due}, now {}) is left to \
@@ -1083,14 +1117,16 @@ async fn not_yet_due_restart_at_the_cap(seed: u64) {
     // not-yet-due restart), and the restart's own cleanup releases the
     // original allocation.
     let victim = format!("v57-{tag}");
-    let successor_prefix = format!("alloc-{victim}-");
     let original = fixture.place_service(&victim).await;
     fixture.crash(std::slice::from_ref(&original)).await;
     let restart_from = fixture.journal.len();
     fixture.converge(&victim).await.unwrap_or(());
     let pred = fixture.running_alloc(&victim).await;
     if pred == original
-        || fixture.journal.provisions_after(restart_from, &successor_prefix, &original).is_empty()
+        || fixture
+            .journal
+            .provisions_after(restart_from, &fixture.allocs_of(&victim), &original)
+            .is_empty()
         || !fixture.journal.teardowns(&original, restart_from).iter().any(|(_, _, ok)| *ok)
     {
         fixture.harness_failure(&format!(
@@ -1122,7 +1158,7 @@ async fn not_yet_due_restart_at_the_cap(seed: u64) {
 
     // Not yet due, at the cap: the predecessor is left to its restart.
     fixture.converge(&victim).await.unwrap_or(());
-    assert_left_to_restart(&fixture, &pred, due, &successor_prefix, phase_from);
+    assert_left_to_restart(&fixture, &pred, due, &victim, phase_from);
     loop {
         let step = Duration::from_millis(rng.gen_range(STEP_MIN_MS..=STEP_MAX_MS));
         if fixture.unix_now() + step >= due {
@@ -1130,7 +1166,7 @@ async fn not_yet_due_restart_at_the_cap(seed: u64) {
         }
         fixture.clock.tick(step);
         fixture.converge(&victim).await.unwrap_or(());
-        assert_left_to_restart(&fixture, &pred, due, &successor_prefix, phase_from);
+        assert_left_to_restart(&fixture, &pred, due, &victim, phase_from);
     }
 
     // Due at the cap: the predecessor is reclaimed first; its successor is
@@ -1160,7 +1196,8 @@ async fn not_yet_due_restart_at_the_cap(seed: u64) {
         );
         fixture.converge(&victim).await.unwrap_or(());
         let released = fixture.journal.lease_events(LEASE_RELEASED, &pred);
-        let successors = fixture.journal.provisions_after(armed_at, &successor_prefix, &pred);
+        let successors =
+            fixture.journal.provisions_after(armed_at, &fixture.allocs_of(&victim), &pred);
         if let Some(first_successor) = successors.first().copied() {
             assert!(
                 released.first().is_some_and(|release| *release < first_successor),

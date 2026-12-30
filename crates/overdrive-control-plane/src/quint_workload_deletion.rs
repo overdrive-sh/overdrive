@@ -98,7 +98,7 @@
 //! | `prog` | `ProgrammedServiceView::programmed_fingerprint`; `SimDataplane` is the named arbiter (`programmed_service_view_equivalence.rs`) |
 //!
 //! `alive`, `dirty`, `leaked`, `stray`, `redeploy`, `cbase`, `creates`, `lp`, `hp`, `hpArg`, `hv`,
-//! `supDue`, `nxt`, `down`, `faults`, `place`, `due`, `sq`, `sOld`, `rph` and `conf_step` are
+//! `supDue`, `down`, `faults`, `place`, `due`, `sq`, `sOld`, `rph` and `conf_step` are
 //! model-only and not projected. While `serve` is down its in-memory `F` and listener facts do not exist, so the two
 //! variables project absent (the spec's `CpCrash`).
 //!
@@ -1801,9 +1801,8 @@ impl WdDriver {
             )));
         }
         let alloc = fresh.remove(0);
-        // The dispatch reserved its index before the row (the spec's `nxt - 1`): the model index is
-        // the ordinal the allocation's row carries, so an index a dropped dispatch reserved
-        // without a row is skipped here exactly as production skips it.
+        // The spec issues an index as `max(floor, 1 + greatest in-scope row index)`: the model
+        // index is the ordinal the allocation's row carries, as production issues it.
         let ordinal = self
             .rows()?
             .into_iter()
@@ -3021,15 +3020,13 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
 /// hold on the spec side only.
 /// CONTRACT_SHAPE: bounded-change.
 ///
-/// The model index of an allocation is the ordinal its row carries, and production issues an
-/// ordinal one above the greatest in-scope ordinal, so an index the model reserved for a dropped
-/// dispatch (`nxt`) is reissued by production: the replay of seed 1 diverges at `row`.
+/// The model index of an allocation is the ordinal its row carries; the spec issues it by the same
+/// ordinal rule production uses (`max(floor, 1 + greatest in-scope row index)`).
 #[quint_run(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
     main = "wd_conf",
     seed = "1"
 )]
-#[should_panic(expected = "projection divergence: [run randomized] row: spec")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }

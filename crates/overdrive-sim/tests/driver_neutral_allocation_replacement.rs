@@ -190,15 +190,13 @@ async fn production_owner_replacement_survives_rejected_publication_and_reopen_f
 async fn production_owner_replacement_case(driver_type: DriverType) {
     let temp = tempfile::tempdir().expect("temporary owner-path data directory");
     let workload = format!("{}-owner-path", driver_type.as_str());
-    let predecessor = aid(&format!("alloc-{workload}-0"));
-    let rejected = aid(&format!("alloc-{workload}-1"));
-    let accepted = aid(&format!("alloc-{workload}-2"));
     let persisted = Arc::new(AtomicBool::new(false));
     let driver = Arc::new(OwnerPathDriver::new(driver_type, Arc::clone(&persisted)));
     let inner = Arc::new(SimObservationStore::single_peer(nid("local")));
     let observations = Arc::new(RejectFreshPublication {
         inner: Arc::clone(&inner),
-        successor: rejected.clone(),
+        predecessor: std::sync::OnceLock::new(),
+        rejected: Mutex::new(None),
         running_attempts: AtomicUsize::new(0),
     });
     let intent_path = temp.path().join("intent.redb");
@@ -256,12 +254,15 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
     )
     .await
     .expect("production owner publishes the initial rejected predecessor");
-    let predecessor_row = inner
-        .alloc_status_row(&predecessor)
-        .await
-        .expect("read predecessor")
-        .expect("initial StartRejected becomes an accepted Failed predecessor");
+    // The one allocation production issued for the initial placement is the predecessor.
+    let initial_rows = inner.alloc_status_rows().await.expect("read rows");
+    let [predecessor_row] = initial_rows.as_slice() else {
+        panic!("initial StartRejected becomes one accepted Failed predecessor: {initial_rows:?}");
+    };
+    let predecessor_row = predecessor_row.clone();
+    let predecessor = predecessor_row.alloc_id.clone();
     assert_eq!(predecessor_row.state, AllocState::Failed);
+    observations.predecessor.set(predecessor.clone()).expect("the predecessor is recorded once");
     let predecessor_history =
         inner.alloc_lifecycle_occurrences(&predecessor).await.expect("read predecessor history");
 
@@ -278,6 +279,13 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
     )
     .await
     .expect("rejected successor publication fully unwinds without another proposal");
+    // The successor production issued, whose Running publication the store refused.
+    let rejected = observations
+        .rejected
+        .lock()
+        .clone()
+        .expect("the successor's Running publication was refused");
+    assert_ne!(rejected, predecessor, "the successor is a new allocation id");
 
     let placeholder = ReconcilerRuntime::new(
         &temp.path().join("placeholder"),
@@ -291,10 +299,11 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
         inner: RedbViewStore::open(temp.path()).expect("reopen durable ViewStore"),
         persisted: Arc::clone(&persisted),
     };
+    // A restarted process draws from entropy of its own, never a replay of the first process's.
     let mut reopened = ReconcilerRuntime::new(
         temp.path(),
         Arc::new(reopened_view),
-        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(1)),
     )
     .expect("reopen runtime");
     reopened.register(workload_lifecycle()).await.expect("bulk-load WorkloadLifecycle");
@@ -322,10 +331,17 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
     .await
     .expect("reopened owner re-drives above the consumed rejected successor");
 
+    let starts = driver.starts.lock().clone();
+    assert_eq!(starts.len(), 3, "MISSING_CORRECTED_BEHAVIOR: three physical attempts: {starts:?}");
+    let accepted = starts[2].clone();
     assert_eq!(
-        driver.starts.lock().as_slice(),
-        &[predecessor.clone(), rejected.clone(), accepted.clone()],
+        starts,
+        [predecessor.clone(), rejected.clone(), accepted.clone()],
         "MISSING_CORRECTED_BEHAVIOR: production owners must create three distinct physical attempts"
+    );
+    assert!(
+        accepted != predecessor && accepted != rejected,
+        "the re-drive after reopen issues an id distinct from every consumed id"
     );
     assert_eq!(driver.persistence_at_start.lock().as_slice(), &[true, true, true]);
     assert!(restored_predecessor, "reopen restores the initial issued-ID reservation");
@@ -763,10 +779,32 @@ async fn accepted_failed_successor_publishes_at_fresh_key_with_zero_history() {
     assert_eq!(driver.stops.lock().as_slice(), &[predecessor]);
 }
 
+/// Refuses the `Running` publication of the first allocation other than the predecessor, and
+/// every later `Running` publication of that same allocation. The refused allocation is whichever
+/// id production issued; the test never names it.
 struct RejectFreshPublication {
     inner: Arc<SimObservationStore>,
-    successor: AllocationId,
+    predecessor: std::sync::OnceLock<AllocationId>,
+    rejected: Mutex<Option<AllocationId>>,
     running_attempts: AtomicUsize,
+}
+
+impl RejectFreshPublication {
+    /// Whether `alloc`'s `Running` publication is the one refused.
+    fn refuses(&self, alloc: &AllocationId) -> bool {
+        let Some(predecessor) = self.predecessor.get() else {
+            return false;
+        };
+        if alloc == predecessor {
+            return false;
+        }
+        let mut rejected = self.rejected.lock();
+        if let Some(refused) = rejected.as_ref() {
+            return refused == alloc;
+        }
+        *rejected = Some(alloc.clone());
+        true
+    }
 }
 
 #[async_trait]
@@ -810,7 +848,7 @@ impl ObservationStore for RejectFreshPublication {
         current: AllocStatusRow,
         source: TransitionSource,
     ) -> Result<Option<AllocLifecycleOccurrenceRow>, ObservationStoreError> {
-        if current.alloc_id == self.successor && current.state == AllocState::Running {
+        if current.state == AllocState::Running && self.refuses(&current.alloc_id) {
             self.running_attempts.fetch_add(1, Ordering::SeqCst);
             return Ok(None);
         }

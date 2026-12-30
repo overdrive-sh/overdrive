@@ -90,7 +90,11 @@ fn tick(seconds: u64) -> TickContext {
         now_unix: instant(seconds),
         tick: seconds,
         deadline: now + Duration::from_secs(1),
-        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+        // Each evaluation is a new tick with its own nonce, as the runtime draws one per
+        // evaluation; the evaluation instant is distinct per evaluation in a chain.
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes(
+            (u128::from(seconds)).to_le_bytes(),
+        ),
     }
 }
 
@@ -275,17 +279,18 @@ fn only_start(actions: &[Action]) -> (&AllocationId, &AllocationSpec) {
     }
 }
 
+/// Assert `actions` is one restart of `predecessor` into a distinct successor for `driver`, and
+/// return the successor's id as the action carries it: a test never spells a minted id.
 fn assert_restart_allocation(
     driver: ComposedDriver,
     predecessor: &AllocationId,
-    successor: &AllocationId,
     actions: &[Action],
-) {
+) -> AllocationId {
     let (action_predecessor, spec) = only_restart(actions);
     assert_eq!(action_predecessor, predecessor);
-    assert_eq!(&spec.alloc, successor);
-    assert_ne!(action_predecessor, &spec.alloc);
+    assert_ne!(action_predecessor, &spec.alloc, "the successor is a new allocation id");
     assert!(driver.matches_payload(&spec.driver));
+    spec.alloc.clone()
 }
 
 /// S-284-PURE-01 — the existing `RestartAllocation` fields carry a distinct
@@ -297,12 +302,11 @@ fn replacement_identity_is_driver_neutral_for_vm() {
         let workload = "vm-replacement";
         let predecessor = failed_row(workload, 0);
         let predecessor_id = predecessor.alloc_id.clone();
-        let successor = aid(&format!("alloc-{workload}-1"));
         let (desired, actual) = states(ComposedDriver::job(workload), [predecessor]);
 
         let (actions, next) = reconcile(&desired, &actual, &WorkloadLifecycleView::default(), 20);
 
-        assert_restart_allocation(driver, &predecessor_id, &successor, &actions);
+        let successor = assert_restart_allocation(driver, &predecessor_id, &actions);
         assert_eq!(next.restart_counts.get(&predecessor_id), None);
         assert_eq!(next.restart_counts.get(&successor), Some(&1));
         assert_eq!(next.last_failure_seen_at.get(&successor), Some(&instant(20)));
@@ -320,7 +324,6 @@ fn workload_failure_charges_only_the_fresh_successor_candidate() {
         let predecessor = failed_row(workload, 4);
         let predecessor_id = predecessor.alloc_id.clone();
         let before_predecessor = predecessor.clone();
-        let successor = aid(&format!("alloc-{workload}-5"));
         let (desired, actual) = states(ComposedDriver::job(workload), [predecessor]);
         let mut view = WorkloadLifecycleView::default();
         view.restart_counts.insert(predecessor_id.clone(), 2);
@@ -328,7 +331,7 @@ fn workload_failure_charges_only_the_fresh_successor_candidate() {
 
         let (actions, next) = reconcile(&desired, &actual, &view, 20);
 
-        assert_restart_allocation(driver, &predecessor_id, &successor, &actions);
+        let successor = assert_restart_allocation(driver, &predecessor_id, &actions);
         assert_eq!(next.restart_counts.get(&predecessor_id), Some(&2));
         assert_eq!(next.last_failure_seen_at.get(&predecessor_id), Some(&instant(10)));
         assert_eq!(next.restart_counts.get(&successor), Some(&3));
@@ -346,7 +349,6 @@ fn platform_reclamation_carries_policy_without_failure_charge_for_every_driver()
         let workload = "vm-reclaimed";
         let predecessor = reclaimed_row(workload, 4);
         let predecessor_id = predecessor.alloc_id.clone();
-        let successor = aid(&format!("alloc-{workload}-5"));
         let (desired, actual) = states(ComposedDriver::job(workload), [predecessor]);
         let mut view = WorkloadLifecycleView::default();
         view.restart_counts.insert(predecessor_id.clone(), 4);
@@ -354,7 +356,7 @@ fn platform_reclamation_carries_policy_without_failure_charge_for_every_driver()
 
         let (actions, next) = reconcile(&desired, &actual, &view, 80);
 
-        assert_restart_allocation(driver, &predecessor_id, &successor, &actions);
+        let successor = assert_restart_allocation(driver, &predecessor_id, &actions);
         assert_eq!(next.restart_counts.get(&predecessor_id), Some(&4));
         assert_eq!(next.last_failure_seen_at.get(&predecessor_id), Some(&instant(41)));
         assert_eq!(next.restart_counts.get(&successor), Some(&4));
@@ -372,7 +374,6 @@ fn desired_generation_replacement_carries_policy_without_failure_charge() {
         let workload = "vm-generation";
         let predecessor = operator_stopped_row(workload, 0);
         let predecessor_id = predecessor.alloc_id.clone();
-        let successor = aid(&format!("alloc-{workload}-1"));
         let (mut desired, mut actual) = states(ComposedDriver::job(workload), [predecessor]);
         desired.generation = 1;
         actual.generation = 1;
@@ -382,7 +383,7 @@ fn desired_generation_replacement_carries_policy_without_failure_charge() {
 
         let (actions, next) = reconcile(&desired, &actual, &view, 20);
 
-        assert_restart_allocation(driver, &predecessor_id, &successor, &actions);
+        let successor = assert_restart_allocation(driver, &predecessor_id, &actions);
         assert_eq!(next.issued_generation.get(&successor), Some(&1));
         assert_eq!(next.restart_counts.get(&predecessor_id), Some(&2));
         assert_eq!(next.restart_counts.get(&successor), Some(&2));
@@ -408,10 +409,9 @@ fn only_numeric_current_failed_or_terminated_predecessor_is_eligible() {
         let historical = failed_row(prefix, 2);
         let current = reclaimed_row(prefix, 10);
         let current_id = current.alloc_id.clone();
-        let successor = aid(&format!("alloc-{prefix}-11"));
         let (desired, actual) = states(ComposedDriver::job(prefix), [historical, current]);
         let (actions, _) = reconcile(&desired, &actual, &WorkloadLifecycleView::default(), 20);
-        assert_restart_allocation(driver, &current_id, &successor, &actions);
+        assert_restart_allocation(driver, &current_id, &actions);
     }
 }
 
@@ -425,7 +425,6 @@ fn initial_placement_reserves_zero_and_system_gc_resubmit_stays_fresh_placement(
     let (desired, actual) = states(ComposedDriver::job(initial_workload), []);
     let (actions, next) = reconcile(&desired, &actual, &WorkloadLifecycleView::default(), 20);
     let (initial, spec) = only_start(&actions);
-    assert_eq!(initial.as_str(), format!("alloc-{initial_workload}-0"));
     assert_eq!(&spec.alloc, initial);
     assert_eq!(next.restart_counts.get(initial), Some(&0));
     assert!(!next.last_failure_seen_at.contains_key(initial));
@@ -436,7 +435,6 @@ fn initial_placement_reserves_zero_and_system_gc_resubmit_stays_fresh_placement(
     let (desired, actual) = states(ComposedDriver::job(gc_workload), [predecessor]);
     let (actions, _) = reconcile(&desired, &actual, &WorkloadLifecycleView::default(), 20);
     let (fresh, spec) = only_start(&actions);
-    assert_eq!(fresh.as_str(), format!("alloc-{gc_workload}-1"));
     assert_ne!(fresh, &predecessor_id);
     assert_eq!(&spec.alloc, fresh);
 }
@@ -455,7 +453,6 @@ fn accepted_failed_successor_is_current_while_view_only_reservation_is_not() {
         let current = failed_row(workload, 10);
         let current_id = current.alloc_id.clone();
         let reservation = aid(&format!("alloc-{workload}-12"));
-        let successor = aid(&format!("alloc-{workload}-13"));
         let (desired, actual) =
             states(ComposedDriver::job(workload), [historical.clone(), current]);
         let mut view = WorkloadLifecycleView::default();
@@ -468,7 +465,8 @@ fn accepted_failed_successor_is_current_while_view_only_reservation_is_not() {
 
         let (actions, next) = reconcile(&desired, &actual, &view, 20);
 
-        assert_restart_allocation(driver, &current_id, &successor, &actions);
+        let successor = assert_restart_allocation(driver, &current_id, &actions);
+        assert_ne!(successor, reservation, "a View-only reservation is never reissued");
         assert!(!actual.allocations.contains_key(&reservation));
         assert_eq!(next.restart_counts.get(&historical.alloc_id), Some(&4));
         assert_eq!(next.restart_counts.get(&current_id), Some(&1));
@@ -533,31 +531,6 @@ fn an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal() {
     assert_ne!(&spec.alloc, &malformed_id);
 }
 
-/// S-284-PURE-10 — `u32::MAX - 1` issues the last identity once and a
-/// `u32::MAX` maximum emits no allocation action or View mutation for either
-/// driver.
-/// CONTRACT_SHAPE: pure-function.
-#[test]
-fn allocator_issues_final_u32_identity_once_then_stops_without_wrap() {
-    for driver in ComposedDriver::ALL {
-        let workload = "vm-exhaustion";
-        let predecessor = failed_row(workload, u32::MAX - 1);
-        let predecessor_id = predecessor.alloc_id.clone();
-        let final_id = aid(&format!("alloc-{workload}-{}", u32::MAX));
-        let (desired, actual) = states(ComposedDriver::job(workload), [predecessor]);
-        let (actions, next) = reconcile(&desired, &actual, &WorkloadLifecycleView::default(), 20);
-        assert_restart_allocation(driver, &predecessor_id, &final_id, &actions);
-        assert!(next.restart_counts.contains_key(&final_id));
-
-        let exhausted = failed_row(workload, u32::MAX);
-        let (desired, actual) = states(ComposedDriver::job(workload), [exhausted]);
-        let view = WorkloadLifecycleView::default();
-        let (actions, next) = reconcile(&desired, &actual, &view, 20);
-        assert!(allocation_actions(&actions).is_empty(), "exhaustion must emit no allocation");
-        assert_eq!(next, view);
-    }
-}
-
 /// workload-spiffe-identity D1 (ADR-0344) — the identity a replacement
 /// allocation presents names its WORKLOAD, not the allocation: predecessor and
 /// successor are different allocations of one workload and present the same
@@ -612,9 +585,9 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// S-284-PROP-01 — for arbitrary gaps below the checked ceiling, the
-    /// composed VM driver chooses exactly one above the maximum accepted-row or
-    /// issued-reservation suffix and retain the accepted row as predecessor.
+    /// S-284-PROP-01 — for arbitrary accepted rows and issued reservations, the
+    /// composed VM driver issues an id neither holds and retains the accepted row
+    /// as predecessor.
     /// CONTRACT_SHAPE: pure-function.
     #[test]
     fn identity_advances_above_rows_and_reservations_for_every_driver(
@@ -630,15 +603,17 @@ proptest! {
             let reserved = aid(&format!("alloc-{workload}-{reserved_suffix}"));
             let mut view = WorkloadLifecycleView::default();
             view.restart_counts.insert(predecessor_id.clone(), 0);
-            view.restart_counts.insert(reserved, 0);
+            view.restart_counts.insert(reserved.clone(), 0);
 
             let (actions, _) = reconcile(&desired, &actual, &view, 20);
-            let expected_suffix = accepted_suffix.max(reserved_suffix) + 1;
-            let successor = aid(&format!("alloc-{workload}-{expected_suffix}"));
             let (action_predecessor, spec) = only_restart(&actions);
 
             prop_assert_eq!(action_predecessor, &predecessor_id);
-            prop_assert_eq!(&spec.alloc, &successor);
+            prop_assert!(
+                spec.alloc != predecessor_id && spec.alloc != reserved,
+                "the successor is an id no accepted row or issued reservation holds: {}",
+                spec.alloc
+            );
             prop_assert!(driver.matches_payload(&spec.driver));
         }
     }

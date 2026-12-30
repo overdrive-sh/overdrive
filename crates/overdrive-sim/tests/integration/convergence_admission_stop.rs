@@ -137,6 +137,29 @@ struct ParkedStopDriver {
     release: Semaphore,
     started: Mutex<Vec<AllocationId>>,
     stop_returns: Mutex<Vec<AllocationId>>,
+    /// The workload each started allocation belongs to, read from the identity the allocation
+    /// presents (`spiffe://.../workload/<workload>`); an allocation id is opaque and names no
+    /// workload.
+    workloads: Mutex<BTreeMap<AllocationId, String>>,
+}
+
+impl ParkedStopDriver {
+    fn is_slow(&self, alloc: &AllocationId) -> bool {
+        self.workloads.lock().get(alloc).is_some_and(|workload| workload.starts_with("slow"))
+    }
+
+    /// The one allocation the Driver started for `workload`.
+    fn allocation_of(&self, workload: &str) -> AllocationId {
+        let held: Vec<AllocationId> = self
+            .workloads
+            .lock()
+            .iter()
+            .filter(|(_, name)| name.as_str() == workload)
+            .map(|(alloc, _)| alloc.clone())
+            .collect();
+        assert_eq!(held.len(), 1, "the Driver started exactly one allocation for {workload}");
+        held[0].clone()
+    }
 }
 
 #[async_trait]
@@ -154,11 +177,13 @@ impl Driver for ParkedStopDriver {
         supersession: &dyn overdrive_core::traits::LaunchSupersession,
     ) -> Result<AllocationHandle, DriverError> {
         self.started.lock().push(spec.alloc.clone());
+        let workload = spec.identity.as_str().rsplit('/').next().unwrap_or_default().to_owned();
+        self.workloads.lock().insert(spec.alloc.clone(), workload);
         self.inner.start(spec, supersession).await
     }
     async fn stop(&self, handle: &AllocationHandle) -> Result<(), DriverError> {
         self.inner.stop(handle).await?;
-        if handle.alloc.as_str().starts_with("alloc-slow") {
+        if self.is_slow(&handle.alloc) {
             self.stop_entered.send(handle.alloc.clone()).expect("entry receiver outlives the run");
             self.release.acquire().await.expect("release semaphore stays open").forget();
         }
@@ -317,6 +342,7 @@ async fn closing_admission_drains_eight_pending_stops_without_admitting_a_ninth(
         release: Semaphore::new(0),
         started: Mutex::new(Vec::new()),
         stop_returns: Mutex::new(Vec::new()),
+        workloads: Mutex::new(BTreeMap::new()),
     });
     let config_dir = directory.path().join("operator");
     let config = ServerConfig {
@@ -371,9 +397,8 @@ async fn closing_admission_drains_eight_pending_stops_without_admitting_a_ninth(
             break;
         }
     }
-    let expected_allocations: BTreeSet<_> = (0..ADMISSION_BOUND)
-        .map(|index| AllocationId::new(&format!("alloc-slow{index}-0")).unwrap())
-        .collect();
+    let expected_allocations: BTreeSet<_> =
+        (0..ADMISSION_BOUND).map(|index| driver.allocation_of(&format!("slow{index}"))).collect();
     assert_eq!(parked, expected_allocations, "seed={SEED}: all eight stops reach the Driver");
 
     // A ninth workload arrives while the eight stops are pending.
@@ -458,7 +483,7 @@ async fn closing_admission_drains_eight_pending_stops_without_admitting_a_ninth(
     let returned: BTreeSet<_> = driver.stop_returns.lock().iter().cloned().collect();
     assert_eq!(returned, expected_allocations, "seed={SEED}: every held stop returned");
     assert!(
-        driver.started.lock().iter().all(|alloc| !alloc.as_str().starts_with("alloc-independent")),
+        !driver.workloads.lock().values().any(|workload| workload == "independent"),
         "seed={SEED}: the ninth workload reached the Driver"
     );
     assert!(

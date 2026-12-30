@@ -965,15 +965,9 @@ impl Fixture {
             "seed={}: an observed recovery must not record a workload failure for {workload}",
             self.seed
         );
-        let prefix = format!("alloc-{workload}-");
-        let started: Vec<AllocationId> = self
-            .driver
-            .inner
-            .started_specs()
-            .into_iter()
-            .map(|spec| spec.alloc)
-            .filter(|started| started.as_str().starts_with(&prefix))
-            .collect();
+        // The fixture composes one workload, so every start the driver saw is its own.
+        let started: Vec<AllocationId> =
+            self.driver.inner.started_specs().into_iter().map(|spec| spec.alloc).collect();
         assert_eq!(
             started,
             vec![alloc.clone()],

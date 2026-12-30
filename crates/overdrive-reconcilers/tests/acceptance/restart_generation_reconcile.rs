@@ -67,7 +67,7 @@ use std::time::{Duration, Instant};
 
 use overdrive_core::aggregate::{Job, Node, Vm, WorkloadDriver, WorkloadKind};
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
-use overdrive_core::id::{AllocationId, NodeId, Region, WorkloadId};
+use overdrive_core::id::{AllocationId, AllocationOrdinal, NodeId, Region, WorkloadId};
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext};
 use overdrive_core::traits::GuestAttachmentObservation;
 use overdrive_core::traits::driver::Resources;
@@ -81,8 +81,22 @@ use proptest::prelude::*;
 
 const WORKLOAD: &str = "payments";
 
+/// The id of the fixture row labelled `suffix`: an input the test supplies, never an id the
+/// reconciler minted.
 fn aid(suffix: u32) -> AllocationId {
     AllocationId::new(&format!("alloc-{WORKLOAD}-{suffix}")).expect("valid allocation id")
+}
+
+/// The ordinal of the launch in `slot`: slots are oldest first, so ordinal order is launch order.
+fn ordinal_of_slot(slot: u32) -> AllocationOrdinal {
+    (slot + 1).to_string().parse().expect("a slot ordinal is in range")
+}
+
+/// `row` as the allocation the reconciler issued under `id`: the row of a launch the test fed
+/// back after an evaluation issued it.
+fn issued_as(mut row: AllocStatusRow, id: &AllocationId) -> AllocStatusRow {
+    row.alloc_id = id.clone();
+    row
 }
 
 fn wid() -> WorkloadId {
@@ -166,7 +180,7 @@ fn row(suffix: u32, kind: WorkloadKind, class: Class) -> AllocStatusRow {
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ordinal_of_slot(suffix),
     }
 }
 
@@ -223,6 +237,13 @@ impl Evaluation {
             })
             .collect()
     }
+
+    /// The one allocation id the evaluation issued, read from the action.
+    fn the_one_issued(&self) -> AllocationId {
+        let issued = self.issued();
+        assert_eq!(issued.len(), 1, "exactly one id issued: {:?}", self.actions);
+        issued[0].clone()
+    }
 }
 
 fn evaluate(
@@ -275,7 +296,11 @@ fn evaluate(
         now_unix: instant(seconds),
         tick: seconds,
         deadline: now + Duration::from_secs(1),
-        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+        // Each evaluation is a new tick with its own nonce, as the runtime draws one per
+        // evaluation; the evaluation instant is distinct per evaluation in a chain.
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes(
+            (u128::from(seconds)).to_le_bytes(),
+        ),
     };
     let (actions, view) = WorkloadLifecycle::canonical().reconcile(&desired, &actual, view, &tick);
     Evaluation { actions, view }
@@ -300,10 +325,12 @@ fn predecessor_view(attempts: u32, issued_for: u64, seen: bool) -> WorkloadLifec
 /// What the relaunch of a lost generation replacement did, in one comparable value.
 #[derive(Debug, PartialEq, Eq)]
 struct Relaunch {
-    /// Ids issued by the first evaluation.
-    first_issued: Vec<AllocationId>,
-    /// Ids issued by the second evaluation (the launch left no row).
-    second_issued: Vec<AllocationId>,
+    /// How many ids the first evaluation issued.
+    first_issued: usize,
+    /// How many ids the second evaluation issued (the launch left no row).
+    second_issued: usize,
+    /// The predecessor and both issued ids are pairwise distinct.
+    all_ids_distinct: bool,
     /// `issued_generation` of the second id.
     entry: Option<u64>,
     /// `restart_counts` of the second id.
@@ -326,15 +353,28 @@ fn relaunch_after_a_lost_launch(
     let first = evaluate(WorkloadKind::Service, &rows, &initial, generation, 100);
     // The launch of the first id ends with no row: the rows are unchanged.
     let second = evaluate(WorkloadKind::Service, &rows, &first.view, generation, 200);
-    let second_id = aid(2);
+    let first_ids = first.issued();
+    let second_ids = second.issued();
+    let (Some(first_id), Some(second_id)) = (first_ids.first(), second_ids.first()) else {
+        return Relaunch {
+            first_issued: first_ids.len(),
+            second_issued: second_ids.len(),
+            all_ids_distinct: false,
+            entry: None,
+            count: None,
+            seen: None,
+            reservation_kept: false,
+        };
+    };
     Relaunch {
-        first_issued: first.issued(),
-        second_issued: second.issued(),
-        entry: second.view.issued_generation.get(&second_id).copied(),
-        count: second.view.restart_counts.get(&second_id).copied(),
-        seen: second.view.last_failure_seen_at.get(&second_id).copied(),
-        reservation_kept: second.view.issued_generation.get(&aid(1)) == Some(&generation)
-            && second.view.restart_counts.contains_key(&aid(1)),
+        first_issued: first_ids.len(),
+        second_issued: second_ids.len(),
+        all_ids_distinct: first_id != second_id && *first_id != aid(0) && *second_id != aid(0),
+        entry: second.view.issued_generation.get(second_id).copied(),
+        count: second.view.restart_counts.get(second_id).copied(),
+        seen: second.view.last_failure_seen_at.get(second_id).copied(),
+        reservation_kept: second.view.issued_generation.get(first_id) == Some(&generation)
+            && second.view.restart_counts.contains_key(first_id),
     }
 }
 
@@ -356,8 +396,9 @@ proptest! {
         let generation = previous_generation + bumps;
         let observed = relaunch_after_a_lost_launch(class, attempts, previous_generation, generation);
         let expected = Relaunch {
-            first_issued: vec![aid(1)],
-            second_issued: vec![aid(2)],
+            first_issued: 1,
+            second_issued: 1,
+            all_ids_distinct: true,
             entry: Some(generation),
             count: Some(attempts),
             seen: (class == Class::Crashed).then(|| instant(1)),
@@ -418,7 +459,7 @@ proptest! {
         // The dispatch wrote the successor's row.
         let rows = [
             row(0, WorkloadKind::Service, predecessor),
-            row(1, WorkloadKind::Service, successor),
+            issued_as(row(1, WorkloadKind::Service, successor), &first.the_one_issued()),
         ];
         let second = evaluate(WorkloadKind::Service, &rows, &first.view, generation, 200);
         prop_assert!(
@@ -461,12 +502,12 @@ proptest! {
         let initial = predecessor_view(attempts, previous_generation, false);
         let evaluation = evaluate(WorkloadKind::Service, &rows, &initial, generation, 100);
         prop_assert_eq!(
-            evaluation.issued(),
-            vec![aid(1)],
+            evaluation.issued().len(),
+            1,
             "N bumps before the placement must coalesce into exactly one placement"
         );
         prop_assert_eq!(
-            evaluation.view.issued_generation.get(&aid(1)).copied(),
+            evaluation.view.issued_generation.get(&evaluation.the_one_issued()).copied(),
             Some(generation),
             "the one placement serves the final committed generation"
         );
@@ -485,8 +526,11 @@ proptest! {
         let predecessor = row(0, WorkloadKind::Service, Class::OperatorStopped);
         let initial = predecessor_view(attempts, previous_generation, false);
         let placed = evaluate(WorkloadKind::Service, std::slice::from_ref(&predecessor), &initial, generation, 100);
-        prop_assert_eq!(placed.issued(), vec![aid(1)], "the bumps coalesce into one placement");
-        let rows = [predecessor, row(1, WorkloadKind::Service, Class::Running)];
+        prop_assert_eq!(placed.issued().len(), 1, "the bumps coalesce into one placement");
+        let rows = [
+            predecessor,
+            issued_as(row(1, WorkloadKind::Service, Class::Running), &placed.the_one_issued()),
+        ];
         let mut view = placed.view;
         for step in 0..evaluations {
             let evaluation = evaluate(WorkloadKind::Service, &rows, &view, generation, 200 + step as u64);
@@ -522,14 +566,19 @@ proptest! {
         let first = evaluate(WorkloadKind::Service, &rows, &initial, generation, 100);
         let second = evaluate(WorkloadKind::Service, &rows, &first.view, generation, 200);
         prop_assert_eq!(
-            (first.issued(), second.issued()),
-            (vec![aid(1)], vec![aid(2)]),
+            (first.issued().len(), second.issued().len()),
+            (1, 1),
             "each evaluation with the predecessor still current issues one crash-restart successor"
+        );
+        let (first_id, second_id) = (first.the_one_issued(), second.the_one_issued());
+        prop_assert!(
+            first_id != second_id && first_id != aid(0) && second_id != aid(0),
+            "each evaluation issues a new id: {first_id} {second_id}"
         );
         prop_assert_eq!(
             (
-                first.view.restart_counts.get(&aid(1)).copied(),
-                second.view.restart_counts.get(&aid(2)).copied(),
+                first.view.restart_counts.get(&first_id).copied(),
+                second.view.restart_counts.get(&second_id).copied(),
                 second.view.restart_counts.get(&aid(0)).copied(),
             ),
             (Some(attempts + 1), Some(attempts + 1), Some(attempts)),
@@ -553,11 +602,12 @@ proptest! {
         kind in prop_oneof![Just(WorkloadKind::Service), Just(WorkloadKind::Job)],
     ) {
         let evaluation = evaluate(kind, &[], &WorkloadLifecycleView::default(), generation, 100);
-        prop_assert_eq!(evaluation.issued(), vec![aid(0)], "a first placement issues one id");
+        prop_assert_eq!(evaluation.issued().len(), 1, "a first placement issues one id");
+        let placed = evaluation.the_one_issued();
         prop_assert_eq!(
             (
-                evaluation.view.issued_generation.get(&aid(0)).copied(),
-                evaluation.view.restart_counts.get(&aid(0)).copied(),
+                evaluation.view.issued_generation.get(&placed).copied(),
+                evaluation.view.restart_counts.get(&placed).copied(),
             ),
             (Some(generation), Some(0)),
             "a first placement must record the committed generation it serves and a zero count"
@@ -687,13 +737,14 @@ proptest! {
         let rows = [row(0, WorkloadKind::Service, Class::OperatorStoppedReasonOnly)];
         let initial = predecessor_view(attempts, previous_generation, false);
         let evaluation = evaluate(WorkloadKind::Service, &rows, &initial, generation, 100);
+        let issued = evaluation.issued();
+        prop_assert_eq!(issued.len(), 1, "one replacement is issued");
         prop_assert_eq!(
             (
-                evaluation.issued(),
-                evaluation.view.issued_generation.get(&aid(1)).copied(),
-                evaluation.view.restart_counts.get(&aid(1)).copied(),
+                evaluation.view.issued_generation.get(&issued[0]).copied(),
+                evaluation.view.restart_counts.get(&issued[0]).copied(),
             ),
-            (vec![aid(1)], Some(generation), Some(attempts)),
+            (Some(generation), Some(attempts)),
             "an operator-stopped Service row with no terminal must be replaced once, uncharged, \
              for the generation"
         );

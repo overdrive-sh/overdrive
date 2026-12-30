@@ -196,7 +196,8 @@ fn drain_events(events: &[CapturedEvent]) -> Vec<&CapturedEvent> {
 }
 
 struct ExitEmissionGate {
-    alloc: AllocationId,
+    /// The workload whose allocation's exit emission this gate holds.
+    workload: String,
     entered: Notify,
     entered_flag: AtomicBool,
     release: Semaphore,
@@ -224,6 +225,43 @@ struct DelayedDriver {
     release: Semaphore,
     events: Mutex<Vec<DriverEvent>>,
     exit_emission_gates: Vec<Arc<ExitEmissionGate>>,
+    /// The workload each started allocation belongs to, read from the identity the allocation
+    /// presents (`spiffe://.../workload/<workload>`); an allocation id is opaque and names no
+    /// workload.
+    workloads: Mutex<BTreeMap<AllocationId, String>>,
+}
+
+impl DelayedDriver {
+    fn register(&self, spec: &AllocationSpec) {
+        let workload = spec.identity.as_str().rsplit('/').next().unwrap_or_default().to_owned();
+        self.workloads.lock().insert(spec.alloc.clone(), workload);
+    }
+
+    fn workload_of(&self, alloc: &AllocationId) -> Option<String> {
+        self.workloads.lock().get(alloc).cloned()
+    }
+
+    fn is_slow(&self, alloc: &AllocationId) -> bool {
+        self.workload_of(alloc).is_some_and(|workload| workload.starts_with("slow"))
+    }
+
+    /// The one allocation the Driver entered for `workload`.
+    fn allocation_of(&self, workload: &str) -> AllocationId {
+        let held: Vec<AllocationId> = self
+            .workloads
+            .lock()
+            .iter()
+            .filter(|(_, name)| name.as_str() == workload)
+            .map(|(alloc, _)| alloc.clone())
+            .collect();
+        assert_eq!(held.len(), 1, "the Driver entered exactly one allocation for {workload}");
+        held[0].clone()
+    }
+
+    /// Whether the Driver entered any allocation for `workload`.
+    fn entered_workload(&self, workload: &str) -> bool {
+        self.workloads.lock().values().any(|name| name == workload)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,8 +284,9 @@ impl Driver for DelayedDriver {
         spec: &AllocationSpec,
         supersession: &dyn overdrive_core::traits::LaunchSupersession,
     ) -> Result<AllocationHandle, DriverError> {
+        self.register(spec);
         self.events.lock().push(DriverEvent::Entered(Effect::Start, spec.alloc.clone()));
-        if self.effect == Effect::Start && spec.alloc.as_str().starts_with("alloc-slow") {
+        if self.effect == Effect::Start && self.is_slow(&spec.alloc) {
             self.entered.send(Effect::Start).unwrap();
             self.release.acquire().await.unwrap().forget();
         }
@@ -258,7 +297,7 @@ impl Driver for DelayedDriver {
     async fn stop(&self, handle: &AllocationHandle) -> Result<(), DriverError> {
         self.events.lock().push(DriverEvent::Entered(Effect::Stop, handle.alloc.clone()));
         self.inner.stop(handle).await?;
-        if self.effect == Effect::Stop && handle.alloc.as_str().starts_with("alloc-slow") {
+        if self.effect == Effect::Stop && self.is_slow(&handle.alloc) {
             self.entered.send(Effect::Stop).unwrap();
             self.release.acquire().await.unwrap().forget();
         }
@@ -276,7 +315,11 @@ impl Driver for DelayedDriver {
         self.inner.resize(handle, resources).await
     }
     async fn release_for_exit_emission(&self, handle: &AllocationHandle) {
-        if let Some(gate) = self.exit_emission_gates.iter().find(|gate| gate.alloc == handle.alloc)
+        let workload = self.workload_of(&handle.alloc);
+        if let Some(gate) = self
+            .exit_emission_gates
+            .iter()
+            .find(|gate| workload.as_deref() == Some(gate.workload.as_str()))
             && gate
                 .entered_flag
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -449,6 +492,7 @@ async fn drive(effect: Effect) {
         release: Semaphore::new(0),
         events: Mutex::new(Vec::new()),
         exit_emission_gates: Vec::new(),
+        workloads: Mutex::new(BTreeMap::new()),
     });
     let config_dir = directory.path().join("operator");
     let config = ServerConfig {
@@ -700,6 +744,7 @@ async fn capacity_case(effect: Effect, held: usize, close_admission: bool) {
         release: Semaphore::new(0),
         events: Mutex::new(Vec::new()),
         exit_emission_gates: Vec::new(),
+        workloads: Mutex::new(BTreeMap::new()),
     });
     let config_dir = directory.path().join("operator");
     let config = ServerConfig {
@@ -838,10 +883,7 @@ async fn capacity_case(effect: Effect, held: usize, close_admission: bool) {
             "seed={seed}: final shim rows"
         );
         assert!(
-            driver.events.lock().iter().all(|event| !matches!(
-                event,
-                DriverEvent::Entered(_, alloc) if alloc.as_str().starts_with("alloc-independent")
-            )),
+            !driver.entered_workload("independent"),
             "seed={seed}: ninth workload reached the Driver boundary"
         );
         assert!(
@@ -870,9 +912,8 @@ async fn capacity_case(effect: Effect, held: usize, close_admission: bool) {
         let completions = evaluation_keys(&owner_events, "convergence.evaluation.completed");
         let expected_targets: BTreeSet<_> =
             (0..held).map(|index| format!("workload/slow{index}")).collect();
-        let expected_allocations: BTreeSet<_> = (0..held)
-            .map(|index| AllocationId::new(&format!("alloc-slow{index}-0")).unwrap())
-            .collect();
+        let expected_allocations: BTreeSet<_> =
+            (0..held).map(|index| driver.allocation_of(&format!("slow{index}"))).collect();
         let admission_targets: BTreeSet<_> =
             admissions.iter().map(|(_, target, _)| target.clone()).collect();
         assert_eq!(
@@ -1280,16 +1321,14 @@ async fn convergence_exit_report_is_the_owner_snapshot_not_final_server_backlog(
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(SimClock::new());
     let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").unwrap()));
-    let first_alloc = AllocationId::new("alloc-slow-snapshot0-0").unwrap();
-    let last_alloc = AllocationId::new("alloc-slow-snapshot7-0").unwrap();
     let observer_gate = Arc::new(ExitEmissionGate {
-        alloc: first_alloc.clone(),
+        workload: "slow-snapshot0".to_owned(),
         entered: Notify::new(),
         entered_flag: AtomicBool::new(false),
         release: Semaphore::new(0),
     });
     let snapshot_gate = Arc::new(ExitEmissionGate {
-        alloc: last_alloc,
+        workload: "slow-snapshot7".to_owned(),
         entered: Notify::new(),
         entered_flag: AtomicBool::new(false),
         release: Semaphore::new(0),
@@ -1302,6 +1341,7 @@ async fn convergence_exit_report_is_the_owner_snapshot_not_final_server_backlog(
         release: Semaphore::new(0),
         events: Mutex::new(Vec::new()),
         exit_emission_gates: vec![observer_gate.clone(), snapshot_gate.clone()],
+        workloads: Mutex::new(BTreeMap::new()),
     });
     let config_dir = directory.path().join("operator");
     let config = ServerConfig {
@@ -1355,6 +1395,7 @@ async fn convergence_exit_report_is_the_owner_snapshot_not_final_server_backlog(
         );
     }
 
+    let first_alloc = driver.allocation_of("slow-snapshot0");
     driver.inner.inject_exit_after(&first_alloc, Duration::ZERO, ExitKind::CleanExit);
     let mut shutdown = tokio::spawn(server.shutdown(Duration::from_secs(1)));
     driver.release.add_permits(1);
@@ -1455,10 +1496,7 @@ async fn convergence_exit_report_is_the_owner_snapshot_not_final_server_backlog(
         "seed={seed}: post-snapshot submission must remain unexecuted"
     );
     assert!(
-        driver.events.lock().iter().all(|event| !matches!(
-            event,
-            DriverEvent::Entered(_, alloc) if alloc.as_str().starts_with("alloc-snapshot-late")
-        )),
+        !driver.entered_workload("snapshot-late"),
         "seed={seed}: post-snapshot work reached Driver"
     );
     assert!(

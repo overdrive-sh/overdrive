@@ -312,9 +312,9 @@ async fn run_trajectory() -> String {
                 panic!("workload-lifecycle trajectory returned the wrong View variant")
             };
             assert_eq!(
-                initial_view.restart_counts.get(&alloc_id("alloc-traj-job-0")),
-                Some(&0),
-                "initial placement must reserve its issued allocation ID in the returned View"
+                initial_view.restart_counts.values().collect::<Vec<_>>(),
+                [&0],
+                "initial placement must reserve its one issued allocation ID in the returned View"
             );
         }
         let rows = project_rows(&state, &wid).await;

@@ -621,17 +621,21 @@ fn workload_lifecycle_alone_decides_restart_after_liveness_stop() {
     let reconciler = WorkloadLifecycle::canonical();
     let (restart_actions, restart_view) =
         reconciler.reconcile(&desired, &actual, &WorkloadLifecycleView::default(), &tick(30));
-    let successor = AllocationId::new("alloc-service-vm-liveness-restart-1")
-        .expect("valid successor allocation id");
-    assert!(restart_actions.iter().any(|action| matches!(
-        action,
-        Action::RestartAllocation {
-            alloc_id: action_alloc_id,
-            spec,
-            kind: WorkloadKind::Service,
-            ordinal: _,
-        } if action_alloc_id == &alloc_id && spec.alloc == successor
-    )));
+    let successors: Vec<AllocationId> = restart_actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::RestartAllocation {
+                alloc_id: action_alloc_id,
+                spec,
+                kind: WorkloadKind::Service,
+                ordinal: _,
+            } if action_alloc_id == &alloc_id => Some(spec.alloc.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(successors.len(), 1, "one restart of the stopped allocation: {restart_actions:?}");
+    let successor = successors[0].clone();
+    assert_ne!(successor, alloc_id, "the successor is a new allocation id");
     assert!(!restart_actions.iter().any(|action| matches!(
         action,
         Action::StopAllocation { .. } | Action::FinalizeFailed { .. }

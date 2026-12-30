@@ -2072,13 +2072,15 @@ async fn restart_arm_admission_refusal_releases_the_predecessor_and_the_next_tic
     let first = rig.tick(1).await;
 
     assert!(is_admission_refusal(&first), "the successor is refused at the cap: {first:?}");
-    assert!(rig.row("alloc-prelaunch-service-1").await.is_none(), "no successor row");
-    assert_eq!(rig.rows().await.len(), 1, "only the predecessor's row exists");
+    assert_eq!(rig.rows().await.len(), 1, "only the predecessor's row exists: no successor row");
     assert!(!rig.has_lease(predecessor), "the predecessor's lease is released by its cleanup");
     assert_eq!(rig.teardowns_of(predecessor), 1, "the predecessor's one teardown ran");
     let view = rig.view();
+    let reserved: Vec<AllocationId> =
+        view.restart_counts.keys().filter(|id| **id != alloc(predecessor)).cloned().collect();
+    assert_eq!(reserved.len(), 1, "the refused launch reserved one id: {reserved:?}");
     assert_eq!(
-        view.restart_counts.get(&alloc("alloc-prelaunch-service-1")),
+        view.restart_counts.get(&reserved[0]),
         Some(&1),
         "the reservation carries the predecessor's count plus one"
     );
@@ -2087,13 +2089,13 @@ async fn restart_arm_admission_refusal_releases_the_predecessor_and_the_next_tic
 
     assert!(second.is_ok(), "the next evaluation reads one slot fewer and launches: {second:?}");
     let started: Vec<_> = driver.started_specs().iter().map(|s| s.alloc.clone()).collect();
-    assert_eq!(
-        started,
-        [alloc("alloc-prelaunch-service-2")],
-        "the reconciler emitted again after the release: one extra id per lost race"
+    assert_eq!(started.len(), 1, "the reconciler emitted again after the release: {started:?}");
+    assert!(
+        started[0] != alloc(predecessor) && started[0] != reserved[0],
+        "one extra id per lost race: the relaunch is neither the predecessor nor the refused id"
     );
     assert_eq!(
-        rig.view().restart_counts.get(&alloc("alloc-prelaunch-service-2")),
+        rig.view().restart_counts.get(&started[0]),
         Some(&1),
         "the relaunch is charged the same count, not twice"
     );
@@ -2209,11 +2211,23 @@ async fn a_persistent_identity_failure_is_charged_until_the_restart_ceiling_then
         "the first launch's identity failure is recorded as a row so the tick succeeds: {first:?}"
     );
     let ceiling = overdrive_reconciler_ceiling();
+    let mut seen: Vec<AllocationId> =
+        rig.rows().await.into_iter().map(|row| row.alloc_id).collect();
+    assert_eq!(seen.len(), 1, "the first launch wrote one row: {seen:?}");
     for step in 1..=ceiling {
         rig.elapse_backoff();
         let result = rig.tick(u64::from(step) + 1).await;
         assert!(result.is_ok(), "restart {step} is recorded as a row too: {result:?}");
-        let id = alloc(&format!("alloc-prelaunch-service-{step}"));
+        let fresh: Vec<AllocationId> = rig
+            .rows()
+            .await
+            .into_iter()
+            .map(|row| row.alloc_id)
+            .filter(|id| !seen.contains(id))
+            .collect();
+        assert_eq!(fresh.len(), 1, "restart {step} wrote one new row: {fresh:?}");
+        let id = fresh[0].clone();
+        seen.push(id.clone());
         let row = rig.state.obs.alloc_status_row(&id).await.expect("row").expect("a failed row");
         assert_eq!(row.state, AllocState::Failed);
         assert!(identity_issue_detail(&row).contains(CA_CAUSE));
@@ -2226,8 +2240,13 @@ async fn a_persistent_identity_failure_is_charged_until_the_restart_ceiling_then
     rig.elapse_backoff();
     let finalise = rig.tick(u64::from(ceiling) + 2).await;
     assert!(finalise.is_ok(), "the ceiling tick finalises: {finalise:?}");
-    let last =
-        rig.row(&format!("alloc-prelaunch-service-{ceiling}")).await.expect("the last failed row");
+    let last = rig
+        .state
+        .obs
+        .alloc_status_row(seen.last().expect("the launches wrote rows"))
+        .await
+        .expect("row readable")
+        .expect("the last failed row");
     assert!(backoff_exhausted(&last), "the row carries BackoffExhausted: {:?}", last.terminal);
     let rows_at_exhaustion = rig.rows().await.len();
     for tick in 0..4 {
@@ -2578,28 +2597,31 @@ async fn a_launch_that_won_its_boot_race_before_the_stop_signal_is_stopped_as_an
     let driver = Arc::new(SimDriver::new(DriverType::Vm));
     let rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
     rig.put_service().await;
-    let id = "alloc-prelaunch-service-0";
     let park = driver.park_next_start(true);
     assert!(
         rig.exec.begin_recovery(SharedGuestNetworkComponent::LegF),
         "precondition: the EXEC gate recovers, so the launch's activation waits after its Running row"
     );
 
-    let (tick_result, ()) = tokio::time::timeout(Duration::from_secs(30), async {
+    let (tick_result, id) = tokio::time::timeout(Duration::from_secs(30), async {
         tokio::join!(rig.tick(1), async {
             park.entered().await;
             park.release();
-            let mut running = false;
+            let mut running = None;
             for _ in 0..RACE_POLLS {
-                if rig.row(id).await.is_some_and(|row| row.state == AllocState::Running) {
-                    running = true;
+                running = rig
+                    .rows()
+                    .await
+                    .into_iter()
+                    .find(|row| row.state == AllocState::Running)
+                    .map(|row| row.alloc_id);
+                if running.is_some() {
                     break;
                 }
                 tokio::time::sleep(RACE_POLL).await;
             }
-            assert!(
-                running,
-                "precondition: the launch won its boot race and wrote its Running row while the evaluation is open"
+            let id = running.expect(
+                "precondition: the launch won its boot race and wrote its Running row while the evaluation is open",
             );
             rig.state.runtime.supersede_lane(&target());
             tokio::time::sleep(RACE_POLL).await;
@@ -2607,6 +2629,7 @@ async fn a_launch_that_won_its_boot_race_before_the_stop_signal_is_stopped_as_an
                 rig.exec.complete_attempt(BTreeSet::new()),
                 "the recovering gate reopens so the launch's activation completes"
             );
+            id
         })
     })
     .await
@@ -2622,7 +2645,7 @@ async fn a_launch_that_won_its_boot_race_before_the_stop_signal_is_stopped_as_an
     );
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1, "one row, the launch's own: {rows:?}");
-    assert_eq!(rows[0].alloc_id, alloc(id));
+    assert_eq!(rows[0].alloc_id, id);
     assert_eq!(rows[0].state, AllocState::Running, "the allocation stays Running");
     assert!(
         !rig.event_names().contains(&"launch.superseded"),
@@ -2634,22 +2657,26 @@ async fn a_launch_that_won_its_boot_race_before_the_stop_signal_is_stopped_as_an
         "no charge: {:?}",
         rig.view().restart_counts
     );
-    assert!(rig.has_lease(id), "the running allocation holds its lease");
+    assert!(rig.has_lease(id.as_str()), "the running allocation holds its lease");
     assert_eq!(driver.started_specs().len(), 1, "one launch");
     assert!(driver.stop_calls().is_empty(), "nothing stopped yet");
 
     let stopped = rig
         .dispatch(Action::StopAllocation {
-            alloc_id: alloc(id),
+            alloc_id: id.clone(),
             terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
         })
         .await;
 
     assert!(stopped.is_ok(), "the stop of a running allocation succeeds: {stopped:?}");
-    let row = rig.row(id).await.expect("the stopped row");
+    let row = rig.row(id.as_str()).await.expect("the stopped row");
     assert_eq!(row.state, AllocState::Terminated, "an ordinary stop of a running allocation");
     assert_eq!(row.terminal, Some(TerminalCondition::Stopped { by: StoppedBy::Operator }));
-    assert_eq!(driver.stop_calls(), [alloc(id)], "the driver stops the running allocation once");
-    assert!(!rig.has_lease(id), "no stuck lease after the stop");
+    assert_eq!(
+        driver.stop_calls(),
+        std::slice::from_ref(&id),
+        "the driver stops the running allocation once"
+    );
+    assert!(!rig.has_lease(id.as_str()), "no stuck lease after the stop");
     assert_eq!(rig.rows().await.len(), 1, "the stop adds no row");
 }

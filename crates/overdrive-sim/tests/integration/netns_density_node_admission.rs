@@ -364,6 +364,9 @@ struct LedgerState {
     overlap_peak: Option<(usize, AllocationId)>,
     window_peak: Option<usize>,
     window_acquired: Vec<AllocationId>,
+    /// Journal entries before this index have had their allocation checked for a registered
+    /// workload.
+    attribution_checked: usize,
 }
 
 impl LedgerState {
@@ -528,6 +531,25 @@ impl LeaseLedger {
         for alloc in refused {
             state.workloads.entry(alloc).or_insert_with(|| workload.to_owned());
         }
+    }
+
+    /// Whether a journal entry not yet checked names an allocation with no registered workload.
+    /// Advances the checked mark, so each entry is examined once over the run.
+    fn has_unattributed_events(&self) -> bool {
+        let mut state = self.state.lock();
+        let from = state.attribution_checked;
+        let unattributed = state.journal.get(from..).unwrap_or_default().iter().any(|event| {
+            let alloc = match event {
+                LeaseEvent::Provision { alloc, .. }
+                | LeaseEvent::Retired { alloc }
+                | LeaseEvent::Released { alloc, .. } => Some(alloc),
+                LeaseEvent::Refused { alloc, .. } => alloc.as_ref(),
+                LeaseEvent::Malformed { .. } => None,
+            };
+            alloc.is_some_and(|alloc| !state.workloads.contains_key(alloc))
+        });
+        state.attribution_checked = state.journal.len();
+        unattributed
     }
 
     fn workloads(&self) -> BTreeMap<AllocationId, String> {
@@ -1235,9 +1257,12 @@ impl SimNode {
         .await
         .map_err(|error| format!("{error:?}"));
         // An allocation refused before it was provisioned still leaves its row,
-        // which names its workload.
-        for (alloc, row) in self.rows().await {
-            self.owner.register_workload(&alloc, row.workload_id.as_str());
+        // which names its workload. The rows are read only when the journal names an
+        // allocation no dispatch registered, so the dispatch loop does not rescan every row.
+        if self.owner.has_unattributed_events() {
+            for (alloc, row) in self.rows().await {
+                self.owner.register_workload(&alloc, row.workload_id.as_str());
+            }
         }
         self.owner.attribute_refusals(journal_start, workload);
         outcome
