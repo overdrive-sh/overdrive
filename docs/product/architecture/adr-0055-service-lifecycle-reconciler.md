@@ -821,8 +821,7 @@ without a real use case.
   maps and three sets explicitly; this entry is the ADR-side
   reconciliation with it.
 - 2026-10-13 — **Amendment** — decision changed by ADR-0191 (#295,
-  PROBE-RUN-COUNT with D-1, approved by user 2026-10-13; not yet
-  implemented): the probe thresholds are applied to the probe row's
+  PROBE-RUN-COUNT with D-1, approved by user 2026-10-13; implemented): the probe thresholds are applied to the probe row's
   producer-recorded `same_status_runs` at read time, the four counter maps
   leave the View, `liveness_last_acted_run` joins it, a failed liveness stop
   is retried on the next row still past the threshold, and a missing row no
@@ -830,11 +829,4 @@ without a real use case.
   retained as the 2026-05-24 record.
 - 2026-12-30 — **Amendment** — decision changed in part by ADR-0438
   (`restart-history-across-replacement`, D12; accepted 2026-12-30, not yet
-  implemented): `liveness_last_acted_run` and `startup_last_acted_run` are
-  deleted. The View instead carries `probe_kill_emissions`, one retry-memory
-  entry per allocation naming the cause (liveness or startup). A probe-kill
-  `StopAllocation` is planned in every evaluation in which the allocation is
-  observed owed it, its first emission is immediate, and a re-emission of
-  the same cause waits the teardown backoff recomputed from the entry's
-  emission count and last emission instant; a newer probe row does not
-  reset it; the entry is dropped when the stop is no longer planned.
+  implemented).
