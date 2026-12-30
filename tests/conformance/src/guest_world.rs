@@ -94,6 +94,10 @@ pub struct BootOptions {
     pub adapters: Option<AdapterAdjust>,
 }
 
+/// A seeding of the data directory before the first boot of one world.
+pub type DataDirSeed =
+    Arc<dyn Fn(PathBuf) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
+
 /// An adjustment applied to the host adapters at every boot of one world.
 pub type AdapterAdjust = Arc<dyn Fn(NodeAdapters) -> NodeAdapters + Send + Sync>;
 
@@ -120,6 +124,13 @@ impl GuestWorld {
     /// As [`Self::boot`], with `options` applied to the node file and the
     /// adapters.
     pub async fn boot_with(options: BootOptions) -> Self {
+        Self::boot_seeded(options, None).await
+    }
+
+    /// As [`Self::boot_with`], with `seed` run once over the fresh data directory before the first
+    /// server start (a reboot does not run it again). A fixture that must seed persisted state the
+    /// production server then adopts (an external identity under the persisted CA) uses it.
+    pub async fn boot_seeded(options: BootOptions, seed: Option<DataDirSeed>) -> Self {
         assert!(
             tokio::runtime::Handle::current().runtime_flavor()
                 != tokio::runtime::RuntimeFlavor::CurrentThread,
@@ -165,6 +176,9 @@ impl GuestWorld {
             &clone_staging_dir(&data_dir),
             &clone_index_dir(&data_dir),
         ]);
+        if let Some(seed) = seed {
+            seed(data_dir.clone()).await;
+        }
         let adjust = options.adapters;
         let handle =
             start_server(&data_dir, &config_dir, node_file.as_deref(), adjust.clone()).await;

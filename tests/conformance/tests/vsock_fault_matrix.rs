@@ -14,7 +14,7 @@
 //!
 //! | Fault (stimulus) | Contract (oracle) |
 //! |---|---|
-//! | `serve` dies (the killed mode of the serve lifetime port; every descriptor of the owner released, as at a `SIGKILL`) | the context's release aborts every host pair: the remote peer's first terminal event is a reset, never EOF; the guest application's is a reset too (0x3 with a direction open, R5-10); the VMM survives the death; the next boot ends it before its first placement and places the Job again on the reclaimed CID (NO-SURVIVE, R5-55 (d)) |
+//! | `serve` dies (`ServerHandle::kill_for_test`: every descriptor of the owner released, as at a `SIGKILL`) | the context's release aborts every host pair: the remote peer's first terminal event is a reset, never EOF; the guest application's is a reset too (0x3 with a direction open, R5-10); the VMM survives the death; the next boot ends it before its first placement and places the Job again on the reclaimed CID (NO-SURVIVE, R5-55 (d)) |
 //! | the guest kernel crashes (`/proc/sysrq-trigger`, `panic=1`) | the guest reset ends the VMM (RESET-EXIT); the device release resets the remote peer; the Service allocation fails `WorkloadCrashedImmediately` and its successor proves the restart was charged (R5-56, RESTART-SSOT) |
 //! | the VMM is killed by the host (`SIGKILL`) | the device release resets the remote peer, never EOF; the allocation fails as a crash |
 //! | the far reader stops for 10 s | the sender blocks (its written count is observed to plateau within a bound, then stays flat for the 10 s stall), nothing is lost or reordered, and the flow resumes in order when the reader reads again (R5-62) |
@@ -42,12 +42,16 @@
 //!   "Loss") plus the in-guest session cells on the guest-kit lane.
 //!
 //! Bounds: one VM per case (two across a restart), each fault observed within
-//! its named bound; every case stops its workload and shuts `serve` down; the
-//! `TeardownBound` kills what a failed case left. Lane:
-//! `integration-tests,kvm-tests`, `cargo xtask metal run --`; module in
-//! `host-kernel-shared`. Pending DELIVER step 14-02.
+//! its named bound; every case stops its workload and shuts the server down.
+//! Each case runs in a guest of its own (`cargo xtask metal run --`).
 
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+#![cfg(feature = "integration-tests")]
+#![allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::unwrap_used,
+    reason = "a guest case fails fast with a named precondition, like an integration test"
+)]
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
 
 use std::time::Duration;
@@ -60,12 +64,11 @@ use overdrive_testing::guest_app::{
     flood_written_in_console, subcommand, terminal_event_in_console,
 };
 use overdrive_testing::overdrive_test;
-use serial_test::serial;
 
 use overdrive_testing::vmm_process::{process_alive, vsock_cid, wait_process_gone};
 
-use super::vsock_support::{
-    Lane, TeardownBound, alloc_of, arg, console_of, hypervisor_of, wait_console,
+use overdrive_system_conformance::guest_lane::{
+    GuestLane, alloc_of, arg, console_of, hypervisor_of, wait_console,
 };
 
 /// How long a fault's effect may take to reach every far end.
@@ -118,7 +121,7 @@ enum HoldWorkload {
 /// Deploys a `hold` workload tagged `tag` (with `extra` arguments) and waits
 /// until its flow moves bytes both ways; returns its id and allocation.
 async fn hold_flowing(
-    lane: &Lane,
+    lane: &GuestLane,
     peer: &RemotePeer,
     tag: &str,
     extra: &[&str],
@@ -168,18 +171,21 @@ const fn crashed(reason: Option<&TransitionReason>) -> bool {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn the_serve_owners_death_resets_every_far_end_and_the_next_boot_reclaims_the_vm() {
-    let _bound = TeardownBound::arm();
     let peer =
         RemotePeer::start("vsock-fm-owner", 1).expect("precondition: the remote peer starts");
-    let mut lane = Lane::boot("vsock-fm-owner").await;
+    let mut lane = GuestLane::boot("vsock-fm-owner").await;
     let tag = "fm-owner";
     let (id, alloc) = hold_flowing(&lane, &peer, tag, &[], HoldWorkload::Job).await;
     let (vmm_pid, argv) = hypervisor_of(&alloc).expect("the VM's VMM runs");
     let cid = vsock_cid(&argv);
 
-    lane.kill_serve().await;
+    let residue = lane.world_mut().kill().await;
+    assert!(
+        residue.gateway.is_none(),
+        "the gateway is disabled on this node, so the killed server reports no gateway stage: \
+         {residue:?}",
+    );
 
     assert_eq!(peer_terminal(&peer, tag), TerminalEvent::Reset, "the remote peer reads a reset");
     let console = wait_console(&alloc, FAR_END_BOUND, |c| terminal_event_in_console(c).is_some())
@@ -192,7 +198,7 @@ async fn the_serve_owners_death_resets_every_far_end_and_the_next_boot_reclaims_
     );
     assert!(process_alive(vmm_pid), "the VM outlives the owner's death until the next boot");
 
-    lane.reboot_serve().await;
+    lane.world_mut().reboot().await;
 
     assert!(
         wait_process_gone(vmm_pid, Duration::from_secs(5)).await,
@@ -228,12 +234,10 @@ async fn the_serve_owners_death_resets_every_far_end_and_the_next_boot_reclaims_
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn a_guest_reset_ends_the_vmm_and_resets_every_far_end() {
-    let _bound = TeardownBound::arm();
     let peer =
         RemotePeer::start("vsock-fm-reset", 2).expect("precondition: the remote peer starts");
-    let lane = Lane::boot("vsock-fm-reset").await;
+    let lane = GuestLane::boot("vsock-fm-reset").await;
     let tag = "fm-reset";
     let (id, alloc) =
         hold_flowing(&lane, &peer, tag, &["crash-after=1048576"], HoldWorkload::RestartingService)
@@ -269,11 +273,9 @@ async fn a_guest_reset_ends_the_vmm_and_resets_every_far_end() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn a_killed_vmm_resets_the_far_end_of_its_flow() {
-    let _bound = TeardownBound::arm();
     let peer = RemotePeer::start("vsock-fm-kill", 3).expect("precondition: the remote peer starts");
-    let lane = Lane::boot("vsock-fm-kill").await;
+    let lane = GuestLane::boot("vsock-fm-kill").await;
     let tag = "fm-kill";
     let (id, alloc) = hold_flowing(&lane, &peer, tag, &[], HoldWorkload::Job).await;
     let (vmm_pid, _) = hypervisor_of(&alloc).expect("the VM's VMM runs");
@@ -311,13 +313,11 @@ async fn a_killed_vmm_resets_the_far_end_of_its_flow() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn a_far_reader_that_stops_blocks_the_sender_and_the_flow_resumes_in_order() {
-    let _bound = TeardownBound::arm();
     let peer =
         RemotePeer::start("vsock-fm-stall", 4).expect("precondition: the remote peer starts");
     peer.stall_floods(true);
-    let lane = Lane::boot("vsock-fm-stall").await;
+    let lane = GuestLane::boot("vsock-fm-stall").await;
     let tag = "fm-stall";
     let id = lane.deploy_job(tag, &[subcommand::FLOOD, &arg(peer.tcp_addr()), tag]).await;
     let alloc = lane.running_alloc(&id, RUNNING_BOUND).await;
@@ -360,12 +360,10 @@ async fn a_far_reader_that_stops_blocks_the_sender_and_the_flow_resumes_in_order
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn closed_udp_sockets_release_their_slots_before_and_after_pairing() {
-    let _bound = TeardownBound::arm();
     let peer =
         RemotePeer::start("vsock-fm-churn", 5).expect("precondition: the remote peer starts");
-    let lane = Lane::boot("vsock-fm-churn").await;
+    let lane = GuestLane::boot("vsock-fm-churn").await;
     let tag = "fm-churn";
     let id =
         lane.deploy_job(tag, &[subcommand::UDP_CHURN, &arg(peer.udp_addr()), "1100", tag]).await;

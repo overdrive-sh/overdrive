@@ -32,10 +32,20 @@
 
 pub mod gateway;
 pub mod guest_lane;
+pub mod guest_stack;
 pub mod guest_world;
 pub mod route_reference;
 pub mod vm_job;
 pub mod vm_lifecycle;
+pub mod wire_capture;
+
+// The lib test binary holds no guest test: its `#[cfg(test)]` modules (the wire-capture
+// decoder and the guest-stack harness) are pure and run on the host.
+#[cfg(test)]
+use overdrive_testing::overdrive_test_default;
+
+#[cfg(test)]
+overdrive_test_default!(host_pure);
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;

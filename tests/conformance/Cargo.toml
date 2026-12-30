@@ -19,6 +19,8 @@ async-trait.workspace = true
 base64.workspace = true
 bytes.workspace = true
 futures.workspace = true
+# AF_PACKET constants and the host-side VMM kill of the guest-stack and vsock cases.
+libc.workspace = true
 # `fs` (F_GETPIPE_SZ) and `resource` (RLIMIT_NOFILE) serve the gateway
 # descriptor/memory observations, `signal` delivers the host-side VMM kill;
 # `user` is the root check.
@@ -31,6 +33,8 @@ overdrive-gateway = { path = "../../crates/overdrive-gateway" }
 # Production host bindings the CLI's `serve` composes (real cgroupfs).
 overdrive-host = { path = "../../crates/overdrive-host" }
 overdrive-sim = { path = "../../crates/overdrive-sim" }
+# The observation store the pre-change describe contract is reconstructed from.
+overdrive-store-local = { path = "../../crates/overdrive-store-local" }
 # The server composition's required `vm_cgroups: CgroupManager` argument
 # (GH #295, D-295-R14) names the worker's cgroup manager.
 overdrive-worker = { path = "../../crates/overdrive-worker" }
@@ -41,6 +45,7 @@ overdrive-testing.workspace = true
 # The test trust anchor and the Public Certified Key minted per composition.
 rcgen.workspace = true
 reqwest.workspace = true
+rustls-pemfile.workspace = true
 # The external public TLS client: TLS 1.3 over a real socket, system trust is
 # never used.
 rustls = { workspace = true, features = ["std"] }
@@ -50,6 +55,12 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# The remote identity the moved mesh-egress peer verifies (SPIFFE id in the leaf).
+x509-parser.workspace = true
+
+[dev-dependencies]
+# The decoder's `every_d7_decoder_and_oracle_error_fails_closed` property.
+proptest.workspace = true
 
 [lints]
 workspace = true

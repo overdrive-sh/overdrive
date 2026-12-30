@@ -484,20 +484,6 @@ test-group = 'host-kernel-shared'
 # not scope creep (same lesson as the NXDOMAIN module's earlier omission).
 # Matched BY-MODULE (`test(dns_responder_bind)`), rename-proof.
 
-# guest-stack-transparent-mtls-intercept (GH #222) — `overdrive-cli`'s
-# guest_stack_mtls_egress.rs → `host-kernel-shared`, by MODULE (rename-proof).
-# TWO reasons: every S-GTI
-# scenario (once DELIVER realises the bodies) boots a full production
-# `run_server` against the shared real host cgroupfs AND, on the mTLS-composed
-# boot, composes a real `EbpfDataplane`/mTLS surface on the node-global
-# `overdrive-mtls` nft table + the FIXED shared ifaces — neither of which
-# `serial_test`'s in-process `#[serial(cgroup)]` can serialise across nextest's
-# per-test processes. Membership declared now (DISTILL scaffolds) so the group
-# is in place the moment DELIVER lands the real deploy-driven bodies.
-[[profile.default.overrides]]
-filter = 'package(overdrive-cli) & binary(integration) & test(guest_stack_mtls_egress)'
-test-group = 'host-kernel-shared'
-
 # S-GTI-06 proves both arms of post-reclamation re-enrolment with ADR-0104's
 # fresh StartAllocation traffic across two independent same-data-dir boot
 # boundaries: one successful reinstall and one deliberately failed reinstall,
@@ -716,18 +702,28 @@ filter = 'package(overdrive-init) & binary(integration)'
 slow-timeout = { period = "60s", terminate-after = 5 }
 test-group = 'host-kernel-shared'
 
-# The vsock native-metal lanes of `overdrive-cli` (covered by the CLI
-# whole-binary group entry above): a fault-matrix cell boots `serve`, a
-# baseline VM, injects a fault and waits for the next boot's re-placement
-# (five periods); a density cell boots 64 VMs and reboots `serve` over them
-# (twenty periods).
+# The vsock and guest-stack conformance binaries: each test boots the production server in a guest
+# of its own. Bounds come from the tests' own named bounds (periods of 60 s):
+#   vsock_fault_matrix: boot to Running 120 s, a far end within 15 s, the next boot's re-placement
+#       120 s, the 1,100-socket churn 180 s, the 10 s stall and its 60 s plateau: 6 periods.
+#   vsock_density (3 VMs): Running 120 s, every flow 120 s, a reboot's re-placement 120 s: 7.
+#   vsock_walking_skeleton: two Services (120 s each), probes 30 s + 40 s + 45 s, stop 30 s: 11.
+#   guest_stack_mtls_egress: a guest boot and a toolchain build per test: 10.
 [[profile.default.overrides]]
-filter = 'package(overdrive-cli) & binary(integration) & test(/vsock_fault_matrix::/)'
-slow-timeout = { period = "60s", terminate-after = 5 }
+filter = 'package(overdrive-system-conformance) & binary(vsock_fault_matrix)'
+slow-timeout = { period = "60s", terminate-after = 6 }
 
 [[profile.default.overrides]]
-filter = 'package(overdrive-cli) & binary(integration) & test(/vsock_density::/)'
-slow-timeout = { period = "60s", terminate-after = 20 }
+filter = 'package(overdrive-system-conformance) & binary(vsock_density)'
+slow-timeout = { period = "60s", terminate-after = 7 }
+
+[[profile.default.overrides]]
+filter = 'package(overdrive-system-conformance) & binary(vsock_walking_skeleton)'
+slow-timeout = { period = "60s", terminate-after = 11 }
+
+[[profile.default.overrides]]
+filter = 'package(overdrive-system-conformance) & binary(guest_stack_mtls_egress)'
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 # GH #295 S-ND295-40: `overdrive-host`'s integration binary
 # (`vmm_tap_queue_errors.rs`, `kvm-tests`) creates real persistent TAPs and

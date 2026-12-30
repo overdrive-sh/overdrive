@@ -15,10 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use overdrive_cli::commands::serve::ServeHandle;
-use overdrive_cli::commands::serve_lifetime::{
-    ServeExit, ServeLifetime, ServeSignal, ServeSignals,
-};
+use overdrive_cli::commands::serve_lifetime::{ServeSignal, ServeSignals};
 use overdrive_core::traits::clock::Clock;
 use overdrive_sim::adapters::clock::SimClock;
 use tokio::sync::{Notify, mpsc};
@@ -124,16 +121,5 @@ impl Clock for RecordingClock {
         self.armed.lock().expect("armed-sleep log").push(duration);
         self.notify.notify_waiters();
         self.sim.sleep(duration).await;
-    }
-}
-
-/// Abandon a serve owner through the lifetime port's killed mode — the single
-/// in-process process-loss mechanism — and report anything but `Killed`.
-pub(super) async fn kill_serve_owner(handle: ServeHandle) -> Result<(), String> {
-    let (signals, driver) = driven_signals();
-    driver.deliver(ServeSignal::Kill);
-    match ServeLifetime::new(signals, Arc::new(RecordingClock::new())).run(handle).await {
-        Ok(ServeExit::Killed) => Ok(()),
-        other => Err(format!("killed mode returned {other:?}")),
     }
 }

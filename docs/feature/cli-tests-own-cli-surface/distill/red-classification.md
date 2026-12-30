@@ -370,3 +370,23 @@ Native Metal (`substrate=native`).
 - F3 (acknowledgement). `deploy_vm_job_sized` submits through `PublicApi::submit_workload`, which asserts `workload_id` and the outcome. Proof the check is live: the expected id was temporarily changed to `{id}-x` and `sub_core_cpu_250_yields_one_guest_online_cpu_and_reaches_running` failed on `left: "vm-cpu-250"`, `right: "vm-cpu-250-x"`, run `76a928e590ee49df4473984b`. Reverted.
 - F1 (volume startup probes). The volume journeys now send the production parser's default startup probes. GREEN: run `ce9f1c2b665613026c352a3a`, `22 tests run: 22 passed` across `vm_boot_failure_vocabulary`, `vm_resources_sizing` and `volume_survives` (an earlier run on the same tree before a clippy-only edit, `e038c08e4a0dfb72628804e5`, also 22 passed). Control-plane pair: `2ca75a09b16658767b4fd166`, 6 passed.
 - Gates on the final tree: clippy `-D warnings` on overdrive-cli, overdrive-control-plane and overdrive-testing with `integration-tests,kvm-tests` (`d045fbd49e5d187bbb32b1a7`) and on overdrive-system-conformance with `integration-tests` (`8e148e8edcdac4eea1d8cf53`); `placement-lint` (`1e96f0543a6d714d75759f73`) and `conformance-lint` (`5b0acb291eebe203e0fc5a06`) exit 0.
+
+
+## DELIVER: step 08-01 (vsock_fault_matrix, vsock_density, vsock_walking_skeleton, guest_stack_mtls_egress, CP real-nft)
+
+Native Metal (`substrate=native`). The 17 baseline rows resolve as: `vsock_fault_matrix` (5), `vsock_density` (2, now 3 VMs under `nested`, `ATTACHMENTS >= 3` guarded) and `vsock_walking_skeleton` (1) to `tests/conformance/tests/`; `guest_stack_mtls_egress` to 3 conformance tests, 4 decoder tests in `tests/conformance/src/wire_capture.rs`, 1 harness test in `src/guest_stack.rs`, 1 dropped (D28), with D24 dropping only the frozen render comparison; the server halves of `serve_lifetime_fail_stop` to `shared_network_fail_stop_real_nft.rs` (2 tests). Tests lost: 0.
+
+| Tests | Stimulus withheld | RED | Class |
+|---|---|---|---|
+| the 8 vsock tests | the workload submission (`GuestLane` submit helpers return the id without posting) | run `004e5c80fa1b7a10e6a06436`: 8 failed, 0 passed (`workload status must succeed while polling: HTTP 404 ... workloads/density-01`, or the allocation never appears within its bound) | MISSING_FUNCTIONALITY |
+| `guest_stack_mtls_egress` (3 guest tests) | the stimulus of each | run `5b422a1d3f44c7405a5edd91` | MISSING_FUNCTIONALITY |
+| the 4 decoder tests and the harness test | the decoded input / the cleanup completion | run `cde26602557486a30b9aed5f` | MISSING_FUNCTIONALITY |
+| `shared_network_fail_stop_real_nft` (2) | the nft fault | run `a40e6bcce6d1bfc88e733b8a` (2 failed) | MISSING_FUNCTIONALITY |
+
+The temporary edit was reverted (`grep -c RED-WITHHELD` is 0 in `tests/conformance/src/guest_lane.rs`).
+
+GREEN: vsock set run `ed16f94a798258d8ff5e7be0` (7 of 8; `a_guest_reset_ends_the_vmm_and_resets_every_far_end` observed `Eof` for `Reset` while the 8 ran together) and, alone, run `d057612aa63d836c0dcf9d01` (passed). guest_stack, wire_capture and harness tests: run `e4f5772270da18f13c89507e`. CP real-nft: run `caaf17ed7983f3f6b7171f04`. The guest-reset result under concurrency is open for the slice review (a race between the peer's read and the device release, not seen in isolation).
+
+Gates: clippy `-D warnings` on overdrive-cli and overdrive-control-plane with `integration-tests,kvm-tests` (`4b0f01532f839403825d6ee7`), overdrive-system-conformance with (`3a8ff356c9de26e09d5658f9`) and without `integration-tests` (`0669e03545fc82e48da62fa1`), xtask (`91e3b5723bf872f4a2f5956c`); placement-lint (`4541c020d017d02b5fb9359b`), conformance-lint (`d2c2d8463addf9ded1830d32`), dst-lint (`c52e263706d4397bd21209ff`). `CLI_SERVER_BOOT_ALLOWLIST` reads 7.
+
+Shapes added: `GuestWorld::boot_seeded` (a seeded data directory before the first start, for the remote identity), `GuestLane::{boot_with_remote_identity, deploy_hold_service, deploy_v6_peer, deploy_v6_client, stop, snapshot, running_alloc, running_alloc_with_console, wait_console, world_mut}`. `UplinkGuard` moved unmodified (it still shells out to `ip`, marked `subprocess-ok`); its rebuild on `NetNs`/`TestCidrLease` is open.

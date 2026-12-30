@@ -1,7 +1,7 @@
 //! Walking skeleton of the vsock attachment (GH #295, P6-S13; Roadmap impact
 //! 10-01, V-6): a VM workload reaches a destination off the node over TCP
-//! and UDP, deployed through the operator's verb against a real
-//! `overdrive serve`, on native metal.
+//! and UDP, deployed through the public API against the production
+//! server composition, on native metal.
 //!
 //! The VM is an ordinary guest: its application opens a plain TCP
 //! connection and a plain UDP socket to a remote peer. Nothing in it knows
@@ -18,11 +18,15 @@
 //! console shows both round trips. After the Job ends its VMM is gone and no
 //! process holds a vhost-vsock device for its CID (CID-NOCLAIM).
 //!
-//! Lane: `integration-tests,kvm-tests`, `cargo xtask metal run --` (root,
-//! the BPF object built). Module in `host-kernel-shared`. Pending DELIVER
-//! step 14-01 (the attachment end to end, after steps 1–15).
+//! Runs in a guest of its own (`cargo xtask metal run --`).
 
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+#![cfg(feature = "integration-tests")]
+#![allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::unwrap_used,
+    reason = "a guest case fails fast with a named precondition, like an integration test"
+)]
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
 
 use std::time::Duration;
@@ -35,13 +39,14 @@ use overdrive_testing::guest_app::{
     RemotePeer, V6_APP_PORT, V6_HTTP_PROBE_PORT, V6_POPULATION_MAX, V6_TCP_PROBE_PORT, subcommand,
 };
 use overdrive_testing::overdrive_test;
-use serial_test::serial;
 
-use super::guest_stack_mtls_egress::assert_exact_operator_stopped_service_lifecycle_delta;
-use super::vsock_support::{
-    EphemeralRangeGuard, Lane, PacketCapture, TeardownBound, UplinkGuard, V6ClientSpec, alloc_of,
-    arg, assert_population_absent, assert_population_option_set, console_of, hypervisor_of,
-    socket_rows,
+use overdrive_system_conformance::guest_lane::{
+    GuestLane, alloc_of, arg, console_of, hypervisor_of,
+};
+use overdrive_system_conformance::guest_stack::{
+    EphemeralRangeGuard, PacketCapture, UplinkGuard, V6ClientSpec,
+    assert_exact_operator_stopped_service_lifecycle_delta, assert_population_absent,
+    assert_population_option_set, socket_rows,
 };
 
 /// P6-S13 — a VM workload deployed through `overdrive deploy` against a
@@ -50,12 +55,10 @@ use super::vsock_support::{
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn a_vm_workload_round_trips_tcp_and_udp_through_serve_and_deploy() {
-    let _bound = TeardownBound::arm();
     let ephemeral = EphemeralRangeGuard::narrow();
     let peer = RemotePeer::start("vsock-ws", 0).expect("precondition: the remote peer starts");
-    let lane = Lane::boot("vsock-ws").await;
+    let (lane, identity) = GuestLane::boot_with_remote_identity("vsock-ws").await;
     let tag = "vsock-ws";
     let id = lane
         .deploy_job(
@@ -131,7 +134,7 @@ async fn a_vm_workload_round_trips_tcp_and_udp_through_serve_and_deploy() {
     let initial_probe_times =
         wait_probe_state(&lane, &peer_service, &peer_alloc, true, Duration::from_secs(30)).await;
 
-    lane.remote_mtls_round_trip("ovd-rp-00", std::net::SocketAddrV4::new(peer_addr, V6_APP_PORT));
+    identity.mtls_round_trip("ovd-rp-00", std::net::SocketAddrV4::new(peer_addr, V6_APP_PORT));
     lane.wait_console(&peer_alloc, Duration::from_secs(10), |text| {
         text.contains("V6-REMOTE-REQUEST-route-disjoint-peer")
     })
@@ -249,7 +252,7 @@ async fn a_vm_workload_round_trips_tcp_and_udp_through_serve_and_deploy() {
 }
 
 async fn snapshot_with_exact_identity(
-    lane: &Lane,
+    lane: &GuestLane,
     service: &str,
     alloc: &overdrive_core::id::AllocationId,
     bound: Duration,
@@ -289,7 +292,7 @@ async fn snapshot_with_exact_identity(
 }
 
 async fn wait_probe_state(
-    lane: &Lane,
+    lane: &GuestLane,
     service: &str,
     alloc: &overdrive_core::id::AllocationId,
     pass: bool,

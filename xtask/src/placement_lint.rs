@@ -170,18 +170,14 @@ const CLI_TESTS_DIR: &str = "crates/overdrive-cli/tests";
 const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     // The files GH #428 lists.
     "crates/overdrive-cli/tests/integration/serve_fixture.rs",
-    "crates/overdrive-cli/tests/integration/vsock_fault_matrix.rs",
     "crates/overdrive-cli/tests/integration/vsock_support.rs",
     // Files that boot the server and are not in GH #428's list. They need the
     // same disposition; the issue's file list is to be extended with them.
-    "crates/overdrive-cli/tests/integration/guest_stack_mtls_egress.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_support.rs",
     "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
     "crates/overdrive-cli/tests/integration/serve_lifetime_fail_stop.rs",
-    "crates/overdrive-cli/tests/integration/vsock_density.rs",
-    "crates/overdrive-cli/tests/integration/vsock_walking_skeleton.rs",
 ];
 
 const CLI_SERVER_BOOT_REMEDY: &str = "move the test to the crate that owns the behaviour or to \

@@ -119,7 +119,6 @@ mod integration {
     // scaffolds — DELIVER drives them through `serve` + `deploy` +
     // `workload {describe,restart,stop}` and joins the module to
     // `host-kernel-shared`. See the module doc + `distill/test-scenarios.md`.
-    mod guest_stack_mtls_egress;
 
     // netns-density-295 correctness-recovery proof over the `serve` lifetime
     // port (`commands::serve_lifetime`), in-process, native metal only:
@@ -133,10 +132,7 @@ mod integration {
     // fault matrix (P6-S14, 14-02) and the density / fail-closed cells
     // (P6-S15, 14-05). Each file carries its own
     // `#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]`.
-    mod vsock_density;
-    mod vsock_fault_matrix;
     mod vsock_support;
-    mod vsock_walking_skeleton;
 
     // operator-tcp-tunnel (US-OTT-1..4): `commands::tunnel::tunnel` with injected stdio against a
     // real `serve`. All three drive a real guest running `tunnel-peer` and are gated behind

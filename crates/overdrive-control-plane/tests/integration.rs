@@ -295,6 +295,10 @@ mod integration {
     /// the composed server recovers every shared-network component through
     /// its required ports.
     mod shared_network_supervisor_recovery;
+    /// The server halves of the shared guest-network fail-stop under a real nft fault:
+    /// the typed shutdown request within the recovery deadline, and none for a repaired loss.
+    #[cfg(feature = "kvm-tests")]
+    mod shared_network_fail_stop_real_nft;
     mod submit_round_trip;
     // The server halves of the CLI's Service-deploy tests: what a submitted Service's
     // committed intent carries.

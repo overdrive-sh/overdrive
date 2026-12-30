@@ -37,31 +37,38 @@
 //! Bounds: [`ATTACHMENTS`] VMs of 128 MiB guest RAM each; every case
 //! stops its Jobs and shuts `serve` down. Lane: `integration-tests,kvm-tests`,
 //! `cargo xtask metal run --`; module in `host-kernel-shared`. Pending
-//! DELIVER step 14-05.
 
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+#![cfg(feature = "integration-tests")]
+#![allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::unwrap_used,
+    reason = "a guest case fails fast with a named precondition, like an integration test"
+)]
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::time::Duration;
 
-use overdrive_cli::commands::workload::{DescribeArgs, describe};
 use overdrive_control_plane::api::AllocStateWire;
 use overdrive_core::id::AllocationId;
 use overdrive_testing::guest_app::{RemotePeer, subcommand};
 use overdrive_testing::overdrive_test;
-use serial_test::serial;
 use tokio::task::JoinSet;
 
 use overdrive_testing::vmm_process::{process_alive, vsock_cid};
 
-use super::vsock_support::{Lane, TeardownBound, alloc_of, arg, hypervisor_of};
+use overdrive_system_conformance::PublicApi;
+use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, arg, hypervisor_of};
 
-/// VMs per node in these cells (V-9's smallest density point above one).
-const ATTACHMENTS: usize = 64;
+/// VMs per node in these cells: the smallest count that distinguishes "every VM holds its own"
+/// from "a pair" (the 64-VM cohort is the `vsock-density` benchmark family's).
+const ATTACHMENTS: usize = 3;
+
+/// Boot to Running, and every flow to its end, within this bound (the walking skeleton's).
+const BOUND: Duration = Duration::from_secs(120);
 
 /// The port of the fail-closed cell's dials and of its host wildcard
 /// listener (the host socket no dial may reach).
@@ -81,19 +88,13 @@ fn tag(n: usize) -> String {
 /// not a backend (ADR-0098), so reaching terminal first is an honest failure
 /// rather than permission to recover the address from terminal history.
 async fn observe_live_workload_address(
-    config_path: PathBuf,
+    api: PublicApi,
     id: String,
     bound: Duration,
 ) -> (String, Ipv4Addr) {
     let deadline = tokio::time::Instant::now() + bound;
     loop {
-        let rows = describe(DescribeArgs { id: id.clone(), config_path: config_path.clone() })
-            .await
-            .unwrap_or_else(|error| {
-                panic!("describe {id} while observing its live address: {error}")
-            })
-            .snapshot
-            .rows;
+        let rows = api.describe_once(&id).await.rows;
         if let Some(row) = rows.iter().find(|row| row.state == AllocStateWire::Running) {
             let address = row
                 .workload_addr
@@ -119,7 +120,7 @@ async fn observe_live_workload_address(
 
 /// Every Job's first allocation, once all of them satisfy `done`.
 async fn wait_all(
-    lane: &Lane,
+    lane: &GuestLane,
     ids: &[String],
     bound: Duration,
     what: &str,
@@ -183,17 +184,15 @@ fn assert_dial_reaches_no_host_socket(
     }
 }
 
-/// R5-55 (a) at density: 64 VMs each complete their own TCP and UDP round
+/// R5-55 (a) at density: {ATTACHMENTS} VMs each complete their own TCP and UDP round
 /// trip through their own attachment; the remote peer serves each tag once,
 /// from the node's address; every VM holds its own workload address.
 /// CONTRACT_SHAPE: bounded-change.
-#[overdrive_test(guest = "cgroup-default", profile = "nested-cohort")]
+#[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn every_vm_at_density_round_trips_through_its_own_attachment() {
-    let _bound = TeardownBound::arm();
     let peer = RemotePeer::start("vsock-density", 6).expect("precondition: the remote peer starts");
-    let lane = Lane::boot("vsock-density").await;
+    let lane = GuestLane::boot("vsock-density").await;
     let (tcp, udp) = (arg(peer.tcp_addr()), arg(peer.udp_addr()));
     let mut ids = Vec::with_capacity(ATTACHMENTS);
     let mut address_observers = JoinSet::new();
@@ -201,9 +200,9 @@ async fn every_vm_at_density_round_trips_through_its_own_attachment() {
         let t = tag(n);
         let id = lane.deploy_job(&t, &[subcommand::ROUND_TRIP, &tcp, &udp, &t]).await;
         address_observers.spawn(observe_live_workload_address(
-            lane.cfg(),
+            lane.public_api().clone(),
             id.clone(),
-            Duration::from_secs(600),
+            BOUND,
         ));
         ids.push(id);
     }
@@ -218,6 +217,9 @@ async fn every_vm_at_density_round_trips_through_its_own_attachment() {
             "{id}: its live workload address was observed exactly once"
         );
     }
+    const {
+        assert!(ATTACHMENTS >= 3, "a pair does not distinguish unique from each holds its own");
+    }
     assert_eq!(
         live_addresses.len(),
         ATTACHMENTS,
@@ -226,12 +228,12 @@ async fn every_vm_at_density_round_trips_through_its_own_attachment() {
     let addresses: BTreeSet<_> = live_addresses.values().copied().collect();
     assert_eq!(addresses.len(), ATTACHMENTS, "every live VM holds its own workload address");
 
-    wait_all(&lane, &ids, Duration::from_secs(600), "a terminal allocation", |s| {
+    wait_all(&lane, &ids, BOUND, "a terminal allocation", |s| {
         matches!(s, AllocStateWire::Terminated | AllocStateWire::Failed)
     })
     .await;
     for id in &ids {
-        let rows = lane.rows(id).await;
+        let rows = lane.snapshot(id).await.rows;
         assert_eq!(
             rows.first().map(|r| r.state),
             Some(AllocStateWire::Terminated),
@@ -257,27 +259,22 @@ async fn every_vm_at_density_round_trips_through_its_own_attachment() {
     lane.shutdown().await;
 }
 
-/// R5-25 and R5-55 (d), (e) at density: with 64 VMs running, `serve` dies.
+/// R5-25 and R5-55 (d), (e) at density: with {ATTACHMENTS} VMs running, `serve` dies.
 /// With `serve` up and while it is down, a host-local connection to any VM's
 /// address is refused by the constant rules and reaches no host socket — a
 /// live wildcard listener on the dialled port accepts nothing.
 /// The next boot ends every VMM it does not supervise before serving, then
 /// places every persisted Job again, on the reclaimed CIDs.
 /// CONTRACT_SHAPE: bounded-change.
-#[overdrive_test(guest = "cgroup-default", profile = "nested-cohort")]
+#[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial(cgroup)]
 async fn serve_down_at_density_is_fail_closed_and_the_next_boot_reclaims_every_vm() {
-    let _bound = TeardownBound::arm();
-    let mut lane = Lane::boot("vsock-density-down").await;
+    let mut lane = GuestLane::boot("vsock-density-down").await;
     let mut ids = Vec::with_capacity(ATTACHMENTS);
     for n in 0..ATTACHMENTS {
         ids.push(lane.deploy_job(&tag(n), &[subcommand::IDLE]).await);
     }
-    let running = wait_all(&lane, &ids, Duration::from_secs(600), "Running", |s| {
-        s == AllocStateWire::Running
-    })
-    .await;
+    let running = wait_all(&lane, &ids, BOUND, "Running", |s| s == AllocStateWire::Running).await;
     let mut vmms = BTreeMap::new();
     for (id, (alloc, _)) in &running {
         let (pid, argv) = hypervisor_of(alloc).unwrap_or_else(|| panic!("{id}: its VMM runs"));
@@ -297,14 +294,19 @@ async fn serve_down_at_density_is_fail_closed_and_the_next_boot_reclaims_every_v
         assert_dial_reaches_no_host_socket(&listener, id, *addr, "serve up");
     }
 
-    lane.kill_serve().await;
+    let residue = lane.world_mut().kill().await;
+    assert!(
+        residue.gateway.is_none(),
+        "the gateway is disabled on this node, so the killed server reports no gateway stage: \
+         {residue:?}",
+    );
 
     for (id, addr) in &addresses {
         assert_dial_reaches_no_host_socket(&listener, id, *addr, "serve down");
     }
     drop(listener);
 
-    lane.reboot_serve().await;
+    lane.world_mut().reboot().await;
 
     for (id, (pid, _)) in &vmms {
         assert!(!process_alive(*pid), "{id}: the boot ended the VMM it does not supervise");
@@ -313,7 +315,7 @@ async fn serve_down_at_density_is_fail_closed_and_the_next_boot_reclaims_every_v
         let mut out = BTreeMap::new();
         for (id, (old, _)) in &running {
             let rows = lane
-                .wait_rows(id, Duration::from_secs(600), "a new Running allocation", |rows| {
+                .wait_rows(id, BOUND, "a new Running allocation", |rows| {
                     rows.iter().any(|r| r.state == AllocStateWire::Running && alloc_of(r) != *old)
                 })
                 .await;
