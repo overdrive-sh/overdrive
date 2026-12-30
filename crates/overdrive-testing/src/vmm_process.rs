@@ -90,13 +90,6 @@ pub fn no_cloud_hypervisor_process_for_alloc(alloc: &AllocationId) -> bool {
     live_hypervisor_containing(&alloc_needle(alloc)).is_none()
 }
 
-/// `true` when no `cloud-hypervisor` process is alive for ANY allocation of `workload_id`
-/// (allocation ids are `alloc-<workload id>-<n>`), including a successor whose row does not exist
-/// yet.
-pub fn no_cloud_hypervisor_process_for_workload(workload_id: &str) -> bool {
-    live_hypervisor_containing(&format!("{VM_RUN_ROOT}/alloc-{workload_id}-")).is_none()
-}
-
 /// Every allocation-scoped VM resource a rejected or aborted start must leave behind: none. Named
 /// once so every test asserts the SAME four facts: no hypervisor process, no per-launch rootfs
 /// clone (under the platform staging dir below `data_dir`), no run directory, no cgroup scope.

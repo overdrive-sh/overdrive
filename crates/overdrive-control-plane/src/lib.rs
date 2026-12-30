@@ -5929,7 +5929,7 @@ mod tests {
     /// `Internal(String)` at a composition boundary".
     ///
     /// The CLI-level walking-skeleton scenarios (S-VM-13, S-VM-75 in
-    /// `overdrive-cli/tests/integration/vm_walking_skeleton.rs`) observe
+    /// `tests/conformance/tests/vm_walking_skeleton.rs`) observe
     /// this same failure ONLY through
     /// `overdrive_cli::http_client::CliError::Transport`, whose
     /// `cause: String` field is a SEPARATE, pre-existing

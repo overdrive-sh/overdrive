@@ -55,7 +55,7 @@ use overdrive_testing::vm_fixture::{
 };
 use overdrive_testing::vmm_process::{
     hypervisor_argv_for_alloc, hypervisor_pid_for_alloc, no_cloud_hypervisor_process_for_alloc,
-    no_cloud_hypervisor_process_for_workload, vsock_cid,
+    no_cloud_hypervisor_process_running, vsock_cid,
 };
 use tempfile::TempDir;
 
@@ -831,7 +831,7 @@ async fn a_workload_stop_during_a_held_claim_returns_promptly_with_no_failed_row
     );
     assert!(device.exists(), "the stop keeps the volume");
     assert!(
-        no_cloud_hypervisor_process_for_workload(&id),
+        no_cloud_hypervisor_process_running(),
         "the stopped workload has no VMM process while the claim is held: the replacement never started"
     );
     assert_claim_held_by_a_dead_writer(&device, &first_alloc);
@@ -863,7 +863,7 @@ async fn a_workload_stop_during_a_held_claim_returns_promptly_with_no_failed_row
         after_drain.rows
     );
     assert!(
-        no_cloud_hypervisor_process_for_workload(&id),
+        no_cloud_hypervisor_process_running(),
         "no VMM process starts for the stopped workload after the claim clears"
     );
 
@@ -1001,14 +1001,11 @@ async fn a_node_boots_past_a_vm_stuck_in_exit_left_over_by_a_serve_crash() {
 async fn a_workload_stop_during_guest_boot_terminates_the_vmm_and_keeps_the_volume() {
     let journey = Journey::new().await;
     let api = journey.api();
-    assert!(
-        no_cloud_hypervisor_process_for_workload("vol-stop-boot"),
-        "no VMM exists before the deploy"
-    );
+    assert!(no_cloud_hypervisor_process_running(), "no VMM exists before the deploy");
     let id = journey.deploy("vol-stop-boot").await;
     // The VMM exists and no allocation is Running yet: the launch is in its guest-boot wait.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    while no_cloud_hypervisor_process_for_workload(&id) {
+    while no_cloud_hypervisor_process_running() {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the launch must create its VMM before the stop ({id})"
@@ -1029,7 +1026,7 @@ async fn a_workload_stop_during_guest_boot_terminates_the_vmm_and_keeps_the_volu
     api.stop_workload(&id).await;
 
     let gone = tokio::time::Instant::now() + Duration::from_secs(30);
-    while !no_cloud_hypervisor_process_for_workload(&id) {
+    while !no_cloud_hypervisor_process_running() {
         assert!(
             tokio::time::Instant::now() < gone,
             "a stop during guest boot must terminate the VMM process ({id}); path: {path}"
