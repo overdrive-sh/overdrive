@@ -144,15 +144,6 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "probe-count-run-failed-stop-retried-on-next-row"
-spec = "probe_count.qnt"
-main = "probe_streak_conf"
-run = "FailedStopRetriedOnNextRow"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
 name = "probe-count-run-new-streak-after-pass-terminates-again"
 spec = "probe_count.qnt"
 main = "probe_streak_conf"

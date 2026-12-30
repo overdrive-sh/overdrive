@@ -98,6 +98,15 @@ expect = "holds"
 ci = true
 
 [[check]]
+name = "hooks-run-lost-execution-end-releases-the-supervisor"
+spec = "hook_ownership.qnt"
+main = "hooks_conf"
+run = "lost_execution_end_releases_the_supervisor"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
 name = "ra-no-startup-verdict-over-crash"
 spec = "restart_authority.qnt"
 main = "ra_ok"
@@ -188,9 +197,9 @@ expect = "violation"
 ci = true
 
 [[check]]
-name = "ra-hazard-stamp-at-emission"
+name = "ra-hazard-gate-stop-on-announced"
 spec = "hazard/restart_authority_hazards.qnt"
-main = "ra_bugStampAtEmission"
+main = "ra_bugGateStopOnAnnounced"
 temporal = "FailedStartupStopIsRetried"
 backend = "tlc"
 expect = "violation"
@@ -309,15 +318,6 @@ name = "ra-run-startup-stop-is-not-intentional-stop"
 spec = "restart_authority.qnt"
 main = "ra_conf"
 run = "startup_stop_is_not_intentional_stop"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "ra-run-failed-startup-stop-is-retried-while-owed"
-spec = "restart_authority.qnt"
-main = "ra_conf"
-run = "failed_startup_stop_is_retried_while_owed"
 backend = "evaluator"
 expect = "holds"
 ci = true
@@ -599,24 +599,6 @@ main = "lg_conf"
 run = "lost_stable_write_is_reannounced"
 backend = "evaluator"
 expect = "holds"
-ci = true
-
-[[check]]
-name = "ra-no-stranded-stop"
-spec = "restart_authority.qnt"
-main = "ra_ok"
-invariant = "NoStrandedStop"
-backend = "tlc"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "ra-hazard-hook-before-row-write"
-spec = "hazard/restart_authority_hazards.qnt"
-main = "ra_bugHookBeforeRowWrite"
-invariant = "NoStrandedStop"
-backend = "tlc"
-expect = "violation"
 ci = true
 
 [[check]]

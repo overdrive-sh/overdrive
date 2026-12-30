@@ -15,29 +15,12 @@ State 1: <Initial predicate>
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_w = [cur |-> 0, com |-> (0 :> "none" @@ 1 :> "none"), pub |-> (0 :> -1 @@ 1 :> -1)]
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 2: <ss_bugReadBeforeSubscribe_stream_snapshot_Read line 419, col 3 to line 439, col 63 of module ss_bugReadBeforeSubscribe>
+State 2: <ss_bugReadBeforeSubscribe_stream_snapshot_Commit line 139, col 3 to line 162, col 63 of module ss_bugReadBeforeSubscribe>
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_s = [ st |-> "open",
-  phase |-> "readfirst",
+  phase |-> "unsub",
   chan |-> <<>>,
   lagged |-> FALSE,
-  armed |-> TRUE,
-  kind |-> "",
-  src |-> "",
-  closeTerm |-> "",
-  closeAtt |-> -1,
-  readCur |-> -1,
-  closes |-> 0,
-  readFail |-> FALSE,
-  lags |-> 0 ]
-/\ ss_bugReadBeforeSubscribe_stream_snapshot_w = [cur |-> 0, com |-> (0 :> "none" @@ 1 :> "none"), pub |-> (0 :> -1 @@ 1 :> -1)]
-/\ ss_bugReadBeforeSubscribe_stream_snapshot_conf_step = [init |-> [tag |-> "UNIT"]]
-
-State 3: <ss_bugReadBeforeSubscribe_stream_snapshot_Commit line 139, col 3 to line 162, col 63 of module ss_bugReadBeforeSubscribe>
-/\ ss_bugReadBeforeSubscribe_stream_snapshot_s = [ st |-> "open",
-  phase |-> "readfirst",
-  chan |-> <<>>,
-  lagged |-> FALSE,
-  armed |-> TRUE,
+  armed |-> FALSE,
   kind |-> "",
   src |-> "",
   closeTerm |-> "",
@@ -51,12 +34,12 @@ State 3: <ss_bugReadBeforeSubscribe_stream_snapshot_Commit line 139, col 3 to li
   pub |-> (0 :> -1 @@ 1 :> -1) ]
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <ss_bugReadBeforeSubscribe_stream_snapshot_Publish line 168, col 3 to line 200, col 63 of module ss_bugReadBeforeSubscribe>
+State 3: <ss_bugReadBeforeSubscribe_stream_snapshot_Publish line 168, col 3 to line 200, col 63 of module ss_bugReadBeforeSubscribe>
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_s = [ st |-> "open",
-  phase |-> "readfirst",
+  phase |-> "unsub",
   chan |-> <<>>,
   lagged |-> FALSE,
-  armed |-> TRUE,
+  armed |-> FALSE,
   kind |-> "",
   src |-> "",
   closeTerm |-> "",
@@ -68,7 +51,24 @@ State 4: <ss_bugReadBeforeSubscribe_stream_snapshot_Publish line 168, col 3 to l
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_w = [cur |-> 0, com |-> (0 :> "stable" @@ 1 :> "none"), pub |-> (0 :> 0 @@ 1 :> -1)]
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <ss_bugReadBeforeSubscribe_stream_snapshot_Restart line 232, col 3 to line 242, col 63 of module ss_bugReadBeforeSubscribe>
+State 4: <ss_bugReadBeforeSubscribe_stream_snapshot_Restart line 232, col 3 to line 242, col 63 of module ss_bugReadBeforeSubscribe>
+/\ ss_bugReadBeforeSubscribe_stream_snapshot_s = [ st |-> "open",
+  phase |-> "unsub",
+  chan |-> <<>>,
+  lagged |-> FALSE,
+  armed |-> FALSE,
+  kind |-> "",
+  src |-> "",
+  closeTerm |-> "",
+  closeAtt |-> -1,
+  readCur |-> -1,
+  closes |-> 0,
+  readFail |-> FALSE,
+  lags |-> 0 ]
+/\ ss_bugReadBeforeSubscribe_stream_snapshot_w = [cur |-> 1, com |-> (0 :> "stable" @@ 1 :> "none"), pub |-> (0 :> 0 @@ 1 :> -1)]
+/\ ss_bugReadBeforeSubscribe_stream_snapshot_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 5: <ss_bugReadBeforeSubscribe_stream_snapshot_Read line 419, col 3 to line 439, col 63 of module ss_bugReadBeforeSubscribe>
 /\ ss_bugReadBeforeSubscribe_stream_snapshot_s = [ st |-> "open",
   phase |-> "readfirst",
   chan |-> <<>>,

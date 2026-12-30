@@ -43,10 +43,10 @@ State 13 [ReclaimClaim]
 State 14 [ReclaimZero]
   st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 1, sq |-> TRUE, sOld |-> TRUE, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 3, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, brow |-> FALSE, stab |-> <<FALSE, FALSE>>, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 15 [GuestWrite]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 1, sq |-> TRUE, sOld |-> TRUE, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> TRUE, rph |-> 3, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, brow |-> FALSE, stab |-> <<FALSE, FALSE>>, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 15 [ReclaimRelease]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 1, sq |-> TRUE, sOld |-> TRUE, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 4, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, brow |-> FALSE, stab |-> <<FALSE, FALSE>>, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 16 [ReclaimRelease]
+State 16 [GuestWrite]
   st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 1, sq |-> TRUE, sOld |-> TRUE, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> TRUE, rph |-> 4, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, brow |-> FALSE, stab |-> <<FALSE, FALSE>>, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
 State 17 [ReclaimRemove]

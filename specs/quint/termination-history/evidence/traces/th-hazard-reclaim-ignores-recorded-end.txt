@@ -1,0 +1,53 @@
+# th-hazard-reclaim-ignores-recorded-end: counterexample, 6 state(s) (from the TLC trace)
+
+State 1
+  seen = << >>
+  recs = {}
+  gh = [rtally |-> 0, lastRef |-> 0]
+  dupRec = FALSE
+  cleanReq = {}
+  endCause = << >>
+  claim = {}
+  pend = {}
+  gone = {}
+  rec = {}
+  intent = "Run"
+  inc = 1
+  booted = FALSE
+  crashes = 0
+  ended = {}
+  phase = "Declared"
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
+  cells = << >>
+  hiIssued = 0
+  rows = << >>
+  down = FALSE
+  stuck = {}
+  floor = 0
+  alloc = {}
+  refSeq = 0
+  held = FALSE
+
+State 2 [Evaluate]
+  seen = <<1>>
+  rows = <<"Pending">>
+  alloc = {1}
+
+State 3 [Launch]
+  rows = <<"Running">>
+
+State 4 [RecordEnd]
+  rec = {1}
+  endIntent = <<"failclosed">>
+
+State 5 [FailClosedStop]
+  gone = {1}
+  crashes = 1
+
+State 6 [ReclaimLost]
+  recs = {[ord |-> 1, inc |-> 1]}
+  endCause = <<"platform">>
+  gone = {}
+  ended = {1}
+  rows = <<"Terminated">>

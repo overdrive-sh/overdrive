@@ -27,7 +27,7 @@ produced each state, for conformance: `quint test` emits no `mbt::actionTaken`, 
 
 | File | Decisions | Abstraction |
 |---|---|---|
-| `hook_ownership.qnt` | D1, D3 (D2, D4 by runs) | per allocation id (two ids: an attempt and its fresh-id successor): VM started, `on_alloc_running` (supervisor registered), `release_for_exit_emission` (gate), guest died, `ExitEvent` none/queued/consumed, shim stop (effects, terminal row write, then hook: B2) / finalize hooks, supervisor present, terminal row. Actors: shim start, watcher, observer, shim stop, shim finalize |
+| `hook_ownership.qnt` | D1, D3 (D2, D4 by runs) | per allocation id (two ids: an attempt and its fresh-id successor): VM started, `on_alloc_running` (supervisor registered), `release_for_exit_emission` (gate), guest died, `ExitEvent` none/queued/consumed, shim stop (D15 recording write, effects, terminal row write, then hook: B2; the stopper's retained claim) / finalize hooks, `VmReclamation`'s executor over a row whose execution is gone (D14: row write, then hook), supervisor present, terminal row. Actors: shim start, watcher, observer, shim stop, `VmReclamation` executor, shim finalize. A stop arm whose recording write fails does not stop; the fail-closed helper stops regardless and releases its claim (`ReleaseClaim`) after its final write attempt |
 | `restart_authority.qnt` | D5, D6, D7, D8 (D14 item 3 by `gl`) | one Service, attempts 0..CEIL with fresh ids; per attempt row state (`running`, `failed_crash`, `failed_other`, `t_startup`, `t_liveness`, `t_operator`, `t_clean`), startup probe row (`absent/fail/pass`, sequence, producer-counted streak), workload flag `gl` (the startup descriptor is `GuestListeners`: no `Fail` before the deadline; stop gate threshold 1 instead of `MAXA`), deadline, Stable, `terminal_announced`, stop outcome and stop failure stage (`landed`, `pre_hook`, `row_write`: B2), VM slot, the failure claim and its author. Actors: `ServiceLifecycle` (`stable`, `startup_stop`, `liveness_stop`), `WorkloadLifecycle` (`restart`, `give_up`), environment (crash, clean exit, operator stop, probe rows, deadline) |
 | `liveness_gate.qnt` | D9 | one allocation: supervisor, retained liveness descriptors, liveness role absent/live, `committed` (the row carries Stable), the Stable write outcome (`landed`/`failed`: B1), `on_alloc_stable` hook, liveness streak and rows since Stable |
 | `progress_deadline.qnt` | D10 | the Service stream's timer racing the lifecycle terminals; time in 10 s ticks (FLOOR 9 = 90 s, MARGIN 3 = 30 s, startup deadline 1 or 12 ticks); stream slots: one in the checked instance, two in the conformance instance (a redeploy opens a new stream with a new clock) |
@@ -62,7 +62,6 @@ in the step that emits it.
 | | `CrashedAllocEventuallyDecidedByRestartAuthority` (temporal) | D5 | a failed allocation is eventually restarted or given up on by `WorkloadLifecycle` |
 | | `OneAuthorPerEnding` | D6 | every failure claim on any row was authored by `workload_lifecycle` |
 | | `StartupFailureNamedOnlyAtGiveUp` | D7 | a `startup_probe_failed` claim exists only as the final attempt's give-up |
-| | `NoStrandedStop` | B2 (ADR-0266) | a `running` row whose VM slot is not live has a supervisor present, so the next probe row re-emits the stop |
 | | `NoStableOverPendingStop` | D8 | `stable` is never announced for an announced id unless the latest startup row is `pass`; `terminal_announced` and Stable stay disjoint |
 | | `FailedStartupStopIsRetried` (temporal) | D8 | an id that stays `running` with the gates holding, whose stop failed, is stopped again while it is owed; no newer row is needed (D12, ADR-0438) |
 | | `LatePassUnstrandsTheInstance` (temporal) | D8 | an announced `running` id whose latest startup row is `pass` reaches Stable |
@@ -112,9 +111,9 @@ Stable action) were deleted. Assumption SS-6 and the `Restart` guard that encode
 | D7 successor passes | restart_authority | `startup_stop_then_successor_passes_is_stable` |
 | D7 last cause wins (both orders) | restart_authority | `startup_stop_then_crash_names_last_cause`, `crash_then_startup_stop_names_last_cause` |
 | D7 not an intentional stop | restart_authority | `startup_stop_is_not_intentional_stop` |
-| D8 / D12 failed stop retried while owed (no newer row) | restart_authority | `failed_startup_stop_is_retried_while_owed` |
 | D8 late pass reaches Stable | restart_authority | `late_pass_after_failed_stop_reaches_stable` |
 | B2 a failed stop row write is retried (startup and liveness stop) | restart_authority | `stop_row_write_failure_is_retried` |
+| D14, D15 a lost execution's end releases the registered supervisor (row write, then hook; the helper's claim released after its failed recording) | hook_ownership | `lost_execution_end_releases_the_supervisor` |
 | D9 liveness failing during startup | liveness_gate | `liveness_failing_during_startup_is_not_stopped` |
 | D9 starts at Stable, stops on failure | liveness_gate | `liveness_starts_at_stable_and_stops_on_failure` |
 | D9 Stable after the end | liveness_gate | `stable_after_end_starts_no_liveness` |
@@ -154,8 +153,7 @@ together with the exhaustive `NoMissedTerminal`.
 | D5 | `ra_bugGuardAcceptsFailed` | the startup-failure guard accepts a `failed` row | `NoStartupVerdictOverCrash` |
 | D6 | `ra_bugSlFinalisesCrash` | `ServiceLifecycle` finalises a crash row with `early_exit` while `WorkloadLifecycle` restarts it | `OneAuthorPerEnding` |
 | D7 | `ra_bugSlFinalisesStartup` | `ServiceLifecycle` writes `startup_probe_failed` on a live row (no stop) | `StartupFailureNamedOnlyAtGiveUp` (and `OneAuthorPerEnding`) |
-| B2 | `ra_bugHookBeforeRowWrite` | a stop's row-write failure has already removed the supervisor (the hook runs before the row write) | `NoStrandedStop` |
-| D12 (ADR-0438; was D8) | `ra_bugStampAtEmission` | the stop is gated on `not(terminal_announced)`, which emission sets, so an announced allocation whose stop failed is never re-planned | `FailedStartupStopIsRetried` |
+| D12 (ADR-0438; was D8) | `ra_bugGateStopOnAnnounced` | the stop is gated on `not(terminal_announced)`, which emission sets, so an announced allocation whose stop failed is never re-planned | `FailedStartupStopIsRetried` |
 | B1 | `lg_bugStampAtEmission` | `Stable` emission is guarded by a record that a `Stable` write was attempted, set at emission | `StableEventuallyCommitted` |
 | D9 | `lg_bugSpawnAtRunning` | `on_alloc_running` spawns the liveness tasks | `LivenessOnlyAfterStable` (and `NoLivenessStopBeforeStable`, `LivenessStreakStartsAtStable`) |
 | D10 | `pd_bugFixedCap` (one stream slot) | the fixed 90 s cap with a startup deadline above it | `HealthySlowStartNeverTimesOut` |
@@ -170,15 +168,16 @@ exhaustive.
 | Id | Assumption | Discharged by |
 |---|---|---|
 | HO-1 | the gate send is the last effect of `release_for_exit_emission`; the watcher emits only after it | V5, S-4 |
-| HO-2 | `VmDriver::stop` emits no `ExitEvent` | V1, S-6 |
+| HO-2 | a driver's exit event for a stop carries `intentional_stop` and the observer consumes it with no effect (no hook, no row, no release); the VM driver emits none. The model has no such event: `Emit` is never enabled after `StopEffects` | V1 (the VM driver's watcher returns without sending), the observer acceptance for an intentional-stop event, and the seeded `SimDriver` stop cases of § 3.4c |
 | HO-3 | the hook is infallible, synchronous, idempotent; a no-op for an unknown id | V2, S-7 |
-| HO-4 | a registered supervisor implies a held VM slot until the hook runs, except the state a failed stop row write creates (vacant slot, supervisor registered, row `Running`), which has no host residue and is retried by the next probe row | V7 |
+| HO-4 | a registered supervisor implies a held VM slot until the hook runs, except the state a failed stop row write creates (vacant slot, supervisor registered, row `Running`, no host residue). That state is a `Draining` row once D15 records the end before the stop; the stopper's paced re-emission (G-3) finds the guest stopped and writes the recorded end, or the lost-execution rule (ADR-0440) writes the same recorded end, and its executor calls the hook after its row write, so the registered supervisor is released. The stopper retains the claim from the stop until its end write lands (ADR-0441), so the vacant-slot state arises only after a process death or a helper's release | V7, the D14 executor test and the D15 retained-claim case |
 | HO-5 | the observer's driver upgrade succeeds while the process runs | V27 (`exit_observer.rs:262-265`, D1 Q2) |
 | RA-1 | the D1 hook ran at a crash or stop: the supervisor is gone and the startup streak stops growing | S-1, S-5, V2 |
 | RA-2 | the shim's `StopAllocation` dispatch is awaited inside the `ServiceLifecycle` reconcile tick, so a stop's outcome is known before the next evaluation, and the arm's cleanup effects are idempotent when it runs again | V28 (reads `mtls_lifecycle.stop_alloc` and the other effects), S-30 (scripted `SimDriver::stop` failure); the production claim is probe-count PC-4 (`reconciler_runtime.rs:1604-1640`) |
 | RA-3 | a terminal row is never deleted or rewritten by a successor (fresh ids) | V9 |
 | RA-4 | a dead guest cannot produce a startup `Pass`; probe rows are written only while the supervisor is present | V18, S-30 |
-| RA-5 | a probe row of a `Running` allocation arrives every interval after the deadline | V17 |
+| RA-5 | a failed stop that stays owed is re-emitted on the teardown backoff (1, 2, 5, 10, 30 s, then every 60 s) whatever the probe period, from `ServiceLifecycle`'s retry memory while the row is `Running` (the recording write failed) and from `WorkloadLifecycle`'s `cleanup_emissions` once it is `Draining`; the model abstracts the emitter and the schedule as "any time later". The emitter is `ServiceLifecycle` while the row is `Running` and `WorkloadLifecycle` (G-3) once it is `Draining` | the G-4 and G-6 emission-schedule cases (`reconcile` with injected `tick.now_unix`) and the seeded persistent-failure case |
+| RA-6 | a re-emission held back on its backoff is re-evaluated at its deadline (`next_evaluation_at` returns the earliest held deadline), an Overdrive timer, so weak fairness on the stop action is justified | the G-4 case "held-back tick is re-evaluated at the deadline" and the seeded persistent-failure case |
 | LG-1 | `Stable` is committed before `on_alloc_stable` fires, on every Stable path | V19, S-31 |
 | LG-2 | `start_liveness` is atomic with `stop_alloc` | V20, S-31 |
 | LG-3 | the first liveness row lands one interval after the role goes live, streak 1 | S-31, S-32 |
@@ -258,7 +257,7 @@ on a `Pass`, so an explicit `[[health_check.startup]]` dial probe (`gl` unset) k
 is unchanged. Runs: `first_fail_at_deadline_with_no_earlier_row_stops` (`gl` set; the first `Fail` at the deadline carries
 `sstreak == 1` and enables the stop; the successor's `Pass` is the first row of its attempt),
 `explicit_probe_fail_after_deadline_keeps_counted_streak` (`gl` unset; the first `Fail` after the deadline does not enable the
-stop, the second does). The D8 / D12 re-emission for `gl` is folded into the first run (the first stop fails before the hook and stays owed; its re-emission lands, `sstreak` 1, `sseq` 1, `emitCount` 2). `gl` is pinned false in `ra_ok` and in every hazard instance (module parameter `GLFREE = false`) and free only in `ra_conf`. A startup `Pass` with no earlier `Fail` is reached by
+stop, the second does). The D8 / D12 re-emission for `gl` is folded into the first run (the first stop fails before the hook and stays owed; its re-emission lands, `sstreak` 1, `sseq` 1, ). `gl` is pinned false in `ra_ok` and in every hazard instance (module parameter `GLFREE = false`) and free only in `ra_conf`. A startup `Pass` with no earlier `Fail` is reached by
 `pre_startup_crash_then_successor_passes` and `startup_stop_then_successor_passes_is_stable`.
 
 No hazard for the gate threshold: under "the gate uses `MAXA` for `gl`" every restart_authority invariant and temporal property
@@ -307,9 +306,35 @@ held-back re-emission, in which another action runs while an owed stop waits on 
 interleaving of the model, and a conformance driver advances the injected clock past the backoff before it drives a
 re-emission.
 
-`g.emitCount` saturates at `EMITCAP = 3`: a stop that keeps failing is now re-planned without bound, so an unbounded counter
-would make the checked state space infinite. No invariant reads it; the named runs read values up to 2.
+The ghost `g.emitCount`, its `EMITCAP` saturation and the increment in `SLStartupStop` are deleted: no invariant or property
+reads it, and it existed to bound a state space the named runs do not need. Its four expectations are gone with it
+(`first_fail_at_deadline_with_no_earlier_row_stops`, `late_pass_after_failed_stop_reaches_stable`,
+`stop_row_write_failure_is_retried`, and the deleted run `failed_startup_stop_is_retried_while_owed`). The `Ghost` record keeps
+`startupOverTerm` and `stableOverAnn`.
 
-**Hazard (one per decision).** `ra_bugStampAtEmission` is the D12 hazard: gate the stop on `not(a.ann)` (the
+**`NoStrandedStop` and `hookBeforeRowWrite` (B2) are deleted: not load-bearing for convergence.** `NoStrandedStop` said a
+`running` row whose VM slot is not live has a supervisor present, "so its next probe row re-emits the stop". Under D12 the stop is
+owed from the persisted rows (the gates), not from a next probe row, so a missing supervisor strands nothing: with the hook
+before the row write the stop is still owed and its re-emission lands. The invariant restated a proxy for the retry the marker
+deletion removed, and its hazard `ra_bugHookBeforeRowWrite` falsified the proxy directly. ADR-0266's order (effects, row write,
+hook) stays a contract and is checked where the order is modelled: the `hook_ownership` run
+`operator_or_liveness_stop_emits_no_exit_event` (`StopRow(1, false)` keeps the supervisor, `StopHook` follows the row write) and
+its conformance driver's check that a landed stop row is followed by the hook. Keeping the invariant would need an outcome form
+(a failed stop is re-planned while the supervisor is absent), which `FailedStartupStopIsRetried` already states. The run
+`failed_startup_stop_is_retried_while_owed` is deleted: its actions are those of `first_fail_at_deadline_with_no_earlier_row_stops`
+(a failed stop at `pre_hook`, still enabled and `retryDue`, then a landing re-emission) and `stop_row_write_failure_is_retried`
+(the same at `row_write`), and `FailedStartupStopIsRetried` states the property.
+
+**`Draining` (D15, R5).** The model gains no row class. A failed stop after the recording leaves a `Draining` row, which the
+driver's `row_class` already projects as `running` (a stop still owed); the model's "stop owed" is emitter-agnostic. The emitter
+is `ServiceLifecycle` while the row is `Running` and `WorkloadLifecycle` (G-3) once it is `Draining` (RA-5). The driver
+re-enables the stop over a `Draining` row through `WorkloadLifecycle`'s emission, and asserts at that step that
+`ServiceLifecycle::reconcile` over the same row plans no `StopAllocation` (the R5 gate; there is no model-level expectation,
+because the model has no `Draining` state to hold one).
+
+**Conformance projection and drivers.** The conformance `State` has no `acted`; the driver does not read `startup_last_acted_run`,
+and advances the injected clock past the backoff before it drives a re-emission; it loses `emitCount` from its `State`.
+
+**Hazard (one per decision).** `ra_bugGateStopOnAnnounced` is the D12 hazard, renamed for the rule it violates (it gates the stop on `terminal_announced` membership, which emission sets): gate the stop on `not(a.ann)` (the
 `terminal_announced` membership emission sets), so an announced allocation whose stop failed is never planned again; it
-violates `FailedStartupStopIsRetried`. `lg_bugStampAtEmission` is the unrelated B1 hazard (the Stable write) and is unchanged.
+violates `FailedStartupStopIsRetried`. `lg_bugStampAtEmission` is B1's hazard of the `Stable` write, which shares no rule with D12's.

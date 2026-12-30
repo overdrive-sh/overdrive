@@ -6,10 +6,12 @@ State 1
   rows = << >>
   down = FALSE
   crashes = 0
+  claim = {}
   held = FALSE
   seen = << >>
   cleanReq = {}
   recs = {}
+  endCause = << >>
   dupRec = FALSE
   ended = {}
   phase = "Declared"
@@ -19,9 +21,12 @@ State 1
   alloc = {}
   pend = {}
   gh = [rtally |-> 0, lastRef |-> 0]
+  gone = {}
   intent = "Run"
   booted = FALSE
+  rec = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
   hiIssued = 0
 
 State 2 [Evaluate]

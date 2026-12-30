@@ -1,5 +1,6 @@
 State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
+/\ th_bugDeleteBeforeTransaction_termination_history_rec = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_ended = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_phase = "Declared"
@@ -14,16 +15,21 @@ State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugDeleteBeforeTransaction_termination_history_endIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_claim = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_rows = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1160, col 3 to line 1282, col 71 of module th_bugDeleteBeforeTransaction>
+State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1424, col 3 to line 1556, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
+/\ th_bugDeleteBeforeTransaction_termination_history_rec = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_ended = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_phase = "Declared"
@@ -38,16 +44,21 @@ State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1160, 
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugDeleteBeforeTransaction_termination_history_endIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_claim = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Failed">>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 620, col 3 to line 667, col 71 of module th_bugDeleteBeforeTransaction>
+State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 828, col 3 to line 885, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
+/\ th_bugDeleteBeforeTransaction_termination_history_rec = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_ended = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_phase = "Deleting"
@@ -62,16 +73,21 @@ State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 620
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugDeleteBeforeTransaction_termination_history_endIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_claim = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Failed">>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 2227, col 9 to line 2228, col 70 of module th_bugDeleteBeforeTransaction>
+State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 2969, col 9 to line 2970, col 70 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
+/\ th_bugDeleteBeforeTransaction_termination_history_rec = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_ended = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_phase = "Deleting"
@@ -86,10 +102,14 @@ State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 2227, col 
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugDeleteBeforeTransaction_termination_history_endIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_claim = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Failed">>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0

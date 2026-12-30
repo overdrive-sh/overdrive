@@ -2,11 +2,15 @@
 
 State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
   pend = {}
+  gone = {}
+  endCause = << >>
   ended = {}
   phase = "Declared"
   cleanReq = {}
   cells = << >>
+  rec = {}
   dupRec = FALSE
   stuck = {}
   floor = 0
@@ -22,6 +26,7 @@ State 1
   recs = {}
   crashes = 0
   gh = [rtally |-> 0, lastRef |-> 0]
+  claim = {}
   refSeq = 0
 
 State 2 [Evaluate]

@@ -1,5 +1,5 @@
 State 1: <Initial predicate>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0
@@ -36,8 +36,8 @@ State 1: <Initial predicate>
         author |-> "",
         crashed |-> FALSE ] )
 
-State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 178, col 3 to line 210, col 62 of module ra_bugSlFinalisesCrash>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
+State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 169, col 3 to line 201, col 62 of module ra_bugSlFinalisesCrash>
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0
@@ -74,8 +74,8 @@ State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 178, col 3 to lin
         author |-> "",
         crashed |-> FALSE ] )
 
-State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 216, col 3 to line 265, col 62 of module ra_bugSlFinalisesCrash>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
+State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 207, col 3 to line 256, col 62 of module ra_bugSlFinalisesCrash>
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0
@@ -112,8 +112,8 @@ State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 216, col 3 to line
         author |-> "",
         crashed |-> FALSE ] )
 
-State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 700, col 3 to line 736, col 62 of module ra_bugSlFinalisesCrash>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
+State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 685, col 3 to line 721, col 62 of module ra_bugSlFinalisesCrash>
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0

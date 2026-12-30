@@ -4,6 +4,7 @@ State 1
   alloc = {}
   rows = << >>
   down = FALSE
+  rec = {}
   intent = "Run"
   held = FALSE
   booted = FALSE
@@ -12,15 +13,19 @@ State 1
   recs = {}
   hiIssued = 0
   refSeq = 0
+  claim = {}
   crashes = 0
   pend = {}
+  gone = {}
   gh = [rtally |-> 0, lastRef |-> 0]
   ended = {}
   phase = "Declared"
   conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
   cells = << >>
   dupRec = FALSE
   cleanReq = {}
+  endCause = << >>
   stuck = {}
   floor = 0
 

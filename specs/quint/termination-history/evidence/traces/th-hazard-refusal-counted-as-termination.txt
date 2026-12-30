@@ -4,9 +4,12 @@ State 1
   refSeq = 0
   hiIssued = 0
   conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
   rows = << >>
   down = FALSE
+  claim = {}
   gh = [rtally |-> 0, lastRef |-> 0]
+  rec = {}
   held = FALSE
   dupRec = FALSE
   seen = << >>
@@ -16,6 +19,7 @@ State 1
   ended = {}
   phase = "Declared"
   cells = << >>
+  endCause = << >>
   intent = "Run"
   stuck = {}
   floor = 0
@@ -23,6 +27,7 @@ State 1
   alloc = {}
   cleanReq = {}
   pend = {}
+  gone = {}
 
 State 2 [Refuse]
   refSeq = 1

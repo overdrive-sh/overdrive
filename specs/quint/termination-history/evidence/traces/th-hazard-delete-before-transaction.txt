@@ -2,6 +2,7 @@
 
 State 1
   crashes = 0
+  rec = {}
   held = FALSE
   ended = {}
   phase = "Declared"
@@ -16,10 +17,14 @@ State 1
   floor = 0
   alloc = {}
   pend = {}
+  gone = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
   intent = "Run"
   booted = FALSE
   cleanReq = {}
+  endCause = << >>
+  claim = {}
   rows = << >>
   down = FALSE
   refSeq = 0

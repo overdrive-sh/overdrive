@@ -101,7 +101,6 @@ A probe-runner restart is not modelled as a same-key action, because a restart o
 | three Fails then one look terminates | `CoalescedFailsTerminateOnFirstLook` |
 | NoSample / WriteFail between Fails are inert, number reused | `MissingSampleChangesNothing` |
 | failed stop, the same crossed row re-read with no newer row: the terminate stays owed and is planned again (D12) | `ReReadOfCrossedRowWhileRunningStaysOwed` |
-| failed stop, one more Fail row: still owed, planned; after a successful stop nothing more | `FailedStopRetriedOnNextRow` |
 | failed stop, Pass, new Fail streak crossing again while Running: terminate again | `NewStreakAfterPassTerminatesAgain` |
 | Fail, look, Pass, Fail, look: no early terminate | `FlipBetweenLooksNoEarlyTerminate` |
 | readiness reaches RT, then drops on Fail | `ReadinessReachesThreshold` |
@@ -122,6 +121,26 @@ decision lost its hazard. `NoMissedTerminate` is also violated by `streak_bugRec
 tracks its own streak does not re-plan a failed stop on a re-read); that is a property of the hazard instance, not a
 separate listed check. The D12 hazard (an owed-while-failed gate that strands a
 failed stop) is modelled in `specs/quint/service-allocation-readiness-and-ending/` (`BUG_STAMP`).
+
+## Conformance obligation: the clock
+
+The model has no wall clock and plans a crossed row at every look. Production holds a re-emission back on the teardown
+backoff (ADR-0438, feature delta Gate G-4: `ServiceLifecycle`'s `probe_kill_emissions`, schedule 1, 2, 5, 10, 30 s, then every 60 s
+whatever the probe period). A conformance driver therefore advances the injected `SimClock` by at least the longest backoff step
+(60 s) before each `ConsumerLook` that follows another look of the same allocation, so every look in the driver can emit. A driver
+that does not would see the real `reconcile` hold back an emission the model plans, and the per-step comparison would fail on a
+timing input this model abstracts away. The held-back and schedule behaviour is not a protocol interleaving of this model: it is
+the pure-function and seeded cases of Gate G-4 (emission instants on the schedule under an injected persistent stop failure, first
+emission immediate for each cause, newer probe rows do not reset the backoff, the entry dropped when the stop landed or the
+allocation is no longer owed, `next_evaluation_at` at the held deadline, `last_attempt_at` later than now emits).
+
+**Liveness side of D12.** The kill staying owed while the allocation is `Running` is covered by the positive run
+`ReReadOfCrossedRowWhileRunningStaysOwed` and by the G-4 cases. The one D12 hazard, `ra_bugGateStopOnAnnounced` in
+`specs/quint/service-allocation-readiness-and-ending/`, gates the startup stop only, and the liveness stop has no hazard of its
+own, because D12 is one decision and carries one hazard. The run `FailedStopRetriedOnNextRow` is deleted: after the marker
+deletion its body is `ReReadOfCrossedRowWhileRunningStaysOwed` with one more row, a row carries no gate in the owed rule, and its
+tail (`not(running)` after further looks and rows) asserts a value no action of the model can change, so it reaches no state or
+expectation the other run does not.
 
 ## Assumptions
 

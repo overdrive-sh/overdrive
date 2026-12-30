@@ -1,0 +1,58 @@
+# th-hazard-no-lost-execution-end: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  cleanReq = {}
+  dupRec = FALSE
+  ended = {}
+  phase = "Declared"
+  rows = << >>
+  down = FALSE
+  cells = << >>
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
+  stuck = {}
+  held = FALSE
+  floor = 0
+  hiIssued = 0
+  alloc = {}
+  intent = "Run"
+  rec = {}
+  seen = << >>
+  booted = FALSE
+  recs = {}
+  gh = [rtally |-> 0, lastRef |-> 0]
+  inc = 1
+  refSeq = 0
+  crashes = 0
+  pend = {}
+  gone = {}
+  claim = {}
+  endCause = << >>
+
+State 2 [Evaluate]
+  ended = {1}
+  rows = <<"Failed">>
+  alloc = {1}
+  seen = <<1>>
+  recs = {[ord |-> 1, inc |-> 1]}
+
+State 3 [Evaluate]
+  rows = <<"Failed", "Pending">>
+  alloc = {1, 2}
+  seen = <<1, 1>>
+
+State 4 [Launch]
+  rows = <<"Failed", "Running">>
+
+State 5 [FailClosedStop]
+  endIntent = (2 :> "failclosed")
+  crashes = 1
+  gone = {2}
+
+State 6 [Restamp]
+  rows = <<"Terminated", "Running">>
+
+State 7 [SetIntent]
+  intent = "Withdrawn"
+
+-> loops back to State 6

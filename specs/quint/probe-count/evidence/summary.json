@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "probe-count",
-  "run_id": "2429562-1798665654.140",
-  "started": "2026-12-30T21:20:54.14029056Z",
-  "finished": "2026-12-30T21:21:06.00912128Z",
+  "run_id": "2733365-1798671773.438",
+  "started": "2026-12-30T23:02:53.43758208Z",
+  "finished": "2026-12-30T23:03:05.59235712Z",
   "jobs": 64,
   "tools": {
     "quint": "0.32.0",
@@ -12,13 +12,13 @@
     "kernel": "7.0.0-48-generic"
   },
   "git": {
-    "head": "784a2b994fe72fdd1b6f88edde84ceb8ce29ff96",
+    "head": "37770a178c59717dbf0c0f3fdea06ae4462d2a99",
     "dirty": true
   },
   "inputs": {
-    "checks.toml": "b87b63844bc74d7cd341e439e16ae326c5fba4da5cfac80b481d811c6c3374f2",
+    "checks.toml": "e76d224a48fa5f1726f48c707c71b9531c1e953d6a38775dcf264ed73b7df35d",
     "hazard/probe_count_hazards.qnt": "ffc53f419c1a2aa5df7d70087a865db74d7c74a3cf8a0e6731900e2afd13ded8",
-    "probe_count.qnt": "b8eced92da2315508af37c92a9f4e27b1ebefb2fe7b7585c0a5be093231b42ed"
+    "probe_count.qnt": "967c08e3c55bf04dad7c06532911f79e28407ff82976a1437524133c6ed02a0f"
   },
   "checks": [
     {
@@ -33,16 +33,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 11.419,
+      "seconds": 11.433,
       "retry_seconds": 0.0,
-      "wall_seconds": 11.419,
+      "wall_seconds": 11.434,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "be5ca4c87d314b74766ef88c231432d2ff5655fc6451287b1c03e8ac62ff9650",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "45ed46ef1c56f63da64a8df680532ab29af12cdd91b07e043e4e1d467dfb3706",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-no-terminate-when-stopped",
@@ -56,16 +56,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 11.129,
+      "seconds": 11.139,
       "retry_seconds": 0.0,
-      "wall_seconds": 11.129,
+      "wall_seconds": 11.139,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "61f1ea22b070bd8e30178fd0e4151062cf08ed33cde2075be01684bd7d93655c",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "5facf7994a60f629c8d3a5442c62f8fd2f8bf1da5ac2f5b4e03e01f63dc4b820",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-no-missed-terminate",
@@ -79,16 +79,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 10.878,
+      "seconds": 11.138,
       "retry_seconds": 0.0,
-      "wall_seconds": 10.878,
+      "wall_seconds": 11.138,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e2d62487320607561c051ba0a911d0f016490914be7724f5922fe9a33af5b768",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "cc7960082854865b79c014c2095f816daa2ffb4aea965ec17b968742c26a1dbb",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-no-early-ready",
@@ -102,16 +102,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 11.418,
+      "seconds": 10.89,
       "retry_seconds": 0.0,
-      "wall_seconds": 11.418,
+      "wall_seconds": 10.89,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "18bee3831f8f0dad06b1fc7d7aa6117e050e1fc0279d0d6cb476b99398023188",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "11fed85b7b6882fdcb2ad758d91445ba586b71aa6549d0192fb621a786be5ff1",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-streak-exact",
@@ -125,16 +125,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 11.418,
+      "seconds": 11.682,
       "retry_seconds": 0.0,
-      "wall_seconds": 11.418,
+      "wall_seconds": 11.682,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "4c7e2fcd650432a0cceb65b285a8ecfb60070bd90548fb3885881bb00da629cc",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "d192124fea33d68fffb5b8f9762fdb8b583f35e9f7c909a6c3c9ab955ec2d441",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-missing-sample-inert",
@@ -148,16 +148,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 11.419,
+      "seconds": 11.143,
       "retry_seconds": 0.0,
-      "wall_seconds": 11.419,
+      "wall_seconds": 11.143,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "d2401e69441ef95f0f8eca3c3699a14686339e06b2be3941753b75b5aa94434e",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "a9742d0f126d30303023cc8d4fa397cdd718f8ded41fa3b6e55713b27780cc73",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-store-holds-latest",
@@ -171,16 +171,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 11.419,
+      "seconds": 11.434,
       "retry_seconds": 0.0,
-      "wall_seconds": 11.419,
+      "wall_seconds": 11.434,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "0e7ea645d818a0d78bfdef259d104bd7840280e0bd534ff359cba320252bd489",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "b944fb0628058a1f1ca53f83cf244f1ab42b652ae92cafa3918edac9f38294eb",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-safety",
@@ -194,16 +194,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 11.125,
+      "seconds": 11.138,
       "retry_seconds": 0.0,
-      "wall_seconds": 11.125,
+      "wall_seconds": 11.139,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "79e95caee26bebe66a71391c06e85412b45aef5db301b5592813358048ed5aa1",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "436256f4e58138c7c429186bab86b99e164a4a8dcd3acc1ac7370f497f14e972",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-hazard-reconstruct",
@@ -217,16 +217,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 10.372,
+      "seconds": 10.101,
       "retry_seconds": 0.0,
-      "wall_seconds": 10.372,
+      "wall_seconds": 10.101,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/probe-count-hazard-reconstruct.tlc.txt",
       "condensed": "traces/probe-count-hazard-reconstruct.txt",
       "failure_log": null,
-      "input_key": "de64d91629911ae5efab23b0174e19848096b87d1c899cf7328f8906e6d2f9bb",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "39e9122781fafe64c9b1ab9d86ec785da06f54cda878cbc7749a48e0e4ff14da",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-hazard-nosample-fail",
@@ -240,16 +240,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 10.372,
+      "seconds": 10.101,
       "retry_seconds": 0.0,
-      "wall_seconds": 10.372,
+      "wall_seconds": 10.101,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/probe-count-hazard-nosample-fail.tlc.txt",
       "condensed": "traces/probe-count-hazard-nosample-fail.txt",
       "failure_log": null,
-      "input_key": "fe1bb2be1b8f8a2569df8f88788286037208eb4d8e4ac1f27885c7e94a2c8bd8",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "ee2fc36ea73083b8b9966fa36ded74a5f274f4e0c9f5d41bc1c7548fba711015",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-hazard-lww-observed-at",
@@ -263,16 +263,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 10.09,
+      "seconds": 10.383,
       "retry_seconds": 0.0,
-      "wall_seconds": 10.091,
+      "wall_seconds": 10.384,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/probe-count-hazard-lww-observed-at.tlc.txt",
       "condensed": "traces/probe-count-hazard-lww-observed-at.txt",
       "failure_log": null,
-      "input_key": "8252cf54353bc7708aa4adddc7226d7ab70010081b076f6a43851f187977d93c",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "bbfd05b883de7fe5c07c7521a0dce4e8ab1b2371bd2465e59c1fdca0e68becee",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-happy-path-three-fails-terminate-at-threshold",
@@ -286,16 +286,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.067,
+      "seconds": 2.331,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.067,
+      "wall_seconds": 2.332,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "3c55d0eed76c02f5e5f803e1782dfb5410d718614fd980e6201dcd1685ebe8e2",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "ecc247f65a9a48cd6cfe6886e742df3a9944f9290e817b01eb47035c229484d4",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-coalesced-fails-terminate-on-first-look",
@@ -309,16 +309,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.32,
+      "seconds": 2.333,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.32,
+      "wall_seconds": 2.333,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "9ce2c96b251244efa017b239db90ab4914d6528afbbb5106f8a8aa9117505dc6",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "4ae1d71ae93719bc7ce36ad545de761eaf033909d61e91988755ecbca6515ae3",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-missing-sample-changes-nothing",
@@ -332,16 +332,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.067,
+      "seconds": 2.079,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.067,
+      "wall_seconds": 2.079,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "962302c013babd0538710322106e6d09e8f3cba4c16ea351f4b6f619060363f3",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "7cadd0dd7f8c9a55a8d1d28c24a3667cb0004bc2ede4787c4cb14c353d918aa7",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-re-read-of-crossed-row-while-running-stays-owed",
@@ -355,39 +355,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.066,
+      "seconds": 2.331,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.066,
+      "wall_seconds": 2.331,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "16c01f890b89d2a25ad51d718947ed7a1097c80b5255de7c97bfe02f1a302d8c",
-      "run_id": "2429562-1798665654.140"
-    },
-    {
-      "name": "probe-count-run-failed-stop-retried-on-next-row",
-      "spec": "probe_count.qnt",
-      "main": "probe_streak_conf",
-      "property_kind": "run",
-      "property": "FailedStopRetriedOnNextRow",
-      "backend": "evaluator",
-      "bound": "run",
-      "expect": "holds",
-      "outcome": "holds",
-      "pass": true,
-      "attempts": 1,
-      "seconds": 2.318,
-      "retry_seconds": 0.0,
-      "wall_seconds": 2.318,
-      "timeout_secs": 900,
-      "cause": null,
-      "trace": null,
-      "condensed": null,
-      "failure_log": null,
-      "input_key": "43758a32514f2d7d23fa305c458c288372e7bf0c48f8040dfce48ed897a33a11",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "0e5398fd2f450c517a1f505060a867d169e3eec2f612e90615e9edde7e450993",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-new-streak-after-pass-terminates-again",
@@ -401,16 +378,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.068,
+      "seconds": 2.583,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.068,
+      "wall_seconds": 2.583,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "5079b1e950dac506d0097f3f47d7e9d9983725d086523653c7f688f45031b65a",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "014ee71fe665870536f30ad6e1c8ea7a1734a08dd2b647044d2746586c31314e",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-flip-between-looks-no-early-terminate",
@@ -424,16 +401,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.065,
+      "seconds": 2.078,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.065,
+      "wall_seconds": 2.078,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "972a8021a790f9942a08429a6c451a6c33247356cfdb7d4e4c4f82052910e807",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "0ea8f753458c299d18f8528aa4c452ea1cc22e61292d9afc3121d9a667e5df04",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-readiness-reaches-threshold",
@@ -447,16 +424,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.069,
+      "seconds": 2.08,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.069,
+      "wall_seconds": 2.08,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "413b14432f07110fdf3cb20911f42f6e296c4695b061c22d03789b22421b60f5",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "94a8ee061cedf1a77afc8da041d2317d901fca41edffef668409b106e08e179f",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-clock-step-back-does-not-lose-row",
@@ -470,16 +447,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.567,
+      "seconds": 2.081,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.567,
+      "wall_seconds": 2.081,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "ee97f2f1fc9aafe1501d45664112d79f28274d40fb6a28022cc25c710d144262",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "16e4c33296c79ba79027f3f1248484aeda1d04985a968edc6713e426cc72e260",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-hazard-reconstruct",
@@ -493,16 +470,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.567,
+      "seconds": 2.081,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.567,
+      "wall_seconds": 2.082,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/probe-count-run-hazard-reconstruct.test.txt",
       "condensed": "traces/probe-count-run-hazard-reconstruct.txt",
       "failure_log": null,
-      "input_key": "e366f7ef18735c09dd1d6e3f6f55ddf29664ac25c6b988d38c75a9e6e061653f",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "2770f24741250e09507582771023ba4b07be92ffef063087ff8fcdcd6f8d4198",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-hazard-nosample-fail",
@@ -516,16 +493,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.064,
+      "seconds": 2.078,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.064,
+      "wall_seconds": 2.078,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/probe-count-run-hazard-nosample-fail.test.txt",
       "condensed": "traces/probe-count-run-hazard-nosample-fail.txt",
       "failure_log": null,
-      "input_key": "9bb5107208bd2ada7eb72c7ec44d0ed8d9ebb9d50e62cc92be010373c0b625d0",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "71ea22f3d0bb0cec7a074b60d4c988343b30abe867590bc64e472d1416f51937",
+      "run_id": "2733365-1798671773.438"
     },
     {
       "name": "probe-count-run-hazard-lww-observed-at",
@@ -539,16 +516,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.319,
+      "seconds": 2.08,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.319,
+      "wall_seconds": 2.081,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/probe-count-run-hazard-lww-observed-at.test.txt",
       "condensed": "traces/probe-count-run-hazard-lww-observed-at.txt",
       "failure_log": null,
-      "input_key": "4d2025109df8601c33b70e659ff99e3e9837b24075b4d5e6df9148b99dedae86",
-      "run_id": "2429562-1798665654.140"
+      "input_key": "66b771add7b3762513a6b9f7c63caac8edbb92d1123b922e24df4a25ea982299",
+      "run_id": "2733365-1798671773.438"
     }
   ]
 }

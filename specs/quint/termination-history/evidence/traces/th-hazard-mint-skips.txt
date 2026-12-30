@@ -7,11 +7,15 @@ State 1
   down = FALSE
   held = FALSE
   intent = "Run"
+  claim = {}
   booted = FALSE
   seen = << >>
   cleanReq = {}
+  rec = {}
+  endCause = << >>
   recs = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
   inc = 1
   gh = [rtally |-> 0, lastRef |-> 0]
   refSeq = 0
@@ -19,6 +23,7 @@ State 1
   phase = "Declared"
   cells = << >>
   pend = {}
+  gone = {}
   stuck = {}
   floor = 0
   alloc = {}

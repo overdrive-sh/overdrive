@@ -16,20 +16,21 @@ State 2 [HostGarbage]
   junk = 1
 
 State 3 [WorkloadListen]
-  ring = <<"other">>
-  produced = <<[p |-> "other", dropped |-> FALSE]>>
+  ring = <<"udp53">>
+  produced = <<[p |-> "udp53", dropped |-> FALSE]>>
 
-State 4 [HostGarbage]
-  junk = 2
+State 4 [WriterForward]
+  ring = <<>>
+  wire = <<"udp53">>
 
 State 5 [WorkloadExit]
   wl = "exited"
 
-State 6 [WriterForward]
-  ring = <<>>
-  wire = <<"other">>
+State 6 [HostGarbage]
+  junk = 2
 
 State 7 [HostRead]
   rd = 1
+  rset = {"udp53"}
 
 -> stutters forever in State 7

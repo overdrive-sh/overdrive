@@ -5,11 +5,15 @@ State 1: <Initial predicate>
 /\ th_bugMintSkips_termination_history_down = FALSE
 /\ th_bugMintSkips_termination_history_held = FALSE
 /\ th_bugMintSkips_termination_history_intent = "Run"
+/\ th_bugMintSkips_termination_history_claim = {}
 /\ th_bugMintSkips_termination_history_booted = FALSE
 /\ th_bugMintSkips_termination_history_seen = << >>
 /\ th_bugMintSkips_termination_history_cleanReq = {}
+/\ th_bugMintSkips_termination_history_rec = {}
+/\ th_bugMintSkips_termination_history_endCause = << >>
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintSkips_termination_history_endIntent = << >>
 /\ th_bugMintSkips_termination_history_inc = 1
 /\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
@@ -17,23 +21,28 @@ State 1: <Initial predicate>
 /\ th_bugMintSkips_termination_history_phase = "Declared"
 /\ th_bugMintSkips_termination_history_cells = << >>
 /\ th_bugMintSkips_termination_history_pend = {}
+/\ th_bugMintSkips_termination_history_gone = {}
 /\ th_bugMintSkips_termination_history_stuck = {}
 /\ th_bugMintSkips_termination_history_floor = 0
 /\ th_bugMintSkips_termination_history_alloc = {}
 /\ th_bugMintSkips_termination_history_hiIssued = 0
 
-State 2: <th_bugMintSkips_termination_history_Evaluate line 1108, col 3 to line 1225, col 57 of module th_bugMintSkips>
+State 2: <th_bugMintSkips_termination_history_Evaluate line 1363, col 3 to line 1490, col 57 of module th_bugMintSkips>
 /\ th_bugMintSkips_termination_history_dupRec = FALSE
 /\ th_bugMintSkips_termination_history_crashes = 1
 /\ th_bugMintSkips_termination_history_rows = << >>
 /\ th_bugMintSkips_termination_history_down = TRUE
 /\ th_bugMintSkips_termination_history_held = FALSE
 /\ th_bugMintSkips_termination_history_intent = "Run"
+/\ th_bugMintSkips_termination_history_claim = {}
 /\ th_bugMintSkips_termination_history_booted = FALSE
 /\ th_bugMintSkips_termination_history_seen = << >>
 /\ th_bugMintSkips_termination_history_cleanReq = {}
+/\ th_bugMintSkips_termination_history_rec = {}
+/\ th_bugMintSkips_termination_history_endCause = << >>
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintSkips_termination_history_endIntent = << >>
 /\ th_bugMintSkips_termination_history_inc = 1
 /\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
@@ -41,23 +50,28 @@ State 2: <th_bugMintSkips_termination_history_Evaluate line 1108, col 3 to line 
 /\ th_bugMintSkips_termination_history_phase = "Declared"
 /\ th_bugMintSkips_termination_history_cells = << >>
 /\ th_bugMintSkips_termination_history_pend = {}
+/\ th_bugMintSkips_termination_history_gone = {}
 /\ th_bugMintSkips_termination_history_stuck = {}
 /\ th_bugMintSkips_termination_history_floor = 0
 /\ th_bugMintSkips_termination_history_alloc = {}
 /\ th_bugMintSkips_termination_history_hiIssued = 1
 
-State 3: <th_bugMintSkips_termination_history_Boot line 2035, col 3 to line 2096, col 57 of module th_bugMintSkips>
+State 3: <th_bugMintSkips_termination_history_Boot line 2729, col 3 to line 2801, col 57 of module th_bugMintSkips>
 /\ th_bugMintSkips_termination_history_dupRec = FALSE
 /\ th_bugMintSkips_termination_history_crashes = 1
 /\ th_bugMintSkips_termination_history_rows = << >>
 /\ th_bugMintSkips_termination_history_down = FALSE
 /\ th_bugMintSkips_termination_history_held = FALSE
 /\ th_bugMintSkips_termination_history_intent = "Run"
+/\ th_bugMintSkips_termination_history_claim = {}
 /\ th_bugMintSkips_termination_history_booted = TRUE
 /\ th_bugMintSkips_termination_history_seen = << >>
 /\ th_bugMintSkips_termination_history_cleanReq = {}
+/\ th_bugMintSkips_termination_history_rec = {}
+/\ th_bugMintSkips_termination_history_endCause = << >>
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintSkips_termination_history_endIntent = << >>
 /\ th_bugMintSkips_termination_history_inc = 1
 /\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
@@ -65,23 +79,28 @@ State 3: <th_bugMintSkips_termination_history_Boot line 2035, col 3 to line 2096
 /\ th_bugMintSkips_termination_history_phase = "Declared"
 /\ th_bugMintSkips_termination_history_cells = << >>
 /\ th_bugMintSkips_termination_history_pend = {}
+/\ th_bugMintSkips_termination_history_gone = {}
 /\ th_bugMintSkips_termination_history_stuck = {}
 /\ th_bugMintSkips_termination_history_floor = 0
 /\ th_bugMintSkips_termination_history_alloc = {}
 /\ th_bugMintSkips_termination_history_hiIssued = 1
 
-State 4: <th_bugMintSkips_termination_history_Evaluate line 1108, col 3 to line 1225, col 57 of module th_bugMintSkips>
+State 4: <th_bugMintSkips_termination_history_Evaluate line 1363, col 3 to line 1490, col 57 of module th_bugMintSkips>
 /\ th_bugMintSkips_termination_history_dupRec = FALSE
 /\ th_bugMintSkips_termination_history_crashes = 1
 /\ th_bugMintSkips_termination_history_rows = (2 :> "Pending")
 /\ th_bugMintSkips_termination_history_down = FALSE
 /\ th_bugMintSkips_termination_history_held = FALSE
 /\ th_bugMintSkips_termination_history_intent = "Run"
+/\ th_bugMintSkips_termination_history_claim = {}
 /\ th_bugMintSkips_termination_history_booted = FALSE
 /\ th_bugMintSkips_termination_history_seen = (2 :> 1)
 /\ th_bugMintSkips_termination_history_cleanReq = {}
+/\ th_bugMintSkips_termination_history_rec = {}
+/\ th_bugMintSkips_termination_history_endCause = << >>
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintSkips_termination_history_endIntent = << >>
 /\ th_bugMintSkips_termination_history_inc = 1
 /\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
@@ -89,6 +108,7 @@ State 4: <th_bugMintSkips_termination_history_Evaluate line 1108, col 3 to line 
 /\ th_bugMintSkips_termination_history_phase = "Declared"
 /\ th_bugMintSkips_termination_history_cells = << >>
 /\ th_bugMintSkips_termination_history_pend = {}
+/\ th_bugMintSkips_termination_history_gone = {}
 /\ th_bugMintSkips_termination_history_stuck = {}
 /\ th_bugMintSkips_termination_history_floor = 0
 /\ th_bugMintSkips_termination_history_alloc = {2}

@@ -1,17 +1,22 @@
 State 1: <Initial predicate>
 /\ th_bugRecordInSeparateStep_termination_history_pend = {}
 /\ th_bugRecordInSeparateStep_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugRecordInSeparateStep_termination_history_endIntent = << >>
 /\ th_bugRecordInSeparateStep_termination_history_stuck = {}
 /\ th_bugRecordInSeparateStep_termination_history_floor = 0
+/\ th_bugRecordInSeparateStep_termination_history_gone = {}
 /\ th_bugRecordInSeparateStep_termination_history_alloc = {}
 /\ th_bugRecordInSeparateStep_termination_history_intent = "Run"
 /\ th_bugRecordInSeparateStep_termination_history_cleanReq = {}
 /\ th_bugRecordInSeparateStep_termination_history_booted = FALSE
+/\ th_bugRecordInSeparateStep_termination_history_endCause = << >>
+/\ th_bugRecordInSeparateStep_termination_history_rec = {}
 /\ th_bugRecordInSeparateStep_termination_history_inc = 1
 /\ th_bugRecordInSeparateStep_termination_history_refSeq = 0
 /\ th_bugRecordInSeparateStep_termination_history_rows = << >>
 /\ th_bugRecordInSeparateStep_termination_history_down = FALSE
 /\ th_bugRecordInSeparateStep_termination_history_crashes = 0
+/\ th_bugRecordInSeparateStep_termination_history_claim = {}
 /\ th_bugRecordInSeparateStep_termination_history_held = FALSE
 /\ th_bugRecordInSeparateStep_termination_history_hiIssued = 0
 /\ th_bugRecordInSeparateStep_termination_history_seen = << >>
@@ -22,20 +27,25 @@ State 1: <Initial predicate>
 /\ th_bugRecordInSeparateStep_termination_history_cells = << >>
 /\ th_bugRecordInSeparateStep_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 
-State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1137, col 3 to line 1256, col 68 of module th_bugRecordInSeparateStep>
+State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1397, col 3 to line 1526, col 68 of module th_bugRecordInSeparateStep>
 /\ th_bugRecordInSeparateStep_termination_history_pend = {1}
 /\ th_bugRecordInSeparateStep_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugRecordInSeparateStep_termination_history_endIntent = << >>
 /\ th_bugRecordInSeparateStep_termination_history_stuck = {}
 /\ th_bugRecordInSeparateStep_termination_history_floor = 0
+/\ th_bugRecordInSeparateStep_termination_history_gone = {}
 /\ th_bugRecordInSeparateStep_termination_history_alloc = {1}
 /\ th_bugRecordInSeparateStep_termination_history_intent = "Run"
 /\ th_bugRecordInSeparateStep_termination_history_cleanReq = {}
 /\ th_bugRecordInSeparateStep_termination_history_booted = FALSE
+/\ th_bugRecordInSeparateStep_termination_history_endCause = << >>
+/\ th_bugRecordInSeparateStep_termination_history_rec = {}
 /\ th_bugRecordInSeparateStep_termination_history_inc = 1
 /\ th_bugRecordInSeparateStep_termination_history_refSeq = 0
 /\ th_bugRecordInSeparateStep_termination_history_rows = <<"Failed">>
 /\ th_bugRecordInSeparateStep_termination_history_down = FALSE
 /\ th_bugRecordInSeparateStep_termination_history_crashes = 0
+/\ th_bugRecordInSeparateStep_termination_history_claim = {}
 /\ th_bugRecordInSeparateStep_termination_history_held = FALSE
 /\ th_bugRecordInSeparateStep_termination_history_hiIssued = 0
 /\ th_bugRecordInSeparateStep_termination_history_seen = <<1>>

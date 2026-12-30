@@ -24,9 +24,9 @@ State 2: <gr_ok_guest_report_HostGarbage line 295, col 3 to line 308, col 40 of 
 
 State 3: <gr_ok_guest_report_WorkloadListen line 119, col 3 to line 139, col 40 of module gr_ok>
 /\ gr_ok_guest_report_junk = 1
-/\ gr_ok_guest_report_ring = <<"other">>
+/\ gr_ok_guest_report_ring = <<"udp53">>
 /\ gr_ok_guest_report_eof = FALSE
-/\ gr_ok_guest_report_produced = <<[p |-> "other", dropped |-> FALSE]>>
+/\ gr_ok_guest_report_produced = <<[p |-> "udp53", dropped |-> FALSE]>>
 /\ gr_ok_guest_report_wire = <<>>
 /\ gr_ok_guest_report_rd = 0
 /\ gr_ok_guest_report_rset = {}
@@ -34,12 +34,12 @@ State 3: <gr_ok_guest_report_WorkloadListen line 119, col 3 to line 139, col 40 
 /\ gr_ok_guest_report_wl = "running"
 /\ gr_ok_guest_report_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <gr_ok_guest_report_HostGarbage line 295, col 3 to line 308, col 40 of module gr_ok>
-/\ gr_ok_guest_report_junk = 2
-/\ gr_ok_guest_report_ring = <<"other">>
+State 4: <gr_ok_guest_report_WriterForward line 164, col 3 to line 179, col 40 of module gr_ok>
+/\ gr_ok_guest_report_junk = 1
+/\ gr_ok_guest_report_ring = <<>>
 /\ gr_ok_guest_report_eof = FALSE
-/\ gr_ok_guest_report_produced = <<[p |-> "other", dropped |-> FALSE]>>
-/\ gr_ok_guest_report_wire = <<>>
+/\ gr_ok_guest_report_produced = <<[p |-> "udp53", dropped |-> FALSE]>>
+/\ gr_ok_guest_report_wire = <<"udp53">>
 /\ gr_ok_guest_report_rd = 0
 /\ gr_ok_guest_report_rset = {}
 /\ gr_ok_guest_report_wait = "waiting"
@@ -47,23 +47,23 @@ State 4: <gr_ok_guest_report_HostGarbage line 295, col 3 to line 308, col 40 of 
 /\ gr_ok_guest_report_conf_step = [init |-> [tag |-> "UNIT"]]
 
 State 5: <gr_ok_guest_report_WorkloadExit line 145, col 3 to line 158, col 40 of module gr_ok>
-/\ gr_ok_guest_report_junk = 2
-/\ gr_ok_guest_report_ring = <<"other">>
+/\ gr_ok_guest_report_junk = 1
+/\ gr_ok_guest_report_ring = <<>>
 /\ gr_ok_guest_report_eof = FALSE
-/\ gr_ok_guest_report_produced = <<[p |-> "other", dropped |-> FALSE]>>
-/\ gr_ok_guest_report_wire = <<>>
+/\ gr_ok_guest_report_produced = <<[p |-> "udp53", dropped |-> FALSE]>>
+/\ gr_ok_guest_report_wire = <<"udp53">>
 /\ gr_ok_guest_report_rd = 0
 /\ gr_ok_guest_report_rset = {}
 /\ gr_ok_guest_report_wait = "waiting"
 /\ gr_ok_guest_report_wl = "exited"
 /\ gr_ok_guest_report_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 6: <gr_ok_guest_report_WriterForward line 164, col 3 to line 179, col 40 of module gr_ok>
+State 6: <gr_ok_guest_report_HostGarbage line 295, col 3 to line 308, col 40 of module gr_ok>
 /\ gr_ok_guest_report_junk = 2
 /\ gr_ok_guest_report_ring = <<>>
 /\ gr_ok_guest_report_eof = FALSE
-/\ gr_ok_guest_report_produced = <<[p |-> "other", dropped |-> FALSE]>>
-/\ gr_ok_guest_report_wire = <<"other">>
+/\ gr_ok_guest_report_produced = <<[p |-> "udp53", dropped |-> FALSE]>>
+/\ gr_ok_guest_report_wire = <<"udp53">>
 /\ gr_ok_guest_report_rd = 0
 /\ gr_ok_guest_report_rset = {}
 /\ gr_ok_guest_report_wait = "waiting"
@@ -74,10 +74,10 @@ State 7: <gr_ok_guest_report_HostRead line 250, col 4 to line 273, col 42 of mod
 /\ gr_ok_guest_report_junk = 2
 /\ gr_ok_guest_report_ring = <<>>
 /\ gr_ok_guest_report_eof = FALSE
-/\ gr_ok_guest_report_produced = <<[p |-> "other", dropped |-> FALSE]>>
-/\ gr_ok_guest_report_wire = <<"other">>
+/\ gr_ok_guest_report_produced = <<[p |-> "udp53", dropped |-> FALSE]>>
+/\ gr_ok_guest_report_wire = <<"udp53">>
 /\ gr_ok_guest_report_rd = 1
-/\ gr_ok_guest_report_rset = {}
+/\ gr_ok_guest_report_rset = {"udp53"}
 /\ gr_ok_guest_report_wait = "waiting"
 /\ gr_ok_guest_report_wl = "exited"
 /\ gr_ok_guest_report_conf_step = [init |-> [tag |-> "UNIT"]]

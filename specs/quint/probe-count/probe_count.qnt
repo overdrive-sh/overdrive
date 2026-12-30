@@ -265,15 +265,6 @@ module probe_count {
     .then(ConsumerLook(false)).expect(running and rseq == 3)
     .then(ConsumerLook(true)).expect(not(running) and rseq == 3 and Safety)
 
-  // cross, the stop fails, one more Fail, look: still owed and planned; the stop then succeeds; further looks
-  // and rows plan nothing (the allocation is no longer Running)
-  run FailedStopRetriedOnNextRow = init
-    .then(ProbeRun("Fail", "")).then(ProbeRun("Fail", "")).then(ProbeRun("Fail", ""))
-    .then(ConsumerLook(false)).expect(running)
-    .then(ProbeRun("Fail", "")).then(ConsumerLook(true)).expect(not(running) and Safety)
-    .then(ConsumerLook(true)).expect(not(running) and Safety)
-    .then(ProbeRun("Fail", "")).then(ConsumerLook(true)).expect(not(running) and Safety)
-
   // a failed stop, then Pass (not crossed: nothing owed), then a new Fail streak crossing again while still
   // Running: owed again
   run NewStreakAfterPassTerminatesAgain = init

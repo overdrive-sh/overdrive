@@ -3,17 +3,22 @@
 State 1
   pend = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
+  endIntent = << >>
   stuck = {}
   floor = 0
+  gone = {}
   alloc = {}
   intent = "Run"
   cleanReq = {}
   booted = FALSE
+  endCause = << >>
+  rec = {}
   inc = 1
   refSeq = 0
   rows = << >>
   down = FALSE
   crashes = 0
+  claim = {}
   held = FALSE
   hiIssued = 0
   seen = << >>

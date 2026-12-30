@@ -6,16 +6,16 @@
 
   1) streak_bugReconstruct::probe_count::FlipBetweenLooksNoEarlyTerminate:
        Error [QNT508]: Expect condition does not hold true
-        at /home/administrator/overdrive-worktrees/398705605f97ff6c5474d080cbfd6ffca303c090d036137adc9c2ea0d931c1d5/specs/quint/probe-count/probe_count.qnt:287:42
-        287:   run FlipBetweenLooksNoEarlyTerminate = init
+        at /home/administrator/overdrive-worktrees/398705605f97ff6c5474d080cbfd6ffca303c090d036137adc9c2ea0d931c1d5/specs/quint/probe-count/probe_count.qnt:278:42
+        278:   run FlipBetweenLooksNoEarlyTerminate = init
                                                       ^^^^
-        288:     .then(ProbeRun("Fail", "")).then(ConsumerLook(true))
+        279:     .then(ProbeRun("Fail", "")).then(ConsumerLook(true))
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        289:     .then(ProbeRun("Pass", "")).then(ProbeRun("Fail", ""))
+        280:     .then(ProbeRun("Pass", "")).then(ProbeRun("Fail", ""))
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        290:     .then(ConsumerLook(true)).expect(running and rsame == 1 and Safety)
+        281:     .then(ConsumerLook(true)).expect(running and rsame == 1 and Safety)
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    Use --seed=0x8112ac1a5f3d4e2 --match=streak_bugReconstruct::probe_count::FlipBetweenLooksNoEarlyTerminate to repeat.
+    Use --seed=0x196631ae5a08c6da --match=streak_bugReconstruct::probe_count::FlipBetweenLooksNoEarlyTerminate to repeat.
 
 
   Use --verbosity=3 to show executions.

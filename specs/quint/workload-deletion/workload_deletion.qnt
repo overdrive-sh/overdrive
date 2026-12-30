@@ -55,6 +55,10 @@
  *                             (`rph` != RP_IDLE while it runs, its evaluation in flight): begun by the evaluation, then claim,
  *                             zero, release, remove, one executor step each.
  *
+ * Draining (D15, ADR-0441): a row a stopper recorded the end of (`R_DRAIN`) and whose end write has not landed is non-terminal and not
+ * Running: live for `endSat`, `liveVis`, `runVis`, and owed a StopAllocation in Declared (stopped or not) and Deleting; it leaves the backend
+ * row (`bkVis` counts Running rows only). The environment action `StopRecordsEnd` produces it.
+ *
  * Environment actions (finite budget `faults`, an explicit assumption): `CpCrash` (control plane dies: every in-flight
  * handler, lane, evaluation and reclaim call is lost, the reclaimer's claim closes with its fd, in-memory facts and `F` are lost,
  * spawned VMMs keep running as strays), `LvKill` (a killed `lvremove`), the failing allocator write (the `vipFail` outcome of an
@@ -74,6 +78,7 @@ module workload_deletion_conf {
     | RestartRead | RestartCommit | RestartConflict
     | DeleteRead({ vol: bool }) | DeleteCommit | DeleteConflict | DeleteSupersede
     | EvaluateWorkload({ vipFail: bool }) | EvaluateService | EvaluateHydrator | ResyncPass
+    | StopRecordsEnd({ a: int })
     | WlPlaceWrite | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int }) | LaunchDeadline({ a: int })
     | ReclaimClaim | ReclaimHeld | ReclaimZero | ReclaimRelease | ReclaimRemove
     | GuestWrite | Drain | CpCrash | Boot | LvKill
@@ -84,7 +89,7 @@ module workload_deletion {
   const OFF: Set[str]   // rules off: "unguarded" (DD-2) "noFloor" (DD-4) "completeEarly" (DD-5) "latch" (DD-6) "reclaimNoGuard" (DD-7) "bodyAtDelete" (DD-1)
   const REC: bool       // true on the runs' main: conf_step records the action taken
   const ORD: bool       // true: the broker's admission order of the shared target's entries is modelled (`due`, `sq`, `sOld`, `brow`, `stab`); false (wd_ok only): any evaluation may run whenever the target is free, a superset of the ordered behaviours with the scheduling variables frozen
-  const OPS: Set[str]   // enabled operator / environment actions: "create" "stop" "restart" "delete" "crash" "lvKill" "relFail"
+  const OPS: Set[str]   // enabled operator / environment actions: "create" "stop" "restart" "delete" "crash" "lvKill" "relFail" "drain"
   const SPECS: Set[int] // the specs a submit may declare
   const NA: int         // allocation indices 1..NA
   const NINC: int       // at most NINC creates
@@ -106,6 +111,7 @@ module workload_deletion {
   val R_UNM = 0
   val R_PEND = 1
   val R_RUN = 2
+  val R_DRAIN = 3       // Draining (D15, ADR-0441): a stopper recorded the end it intends and destroyed the execution, the end write has not landed. Non-terminal, not Running
   val R_END = 4
   // launch lane phase (control-plane memory)
   val LP_NONE = 0
@@ -195,10 +201,14 @@ module workload_deletion {
   // ---------------------------------------------------------------- helpers
   // DD-4: a row is visible to the head's incarnation iff its index is at or above the head's alloc floor
   def vis(s: S, a: int): bool = s.row.get(a) != R_UNM and a >= s.floor
-  def live(s: S, a: int): bool = s.row.get(a) == R_PEND or s.row.get(a) == R_RUN
+  def live(s: S, a: int): bool = s.row.get(a) == R_PEND or s.row.get(a) == R_RUN or s.row.get(a) == R_DRAIN
   def liveVis(s: S): bool = AL.exists(a => vis(s, a) and live(s, a))
   def anyLive(s: S): bool = AL.exists(a => live(s, a))
-  def runVis(s: S): bool = AL.exists(a => vis(s, a) and s.row.get(a) == R_RUN)
+  // a row the stop arm owes a StopAllocation: Running, or Draining (ADR-0441 item 4: the recorded end is completed in every intent and phase)
+  def runVis(s: S): bool = AL.exists(a => vis(s, a) and (s.row.get(a) == R_RUN or s.row.get(a) == R_DRAIN))
+  def drainVis(s: S): bool = AL.exists(a => vis(s, a) and s.row.get(a) == R_DRAIN)
+  // backend membership renders Running rows only: a Draining row leaves the backend row at the record (ADR-0441 item 2, R7)
+  def bkVis(s: S): bool = AL.exists(a => vis(s, a) and s.row.get(a) == R_RUN)
   def volApplies(s: S): bool = s.dreq and hasVol(s.spec)
   def deadHolder(s: S): bool = s.claim > 0 and not(s.alive.get(s.claim))
   // DD-2: the Require on the head. A commit proceeds iff the head is byte-for-byte what the handler read.
@@ -374,7 +384,7 @@ module workload_deletion {
   // thing that spends `faults` in the hazard instance wd_bugLatch: OPS has only create, delete, relFail; FB = 1; NINC = 1, so no
   // later create resets it). So there the marker is set iff `faults != FB`. The equivalence holds only in that instance.
   def emitVip(s: S): bool = s.vip and not(s.facts) and not(s.fr) and (not(OFF.contains("latch")) or s.faults == FB)
-  def stopEmit(s: S): bool = (s.ph == H_DECL and s.stopF) or (s.ph == H_DELETING and not(endSat(s)))
+  def stopEmit(s: S): bool = (s.ph == H_DECL and (s.stopF or drainVis(s))) or (s.ph == H_DELETING and not(endSat(s)))
   def placeEmit(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s)) and issueIdx(s) <= NA
   def relFrEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and (s.facts or s.fr)
   def relVipEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and emitVip(s)
@@ -389,7 +399,7 @@ module workload_deletion {
 
   def endRunning(s: S): S =
     AL.fold(s, (acc, a) =>
-      if (vis(acc, a) and acc.row.get(a) == R_RUN)
+      if (vis(acc, a) and (acc.row.get(a) == R_RUN or acc.row.get(a) == R_DRAIN))
         { ...acc, row: acc.row.set(a, R_END), lp: acc.lp.set(a, LP_NONE), alive: acc.alive.set(a, false) }
       else acc)
 
@@ -431,6 +441,17 @@ module workload_deletion {
     commit({ ...cur, row: cur.row.set(issueIdx(cur), if (cur.place == 2) R_END else R_PEND),
              lp: cur.lp.set(issueIdx(cur), if (cur.place == 2) LP_NONE else LP_LANE), place: 0 },
            variant("WlPlaceWrite", ())),
+  }
+
+  // D15 (ADR-0441), environment: the stop arm recorded the end it intends (a Running row becomes Draining), destroyed the execution
+  // and its end write has not landed (a store write error, charged to the fault budget). The VMM is dead; its kernel claim lingers
+  // until Drain as for any dead holder. The planner's next StopAllocation, or boot, completes the row (`endRunning`). Enabled while
+  // no evaluation is in flight: the arm's record and stop happen inside an evaluation, which has returned by now
+  action StopRecordsEnd(a: int): bool = all {
+    OPS.contains("drain"), not(cur.down), not(busy(cur)), cur.faults > 0,
+    vis(cur, a), cur.row.get(a) == R_RUN,
+    commit({ ...cur, row: cur.row.set(a, R_DRAIN), alive: cur.alive.set(a, false), lp: cur.lp.set(a, LP_NONE), faults: cur.faults - 1 },
+      variant("StopRecordsEnd", { a: a })),
   }
 
   // ---------------------------------------------------------------- launch lane / worker (phase Declared only)
@@ -479,12 +500,12 @@ module workload_deletion {
   def svcOwns(s: S): bool = isSvc(s.spec) and s.body and (s.ph == H_DECL or s.ph == H_DELETING)
   def svcDp(s: S): bool = svcOwns(s) and s.vip
   def stableEmit(s: S): bool = svcOwns(s) and AL.exists(a => vis(s, a) and s.row.get(a) == R_RUN and not(s.stab.get(a)))
-  def backendEmit(s: S): bool = svcDp(s) and not(s.brow and s.backends == runVis(s))
+  def backendEmit(s: S): bool = svcDp(s) and not(s.brow and s.backends == bkVis(s))
   def svcEmit(s: S): bool = stableEmit(s) or backendEmit(s)
   action EvaluateService: bool = all {
     not(cur.down), not(busy(cur)), svcNext(cur),
     commitEval({ ...cur, sq: false, sOld: false, brow: if (ORD) (cur.brow or svcDp(cur)) else cur.brow,
-                 backends: if (svcDp(cur)) runVis(cur) else cur.backends,
+                 backends: if (svcDp(cur)) bkVis(cur) else cur.backends,
                  stab: if (ORD and stableEmit(cur)) AL.mapBy(a => cur.stab.get(a) or (vis(cur, a) and cur.row.get(a) == R_RUN)) else cur.stab },
       variant("EvaluateService", ()), false, svcEmit(cur)),
   }
@@ -582,7 +603,7 @@ module workload_deletion {
   //     (`workload_lifecycle.rs:218`). An entry already pending keeps its slot, so these two add nothing to a workload that
   //     reclamation queued, and for a workload reclamation did not touch, the service entry is first submitted before the
   //     workload entry whichever of the two runs first (both walk the name order).
-  def reclaimedAtBoot(s: S): bool = AL.exists(a => s.row.get(a) == R_RUN)
+  def reclaimedAtBoot(s: S): bool = AL.exists(a => s.row.get(a) == R_RUN or s.row.get(a) == R_DRAIN)
   def rowsAtBoot(s: S): bool = AL.exists(a => s.row.get(a) != R_UNM)
   // service-lifecycle's entry at boot: the router's List submits it for every row of any workload kind; the pass for a Service whose
   // intent exists and that holds a row or its VIP
@@ -608,7 +629,7 @@ module workload_deletion {
     any {
       CreateRead(sp), CreateCommit, CreateConflict, StopRead, StopCommit, StopConflict, RestartRead, RestartCommit,
       RestartConflict, DeleteRead(v), DeleteCommit, DeleteConflict, DeleteSupersede,
-      EvaluateWorkload(v), WlPlaceWrite, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), LaunchDeadline(a),
+      EvaluateWorkload(v), StopRecordsEnd(a), WlPlaceWrite, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), LaunchDeadline(a),
       EvaluateService, EvaluateHydrator, ResyncPass,
       ReclaimClaim, ReclaimHeld, ReclaimZero, ReclaimRelease, ReclaimRemove,
       LvKill, GuestWrite, Drain, CpCrash, Boot,
@@ -931,6 +952,19 @@ module workload_deletion {
     .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and Safety)
 
+  // D15 (ADR-0441, R2): a stopper recorded its end, destroyed the execution and its end write did not land: the row is Draining, live
+  // for EndingAllocations. The delete commits over it; the teardown's StopAllocation completes the recorded end (every Draining row is
+  // owed it in Deleting); only then is EndingAllocations satisfied and the completion emitted, once
+  run delete_with_draining_row_completes = init.then(CreateRead(0)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite)
+    .then(VmmSpawn(1)).then(GuestReady(1)).then(StopRecordsEnd(1))
+    .expect(st.row.get(1) == R_DRAIN and not(st.alive.get(1)) and liveVis(st) and not(endSat(st)) and not(canPlace(st)) and Safety)
+    .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede)
+    .expect(st.ph == H_DELETING and st.row.get(1) == R_DRAIN and not(endSat(st)) and stopEmit(st) and not(canComplete(st)) and Safety)
+    .then(EvaluateService).then(EvaluateWorkload(false))
+    .expect(st.row.get(1) == R_END and endSat(st) and st.ph == H_DELETING and canComplete(st) and not(st.alive.get(1)) and Safety)
+    .then(EvaluateService).then(EvaluateWorkload(false))
+    .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and not(liveVis(st)) and not(completeEmit(st)) and Safety)
+
   // run-readable enabled-ness (the planner's emission conditions)
   def canPlace(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s))
   def canComplete(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and addrSat(s) and volSat(s)
@@ -949,17 +983,17 @@ module workload_deletion {
 // exhaustive safety: every operator and environment action, both spec kinds that exercise the stages
 module wd_ok {
   import workload_deletion(OFF = Set(), REC = false, ORD = false,
-    OPS = Set("create", "stop", "restart", "delete", "crash", "lvKill", "relFail"),
+    OPS = Set("create", "stop", "restart", "delete", "crash", "lvKill", "relFail", "drain"),
     SPECS = Set(0, 1, 2, 3), NA = 4, NINC = 2, FB = 3).* from "./workload_deletion"
 }
 // the named runs; the #[quint_test] pins
 module wd_conf {
   import workload_deletion(OFF = Set(), REC = true, ORD = true,
-    OPS = Set("create", "stop", "restart", "delete", "crash", "lvKill", "relFail"),
+    OPS = Set("create", "stop", "restart", "delete", "crash", "lvKill", "relFail", "drain"),
     SPECS = Set(0, 1, 2, 3), NA = 4, NINC = 2, FB = 7).* from "./workload_deletion"
 }
 // liveness: a delete is accepted and nothing else is done by an operator; faults finite
 module wd_live {
   import workload_deletion(OFF = Set(), REC = false, ORD = true,
-    OPS = Set("create", "delete", "crash", "lvKill", "relFail"), SPECS = Set(1, 2, 3), NA = 3, NINC = 1, FB = 3).* from "./workload_deletion"
+    OPS = Set("create", "delete", "crash", "lvKill", "relFail", "drain"), SPECS = Set(1, 2, 3), NA = 3, NINC = 1, FB = 3).* from "./workload_deletion"
 }
