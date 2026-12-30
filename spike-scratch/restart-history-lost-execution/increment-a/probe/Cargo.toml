@@ -1,0 +1,18 @@
+# V-10 spike probe (restart-history-across-replacement, ADR-0440). Self-contained; NOT a member of
+# the repo workspace. Depends on workspace crates by path so it drives the REAL VmDriver.
+[workspace]
+
+[package]
+name    = "lost-exec-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+overdrive-core   = { path = "../../../../crates/overdrive-core" }
+overdrive-host   = { path = "../../../../crates/overdrive-host" }
+overdrive-worker = { path = "../../../../crates/overdrive-worker" }
+overdrive-sim    = { path = "../../../../crates/overdrive-sim" }
+tokio    = { version = "1", features = ["full"] }
+libc     = "0.2"
+tempfile = "3"

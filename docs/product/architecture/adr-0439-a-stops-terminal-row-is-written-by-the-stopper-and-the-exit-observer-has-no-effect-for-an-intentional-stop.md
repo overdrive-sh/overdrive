@@ -20,7 +20,7 @@ A second defect sits in the stop arm: when a natural exit lands first (row `Fail
 2. A natural exit (`intentional_stop: false`) is unchanged. A natural exit that lands before the stopper's write is the allocation's first end and its one record.
 3. The stop arm leaves a terminal row it finds standing: it runs its cleanup and its hook and release calls, and writes no row over a terminal prior. The row and the record then name the same end.
 4. `ExitEvent.intentional_stop` keeps its name, type and ordering rule; no public API is added. The documented meaning becomes "this exit is the end of a stop the stopper owns".
-5. An allocation whose stopper stopped it and did not write its end is ended by the stopper's re-emission from rows when the stopper is a reconciler (the cause stays the stopper's), and otherwise by the lost-execution rule of ADR-0440. The process-death window is therefore not a boot-time reclamation of a host surface that cleanup already removed.
+5. An allocation whose stopper stopped it and did not write its end carries the end the stopper recorded on the row before it stopped (ADR-0441). The stopper's re-emission and `VmReclamation` (ADR-0440) both write that recorded end, so the cause is the stopper's whichever of them lands first, after a row write failure and after a process death. The stopper holds the allocation's supervision claim from `Driver::stop` until its own end write has landed or the row is found terminal, so the stopper's cleanup is never preempted in process.
 6. Exposure, stated: a real crash whose event the driver reads after `Driver::stop` set the flag is classified as the stop. The operating system cannot tell a crash from the signal it just received, so the allocation's one end carries the stopper's cause. It is bounded by one stop's duration per stopped allocation and is the behaviour of HEAD.
 
 ## Alternatives considered
@@ -43,4 +43,4 @@ Positive: the cause of a stop is the stopper's own on every path; the terminal r
 
 Negative: a crash coinciding with a stop is recorded as the stop (item 6). A natural exit that beat an operator stop leaves the `Failed` row standing, so the operator-stop veto (an operator-stopped row blocks a re-submit's fresh start) does not apply to that allocation: the veto reads who ended the allocation, and the crash ended it. The observer's intentional-stop tests are rewritten.
 
-Links: `docs/feature/restart-history-across-replacement/feature-delta.md` (§ 3.4c, § 3.4d); ADR-0427, ADR-0433, ADR-0438, ADR-0440; `.claude/rules/design.md`.
+Links: `docs/feature/restart-history-across-replacement/feature-delta.md` (§ 3.4c, § 3.4d); ADR-0427, ADR-0433, ADR-0438, ADR-0440, ADR-0441; `.claude/rules/design.md`.

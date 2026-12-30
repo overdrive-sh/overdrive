@@ -1,0 +1,335 @@
+SUBSTRATE uname_r=7.0.0-48-generic machine=x86_64 virt=none date=2026-12-30T22:14:06Z
+CH cloud-hypervisor v56.0.0 sha256=2d1a89a154df5723a20d05f30ea17f7e11cbe3655fc5934a2640c59137d531c1
+KERNEL=/srv/vm/overdrive-testing/kernel sha256=f913bd9c704ac8a5fc7f06603d8edc5f93714e9ebadade2a846c4cb0beb410a3
+ROOTFS=/srv/vm/overdrive-testing/rootfs.ext4 sha256=ab87ee3b3cd59c52c4c2f33a13cc938f26bfd4111ede57d0349796c109179885
+REPO_HEAD=79eac772301b439f7c3f86036a144e90d299418a
+PROBE lost-exec-probe: uname_r=7.0.0-48-generic
+  [s1] started pid=Some(2609672)
+  [s1] /proc/2609672/cgroup = 0::/overdrive.slice/workloads.slice/spk-s1-a.scope
+  [s1] scope cgroup.procs = ["2609672"]
+  [s1] scope cgroup.events = "populated 1 frozen 0 "
+  [s1] rmdir(populated scope) with VMM alive -> Err((ResourceBusy, Some(16)))
+  [s1] vmm cmdline[..400] = cloud-hypervisor --cpus boot=1 --memory size=134217728 --kernel /run/overdrive/vm/spk-s1-a/kernel --cmdline console=ttyS0 panic=1 root=/dev/vda rw overdrive.transport=vsock2,addr=100.95.0.2,dns=100.95.0.1,launch=5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a,beacon=1234,stream=1240,control=1243 --disk path=/srv/vm/metal/47cf71e09449c6ed6c89d350/lost-exec-eDcW3y/vm/clone-staging/.overdrive-vm-rootfs-spk-s1-a.img
+  [spk-s1-a] stop() -> Ok(())
+
+=== SCENARIO S1 start -> steady(4s) -> stop -> terminal -> release: samples=5842 elapsed=6.08s rate=961/s max_gap=11.215004ms
+  alloc spk-s1-a: samples=5842
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=24 first#1 t=11216us
+      none                       claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#25 t=206502us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#26 t=213998us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#27 t=221993us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1801 first#28 t=223041us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=3433 first#1829 t=1494344us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=48 first#5262 t=5497110us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#5310 t=5552937us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#5311 t=5553937us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=18 first#5312 t=5554874us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=5 first#5330 t=5571246us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#5335 t=5575720us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=507 first#5336 t=5576634us
+  [spk-s3-a] stop() -> Ok(())
+  [s3] stop of a SIGSTOPped VMM took 10.046655677s
+
+=== SCENARIO S3 SIGSTOPped VMM -> stop: samples=12910 elapsed=12.99s rate=994/s max_gap=13.276825ms
+  alloc spk-s3-a: samples=12910
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=24 first#1 t=13277us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=2 first#25 t=212355us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1618 first#27 t=225107us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1004 first#1645 t=1444885us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=9723 first#2649 t=2447047us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=19 first#12372 t=12446210us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#12391 t=12468976us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=16 first#12392 t=12470126us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=5 first#12408 t=12486931us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#12413 t=12492076us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=497 first#12414 t=12493110us
+  [spk-s4-a] stop() -> Ok(())
+
+=== SCENARIO S4 SIGKILL VMM (row Running) -> stop -> release: samples=4103 elapsed=4.00s rate=1025/s max_gap=11.533165ms
+  alloc spk-s4-a: samples=4103
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=24 first#1 t=11534us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#25 t=212874us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1471 first#26 t=218528us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1057 first#1497 t=1471934us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=989 first#2554 t=2473163us
+      stopping(Running)          claim=1 scope=0 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=4 first#3543 t=3475759us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=1 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#3547 t=3479824us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#3548 t=3480807us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=17 first#3549 t=3481796us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=5 first#3566 t=3498647us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#3571 t=3503622us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=532 first#3572 t=3504614us
+  [spk-s5-a] stop() -> Ok(())
+  [s5] concurrent stop results: first_ok=true second=Err("allocation spk-s5-b not found")
+  [spk-s5-a] stop() -> Ok(())
+
+=== SCENARIO S5 restart: successor overlap, double stop, same-id re-start: samples=6975 elapsed=7.74s rate=901/s max_gap=21.522958ms
+  alloc spk-s5-a: samples=6975
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=14 first#1 t=21524us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1672 first#15 t=217917us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#16 t=233353us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=169 first#17 t=241208us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1232 first#185 t=1513181us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=106 first#318 t=2515326us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#355 t=2559844us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=2 first#356 t=2560846us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=46 first#357 t=2561689us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=16 first#376 t=2577754us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=2 first#382 t=2582825us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=3712 first#383 t=2583743us
+      released                   claim=1 scope=0 run_dir=1 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#3315 t=4914404us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#3316 t=4915919us
+  alloc spk-s5-b: samples=6975
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=317 first#1 t=21525us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#318 t=2515329us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#319 t=2523903us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1545 first#320 t=2525182us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=816 first#1865 t=3742348us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=59 first#2681 t=4542839us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#2740 t=4596407us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=27 first#2741 t=4597016us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=4208 first#2768 t=4612999us
+  [spk-s8-0] stop() -> Ok(())
+  [spk-s8-1] stop() -> Ok(())
+  [spk-s8-2] stop() -> Ok(())
+  [spk-s8-3] stop() -> Ok(())
+  [spk-s8-4] stop() -> Ok(())
+  [spk-s8-5] stop() -> Ok(())
+  [spk-s8-6] stop() -> Ok(())
+  [spk-s8-7] stop() -> Ok(())
+  [spk-s8-8] stop() -> Ok(())
+  [spk-s8-9] stop() -> Ok(())
+
+=== SCENARIO S8 restart chain: samples=13973 elapsed=15.15s rate=923/s max_gap=21.430556ms
+  alloc spk-s8-0: samples=13973
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=23 first#1 t=11831us
+      none                       claim=1 scope=0 run_dir=1 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#24 t=209220us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#25 t=217094us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#26 t=226215us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1239 first#27 t=227161us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=4 first#1266 t=1505410us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=20 first#1270 t=1574666us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1290 t=1597270us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1291 t=1598251us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=16 first#1292 t=1599228us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=6 first#1308 t=1614838us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1314 t=1620682us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=12659 first#1315 t=1621671us
+  alloc spk-s8-1: samples=12708
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=3 first#1 t=1505414us
+      none                       claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#4 t=1558894us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#5 t=1574671us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1339 first#6 t=1576688us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=8 first#1345 t=2900140us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=20 first#1353 t=3015784us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1373 t=3049487us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1374 t=3050348us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=22 first#1375 t=3051177us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=5 first#1397 t=3068128us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1402 t=3072671us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=11306 first#1403 t=3073582us
+  alloc spk-s8-2: samples=11364
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=8 first#1 t=2900143us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=2 first#9 t=3015787us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1183 first#11 t=3033204us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=14 first#1194 t=4222602us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=20 first#1208 t=4401156us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1228 t=4432801us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=19 first#1229 t=4433664us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=5 first#1248 t=4450449us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1253 t=4455140us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=10111 first#1254 t=4456080us
+  alloc spk-s8-3: samples=10171
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=14 first#1 t=4222605us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#15 t=4401159us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#16 t=4411890us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1362 first#17 t=4413193us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=20 first#1379 t=5696137us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=35 first#1399 t=5930644us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1434 t=5971403us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1435 t=5972193us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=21 first#1436 t=5972999us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=7 first#1457 t=5988705us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1464 t=5993925us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=8707 first#1465 t=5994671us
+  alloc spk-s8-4: samples=8793
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=20 first#1 t=5696140us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#21 t=5930647us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#22 t=5940995us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1343 first#23 t=5942125us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1 first#1366 t=7211477us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=14 first#1367 t=7231841us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1381 t=7248827us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=15 first#1382 t=7249936us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=5 first#1397 t=7265866us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1402 t=7271136us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=7391 first#1403 t=7272193us
+  alloc spk-s8-5: samples=7428
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1 t=7211479us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#2 t=7231845us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1171 first#3 t=7233308us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=4 first#1174 t=8541850us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=30 first#1178 t=8609837us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1208 t=8643775us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=16 first#1209 t=8644775us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=6 first#1225 t=8660639us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1231 t=8666539us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=6197 first#1232 t=8667507us
+  alloc spk-s8-6: samples=6255
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=3 first#1 t=8541853us
+      none                       claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#4 t=8594435us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#5 t=8609841us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1163 first#6 t=8611212us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=9 first#1169 t=9894713us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=31 first#1178 t=10023384us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1209 t=10061701us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=17 first#1210 t=10062721us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=6 first#1227 t=10078811us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1233 t=10084641us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=5022 first#1234 t=10085603us
+  alloc spk-s8-7: samples=5087
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=8 first#1 t=9894716us
+      none                       claim=1 scope=0 run_dir=1 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#9 t=10012182us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#10 t=10023387us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1209 first#11 t=10029497us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=15 first#1220 t=11297289us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=38 first#1235 t=11483567us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1273 t=11522503us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1274 t=11523287us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=21 first#1275 t=11524055us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=7 first#1296 t=11540267us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1303 t=11545679us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=3784 first#1304 t=11546441us
+  alloc spk-s8-8: samples=3868
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=14 first#1 t=11297291us
+      none                       claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#15 t=11473280us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#16 t=11483570us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1540 first#17 t=11489808us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=22 first#1557 t=12761014us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=37 first#1579 t=13004768us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=1 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1616 t=13052963us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=21 first#1617 t=13053760us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=7 first#1638 t=13070292us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1645 t=13075833us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=2223 first#1646 t=13076646us
+  alloc spk-s8-9: samples=2312
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=22 first#1 t=12761016us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#23 t=13004771us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#24 t=13015458us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1323 first#25 t=13016802us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=296 first#1348 t=14258144us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=62 first#1644 t=14558176us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1706 t=14621163us
+      stopping(Running)          claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1707 t=14622133us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=19 first#1708 t=14623030us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=6 first#1727 t=14639659us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1733 t=14644809us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=579 first#1734 t=14645681us
+
+=== SCENARIO S6 CONTROL lost execution (stop ok, terminal write failed, claim released): samples=3086 elapsed=3.06s rate=1007/s max_gap=10.926697ms
+  alloc spk-s6-a: samples=3086
+    d14_predicate(row Running & no surface & claim free)=615  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=20 first#1 t=10927us
+      none                       claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#21 t=206093us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#22 t=216111us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#23 t=226142us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1368 first#24 t=227375us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=996 first#1392 t=1479549us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=65 first#2388 t=2480940us
+      stopping(Running)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#2453 t=2546210us
+      stopping(Running)          claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#2454 t=2547127us
+      stop-returned(Running)     claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=17 first#2455 t=2548004us
+      stop-returned(Running)     claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#2472 t=2562748us
+      lost(Running,claim-free)   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=614 first#2473 t=2563598us
+  CONTROL RESULT: d14_predicate=615 (must be >0) d14_while_alive=0 (must be 0) -> as predicted
+
+=== SCENARIO S7 CONTROL injected fault: claim freed + run dir removed under a live VMM: samples=2426 elapsed=2.49s rate=976/s max_gap=11.982989ms
+  alloc spk-s7-a: samples=2426
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=56
+    claim_free_while_alive(any phase)=56  surface_absent_while_alive(row Running)=56  surfaces_present_while_claim_free(any phase)=532  alive_without_all_surfaces(after start returned)=56
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=20 first#1 t=11983us
+      none                       claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#21 t=208132us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#22 t=218012us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#23 t=228243us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1395 first#24 t=229386us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=476 first#1419 t=1485460us
+      running                    claim=0 scope=1 run_dir=0 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1 first#1895 t=1985350us
+      running                    claim=0 scope=1 run_dir=0 clone_link=1 clone_file=0 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=55 first#1896 t=1986456us
+      running                    claim=0 scope=1 run_dir=0 clone_link=1 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=476 first#1951 t=2045224us
+  CONTROL RESULT: claim_free_while_alive=56 loose_while_alive=56 d14_while_alive=0 (strict needs the scope gone too; not injectable while populated) -> sampler DETECTS the injected fault
+  [s2] exit event within 30s: Ok(Some("Crashed { exit_code: Some(127), signal: None }"))
+
+=== SCENARIO S2 natural exit (guest exits after EXEC release): samples=2225 elapsed=2.35s rate=948/s max_gap=13.103264ms
+  alloc spk-s2-a: samples=2225
+    d14_predicate(row Running & no surface & claim free)=0  d14_while_VMM_alive=0  loose_while_alive(row Running & alive & (claim free | surface absent))=0
+    claim_free_while_alive(any phase)=0  surface_absent_while_alive(row Running)=0  surfaces_present_while_claim_free(any phase)=0  alive_without_all_surfaces(after start returned)=0
+    distinct states, in order of first appearance:
+      none                       claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=24 first#1 t=13105us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#25 t=215591us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=1 -> n=1 first#26 t=224412us
+      starting(Pending)          claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=1424 first#27 t=225389us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=1 vmm_alive@claim_read=1 -> n=356 first#1451 t=1539748us
+      running                    claim=1 scope=1 run_dir=1 clone_link=1 clone_file=1 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1807 t=1922218us
+      running                    claim=1 scope=1 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1808 t=1923533us
+      terminal-written           claim=1 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=20 first#1809 t=1924598us
+      terminal-written           claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=1 first#1829 t=1945298us
+      released                   claim=0 scope=0 run_dir=0 clone_link=0 clone_file=0 | vmm_alive@observe=0 vmm_alive@claim_read=0 -> n=396 first#1830 t=1946323us
+
+=== SUMMARY
+  PASS : S1 start -> steady -> stop
+  PASS : S3 stalled VMM stop
+  PASS : S4 crash then stop
+  PASS : S5 restart shapes
+  PASS : S8 restart chain (10 allocs, overlapped stop/start)
+  PASS : S6 lost-execution control (predicate fires, VMM dead)
+  PASS : S7 fault-injection control (sampler detects)
+  PASS : S2 natural exit
+OVERALL: V-10 HOLDS on every scenario (no falsifying instant sampled)
