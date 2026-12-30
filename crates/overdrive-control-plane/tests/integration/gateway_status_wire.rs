@@ -30,71 +30,44 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use overdrive_control_plane::api::{
-    GatewayIdentityStatusBody, GatewayStatusResponse, SubmitWorkloadRequest,
-    SvidIssueFailureCauseBody,
+    ErrorBody, GatewayIdentityStatusBody, GatewayStatusResponse, SvidIssueFailureCauseBody,
 };
-use overdrive_control_plane::{GatewayAdapters, ServerHandle};
 use overdrive_core::aggregate::{DriverInput, ResourcesInput, VmInput};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::byte_size::ByteSize;
-use overdrive_core::ca::kek::KEK_LEN;
-use overdrive_core::ca::root_key_envelope::KekId;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::id::PublicCertifiedKeyId;
 use overdrive_core::public_ingress::{PublicRouteInput, ServiceListenerReferenceInput};
 use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
-use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
 use overdrive_sim::adapters::gateway::SimGatewayAdapters;
-use overdrive_sim::adapters::kek::SimKek;
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
 
 use super::issue_fault_store::{ISSUE_FAULT_MARKER, IssueFaultStore};
-use super::node_adapters::{client_trusting_the_trust_triple, node_adapters, test_config};
+use super::node::Node;
+use super::node_adapters::{gateway_adapters, node_adapters, test_config, write_public_key_files};
 
 const CERTIFIED_KEY_ID: &str = "api-origin";
 const HOSTNAME: &str = "api.example.test";
 
-/// A booted node and the pieces a test reads it through.
-struct Node {
-    handle: ServerHandle,
-    client: reqwest::Client,
-    base: String,
+/// A booted node and the fault store its observation port runs through.
+struct Booted {
+    node: Node,
     faults: Arc<IssueFaultStore>,
-}
-
-/// The operator's public key material: a leaf for [`HOSTNAME`], leaf-first chain, PKCS#8 key at
-/// mode 0600.
-fn write_public_key_files(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let chain_path = dir.join("api-origin-chain.pem");
-    let key_path = dir.join("api-origin-key.pem");
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("test key");
-    let mut params =
-        rcgen::CertificateParams::new(vec![HOSTNAME.to_owned()]).expect("certificate params");
-    params.is_ca = rcgen::IsCa::NoCa;
-    params.not_before = rcgen::date_time_ymd(2020, 1, 1);
-    params.not_after = rcgen::date_time_ymd(2100, 1, 1);
-    let cert = params.self_signed(&key).expect("test certificate");
-    std::fs::write(&chain_path, cert.pem()).expect("write certificate");
-    std::fs::write(&key_path, key.serialize_pem()).expect("write private key");
-    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
-        .expect("private-key mode");
-    (chain_path, key_path)
 }
 
 /// Boot `run_server` over the directories under `root` (so a second boot over the same `root` is a
 /// restart of the same node). With `gateway_octet` the gateway is enabled on `127.<octet>.0.1`;
 /// without it the node is gateway-disabled. `audit_fault` arms the `issued_certificates` audit
 /// write failure before the boot, so the first gateway SVID issuance fails.
-async fn spawn_node(root: &Path, gateway_octet: Option<u8>, audit_fault: bool) -> Node {
+async fn spawn_node(root: &Path, gateway_octet: Option<u8>, audit_fault: bool) -> Booted {
     let data_dir = root.join("data");
     let config_dir = root.join("conf");
     std::fs::create_dir_all(&data_dir).expect("create data dir");
     std::fs::create_dir_all(&config_dir).expect("create operator config dir");
     let mut config = test_config(data_dir, config_dir.clone());
     if let Some(octet) = gateway_octet {
-        let (chain, key) = write_public_key_files(root);
+        let (chain, key) = write_public_key_files(root, HOSTNAME);
         config.gateway = Some(GatewayConfig::new(
             Ipv4Addr::new(127, octet, 0, 1),
             ManualCertifiedKeyConfig::new(
@@ -108,16 +81,7 @@ async fn spawn_node(root: &Path, gateway_octet: Option<u8>, audit_fault: bool) -
     let mut adapters = node_adapters(&config);
     if gateway_octet.is_some() {
         let sim = SimGatewayAdapters::new(Arc::clone(&adapters.boot.clock));
-        adapters.boot.gateway = GatewayAdapters {
-            certified_key_codec: Arc::new(PublicCertifiedKeyAeadCodec::new(Arc::new(
-                SimKek::new().with(
-                    &KekId::new("overdrive-public-certified-key").expect("custody KEK id"),
-                    [0x5a; KEK_LEN],
-                ),
-            ))),
-            client_mtls: sim.client_mtls(),
-            relay: sim.relay(),
-        };
+        adapters.boot.gateway = gateway_adapters(sim.client_mtls(), sim.relay());
     }
     let faults = IssueFaultStore::over(Arc::clone(&adapters.boot.observation));
     faults.fail_issued_certificate_writes.store(audit_fault, Ordering::SeqCst);
@@ -125,20 +89,12 @@ async fn spawn_node(root: &Path, gateway_octet: Option<u8>, audit_fault: bool) -
 
     let handle =
         overdrive_control_plane::run_server(config, adapters).await.expect("run_server boots");
-    let bound = handle.local_addr().await.expect("bound operator address");
-    let client = client_trusting_the_trust_triple(&config_dir);
-    let base = format!("https://localhost:{}", bound.port());
-    Node { handle, client, base, faults }
+    Booted { node: Node::attach(handle, &config_dir).await, faults }
 }
 
-impl Node {
+impl Booted {
     async fn status(&self) -> (u16, String) {
-        let response = self
-            .client
-            .get(format!("{}/v1/gateway/status", self.base))
-            .send()
-            .await
-            .expect("GET /v1/gateway/status");
+        let response = self.node.get("/v1/gateway/status").await;
         (response.status().as_u16(), response.text().await.expect("status body"))
     }
 
@@ -190,13 +146,7 @@ impl Node {
             readiness_probes: Vec::new(),
             liveness_probes: Vec::new(),
         });
-        let response = self
-            .client
-            .post(format!("{}/v1/workloads", self.base))
-            .json(&SubmitWorkloadRequest { spec })
-            .send()
-            .await
-            .expect("POST /v1/workloads");
+        let response = self.node.submit(spec).await;
         assert!(response.status().is_success(), "the Service is admitted: {response:?}");
     }
 
@@ -214,18 +164,12 @@ impl Node {
                 protocol: "tcp".to_owned(),
             },
         };
-        let response = self
-            .client
-            .post(format!("{}/v1/routes", self.base))
-            .json(&input)
-            .send()
-            .await
-            .expect("POST /v1/routes");
+        let response = self.node.post_json("/v1/routes", &input).await;
         assert!(response.status().is_success(), "the Route is accepted: {response:?}");
     }
 
     async fn shutdown(self) {
-        self.handle.shutdown(Duration::from_secs(5)).await.expect("clean shutdown");
+        self.node.shutdown().await.expect("clean shutdown");
     }
 }
 
@@ -252,11 +196,12 @@ async fn the_gateway_status_projects_enabled_and_the_configured_address() {
 /// A point-read failure behind `GET /v1/gateway/status` (the Gateway Application row alone, the
 /// certified-key row alone, or both) is a server error, and once the fault is lifted the next read
 /// is the normal 200 projection. The fault is a delegating observation store at the existing
-/// driven port; the redacted body of the 500 is pinned by
-/// `acceptance/gateway_status_read_error_mapping.rs`.
+/// driven port. The wire body of each 500 is the fixed `gateway_status_read` answer with no field
+/// and none of the cause text, key file names, key material or store path; the error-to-body
+/// mapping itself is pinned by `acceptance/gateway_status_read_error_mapping.rs`.
 ///
-/// CONTRACT_SHAPE: unbounded-preservation. Universe: the status code of each read and the
-/// projection after recovery.
+/// CONTRACT_SHAPE: unbounded-preservation. Universe: the status code and body of each failed read
+/// and the projection after recovery.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 async fn a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers() {
@@ -272,6 +217,21 @@ async fn a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recover
 
         let (code, body) = node.status().await;
         assert_eq!(code, 500, "a failed point read is a server error ({case}): {body}");
+        let error: ErrorBody = serde_json::from_str(&body).expect("the 500 body decodes");
+        assert_eq!(error.error, "gateway_status_read", "the fixed error code ({case})");
+        assert_eq!(error.message, "gateway status could not be read", "the fixed message ({case})");
+        assert_eq!(error.field, None, "no field is named ({case})");
+        for forbidden in [
+            ISSUE_FAULT_MARKER,
+            "api-origin-chain.pem",
+            "api-origin-key.pem",
+            "PRIVATE KEY",
+            "BEGIN CERTIFICATE",
+            "ciphertext",
+            "intent.redb",
+        ] {
+            assert!(!body.contains(forbidden), "the 500 body leaks {forbidden:?} ({case}): {body}");
+        }
 
         node.faults.fail_gateway_status_reads.store(false, Ordering::SeqCst);
         node.faults.fail_certified_key_status_reads.store(false, Ordering::SeqCst);
@@ -340,13 +300,12 @@ async fn a_disabled_node_answers_the_fixed_body_without_reading_a_stale_row() {
     enabled
         .status_until("the enabled boot's status row", |status| status.application.is_some())
         .await;
-    // Shutdown releases every store handle the node opened, but the test must also release the ones
-    // it owns: the fault store wraps the booted observation store, so it is dropped with the client
-    // before the same-directory reboot, which is immediate, with no sleep or retry.
-    let Node { handle, client, faults, .. } = enabled;
+    // Shutdown releases every store handle the node opened, but the test must also release the one
+    // it owns: the fault store wraps the booted observation store, so it is dropped before the
+    // same-directory reboot, which is immediate, with no sleep or retry.
+    let Booted { node, faults } = enabled;
     drop(faults);
-    drop(client);
-    handle.shutdown(Duration::from_secs(5)).await.expect("clean shutdown of the enabled boot");
+    node.shutdown().await.expect("clean shutdown of the enabled boot");
 
     let disabled = spawn_node(root.path(), None, false).await;
     let reads_before = disabled.faults.status_point_read_count();

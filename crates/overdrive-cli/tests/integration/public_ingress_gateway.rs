@@ -88,10 +88,15 @@ fn control_plane_error(error: ControlPlaneError) -> Answer {
     json_answer(status.as_u16(), &body)
 }
 
-/// A `POST /v1/routes` answer for `outcome`.
+/// A `POST /v1/routes` answer for `outcome`, with the status the control plane gives it: 201 for a
+/// newly declared Route, 200 for a replaced or an unchanged one.
 fn route_answer(outcome: RouteApplyOutcome) -> Answer {
+    let status = match outcome {
+        RouteApplyOutcome::Declared => 201,
+        RouteApplyOutcome::Replaced | RouteApplyOutcome::Unchanged => 200,
+    };
     json_answer(
-        201,
+        status,
         &SubmitRouteResponse {
             route_id: "public-api".to_owned(),
             route_generation: GENERATION.to_owned(),
@@ -386,14 +391,14 @@ async fn the_operator_client_declares_conflicts_and_rejects_withdraws_and_reads_
         "/v1/routes",
         control_plane_error(ControlPlaneError::Validation {
             message: "the Route id is not valid".to_owned(),
-            field: Some("id".to_owned()),
+            field: None,
         }),
     );
     match api.submit_route(route_input("Not A Valid Route Id", "/")).await {
         Err(CliError::HttpStatus { status, body }) => {
             assert_eq!(status, 400, "a 400 is kept as its status");
             assert_eq!(body.error, "validation");
-            assert_eq!(body.field.as_deref(), Some("id"));
+            assert_eq!(body.field, None, "the Route submit names no field");
         }
         other => panic!("expected the typed 400, got {other:?}"),
     }

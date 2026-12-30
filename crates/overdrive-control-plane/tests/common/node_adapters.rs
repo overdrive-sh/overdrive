@@ -53,16 +53,21 @@
 #![allow(dead_code, reason = "each test binary uses the subset it needs")]
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use overdrive_control_plane::{
-    BootAdapters, NodeAdapters, ServerConfig, ServerHandle, VmCapability, load_node_config,
+    BootAdapters, GatewayAdapters, NodeAdapters, ServerConfig, ServerHandle, VmCapability,
+    load_node_config,
 };
+use overdrive_core::ca::kek::KEK_LEN;
+use overdrive_core::ca::root_key_envelope::KekId;
 use overdrive_core::guest_transport::NodeVsockPortConfig;
 use overdrive_core::traits::vmm::Vmm;
 use overdrive_core::vm::beacon::BeaconIo;
+use overdrive_gateway::ports::{GatewayClientMtlsFactory, GatewayRelay};
 use overdrive_host::RealCgroupFs;
+use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
 use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::vm_host_state::SimVmHostState;
 use overdrive_sim::adapters::{SimDataplaneComposer, SimGuestDnsFactory, SimKek, SimMtlsIntercept};
@@ -149,6 +154,52 @@ fn simulate_boot_edges(boot: &mut BootAdapters) {
         Arc::new(SimDataplaneComposer::new(Arc::new(SimDataplane::new()), Ipv4Addr::LOCALHOST));
     boot.mtls.intercept = Arc::new(SimMtlsIntercept::new());
     boot.guest_dns = Arc::new(SimGuestDnsFactory::default());
+}
+
+/// The enabled gateway's driven adapters: the custody codec over a hermetic `SimKek` (the key
+/// `overdrive-public-certified-key`), with the caller's client-mTLS factory and relay. The one
+/// copy every control-plane fixture that enables the gateway composes.
+#[must_use]
+pub fn gateway_adapters(
+    client_mtls: Arc<dyn GatewayClientMtlsFactory>,
+    relay: Arc<dyn GatewayRelay>,
+) -> GatewayAdapters {
+    GatewayAdapters {
+        certified_key_codec: Arc::new(PublicCertifiedKeyAeadCodec::new(Arc::new(
+            SimKek::new().with(
+                &KekId::new("overdrive-public-certified-key").expect("custody KEK id"),
+                [0x5a; KEK_LEN],
+            ),
+        ))),
+        client_mtls,
+        relay,
+    }
+}
+
+/// The operator-provided public key material the production serve flags name, written under
+/// `dir`: a leaf for `hostname`, leaf-first chain at `api-origin-chain.pem`, PKCS#8 key at
+/// `api-origin-key.pem` with mode 0600. Returns `(chain, key)`.
+///
+/// # Panics
+///
+/// When the files cannot be generated or written.
+#[must_use]
+pub fn write_public_key_files(dir: &Path, hostname: &str) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let chain_path = dir.join("api-origin-chain.pem");
+    let key_path = dir.join("api-origin-key.pem");
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("test key");
+    let mut params =
+        rcgen::CertificateParams::new(vec![hostname.to_owned()]).expect("certificate params");
+    params.is_ca = rcgen::IsCa::NoCa;
+    params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+    params.not_after = rcgen::date_time_ymd(2100, 1, 1);
+    let cert = params.self_signed(&key).expect("test certificate");
+    std::fs::write(&chain_path, cert.pem()).expect("write certificate");
+    std::fs::write(&key_path, key.serialize_pem()).expect("write private key");
+    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+        .expect("private-key mode");
+    (chain_path, key_path)
 }
 
 /// `run_server(config, node_adapters(&config))`: the composed boot of a

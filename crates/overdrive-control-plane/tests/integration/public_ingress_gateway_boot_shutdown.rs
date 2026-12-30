@@ -90,12 +90,10 @@ use overdrive_control_plane::error::ControlPlaneError;
 use overdrive_control_plane::node_adapters::IntentStoreAdapter;
 use overdrive_control_plane::{
     BootAdapters, ComposedDataplane, DataplaneComposer, DataplanePlan, DataplanePorts,
-    GatewayAdapters, ServerHandle, run_server_with_obs_and_driver,
+    ServerHandle, run_server_with_obs_and_driver,
 };
 use overdrive_core::aggregate::{DriverInput, IntentKey, ResourcesInput, VmInput};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
-use overdrive_core::ca::kek::KEK_LEN;
-use overdrive_core::ca::root_key_envelope::KekId;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::id::{BackendId, NodeId, PublicCertifiedKeyId, SpiffeId};
 use overdrive_core::public_ingress::{
@@ -124,7 +122,6 @@ use overdrive_gateway::ports::{
     GatewayUpstream, PreparedUpstream,
 };
 use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
-use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
 use overdrive_reconcilers::GatewaySvidLifecycle;
 use overdrive_reconcilers::vm_reclamation::VM_RECLAMATION_SWEEP_INTERVAL;
 use overdrive_sim::adapters::clock::SimClock;
@@ -135,7 +132,6 @@ use overdrive_sim::adapters::gateway::{
     SimGatewayConnectDataplane, SimGatewayRelay, SubstrateLie,
 };
 use overdrive_sim::adapters::guest_network::SimSharedGuestNetworkOwner;
-use overdrive_sim::adapters::kek::SimKek;
 use overdrive_testing::overdrive_test;
 use serial_test::serial;
 use tempfile::TempDir;
@@ -853,7 +849,8 @@ impl World {
         let operator_config_dir = tmp.path().join("conf");
         std::fs::create_dir_all(&data_dir).expect("create data dir");
         std::fs::create_dir_all(&operator_config_dir).expect("create config dir");
-        let (chain_path, key_path) = write_public_key_files(tmp.path());
+        let (chain_path, key_path) =
+            super::node_adapters::write_public_key_files(tmp.path(), HOSTNAME);
         let gateway = spec.enabled.then(|| {
             GatewayConfig::new(
                 Ipv4Addr::new(127, spec.octet, 0, 1),
@@ -907,19 +904,13 @@ impl World {
         boot.clock = Arc::clone(&clock_port);
         boot.dataplane =
             Arc::new(FixtureComposer { dataplane: Arc::clone(&dataplane), connect: capability });
-        boot.gateway = GatewayAdapters {
-            certified_key_codec: Arc::new(PublicCertifiedKeyAeadCodec::new(Arc::new(
-                SimKek::new().with(
-                    &KekId::new("overdrive-public-certified-key").expect("custody KEK id"),
-                    [0x5a; KEK_LEN],
-                ),
-            ))),
-            client_mtls: Arc::new(CountingMtlsFactory {
+        boot.gateway = super::node_adapters::gateway_adapters(
+            Arc::new(CountingMtlsFactory {
                 inner: sim.client_mtls(),
                 calls: Arc::clone(&authenticate_calls),
             }),
-            relay: sim.relay(),
-        };
+            sim.relay(),
+        );
         if spec.refuse_svid {
             boot.ca.factory = Arc::new(RefusingSvidCaFactory);
         }
@@ -1259,26 +1250,6 @@ struct Progress {
     allocation_stable: bool,
     backends_hydrated: usize,
     operator_listener_answers: bool,
-}
-
-/// The operator-provided public key material the production serve flags name:
-/// a leaf for [`HOSTNAME`], leaf-first chain, PKCS#8 key at mode 0600.
-fn write_public_key_files(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let chain_path = dir.join("api-origin-chain.pem");
-    let key_path = dir.join("api-origin-key.pem");
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("test key");
-    let mut params =
-        rcgen::CertificateParams::new(vec![HOSTNAME.to_owned()]).expect("certificate params");
-    params.is_ca = rcgen::IsCa::NoCa;
-    params.not_before = rcgen::date_time_ymd(2020, 1, 1);
-    params.not_after = rcgen::date_time_ymd(2100, 1, 1);
-    let cert = params.self_signed(&key).expect("test certificate");
-    std::fs::write(&chain_path, cert.pem()).expect("write certificate");
-    std::fs::write(&key_path, key.serialize_pem()).expect("write private key");
-    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
-        .expect("private-key mode");
-    (chain_path, key_path)
 }
 
 fn unavailable_is(

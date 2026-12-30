@@ -590,7 +590,7 @@ Codes: CONF = `tests/conformance/tests/<stem>.rs`; CP = `crates/overdrive-contro
 | `route_deploy_operator_text_is_the_pinned_three_lines_in_both_stream_modes` (507) | CLI-S (`render::route_deploy_accepted` text exactly three lines) | CLI render | host_pure | S4 |
 | `a_route_document_that_is_not_exactly_one_route_table_is_rejected_and_deploys_nothing` (566) | CLI-S (`InvalidSpec` for `[route]` plus `[job]`, an unknown field and a TOML syntax error in both modes; "deploys nothing" is re-expressed as: the scripted server received zero requests, the CLI-boundary observable of the same fact; the store key count is a server artifact of it) | CLI | host_pure | S4 |
 | `the_operator_client_declares_conflicts_and_rejects_withdraws_and_reads_status` (645) | split: CLI-S (`ApiClient::submit_route`, `withdraw_route`, `gateway_status` map 201, 409, 400, 200 from scripted bodies); CONF (POST with an invalid id answers 400 `validation` naming `id`; `route_withdrawal.rs:123` (test) covers DELETE only); CP (`GET /v1/gateway/status` projects `enabled` and `configured_address 127.172.0.1:443`; uncovered); DROP declare 201, 409 naming both ids, `Withdrawn`/`Unchanged` (D16) | control-plane gateway status handler; gateway | as listed | S4 |
-| `a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers` (702) | split: CLI-S (scripted 500 maps to `HttpStatus`); CP (the next read recovers after the fault is lifted, via the CP-owned `IssueFaultStore`); DROP the redacted-500 body (D17) | control-plane status handler | CLI-S host_pure; CP guest | S4 |
+| `a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers` (702) | split: CLI-S (scripted 500 maps to `HttpStatus`); CP (the 500's wire body is the fixed `gateway_status_read` answer with no field and no cause text, key file name or key material, and the next read recovers after the fault is lifted, via the CP-owned `IssueFaultStore`); nothing dropped (D17 reversed at the slice 04 review) | control-plane status handler | CLI-S host_pure; CP guest | S4 |
 | `a_gateway_whose_issuance_keeps_failing_reports_the_count_and_cause_on_the_status_body` (869), `a_disabled_node_answers_the_fixed_body_without_reading_a_stale_row` (912) | CP (the `/v1/gateway/status` wire projection and the disabled fixed body; no covering test; owner rows are tested at `overdrive-gateway/tests/integration/public_ingress_gateway.rs:2512`) | control-plane status handler | CP guest | S4 |
 
 ### Slice 05: VM run and stop (promotes the VM helpers before 15 leaves)
@@ -721,7 +721,7 @@ Each assertion is dropped only where the named test asserts the same observable.
 | D14 | `workload_restart.rs::...:109,:171,:225` server `Restarted`, `Resumed`, 404 | `acceptance/restart_workload_outcome.rs:156,:134`; `acceptance/restart_workload_unknown.rs:86`; the real stop writing the sentinel: `acceptance/job_stop_intent_key.rs` |
 | D15 | `public_ingress_gateway.rs::route_deploy_is_one_shot_...:430` `Declared`, `Unchanged`, `Replaced` | `tests/conformance/tests/route_reference_admission.rs:210`; `crates/overdrive-gateway/tests/integration/public_ingress_gateway.rs:1307` |
 | D16 | `public_ingress_gateway.rs::the_operator_client_declares_...:645` declare 201, 409 naming both ids, `Withdrawn`/`Unchanged` | `route_reference_admission.rs:210,:354`; `tests/conformance/tests/route_withdrawal.rs:39,:66,:83` |
-| D17 | `public_ingress_gateway.rs::a_status_point_read_failure_...:702` redacted 500 body | `acceptance/gateway_status_read_error_mapping.rs:39,:50,:61` |
+| D17 | REVERSED (slice 04 review F3); nothing is dropped. The source's redacted-500 body assertions are restored in the CP test `gateway_status_wire::a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers`, on the real `run_server` wire body for all three fault cases (`error == "gateway_status_read"`, the fixed message, `field == None`, none of the fault marker, the key and certificate file names, `PRIVATE KEY`, `BEGIN CERTIFICATE`, `ciphertext`, `intent.redb`). The unit test `acceptance/gateway_status_read_error_mapping.rs:39,:50,:61` still covers the error-to-body mapping; the CP test covers the wire | `acceptance/gateway_status_read_error_mapping.rs:39,:50,:61` (mapping) |
 | D18 | `public_ingress_gateway.rs::route_withdraw_on_a_gateway_disabled_node_...:241` CLI 409 mapping | `crates/overdrive-cli/tests/integration/route_withdraw_error_mapping.rs:120` |
 | D19 | `operator_tunnel_teardown.rs::stopping_the_service_...:97` `AllocationEnded` text | `crates/overdrive-cli/tests/acceptance/tunnel_cli_surface.rs:84` |
 | D20 | `operator_tunnel_routing.rs::the_six_failure_classes_...:305` CLI ending texts pairwise distinct | `tunnel_cli_surface.rs:135` |
@@ -1056,7 +1056,7 @@ Every split test's assertions, each in exactly one part (AC3.3). Part names are 
 | `public_ingress_gateway::the_operator_client_declares_conflicts_and_rejects_withdraws_and_reads_status` | CLI-S same name | `ApiClient::submit_route`, `withdraw_route`, `gateway_status` map scripted 201, 409, 400, 200 | declare 201, 409 naming both ids, `Withdrawn`/`Unchanged` (D16) |
 | | CONF `public_ingress_gateway.rs::a_route_post_with_an_invalid_id_answers_400_validation_naming_the_id` | 400 `validation` naming `id` | |
 | | CP `gateway_status_wire.rs::the_gateway_status_projects_enabled_and_the_configured_address` | `GET /v1/gateway/status` projects `enabled` and `configured_address 127.172.0.1:443` | |
-| `public_ingress_gateway::a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers` | CP `gateway_status_wire.rs::` same name | after the fault is lifted via `IssueFaultStore`, the next read recovers | redacted-500 body (D17) |
+| `public_ingress_gateway::a_status_point_read_failure_is_a_redacted_500_and_the_next_read_recovers` | CP `gateway_status_wire.rs::` same name | after the fault is lifted via `IssueFaultStore`, the next read recovers | nothing dropped; the redacted-500 wire body is asserted in the CP test (D17 reversed) |
 | | CLI-S `integration/public_ingress_gateway.rs::a_scripted_status_500_maps_to_http_status` | scripted 500 maps to `HttpStatus` | |
 | `vm_boot_failure_vocabulary::{missing_configured_rootfs_is_named_precisely_and_leaks_no_vm_resources, hypervisor_removed_after_composition_names_every_searched_path, guest_that_never_beacons_reports_the_boot_deadline_and_console_tail, guest_that_dies_before_beaconing_reports_the_hypervisor_exit_and_console_tail, kernel_replaced_with_an_incompatible_image_reads_as_a_format_problem, unservable_rootfs_directory_names_the_directory_and_the_clone_requirement}` | CONF `vm_boot_failure_vocabulary.rs::` same names | typed reason in the row plus `assert_no_allocation_scoped_vm_residue` | none |
 | `vm_boot_failure_vocabulary::{unmapped_start_failure_reads_as_unclassified_and_preserves_its_verbatim_cause, absent_vm_capability_names_what_is_missing_not_an_internal_platform_error}` | CP `vm_start_failure_classification.rs::` / `vm_driver_composition_refusals.rs::` same names | typed reason (`SimVmm.inject_persistent_create_failure` for the first; `driver.vm.not_composed` with `PATH` hiding the hypervisor and `#[serial(env)]` for the second) | none |
@@ -1745,6 +1745,10 @@ pub fn node_adapters_with_vm(config: &ServerConfig, ports: VmPorts) -> NodeAdapt
 /// Applies the node file through the pub `load_node_config` over `test_config` (not the production
 /// `ServerConfig` default), then `run_server` over `node_adapters`; panics when the file or the boot is refused.
 pub async fn boot_with_node_file(body: &str) -> (ServerHandle, TempDir);
+/// The enabled gateway's driven adapters: the custody codec over a hermetic `SimKek` (KEK id `overdrive-public-certified-key`), with the caller's client-mTLS factory and relay. The one copy the control-plane gateway fixtures compose (slice 04 review S-2).
+pub fn gateway_adapters(client_mtls: Arc<dyn GatewayClientMtlsFactory>, relay: Arc<dyn GatewayRelay>) -> GatewayAdapters;
+/// Writes `api-origin-chain.pem` (a leaf for `hostname`) and `api-origin-key.pem` (PKCS#8, mode 0600) under `dir`; returns `(chain, key)` (slice 04 review S-2).
+pub fn write_public_key_files(dir: &Path, hostname: &str) -> (PathBuf, PathBuf);
 /// HTTPS client trusting the CA of the `local` context of the trust triple under `operator_config_dir` (slice 02; the one copy the control-plane HTTP parts call). Negotiates HTTP/2.
 pub fn client_trusting_the_trust_triple(operator_config_dir: &Path) -> reqwest::Client;
 /// The same client restricted to HTTP/1.1 (the tunnel route answers an upgrade only to HTTP/1.1); shares the CA load.
@@ -1763,6 +1767,8 @@ impl Node {
     pub async fn submit(&self, spec: SubmitSpecInput) -> reqwest::Response;
     pub async fn describe(&self, id: &str) -> AllocStatusResponse;
     pub async fn describe_response(&self, id: &str) -> reqwest::Response;
+    pub async fn get(&self, path: &str) -> reqwest::Response;      // `GET` of `path` (leading `/`), as answered (slice 04 review S-1)
+    pub async fn post_json<T: Serialize + Sync + ?Sized>(&self, path: &str, body: &T) -> reqwest::Response; // `POST` of `body` as JSON (slice 04 review S-1)
     pub async fn nodes(&self) -> NodeList;
     #[cfg(feature = "kvm-tests")] pub async fn stop(&self, id: &str) -> reqwest::Response;
 }
@@ -1901,3 +1907,15 @@ The user approved everything. Each proposal takes its recommendation:
 - F1: the node-list CLI-S test scripts one row, as the server's boot writes it, and asserts the CLI maps it; D1 is reversed (see the OQ-4 table).
 - F2: the converted deploy tests assert `outcome == Inserted` and the scripted digest as the CLI's mapping of the scripted acknowledgement (D7 to D11 narrowed or reversed, see the OQ-4 table).
 - The `cluster_status_booted_registry` settle condition is `dispatched >= 1 && queued == 0`: a settle condition only, so `queued == 0` is not satisfied by a boot pass that has not started. `dispatched` is still not an assertion (D2).
+
+### Slice 04 review decisions (2026-12-29)
+
+All approved by the user.
+
+- F1: the CLI operator-client test scripts the 400 on `POST /v1/routes` with `field: None` and asserts `None`, as production's `submit_route` does (only `withdraw_route` names `id`).
+- F2: `route_answer` derives its status from the outcome: 201 for `Declared`, 200 for `Replaced` and `Unchanged`, as `submit_route` does. The CLI's mapping does not depend on the status among the successes, so no assertion turns on it; the script is faithful to production.
+- F3 / B-1 / X-1: the redacted-500 wire body is asserted in the control-plane test for all three fault cases; D17 no longer drops anything (see the OQ-4 table).
+- S-1: `gateway_status_wire.rs` uses `node::Node`; `get` and `post_json` were added to it (see "Test-support shapes").
+- S-2: one `gateway_adapters` and one `write_public_key_files` in `tests/common/node_adapters.rs`, used by `gateway_status_wire.rs` and `public_ingress_gateway_boot_shutdown.rs`; both local copies are deleted. The conformance crate's `route_reference.rs` copy stays: it is another crate, and its home is the conformance harness.
+- P-1 (sharing one guest between the two gateway-disabled conformance tests): not adopted, for the `run_server` node-global reasons recorded for slice 03 ("Shared guests not adopted").
+- P-2 (the invalid-id 400 test in conformance): not adopted; the test stays in `tests/conformance/tests/public_ingress_gateway.rs` where DESIGN placed it.

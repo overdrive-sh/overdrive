@@ -89,6 +89,20 @@ impl Node {
             .expect("POST /v1/workloads")
     }
 
+    /// `GET <path>` (starting with `/`): the response as the server answered it.
+    pub async fn get(&self, path: &str) -> reqwest::Response {
+        self.client.get(self.url(path)).send().await.expect("operator GET")
+    }
+
+    /// `POST <path>` (starting with `/`) with `body` as JSON: the response as answered.
+    pub async fn post_json<T: serde::Serialize + Sync + ?Sized>(
+        &self,
+        path: &str,
+        body: &T,
+    ) -> reqwest::Response {
+        self.client.post(self.url(path)).json(body).send().await.expect("operator POST")
+    }
+
     /// `GET /v1/allocs?job=<id>`, the route `workload describe` reads: the response as answered.
     pub async fn describe_response(&self, id: &str) -> reqwest::Response {
         self.client
