@@ -18,7 +18,7 @@ State 1
   floor = 0
   alloc = {}
   pend = {}
-  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+  gh = [rtally |-> 0, lastRef |-> 0]
   intent = "Run"
   booted = FALSE
   conf_step = [init |-> [tag |-> "UNIT"]]

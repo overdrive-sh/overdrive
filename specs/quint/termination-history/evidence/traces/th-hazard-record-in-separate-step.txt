@@ -22,7 +22,7 @@ State 1
   ended = {}
   phase = "Declared"
   cells = << >>
-  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+  gh = [rtally |-> 0, lastRef |-> 0]
 
 State 2 [Evaluate]
   pend = {1}

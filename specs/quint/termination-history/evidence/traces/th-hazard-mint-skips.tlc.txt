@@ -11,7 +11,7 @@ State 1: <Initial predicate>
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugMintSkips_termination_history_inc = 1
-/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
 /\ th_bugMintSkips_termination_history_ended = {}
 /\ th_bugMintSkips_termination_history_phase = "Declared"
@@ -22,7 +22,7 @@ State 1: <Initial predicate>
 /\ th_bugMintSkips_termination_history_alloc = {}
 /\ th_bugMintSkips_termination_history_hiIssued = 0
 
-State 2: <th_bugMintSkips_termination_history_Evaluate line 1125, col 3 to line 1242, col 57 of module th_bugMintSkips>
+State 2: <th_bugMintSkips_termination_history_Evaluate line 1108, col 3 to line 1225, col 57 of module th_bugMintSkips>
 /\ th_bugMintSkips_termination_history_dupRec = FALSE
 /\ th_bugMintSkips_termination_history_crashes = 1
 /\ th_bugMintSkips_termination_history_rows = << >>
@@ -35,7 +35,7 @@ State 2: <th_bugMintSkips_termination_history_Evaluate line 1125, col 3 to line 
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugMintSkips_termination_history_inc = 1
-/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
 /\ th_bugMintSkips_termination_history_ended = {}
 /\ th_bugMintSkips_termination_history_phase = "Declared"
@@ -46,7 +46,7 @@ State 2: <th_bugMintSkips_termination_history_Evaluate line 1125, col 3 to line 
 /\ th_bugMintSkips_termination_history_alloc = {}
 /\ th_bugMintSkips_termination_history_hiIssued = 1
 
-State 3: <th_bugMintSkips_termination_history_Boot line 2069, col 3 to line 2130, col 57 of module th_bugMintSkips>
+State 3: <th_bugMintSkips_termination_history_Boot line 2035, col 3 to line 2096, col 57 of module th_bugMintSkips>
 /\ th_bugMintSkips_termination_history_dupRec = FALSE
 /\ th_bugMintSkips_termination_history_crashes = 1
 /\ th_bugMintSkips_termination_history_rows = << >>
@@ -59,7 +59,7 @@ State 3: <th_bugMintSkips_termination_history_Boot line 2069, col 3 to line 2130
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugMintSkips_termination_history_inc = 1
-/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
 /\ th_bugMintSkips_termination_history_ended = {}
 /\ th_bugMintSkips_termination_history_phase = "Declared"
@@ -70,7 +70,7 @@ State 3: <th_bugMintSkips_termination_history_Boot line 2069, col 3 to line 2130
 /\ th_bugMintSkips_termination_history_alloc = {}
 /\ th_bugMintSkips_termination_history_hiIssued = 1
 
-State 4: <th_bugMintSkips_termination_history_Evaluate line 1125, col 3 to line 1242, col 57 of module th_bugMintSkips>
+State 4: <th_bugMintSkips_termination_history_Evaluate line 1108, col 3 to line 1225, col 57 of module th_bugMintSkips>
 /\ th_bugMintSkips_termination_history_dupRec = FALSE
 /\ th_bugMintSkips_termination_history_crashes = 1
 /\ th_bugMintSkips_termination_history_rows = (2 :> "Pending")
@@ -83,7 +83,7 @@ State 4: <th_bugMintSkips_termination_history_Evaluate line 1125, col 3 to line 
 /\ th_bugMintSkips_termination_history_recs = {}
 /\ th_bugMintSkips_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugMintSkips_termination_history_inc = 1
-/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintSkips_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintSkips_termination_history_refSeq = 0
 /\ th_bugMintSkips_termination_history_ended = {}
 /\ th_bugMintSkips_termination_history_phase = "Declared"

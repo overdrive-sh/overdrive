@@ -21,7 +21,7 @@ State 1
   seen = << >>
   recs = {}
   crashes = 0
-  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+  gh = [rtally |-> 0, lastRef |-> 0]
   refSeq = 0
 
 State 2 [Evaluate]

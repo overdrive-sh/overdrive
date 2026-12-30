@@ -19,10 +19,10 @@ State 1: <Initial predicate>
 /\ th_bugVisibleFromPhysical_termination_history_seen = << >>
 /\ th_bugVisibleFromPhysical_termination_history_recs = {}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugVisibleFromPhysical_termination_history_refSeq = 0
 
-State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1220, col 3 to line 1339, col 67 of module th_bugVisibleFromPhysical>
+State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1144, col 3 to line 1263, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {1}
@@ -43,10 +43,10 @@ State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1220, col 
 /\ th_bugVisibleFromPhysical_termination_history_seen = <<1>>
 /\ th_bugVisibleFromPhysical_termination_history_recs = {[ord |-> 1, inc |-> 1]}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugVisibleFromPhysical_termination_history_refSeq = 0
 
-State 3: <th_bugVisibleFromPhysical_termination_history_DeleteBegin line 598, col 3 to line 645, col 67 of module th_bugVisibleFromPhysical>
+State 3: <th_bugVisibleFromPhysical_termination_history_DeleteBegin line 617, col 3 to line 664, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {1}
@@ -67,10 +67,10 @@ State 3: <th_bugVisibleFromPhysical_termination_history_DeleteBegin line 598, co
 /\ th_bugVisibleFromPhysical_termination_history_seen = <<1>>
 /\ th_bugVisibleFromPhysical_termination_history_recs = {[ord |-> 1, inc |-> 1]}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugVisibleFromPhysical_termination_history_refSeq = 0
 
-State 4: <th_bugVisibleFromPhysical_termination_history_DeleteComplete line 972, col 3 to line 1021, col 67 of module th_bugVisibleFromPhysical>
+State 4: <th_bugVisibleFromPhysical_termination_history_DeleteComplete line 910, col 3 to line 957, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {}
@@ -91,5 +91,5 @@ State 4: <th_bugVisibleFromPhysical_termination_history_DeleteComplete line 972,
 /\ th_bugVisibleFromPhysical_termination_history_seen = <<1>>
 /\ th_bugVisibleFromPhysical_termination_history_recs = {[ord |-> 1, inc |-> 1]}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugVisibleFromPhysical_termination_history_refSeq = 0

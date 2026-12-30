@@ -16,13 +16,13 @@ State 1: <Initial predicate>
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {}
 /\ th_bugNoEviction_termination_history_pend = {}
-/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoEviction_termination_history_hiIssued = 0
 
-State 2: <th_bugNoEviction_termination_history_Evaluate line 1131, col 3 to line 1248, col 58 of module th_bugNoEviction>
+State 2: <th_bugNoEviction_termination_history_Evaluate line 1107, col 3 to line 1224, col 58 of module th_bugNoEviction>
 /\ th_bugNoEviction_termination_history_inc = 1
 /\ th_bugNoEviction_termination_history_refSeq = 0
 /\ th_bugNoEviction_termination_history_rows = <<"Failed">>
@@ -40,13 +40,13 @@ State 2: <th_bugNoEviction_termination_history_Evaluate line 1131, col 3 to line
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {1}
 /\ th_bugNoEviction_termination_history_pend = {}
-/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoEviction_termination_history_hiIssued = 0
 
-State 3: <th_bugNoEviction_termination_history_Evaluate line 1131, col 3 to line 1248, col 58 of module th_bugNoEviction>
+State 3: <th_bugNoEviction_termination_history_Evaluate line 1107, col 3 to line 1224, col 58 of module th_bugNoEviction>
 /\ th_bugNoEviction_termination_history_inc = 1
 /\ th_bugNoEviction_termination_history_refSeq = 0
 /\ th_bugNoEviction_termination_history_rows = <<"Failed", "Failed">>
@@ -64,13 +64,13 @@ State 3: <th_bugNoEviction_termination_history_Evaluate line 1131, col 3 to line
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {1, 2}
 /\ th_bugNoEviction_termination_history_pend = {}
-/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoEviction_termination_history_hiIssued = 0
 
-State 4: <th_bugNoEviction_termination_history_Evaluate line 1131, col 3 to line 1248, col 58 of module th_bugNoEviction>
+State 4: <th_bugNoEviction_termination_history_Evaluate line 1107, col 3 to line 1224, col 58 of module th_bugNoEviction>
 /\ th_bugNoEviction_termination_history_inc = 1
 /\ th_bugNoEviction_termination_history_refSeq = 0
 /\ th_bugNoEviction_termination_history_rows = <<"Failed", "Failed", "Failed">>
@@ -88,7 +88,7 @@ State 4: <th_bugNoEviction_termination_history_Evaluate line 1131, col 3 to line
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {1, 2, 3}
 /\ th_bugNoEviction_termination_history_pend = {}
-/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugNoEviction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]

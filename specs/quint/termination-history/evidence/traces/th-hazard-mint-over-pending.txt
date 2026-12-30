@@ -14,7 +14,7 @@ State 1
   refSeq = 0
   crashes = 0
   pend = {}
-  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+  gh = [rtally |-> 0, lastRef |-> 0]
   ended = {}
   phase = "Declared"
   conf_step = [init |-> [tag |-> "UNIT"]]

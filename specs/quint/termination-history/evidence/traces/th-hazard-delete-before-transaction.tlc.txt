@@ -7,7 +7,7 @@ State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_cells = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_inc = 1
 /\ th_bugDeleteBeforeTransaction_termination_history_recs = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugDeleteBeforeTransaction_termination_history_hiIssued = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_dupRec = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
@@ -22,16 +22,16 @@ State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1210, col 3 to line 1332, col 71 of module th_bugDeleteBeforeTransaction>
+State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1160, col 3 to line 1282, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_ended = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_ended = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_phase = "Declared"
 /\ th_bugDeleteBeforeTransaction_termination_history_seen = <<1>>
 /\ th_bugDeleteBeforeTransaction_termination_history_cells = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_inc = 1
-/\ th_bugDeleteBeforeTransaction_termination_history_recs = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugDeleteBeforeTransaction_termination_history_recs = {[ord |-> 1, inc |-> 1]}
+/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugDeleteBeforeTransaction_termination_history_hiIssued = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_dupRec = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
@@ -42,59 +42,11 @@ State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1210, 
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Pending">>
-/\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
-
-State 3: <th_bugDeleteBeforeTransaction_termination_history_SetIntent line 1338, col 3 to line 1390, col 71 of module th_bugDeleteBeforeTransaction>
-/\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
-/\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_ended = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_phase = "Declared"
-/\ th_bugDeleteBeforeTransaction_termination_history_seen = <<1>>
-/\ th_bugDeleteBeforeTransaction_termination_history_cells = << >>
-/\ th_bugDeleteBeforeTransaction_termination_history_inc = 1
-/\ th_bugDeleteBeforeTransaction_termination_history_recs = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
-/\ th_bugDeleteBeforeTransaction_termination_history_hiIssued = 0
-/\ th_bugDeleteBeforeTransaction_termination_history_dupRec = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
-/\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
-/\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugDeleteBeforeTransaction_termination_history_intent = "Stopped"
-/\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Pending">>
-/\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
-
-State 4: <th_bugDeleteBeforeTransaction_termination_history_Launch line 1573, col 3 to line 1651, col 71 of module th_bugDeleteBeforeTransaction>
-/\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
-/\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_ended = {1}
-/\ th_bugDeleteBeforeTransaction_termination_history_phase = "Declared"
-/\ th_bugDeleteBeforeTransaction_termination_history_seen = <<1>>
-/\ th_bugDeleteBeforeTransaction_termination_history_cells = << >>
-/\ th_bugDeleteBeforeTransaction_termination_history_inc = 1
-/\ th_bugDeleteBeforeTransaction_termination_history_recs = {[ord |-> 1, inc |-> 1]}
-/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
-/\ th_bugDeleteBeforeTransaction_termination_history_hiIssued = 0
-/\ th_bugDeleteBeforeTransaction_termination_history_dupRec = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
-/\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
-/\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugDeleteBeforeTransaction_termination_history_intent = "Stopped"
-/\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
-/\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Failed">>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 5: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 590, col 3 to line 637, col 71 of module th_bugDeleteBeforeTransaction>
+State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 620, col 3 to line 667, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_ended = {1}
@@ -103,7 +55,7 @@ State 5: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 590
 /\ th_bugDeleteBeforeTransaction_termination_history_cells = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_inc = 1
 /\ th_bugDeleteBeforeTransaction_termination_history_recs = {[ord |-> 1, inc |-> 1]}
-/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugDeleteBeforeTransaction_termination_history_hiIssued = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_dupRec = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
@@ -111,14 +63,14 @@ State 5: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 590
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugDeleteBeforeTransaction_termination_history_intent = "Stopped"
+/\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Failed">>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 6: <th_bugDeleteBeforeTransaction_termination_history_step line 2296, col 9 to line 2297, col 70 of module th_bugDeleteBeforeTransaction>
+State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 2227, col 9 to line 2228, col 70 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_ended = {1}
@@ -127,7 +79,7 @@ State 6: <th_bugDeleteBeforeTransaction_termination_history_step line 2296, col 
 /\ th_bugDeleteBeforeTransaction_termination_history_cells = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_inc = 1
 /\ th_bugDeleteBeforeTransaction_termination_history_recs = {}
-/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugDeleteBeforeTransaction_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugDeleteBeforeTransaction_termination_history_hiIssued = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_dupRec = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
@@ -135,7 +87,7 @@ State 6: <th_bugDeleteBeforeTransaction_termination_history_step line 2296, col 
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugDeleteBeforeTransaction_termination_history_intent = "Stopped"
+/\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_rows = <<"Failed">>

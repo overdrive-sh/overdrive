@@ -13,7 +13,7 @@ State 1
   recs = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
   inc = 1
-  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+  gh = [rtally |-> 0, lastRef |-> 0]
   refSeq = 0
   ended = {}
   phase = "Declared"

@@ -12,7 +12,7 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
 /\ th_bugMintOverPending_termination_history_pend = {}
-/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
@@ -22,7 +22,7 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 2: <th_bugMintOverPending_termination_history_Evaluate line 1129, col 3 to line 1246, col 63 of module th_bugMintOverPending>
+State 2: <th_bugMintOverPending_termination_history_Evaluate line 1107, col 3 to line 1224, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
@@ -36,7 +36,7 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1129, col 3 to
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
 /\ th_bugMintOverPending_termination_history_pend = {}
-/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
@@ -46,7 +46,7 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1129, col 3 to
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 392, col 3 to line 444, col 63 of module th_bugMintOverPending>
+State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 379, col 3 to line 431, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
@@ -60,7 +60,7 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 392,
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
 /\ th_bugMintOverPending_termination_history_pend = {}
-/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
@@ -70,7 +70,7 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 392,
 /\ th_bugMintOverPending_termination_history_stuck = {1}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 4: <th_bugMintOverPending_termination_history_Evaluate line 1129, col 3 to line 1246, col 63 of module th_bugMintOverPending>
+State 4: <th_bugMintOverPending_termination_history_Evaluate line 1107, col 3 to line 1224, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1, 2}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending", "Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
@@ -84,7 +84,7 @@ State 4: <th_bugMintOverPending_termination_history_Evaluate line 1129, col 3 to
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
 /\ th_bugMintOverPending_termination_history_pend = {}
-/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]

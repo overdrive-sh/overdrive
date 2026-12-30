@@ -6,7 +6,7 @@ State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
   rows = << >>
   down = FALSE
-  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+  gh = [rtally |-> 0, lastRef |-> 0]
   held = FALSE
   dupRec = FALSE
   seen = << >>
@@ -26,7 +26,7 @@ State 1
 
 State 2 [Refuse]
   refSeq = 1
-  gh = [rtally |-> 1, lastRef |-> 1, cfirst |-> << >>]
+  gh = [rtally |-> 1, lastRef |-> 1]
   recs = {[ord |-> 1, inc |-> 1]}
   ended = {1}
   cells = <<[ver |-> 1, count |-> 1, lastSeq |-> 1]>>

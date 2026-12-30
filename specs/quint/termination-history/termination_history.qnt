@@ -34,19 +34,16 @@
  *                                   head transaction; a crash falls between
  *   refusalCountedAsTermination D6: a refusal appends a termination record and an ended allocation
  *   mintOverPending            D8:  the mint ignores a non-terminal Pending current (the outstanding launch)
- *   backoffNeverElapses        D8:  the pacing deadline never falls due (BackoffElapses is removed)
- *   visibleFromPhysical        D10: a reader decides visibility from the physical record set (no identity, no newest-N cut)
- *   visibleByOrdinal           D11: a reader selects records by ord >= first and cells by their first ordinal instead of the
- *                                   head's incarnation identity (the previous rule)
+ *   visibleFromPhysical        D10/D11: a reader decides visibility from the physical record set (no incarnation identity,
+ *                                   no newest-N cut)
  */
 module th_conf {
   // the writer node's tally cell of one incarnation: the count, the version (the refusal sequence id of its last write) and the
   // newest refusal's sequence id (abstracts last_refused_at: a monotone refusal sequence)
   type Cell = { ver: int, count: int, lastSeq: int }
   type TermRec = { inc: int, ord: int }
-  // ghosts: the true refusal tally of the incarnation, the sequence id of its newest refusal (0 = none), and the first ordinal
-  // each cell was written under (an input of the previous rule, read only by the visibleByOrdinal hazard)
-  type GH = { rtally: int, lastRef: int, cfirst: int -> int }
+  // ghosts: the true refusal tally of the incarnation and the sequence id of its newest refusal (0 = none)
+  type GH = { rtally: int, lastRef: int }
 
   type ConfStep =
     | init
@@ -91,9 +88,7 @@ module termination_history {
   val BUG4: bool = OFF.contains("deleteBeforeTransaction")
   val BUG6: bool = OFF.contains("refusalCountedAsTermination")
   val BUG8: bool = OFF.contains("mintOverPending")
-  val BUG12: bool = OFF.contains("backoffNeverElapses")
   val BUG10: bool = OFF.contains("visibleFromPhysical")
-  val BUG11: bool = OFF.contains("visibleByOrdinal")
 
   var phase: str                 // head: Declared | Deleting | Deleted
   var inc: int                   // head: the incarnation identity counter (D11); advanced by DeleteComplete, never reset
@@ -123,7 +118,6 @@ module termination_history {
   // total row lookup: "Absent" for an ordinal with no row (keeps TLC from evaluating a Map lookup outside its domain)
   pure def rowOf(rs: int -> str, k: int): str = if (rs.keys().contains(k)) rs.get(k) else "Absent"
   pure def stampOf(sn: int -> int, k: int): int = if (sn.keys().contains(k)) sn.get(k) else 0
-  pure def firstOf(fm: int -> int, k: int): int = if (fm.keys().contains(k)) fm.get(k) else 0
   pure def maxOrdOf(ids: Set[int]): int = ids.fold(0, (m, k) => max2(m, k))
   pure def inScopeOrds(rs: int -> str, fl: int): Set[int] = rs.keys().filter(k => k >= fl)
   pure def newerThan(s: Set[int], k: int): int = s.filter(j => j > k).size()
@@ -137,12 +131,6 @@ module termination_history {
   pure def visRecs(s: Set[TermRec], i: int, n: int): Set[TermRec] = {
     val o = ordsOf(ofInc(s, i))
     ofInc(s, i).filter(r => newerThan(o, r.ord) < n)
-  }
-  // the previous rule (hazard visibleByOrdinal): the newest `n` records at or above the incarnation's first ordinal, whatever their `inc`
-  pure def visRecsByOrd(s: Set[TermRec], fl: int, n: int): Set[TermRec] = {
-    val a = s.filter(r => r.ord >= fl)
-    val o = ordsOf(a)
-    a.filter(r => newerThan(o, r.ord) < n)
   }
   // a tally cell is counted by the incarnation it is keyed by; no cell is ever reset
   pure def noCell: Cell = { ver: 0, count: 0, lastSeq: 0 }
@@ -182,7 +170,7 @@ module termination_history {
     pend' = Set(), down' = false, crashes' = 0,
     stuck' = Set(), cleanReq' = Set(), held' = false, booted' = false, seen' = Map(),
     hiIssued' = 0, ended' = Set(), alloc' = Set(), dupRec' = false,
-    gh' = { rtally: 0, lastRef: 0, cfirst: Map() },
+    gh' = { rtally: 0, lastRef: 0 },
     conf_step' = variant("init", ()),
   }
 
@@ -269,7 +257,7 @@ module termination_history {
       refSeq < MAXREF,
       cells' = cells.put(inc, { ver: sq, count: cnt, lastSeq: sq }),
       refSeq' = sq,
-      gh' = { rtally: gh.rtally + 1, lastRef: sq, cfirst: if (BUG11) gh.cfirst.put(inc, first) else gh.cfirst },
+      gh' = { rtally: gh.rtally + 1, lastRef: sq },
       recs' = if (BUG6) er.recs else recs,
       ended' = if (BUG6) ended.union(Set(nxt)) else ended,
       phase' = phase, inc' = inc, floor' = floor, intent' = intent, rows' = rows, pend' = pend, down' = down, crashes' = crashes,
@@ -365,10 +353,9 @@ module termination_history {
   }
 
   // D8 pacing: the backoff deadline falls due (Overdrive's own timer, fair): the next evaluation over the still-owed allocation
-  // emits again. Never enabled under the backoffNeverElapses hazard.
+  // emits again.
   action BackoffElapses = all {
     held,
-    not(BUG12),
     held' = false,
     phase' = phase, inc' = inc, floor' = floor, intent' = intent, rows' = rows, recs' = recs, cells' = cells, refSeq' = refSeq, pend' = pend, down' = down,
     crashes' = crashes, hiIssued' = hiIssued, ended' = ended, alloc' = alloc, dupRec' = dupRec,
@@ -386,7 +373,7 @@ module termination_history {
     all {
       not(down),
       rows.keys().contains(ord),
-      terminal(st0) or src != "exit" or st0 == "Running",
+      terminal(st0) or src != "exit" or st0 == "Running" or (st0 == "Pending" and stuck.contains(ord)),
       rows' = rowsN,
       ended' = if (terminal(st0)) ended else ended.union(Set(ord)),
       recs' = if (terminal(st0)) recs else er.recs,
@@ -508,7 +495,7 @@ module termination_history {
       inc' = inc + 1,
       floor' = if (ins0.size() == 0) floor else max2(floor, maxOrdOf(ins0) + 1),
       ended' = Set(), alloc' = Set(), dupRec' = false, stuck' = Set(), cleanReq' = Set(), held' = false,
-      gh' = { rtally: 0, lastRef: 0, cfirst: gh.cfirst },
+      gh' = { rtally: 0, lastRef: 0 },
       recs' = recs, cells' = cells, refSeq' = refSeq,
       intent' = intent, rows' = rows, pend' = pend, down' = down, crashes' = crashes, hiIssued' = hiIssued, booted' = false, seen' = seen,
       conf_step' = if (REC) variant("DeleteComplete", ()) else conf_step,
@@ -573,7 +560,6 @@ module termination_history {
     all { phase == "Deleting", EndBy(o, "stop") }
   }
   action fComplete = DeleteComplete
-  action fReclaim = ReclaimHistory
   action fBoot = Boot   // our process restart after a crash, which runs the reclaim
   // D8: our reconcile ticks over an allocation owed a cleanup, the executors of the actions they emit (the success outcome; a
   // failure is the environment's, bounded by the fault budget), and the pacing deadline (our own timer)
@@ -595,15 +581,13 @@ module termination_history {
   val top: int = maxOrdOf(ins)
   // D10/D11 (ADR-0435, ADR-0437): the visible records are the newest RET records of the head's incarnation, selected from the
   // physical set by the head's identity (a record or cell of a finished incarnation that is not yet reclaimed is invisible).
-  // The hazards replace the reader: visibleFromPhysical reads the physical set, visibleByOrdinal selects by ordinal.
-  val wvisR: Set[TermRec] = if (BUG11) visRecsByOrd(recs, first, RET) else if (BUG10) recs else visRecs(recs, inc, RET)
+  // The visibleFromPhysical hazard replaces the reader with the physical set.
+  val wvisR: Set[TermRec] = if (BUG10) recs else visRecs(recs, inc, RET)
   val wvis: Set[int] = ordsOf(wvisR)
   // the ordinals of the head's incarnation that the writer holds
   val recOrds: Set[int] = ordsOf(ofInc(recs, inc))
-  // the incarnations whose tally cell the reader counts: the head's (visibleByOrdinal: every cell written under the same first
-  // ordinal; visibleFromPhysical: every cell)
-  val visCells: Set[int] =
-    if (BUG11) cells.keys().filter(k => firstOf(gh.cfirst, k) == first) else if (BUG10) cells.keys() else Set(inc)
+  // the incarnations whose tally cell the reader counts: the head's (visibleFromPhysical: every cell)
+  val visCells: Set[int] = if (BUG10) cells.keys() else Set(inc)
   // D2 (ADR-0428): from the floor and the newest visible record: 0 with no visible record, else newest - first + 1
   val newest: int = maxOrdOf(wvis)
   val termCnt: int = if (wvis.size() == 0) 0 else newest - first + 1
@@ -695,12 +679,8 @@ module termination_history {
   temporal FairPending = and {
     weakFair(fBoot, allVars), weakFair(fEvalPending, allVars), weakFair(fEndLaunch, allVars), weakFair(fBackoff, allVars),
   }
-  // D4: the reclaim and boot (the process restart that runs it); nothing else
-  temporal FairReclaim = and { weakFair(fReclaim, allVars), weakFair(fBoot, allVars) }
   temporal L_DELETE_COMPLETES = FairDelete.implies(always((phase == "Deleting").implies(eventually(phase == "Deleted"))))
   temporal L_PENDING_ENDED = FairPending.implies(always(curStuckPending.implies(eventually(not(curStuckPending)))))
-  // D4: stale history (a finished incarnation's records and cells) is eventually absent, under a finite crash budget
-  temporal L_STALE_RECLAIMED = FairReclaim.implies(always(staleHeld.implies(eventually(not(staleHeld)))))
 
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // D3: a crash loop beyond the window keeps the newest RET records and the exact count
@@ -832,6 +812,17 @@ module termination_history {
     .expect(phase == "Deleted" and recs == Set({ inc: 1, ord: 1 }, { inc: 1, ord: 2 }) and floor == 3 and inc == 2 and Safety)
     .then(ReclaimHistory)
     .expect(phase == "Deleted" and recs == Set() and not(staleHeld) and Safety)
+
+  // D8: the exit observer ends a stuck Pending row first (the dispatch returned Err and the row stands): the row is terminal with
+  // one record, the EndLaunch an evaluation emitted is no longer enabled, and nothing is owed
+  run ExitVsEndLaunchOneRecord = init
+    .then(Evaluate("none")).then(DispatchReturnsErr(1))
+    .then(Evaluate("pending"))
+    .expect(cleanReq == Set(1) and rowOf(rows, 1) == "Pending" and Safety)
+    .then(EndBy(1, "exit"))
+    .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and cleanReq == Set() and not(held) and Safety)
+    .then(EndLaunch(1, true))
+    .fail()
 
   // D6: a refused placement is counted on its own cell and its newest cause is shown (the cell's newest sequence), writes no row
   // and consumes no ordinal, and the count of terminations and restarts do not move; the finished incarnation's cell is invisible

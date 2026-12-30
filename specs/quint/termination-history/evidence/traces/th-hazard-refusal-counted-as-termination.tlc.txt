@@ -4,7 +4,7 @@ State 1: <Initial predicate>
 /\ th_bugRefusalCountedAsTermination_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugRefusalCountedAsTermination_termination_history_rows = << >>
 /\ th_bugRefusalCountedAsTermination_termination_history_down = FALSE
-/\ th_bugRefusalCountedAsTermination_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugRefusalCountedAsTermination_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugRefusalCountedAsTermination_termination_history_held = FALSE
 /\ th_bugRefusalCountedAsTermination_termination_history_dupRec = FALSE
 /\ th_bugRefusalCountedAsTermination_termination_history_seen = << >>
@@ -22,13 +22,13 @@ State 1: <Initial predicate>
 /\ th_bugRefusalCountedAsTermination_termination_history_cleanReq = {}
 /\ th_bugRefusalCountedAsTermination_termination_history_pend = {}
 
-State 2: <th_bugRefusalCountedAsTermination_termination_history_Refuse line 1406, col 3 to line 1510, col 75 of module th_bugRefusalCountedAsTermination>
+State 2: <th_bugRefusalCountedAsTermination_termination_history_Refuse line 1388, col 3 to line 1467, col 75 of module th_bugRefusalCountedAsTermination>
 /\ th_bugRefusalCountedAsTermination_termination_history_refSeq = 1
 /\ th_bugRefusalCountedAsTermination_termination_history_hiIssued = 0
 /\ th_bugRefusalCountedAsTermination_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugRefusalCountedAsTermination_termination_history_rows = << >>
 /\ th_bugRefusalCountedAsTermination_termination_history_down = FALSE
-/\ th_bugRefusalCountedAsTermination_termination_history_gh = [rtally |-> 1, lastRef |-> 1, cfirst |-> << >>]
+/\ th_bugRefusalCountedAsTermination_termination_history_gh = [rtally |-> 1, lastRef |-> 1]
 /\ th_bugRefusalCountedAsTermination_termination_history_held = FALSE
 /\ th_bugRefusalCountedAsTermination_termination_history_dupRec = FALSE
 /\ th_bugRefusalCountedAsTermination_termination_history_seen = << >>

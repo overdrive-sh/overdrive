@@ -20,9 +20,9 @@ State 1: <Initial predicate>
 /\ th_bugRecordInSeparateStep_termination_history_ended = {}
 /\ th_bugRecordInSeparateStep_termination_history_phase = "Declared"
 /\ th_bugRecordInSeparateStep_termination_history_cells = << >>
-/\ th_bugRecordInSeparateStep_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugRecordInSeparateStep_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 
-State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1159, col 3 to line 1278, col 68 of module th_bugRecordInSeparateStep>
+State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1137, col 3 to line 1256, col 68 of module th_bugRecordInSeparateStep>
 /\ th_bugRecordInSeparateStep_termination_history_pend = {1}
 /\ th_bugRecordInSeparateStep_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugRecordInSeparateStep_termination_history_stuck = {}
@@ -44,4 +44,4 @@ State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1159, col
 /\ th_bugRecordInSeparateStep_termination_history_ended = {1}
 /\ th_bugRecordInSeparateStep_termination_history_phase = "Declared"
 /\ th_bugRecordInSeparateStep_termination_history_cells = << >>
-/\ th_bugRecordInSeparateStep_termination_history_gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+/\ th_bugRecordInSeparateStep_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
