@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "random-allocation-identity",
-  "run_id": "2794574-1798607262.367",
-  "started": "2026-12-30T05:07:42.366526464Z",
-  "finished": "2026-12-30T05:08:07.956115968Z",
+  "run_id": "2419713-1798665034.516",
+  "started": "2026-12-30T21:10:34.5162816Z",
+  "finished": "2026-12-30T21:10:59.197624576Z",
   "jobs": 64,
   "tools": {
     "quint": "0.32.0",
@@ -12,13 +12,13 @@
     "kernel": "7.0.0-48-generic"
   },
   "git": {
-    "head": "9216ac3883daa9df126b0df78ae35b1ad5b2783f",
+    "head": "1101aba8bd6e1bd9fb3e2c08367e51835bc4d04a",
     "dirty": true
   },
   "inputs": {
     "checks.toml": "6c8843118b332c63fbddbb3ff258f8206b1e66d7843367a725ca7ee69b5c81c9",
     "hazard/random_allocation_identity_hazards.qnt": "5d4b08a0660fc08e732e8abe18aee3232f3ded9ea4935443d7854db008c1cabe",
-    "random_allocation_identity.qnt": "a215240331e9af05081f827919730164336633aba5784f1578040a712c9879d9"
+    "random_allocation_identity.qnt": "437ed07235bfc6f613dc7de1488755833813181bb059dafb4d131b7dc88bd652"
   },
   "checks": [
     {
@@ -33,16 +33,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 25.111,
+      "seconds": 24.159,
       "retry_seconds": 0.0,
-      "wall_seconds": 25.111,
+      "wall_seconds": 24.159,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "1f221b27dbd4f32c6a7a9f36d4c92bad7d9d8025ea9cd7d86817307b59ee2a1d",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "36f405d52f284d5cc3a21132099ec6ca2974c758d221a5c047d509d2075d9369",
+      "run_id": "2419713-1798665034.516"
     },
     {
       "name": "raid-hazard-nonce-reused-across-crash",
@@ -56,16 +56,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.392,
+      "seconds": 9.085,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.393,
+      "wall_seconds": 9.085,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/raid-hazard-nonce-reused-across-crash.tlc.txt",
       "condensed": "traces/raid-hazard-nonce-reused-across-crash.txt",
       "failure_log": null,
-      "input_key": "9051e6896ebe4d928bb42519befffc2cce8367eb1bd49f63369769897ceb51b4",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "4920be6d1cfb905390c074ef50d0d0f6ed4dd7a681041746ad43ed9164789251",
+      "run_id": "2419713-1798665034.516"
     },
     {
       "name": "raid-hazard-current-by-id-order",
@@ -79,16 +79,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.088,
+      "seconds": 9.085,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.088,
+      "wall_seconds": 9.085,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/raid-hazard-current-by-id-order.tlc.txt",
       "condensed": "traces/raid-hazard-current-by-id-order.txt",
       "failure_log": null,
-      "input_key": "12d2e821ad625eacdd6bf31e6316d7fcede6acba0dbe5821e4e16150f043f846",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "b2cb729acb65b89c8b84cb2ebef8fa04002441c1321dfd0e1dfd82c8f8826cae",
+      "run_id": "2419713-1798665034.516"
     },
     {
       "name": "raid-hazard-floor-ignored-by-mint",
@@ -102,16 +102,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.894,
+      "seconds": 10.127,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.894,
+      "wall_seconds": 10.127,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/raid-hazard-floor-ignored-by-mint.tlc.txt",
       "condensed": "traces/raid-hazard-floor-ignored-by-mint.txt",
       "failure_log": null,
-      "input_key": "f08b5f4d562288b9b6bb7b2725d2f64bd1d8aae72f9d3630295a24d35a4ccad0",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "fb3721062148fcceef88173cf86e5b6a844fab589068c892c29e7407357ac2b9",
+      "run_id": "2419713-1798665034.516"
     },
     {
       "name": "raid-run-crash-loop-ordinals-ascend",
@@ -125,16 +125,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.63,
+      "seconds": 3.624,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.63,
+      "wall_seconds": 3.624,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "35187bc13fc212c02cb8bf0526d6b55e7974f62bf50dd9a1cb60e873d77f2496",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "b5820836702a8c089c50f824d7fd02206b771439b460b9614a50e4176aea15eb",
+      "run_id": "2419713-1798665034.516"
     },
     {
       "name": "raid-run-crash-after-view-write-before-row-reissues",
@@ -148,16 +148,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.378,
+      "seconds": 3.372,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.378,
+      "wall_seconds": 3.373,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "feca0f740c4b09a13bc5d105e40e186bc72c38360da975d6f17f2d1bfa0977e5",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "9279d61303f3e4a9f46173c1499402ee396f5ced60180afb33117737ed24dd17",
+      "run_id": "2419713-1798665034.516"
     },
     {
       "name": "raid-run-crash-after-first-row-keeps-current",
@@ -171,16 +171,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.63,
+      "seconds": 3.624,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.631,
+      "wall_seconds": 3.624,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "0134837be809a3578c6216ecdd089c4dcfd180dd1bca2a086241498b0d9d23dd",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "a3f16abfad322383d580ee62dc6b3e3f3292ec4651425836fbc6ab78a369248c",
+      "run_id": "2419713-1798665034.516"
     },
     {
       "name": "raid-run-redeclare-continues-above-floor",
@@ -194,16 +194,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.418,
+      "seconds": 4.18,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.418,
+      "wall_seconds": 4.18,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "325b3907fe5642c9a29cf8d39923aa7f77b0b5c24e3d4ff43b45f3a175bb812e",
-      "run_id": "2794574-1798607262.367"
+      "input_key": "8ff833d716acea09eab1df6c4fea814834e81ff666a3430fcf60666f88f46a4e",
+      "run_id": "2419713-1798665034.516"
     }
   ]
 }

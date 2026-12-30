@@ -2,8 +2,8 @@
   "roadmap": {
     "project_id": "random-allocation-identity",
     "created_at": "2026-12-29T00:00:00Z",
-    "total_steps": 13,
-    "phases": 4
+    "total_steps": 15,
+    "phases": 5
   },
   "implementation_scope": {
     "source_directories": [
@@ -418,6 +418,76 @@
             "04-03"
           ],
           "effort_hours": 4
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "name": "Ordinal exhaustion withholds only the start (slice 05; user-approved 2026-12-30, feature-delta.md sections 3.1, 3.3, 11)",
+      "slice_gate": "After 05-02: full suites of overdrive-core, overdrive-reconcilers, overdrive-control-plane, overdrive-cli and overdrive-sim with --features integration-tests,kvm-tests --no-fail-fast on metal, activation-check lane, DST corpus replay (seeds reproduce bit for bit), openapi check, workspace check and clippy -D warnings, doctests of touched crates; grep shows no HydrateError::OrdinalExhausted and no ordinal_space_exhausted anywhere in crates; every pending marker of this phase removed; then the five-lens review round.",
+      "steps": [
+        {
+          "id": "05-01",
+          "name": "Author the exhaustion obligations: both causes against a u32::MAX - 1 control, predicate agreement, wire field and describe line",
+          "executor": "nw-acceptance-designer",
+          "description": "Acceptance designer, bodies, fixtures and the pinned-shape scaffolds only. Rewrites crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs, whose two tests assert the superseded hydrate refusal (HydrateError::OrdinalExhausted), into the feature-delta.md section 11 obligations, each run for BOTH causes (a stored row at u32::MAX; a head floor at u32::MAX) beside a healthy control at u32::MAX - 1: (1) hydrate_actual succeeds and never refuses on an ordinal; (2) reconcile over a workload that would start (fresh, and restart after a failure) returns no StartAllocation/RestartAllocation, no panic, and a View equal to its input; (3) the same workload with a Running row and the stop sentinel emits StopAllocation, with a replacement pending emits the replacement stop, and a spent budget or a Job natural exit still emits its FinalizeFailed; (4) deletion teardown of a workload at u32::MAX runs to completion with the floor saturated at u32::MAX, seeded overdrive-sim composition through the production owner path; (5) overdrive_reconcilers::start_withheld_by_exhausted_ordinals is true and start_blocked_only_by_capacity is false for it even at capacity, and both agree with (2); (6) GET /v1/allocs?job=<id> reports ordinals_exhausted: true (false for the control) and workload describe renders the one line; (7) a redeclare of an id whose floor is u32::MAX is declared, deletable, and issues nothing; plus a proptest over (floor, rows) that no input panics or wraps and that the issued ordinal, when Start, exceeds every held ordinal and is at least the floor. Fault stimulus: persist the row or floor through the production codec and ports; oracle: the actions, the View, the wire field and the deletion outcome; tier: default lane plus seeded sim; no new lane. Scaffolds (the only production edits, permitted because feature-delta.md section 3 pins their exact shapes): Withheld::OrdinalsExhausted, start_decision taking ordinal_floor, the public predicate overdrive_reconcilers::start_withheld_by_exhausted_ordinals (returning false), start_blocked_only_by_capacity taking ordinal_floor, and AllocStatusResponse.ordinals_exhausted: bool (always false) with the regenerated openapi document, each behaviour-neutral for a non-exhausted workload, with every existing call site (handlers.rs, prelaunch_outcome_acceptance.rs, start_blocked_only_by_capacity.rs, the exhaustive Withheld matches the compiler enumerates) given a non-exhausting ordinal_floor so the existing suites stay green; no assertion changes at those sites beyond the added argument. HydrateError::OrdinalExhausted and the hydrate guard stay until 05-02, so every test that would break when 05-02 deletes them is rewritten here (the old refusal tests are replaced, not salvaged; each old test accounted by name). Tests asserting behaviour 05-02 delivers are pending-RED: #[should_panic(expected = ...)] with the measured failure string of the body today (never a generic placeholder); the control cases and the stop/finalize/delete-still-runs cases that hold under the old behaviour are GREEN where they pass now. Every pending test records 05-02 as its activator.",
+          "criteria": [
+            "workload_lifecycle_ordinal_exhaustion.rs no longer references HydrateError::OrdinalExhausted; the two superseded tests are each accounted as replaced by name; no test body 05-02 would break remains",
+            "Both causes (stored row at u32::MAX, head floor at u32::MAX) are covered for obligations (1)-(7) beside a u32::MAX - 1 control that starts normally; stop, replacement-stop, FinalizeFailed (spent budget, Job natural exit) and deletion teardown still run at u32::MAX",
+            "Predicate agreement is asserted at and below capacity: start_withheld_by_exhausted_ordinals true, start_blocked_only_by_capacity false, both agreeing with whether reconcile starts",
+            "The wire field ordinals_exhausted (true for exhaustion, false for the control) and the single workload describe line are asserted through the response type and the CLI renderer, with no spawned binary",
+            "A redeclare of an id whose floor is u32::MAX is declared and deletable and issues nothing; the (floor, rows) proptest asserts no panic or wrap and that a Start ordinal exceeds every held ordinal and is at least the floor",
+            "Each pending test carries #[should_panic(expected = <measured failure string>)] confirmed by a run before commit, and names 05-02 as activator; tests green today are GREEN, not pending",
+            "Scaffolds are exactly the section 3 shapes and nothing else; the full existing suites of overdrive-reconcilers and overdrive-control-plane acceptance still pass; cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(workload_lifecycle_ordinal_exhaustion)' and -p overdrive-reconcilers -E 'test(start_blocked_only_by_capacity)'",
+            "placement-lint, conformance-lint, dst-lint and the openapi check exit 0 via cargo xtask metal run --"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs",
+          "scenario_name": "Ordinal exhaustion withholds only the start: both causes against the u32::MAX - 1 control; stop, finalize and delete still run; predicate agreement incl. at capacity; wire field and describe line; redeclare deletable; proptest no panic or wrap (feature-delta.md section 11)",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs",
+            "crates/overdrive-reconcilers/tests/acceptance/start_blocked_only_by_capacity.rs",
+            "crates/overdrive-reconcilers/tests/acceptance/ (new file for the reconcile-level and proptest obligations, registered in tests/acceptance.rs)",
+            "crates/overdrive-cli tests for the describe line (renderer level)",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs (scaffold: Withheld::OrdinalsExhausted, start_decision ordinal_floor, start_blocked_only_by_capacity ordinal_floor)",
+            "crates/overdrive-reconcilers/src/lib.rs (scaffold: export start_withheld_by_exhausted_ordinals)",
+            "crates/overdrive-control-plane/src/handlers.rs (scaffold: AllocStatusResponse.ordinals_exhausted, call site argument)",
+            "crates/overdrive-control-plane/src/action_shim/prelaunch_outcome_acceptance.rs (added argument only)",
+            "the openapi document and any other site the compiler enumerates for the added field or variant"
+          ],
+          "depends_on": [
+            "04-04"
+          ],
+          "effort_hours": 12
+        },
+        {
+          "id": "05-02",
+          "name": "Withhold only the start on an exhausted ordinal; delete the hydrate refusal in a single cut",
+          "executor": "nw-software-crafter",
+          "description": "Crafter. start_decision takes ordinal_floor and returns Withheld::OrdinalsExhausted when max(ordinal_floor, greatest in-scope held ordinal) equals u32::MAX, so exhaustion withholds only the issue of a new allocation (StartAllocation and RestartAllocation): stop, replacement stop, FinalizeFailed and deletion teardown run unchanged and a View is unchanged by a withheld start. hydrate_actual never refuses on an ordinal; HydrateError::OrdinalExhausted, its guard and the ordinal_space_exhausted check are deleted (single cut, no stub, no re-export). AllocFloor::raised_above keeps saturating. The public predicate overdrive_reconcilers::start_withheld_by_exhausted_ordinals returns the same verdict start_decision acts on; start_blocked_only_by_capacity takes ordinal_floor and is false for an exhausted workload even at capacity; handlers.rs sets AllocStatusResponse.ordinals_exhausted from the predicate and the openapi document is regenerated; workload describe renders the one line when the flag is true and nothing otherwise. Builds only the shapes feature-delta.md sections 3.1, 3.3 and 11 pin; a missing shape is a blocker returned, never invented. This step removes markers and implements; it edits no test body (every test it would break was rewritten in 05-01).",
+          "criteria": [
+            "Every pending test authored in 05-01 runs with its marker removed and passes, each confirmed RED first: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(workload_lifecycle_ordinal_exhaustion)'; cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers --features integration-tests -E 'test(start_blocked_only_by_capacity)'",
+            "grep -rnE 'OrdinalExhausted|ordinal_space_exhausted' crates returns nothing except Withheld::OrdinalsExhausted; hydrate_actual has no ordinal refusal path",
+            "start_withheld_by_exhausted_ordinals and start_decision agree on every input of the 05-01 proptest; start_blocked_only_by_capacity is false for an exhausted workload at capacity",
+            "GET /v1/allocs?job=<id> returns ordinals_exhausted true for either cause and false for the u32::MAX - 1 control; cargo run -p overdrive-control-plane --bin openapi -- check exits 0 after regeneration",
+            "workload describe prints the single line only when the flag is true",
+            "The DST corpus replays with seeds reproducing bit for bit (twin run) and the reconciler_is_pure_with_workload_lifecycle twin-invocation test still passes",
+            "No test body is edited by this step (git diff of tests/ shows marker removals only); placement-lint, conformance-lint and dst-lint exit 0"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs",
+          "scenario_name": "Ordinal exhaustion withholds only the start (activation of the 05-01 pending tests)",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-reconcilers/src/lib.rs",
+            "crates/overdrive-core/src/reconcilers/hydration.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-cli/src (describe renderer; the one line)",
+            "the regenerated openapi document",
+            "every 05-01 file holding a pending test (marker removal only)"
+          ],
+          "depends_on": [
+            "05-01"
+          ],
+          "effort_hours": 8
         }
       ]
     }

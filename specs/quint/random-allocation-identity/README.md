@@ -12,8 +12,10 @@ Hazards: `hazard/random_allocation_identity_hazards.qnt`. Checks: `checks.toml`.
 
 One workload. Allocation ids and nonces are abstract model-only tokens `1..5` (`NP`); the mint is injective (id = its
 nonce) and a token drawn leaves the pool. At most 4 allocations exist per run (`MAXORD`, ordinals 1..4); the ordinal is
-`u32` in the design; a workload at `u32::MAX` is refused at hydration (`HydrateError::OrdinalExhausted`) and issues
-nothing, so `MAXORD` abstracts nothing about it. Held rows are **keyed by ordinal** (unique across all held rows of a
+`u32` in the design; a workload with no ordinal left to issue (floor or greatest ordinal at `u32::MAX`) has its
+start withheld by the single start decision and issues nothing, while every other action of the evaluation (stop,
+finalisation, deletion) still runs; `MAXORD` abstracts nothing about it, and `Evaluate` over a workload below `MAXORD` is
+unaffected. Held rows are **keyed by ordinal** (unique across all held rows of a
 workload) and carry a state `Pending | Running | Failed | Terminated` (`Failed`, `Terminated` are terminal). Rows are
 never removed (no retirement in this feature). The workload head is `Declared | Deleting | Deleted` with an ordinal
 floor. `viewCount` is the number of persisted `restart_counts` keys.

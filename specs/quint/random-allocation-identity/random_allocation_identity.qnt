@@ -30,7 +30,7 @@
  * Deleting), Redeclare (Deleted ->
  * Declared, floor carried), Boot (restart after a crash), Idle. No row is ever removed (no retirement in this feature).
  * Failed / Terminated are mnemonics: the conformance projection compares the coarse class Pending / Running / Ended.
- * The ordinal is u32 in the design; a workload at u32::MAX is refused at hydration and issues nothing, so MAXORD abstracts nothing about it.
+ * The ordinal is u32 in the design; a workload with no ordinal left to issue (floor or greatest ordinal at u32::MAX) has its start withheld by the single start decision and issues nothing, while every other action of the evaluation (stop, finalisation, deletion) still runs; MAXORD abstracts nothing about it, and Evaluate over a workload below MAXORD is unaffected.
  *
  * Held rows are keyed by ORDINAL (ordinals are unique across all held rows of a workload). Ids and nonces are abstract
  * model-only tokens 1..NP and the minted id IS the nonce (the mint is injective). A token drawn leaves the pool.
