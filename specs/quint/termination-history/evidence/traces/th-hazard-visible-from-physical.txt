@@ -1,0 +1,45 @@
+# th-hazard-visible-from-physical: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  pend = {}
+  ended = {}
+  phase = "Declared"
+  histGone = FALSE
+  dupRec = FALSE
+  stuck = {}
+  floor = 0
+  alloc = {}
+  rows = << >>
+  down = FALSE
+  hiIssued = 0
+  intent = "Run"
+  seen = {}
+  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+  endReq = {}
+  recs = {}
+  crashes = 0
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+
+State 2 [Evaluate]
+  ended = {1}
+  alloc = {1}
+  rows = <<"Failed">>
+  seen = {1}
+  recs = {1}
+  gh = [rec |-> {1}, hist |-> << >>, rtally |-> 0]
+
+State 3 [Evaluate]
+  ended = {1, 2}
+  alloc = {1, 2}
+  rows = <<"Failed", "Failed">>
+  seen = {1, 2}
+  recs = {2}
+  gh = [rec |-> {1, 2}, hist |-> << >>, rtally |-> 0]
+
+State 4 [step]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {1}]
+
+State 5 [step]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {1, 2}]

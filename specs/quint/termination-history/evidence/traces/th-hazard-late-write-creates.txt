@@ -1,8 +1,12 @@
-# th-hazard-late-write-creates: counterexample, 8 state(s) (from the TLC trace)
+# th-hazard-late-write-creates: counterexample, 7 state(s) (from the TLC trace)
 
 State 1
+  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
   rows = << >>
+  intent = "Run"
   down = FALSE
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
   endReq = {}
   histGone = FALSE
   seen = {}
@@ -19,30 +23,28 @@ State 1
   dupRec = FALSE
 
 State 2 [Evaluate]
-  rows = <<"Pending">>
-  seen = {1}
-  alloc = {1}
-
-State 3 [Launch]
   rows = <<"Failed">>
+  seen = {1}
   recs = {1}
   ended = {1}
+  alloc = {1}
 
-State 4 [DeleteBegin]
+State 3 [DeleteBegin]
   phase = "Deleting"
 
-State 5 [Retire]
-  rows = << >>
-
-State 6 [RetireHistory]
+State 4 [RetireHistory]
   histGone = TRUE
   recs = {}
 
-State 7 [DeleteComplete]
+State 5 [DeleteComplete]
   ended = {}
   phase = "Deleted"
+  floor = 2
   alloc = {}
 
-State 8 [LateSupersede]
+State 6 [step]
+  rows = << >>
+
+State 7 [step]
   rows = <<"Terminated">>
   recs = {1}

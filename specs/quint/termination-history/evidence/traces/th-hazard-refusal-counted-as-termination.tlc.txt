@@ -1,0 +1,45 @@
+State 1: <Initial predicate>
+/\ th_bugRefusalCountedAsTermination_termination_history_hiIssued = 0
+/\ th_bugRefusalCountedAsTermination_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+/\ th_bugRefusalCountedAsTermination_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugRefusalCountedAsTermination_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugRefusalCountedAsTermination_termination_history_rows = << >>
+/\ th_bugRefusalCountedAsTermination_termination_history_down = FALSE
+/\ th_bugRefusalCountedAsTermination_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+/\ th_bugRefusalCountedAsTermination_termination_history_dupRec = FALSE
+/\ th_bugRefusalCountedAsTermination_termination_history_seen = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_crashes = 0
+/\ th_bugRefusalCountedAsTermination_termination_history_recs = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_ended = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_phase = "Declared"
+/\ th_bugRefusalCountedAsTermination_termination_history_intent = "Run"
+/\ th_bugRefusalCountedAsTermination_termination_history_stuck = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_floor = 0
+/\ th_bugRefusalCountedAsTermination_termination_history_alloc = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_endReq = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_pend = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_histGone = FALSE
+
+State 2: <th_bugRefusalCountedAsTermination_termination_history_Refuse line 1612, col 3 to line 1720, col 75 of module th_bugRefusalCountedAsTermination>
+/\ th_bugRefusalCountedAsTermination_termination_history_hiIssued = 0
+/\ th_bugRefusalCountedAsTermination_termination_history_rf = [ seq |-> 1,
+  refs |-> {[seq |-> 1, ord |-> 1]},
+  cell |-> [ver |-> 1, first |-> 1, count |-> 1] ]
+/\ th_bugRefusalCountedAsTermination_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugRefusalCountedAsTermination_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugRefusalCountedAsTermination_termination_history_rows = << >>
+/\ th_bugRefusalCountedAsTermination_termination_history_down = FALSE
+/\ th_bugRefusalCountedAsTermination_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 1]
+/\ th_bugRefusalCountedAsTermination_termination_history_dupRec = FALSE
+/\ th_bugRefusalCountedAsTermination_termination_history_seen = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_crashes = 0
+/\ th_bugRefusalCountedAsTermination_termination_history_recs = {1}
+/\ th_bugRefusalCountedAsTermination_termination_history_ended = {1}
+/\ th_bugRefusalCountedAsTermination_termination_history_phase = "Declared"
+/\ th_bugRefusalCountedAsTermination_termination_history_intent = "Run"
+/\ th_bugRefusalCountedAsTermination_termination_history_stuck = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_floor = 0
+/\ th_bugRefusalCountedAsTermination_termination_history_alloc = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_endReq = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_pend = {}
+/\ th_bugRefusalCountedAsTermination_termination_history_histGone = FALSE

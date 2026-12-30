@@ -4,6 +4,7 @@ State 1: <Initial predicate>
 /\ th_bugRecordInSeparateStep_termination_history_stuck = {}
 /\ th_bugRecordInSeparateStep_termination_history_floor = 0
 /\ th_bugRecordInSeparateStep_termination_history_alloc = {}
+/\ th_bugRecordInSeparateStep_termination_history_intent = "Run"
 /\ th_bugRecordInSeparateStep_termination_history_endReq = {}
 /\ th_bugRecordInSeparateStep_termination_history_histGone = FALSE
 /\ th_bugRecordInSeparateStep_termination_history_rows = << >>
@@ -13,15 +14,19 @@ State 1: <Initial predicate>
 /\ th_bugRecordInSeparateStep_termination_history_seen = {}
 /\ th_bugRecordInSeparateStep_termination_history_recs = {}
 /\ th_bugRecordInSeparateStep_termination_history_dupRec = FALSE
+/\ th_bugRecordInSeparateStep_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
 /\ th_bugRecordInSeparateStep_termination_history_ended = {}
 /\ th_bugRecordInSeparateStep_termination_history_phase = "Declared"
+/\ th_bugRecordInSeparateStep_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugRecordInSeparateStep_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 
-State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 896, col 3 to line 982, col 68 of module th_bugRecordInSeparateStep>
+State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1430, col 3 to line 1529, col 68 of module th_bugRecordInSeparateStep>
 /\ th_bugRecordInSeparateStep_termination_history_pend = {1}
 /\ th_bugRecordInSeparateStep_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugRecordInSeparateStep_termination_history_stuck = {}
 /\ th_bugRecordInSeparateStep_termination_history_floor = 0
 /\ th_bugRecordInSeparateStep_termination_history_alloc = {1}
+/\ th_bugRecordInSeparateStep_termination_history_intent = "Run"
 /\ th_bugRecordInSeparateStep_termination_history_endReq = {}
 /\ th_bugRecordInSeparateStep_termination_history_histGone = FALSE
 /\ th_bugRecordInSeparateStep_termination_history_rows = <<"Failed">>
@@ -31,5 +36,8 @@ State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 896, col 
 /\ th_bugRecordInSeparateStep_termination_history_seen = {1}
 /\ th_bugRecordInSeparateStep_termination_history_recs = {}
 /\ th_bugRecordInSeparateStep_termination_history_dupRec = FALSE
+/\ th_bugRecordInSeparateStep_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
 /\ th_bugRecordInSeparateStep_termination_history_ended = {1}
 /\ th_bugRecordInSeparateStep_termination_history_phase = "Declared"
+/\ th_bugRecordInSeparateStep_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugRecordInSeparateStep_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]

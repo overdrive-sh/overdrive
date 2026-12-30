@@ -35,9 +35,10 @@ State 1: <Initial predicate>
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
 
-State 2: <wd_bugReclaimNoGuard_workload_deletion_CreateRead line 920, col 3 to line 938, col 57 of module wd_bugReclaimNoGuard>
+State 2: <wd_bugReclaimNoGuard_workload_deletion_CreateRead line 947, col 3 to line 965, col 57 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
@@ -74,9 +75,10 @@ State 2: <wd_bugReclaimNoGuard_workload_deletion_CreateRead line 920, col 3 to l
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
 
-State 3: <wd_bugReclaimNoGuard_workload_deletion_CreateCommit line 944, col 3 to line 1019, col 51 of module wd_bugReclaimNoGuard>
+State 3: <wd_bugReclaimNoGuard_workload_deletion_CreateCommit line 971, col 3 to line 1046, col 51 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -113,9 +115,10 @@ State 3: <wd_bugReclaimNoGuard_workload_deletion_CreateCommit line 944, col 3 to
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
 
-State 4: <wd_bugReclaimNoGuard_workload_deletion_EvaluateWorkload line 1809, col 3 to line 1920, col 11 of module wd_bugReclaimNoGuard>
+State 4: <wd_bugReclaimNoGuard_workload_deletion_EvaluateWorkload line 1847, col 3 to line 1969, col 11 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -152,9 +155,10 @@ State 4: <wd_bugReclaimNoGuard_workload_deletion_EvaluateWorkload line 1809, col
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
 
-State 5: <wd_bugReclaimNoGuard_workload_deletion_WlPlaceWrite line 1297, col 3 to line 1322, col 49 of module wd_bugReclaimNoGuard>
+State 5: <wd_bugReclaimNoGuard_workload_deletion_WlPlaceWrite line 1334, col 3 to line 1359, col 49 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -191,9 +195,10 @@ State 5: <wd_bugReclaimNoGuard_workload_deletion_WlPlaceWrite line 1297, col 3 t
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
 
-State 6: <wd_bugReclaimNoGuard_workload_deletion_DeleteRead line 1152, col 3 to line 1168, col 63 of module wd_bugReclaimNoGuard>
+State 6: <wd_bugReclaimNoGuard_workload_deletion_LaunchEnsure line 1365, col 3 to line 1396, col 56 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -203,91 +208,13 @@ State 6: <wd_bugReclaimNoGuard_workload_deletion_DeleteRead line 1152, col 3 to 
   stopF |-> FALSE,
   spec |-> 1,
   dreq |-> FALSE,
-  hp |-> <<-1, -1, -1, 1>>,
-  hpArg |-> <<1, 0, 0, 1>>,
+  hp |-> <<-1, -1, -1, -1>>,
+  hpArg |-> <<1, 0, 0, 0>>,
   place |-> 0,
   due |-> 1,
   sq |-> TRUE,
   sOld |-> TRUE,
   supDue |-> FALSE,
-  row |-> <<1, 0>>,
-  lp |-> <<1, 0>>,
-  alive |-> <<FALSE, FALSE>>,
-  nxt |-> 2,
-  cbase |-> 1,
-  vol |-> 0,
-  claim |-> 0,
-  dirty |-> FALSE,
-  rph |-> 0,
-  vip |-> FALSE,
-  fr |-> FALSE,
-  facts |-> FALSE,
-  backends |-> FALSE,
-  prog |-> FALSE,
-  brow |-> FALSE,
-  stab |-> <<FALSE, FALSE>>,
-  down |-> FALSE,
-  faults |-> 0,
-  leaked |-> FALSE,
-  stray |-> FALSE,
-  redeploy |-> FALSE ]
-
-State 7: <wd_bugReclaimNoGuard_workload_deletion_DeleteCommit line 1174, col 3 to line 1208, col 49 of module wd_bugReclaimNoGuard>
-/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
-  hv |-> 2,
-  creates |-> 1,
-  floor |-> 1,
-  body |-> TRUE,
-  stopF |-> FALSE,
-  spec |-> 1,
-  dreq |-> TRUE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<1, 0, 0, 1>>,
-  place |-> 0,
-  due |-> 1,
-  sq |-> TRUE,
-  sOld |-> TRUE,
-  supDue |-> TRUE,
-  row |-> <<1, 0>>,
-  lp |-> <<1, 0>>,
-  alive |-> <<FALSE, FALSE>>,
-  nxt |-> 2,
-  cbase |-> 1,
-  vol |-> 0,
-  claim |-> 0,
-  dirty |-> FALSE,
-  rph |-> 0,
-  vip |-> FALSE,
-  fr |-> FALSE,
-  facts |-> FALSE,
-  backends |-> FALSE,
-  prog |-> FALSE,
-  brow |-> FALSE,
-  stab |-> <<FALSE, FALSE>>,
-  down |-> FALSE,
-  faults |-> 0,
-  leaked |-> FALSE,
-  stray |-> FALSE,
-  redeploy |-> FALSE ]
-
-State 8: <wd_bugReclaimNoGuard_workload_deletion_LaunchEnsure line 1328, col 3 to line 1359, col 56 of module wd_bugReclaimNoGuard>
-/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
-  hv |-> 2,
-  creates |-> 1,
-  floor |-> 1,
-  body |-> TRUE,
-  stopF |-> FALSE,
-  spec |-> 1,
-  dreq |-> TRUE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<1, 0, 0, 1>>,
-  place |-> 0,
-  due |-> 1,
-  sq |-> TRUE,
-  sOld |-> TRUE,
-  supDue |-> TRUE,
   row |-> <<1, 0>>,
   lp |-> <<2, 0>>,
   alive |-> <<FALSE, FALSE>>,
@@ -308,32 +235,33 @@ State 8: <wd_bugReclaimNoGuard_workload_deletion_LaunchEnsure line 1328, col 3 t
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
 
-State 9: <wd_bugReclaimNoGuard_workload_deletion_DeleteSupersede line 1229, col 3 to line 1235, col 54 of module wd_bugReclaimNoGuard>
+State 7: <wd_bugReclaimNoGuard_workload_deletion_VmmSpawn line 1402, col 3 to line 1437, col 83 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
-  hv |-> 2,
+/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
+  hv |-> 1,
   creates |-> 1,
   floor |-> 1,
   body |-> TRUE,
   stopF |-> FALSE,
   spec |-> 1,
-  dreq |-> TRUE,
+  dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<1, 0, 0, 1>>,
+  hpArg |-> <<1, 0, 0, 0>>,
   place |-> 0,
   due |-> 1,
   sq |-> TRUE,
   sOld |-> TRUE,
   supDue |-> FALSE,
   row |-> <<1, 0>>,
-  lp |-> <<4, 0>>,
-  alive |-> <<FALSE, FALSE>>,
+  lp |-> <<3, 0>>,
+  alive |-> <<TRUE, FALSE>>,
   nxt |-> 2,
   cbase |-> 1,
   vol |-> 1,
-  claim |-> 0,
+  claim |-> 1,
   dirty |-> FALSE,
   rph |-> 0,
   vip |-> FALSE,
@@ -347,9 +275,170 @@ State 9: <wd_bugReclaimNoGuard_workload_deletion_DeleteSupersede line 1229, col 
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
 
-State 10: <wd_bugReclaimNoGuard_workload_deletion_VmmSpawn line 1365, col 3 to line 1400, col 83 of module wd_bugReclaimNoGuard>
+State 8: <wd_bugReclaimNoGuard_workload_deletion_GuestReady line 1443, col 3 to line 1472, col 56 of module wd_bugReclaimNoGuard>
+/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
+  hv |-> 1,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 1,
+  dreq |-> FALSE,
+  hp |-> <<-1, -1, -1, -1>>,
+  hpArg |-> <<1, 0, 0, 0>>,
+  place |-> 0,
+  due |-> 1,
+  sq |-> TRUE,
+  sOld |-> TRUE,
+  supDue |-> FALSE,
+  row |-> <<2, 0>>,
+  lp |-> <<0, 0>>,
+  alive |-> <<TRUE, FALSE>>,
+  nxt |-> 2,
+  cbase |-> 1,
+  vol |-> 1,
+  claim |-> 1,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> FALSE,
+  fr |-> FALSE,
+  facts |-> FALSE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  brow |-> FALSE,
+  stab |-> <<FALSE, FALSE>>,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
+
+State 9: <wd_bugReclaimNoGuard_workload_deletion_EvaluateService line 1800, col 3 to line 1841, col 155 of module wd_bugReclaimNoGuard>
+/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
+  hv |-> 1,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 1,
+  dreq |-> FALSE,
+  hp |-> <<-1, -1, -1, -1>>,
+  hpArg |-> <<1, 0, 0, 0>>,
+  place |-> 0,
+  due |-> 1,
+  sq |-> FALSE,
+  sOld |-> FALSE,
+  supDue |-> FALSE,
+  row |-> <<2, 0>>,
+  lp |-> <<0, 0>>,
+  alive |-> <<TRUE, FALSE>>,
+  nxt |-> 2,
+  cbase |-> 1,
+  vol |-> 1,
+  claim |-> 1,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> FALSE,
+  fr |-> FALSE,
+  facts |-> FALSE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  brow |-> FALSE,
+  stab |-> <<FALSE, FALSE>>,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
+
+State 10: <wd_bugReclaimNoGuard_workload_deletion_DeleteRead line 1179, col 3 to line 1195, col 63 of module wd_bugReclaimNoGuard>
+/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 1,
+  hv |-> 1,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 1,
+  dreq |-> FALSE,
+  hp |-> <<-1, -1, -1, 1>>,
+  hpArg |-> <<1, 0, 0, 1>>,
+  place |-> 0,
+  due |-> 1,
+  sq |-> FALSE,
+  sOld |-> FALSE,
+  supDue |-> FALSE,
+  row |-> <<2, 0>>,
+  lp |-> <<0, 0>>,
+  alive |-> <<TRUE, FALSE>>,
+  nxt |-> 2,
+  cbase |-> 1,
+  vol |-> 1,
+  claim |-> 1,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> FALSE,
+  fr |-> FALSE,
+  facts |-> FALSE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  brow |-> FALSE,
+  stab |-> <<FALSE, FALSE>>,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
+
+State 11: <wd_bugReclaimNoGuard_workload_deletion_DeleteCommit line 1201, col 3 to line 1235, col 49 of module wd_bugReclaimNoGuard>
+/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
+  hv |-> 2,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 1,
+  dreq |-> TRUE,
+  hp |-> <<-1, -1, -1, -1>>,
+  hpArg |-> <<1, 0, 0, 1>>,
+  place |-> 0,
+  due |-> 1,
+  sq |-> FALSE,
+  sOld |-> FALSE,
+  supDue |-> TRUE,
+  row |-> <<2, 0>>,
+  lp |-> <<0, 0>>,
+  alive |-> <<TRUE, FALSE>>,
+  nxt |-> 2,
+  cbase |-> 1,
+  vol |-> 1,
+  claim |-> 1,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> FALSE,
+  fr |-> FALSE,
+  facts |-> FALSE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  brow |-> FALSE,
+  stab |-> <<FALSE, FALSE>>,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE,
+  hist |-> FALSE ]
+
+State 12: <wd_bugReclaimNoGuard_workload_deletion_EvaluateWorkload line 1847, col 3 to line 1969, col 11 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -365,85 +454,7 @@ State 10: <wd_bugReclaimNoGuard_workload_deletion_VmmSpawn line 1365, col 3 to l
   due |-> 1,
   sq |-> TRUE,
   sOld |-> TRUE,
-  supDue |-> FALSE,
-  row |-> <<4, 0>>,
-  lp |-> <<0, 0>>,
-  alive |-> <<FALSE, FALSE>>,
-  nxt |-> 2,
-  cbase |-> 1,
-  vol |-> 1,
-  claim |-> 1,
-  dirty |-> FALSE,
-  rph |-> 0,
-  vip |-> FALSE,
-  fr |-> FALSE,
-  facts |-> FALSE,
-  backends |-> FALSE,
-  prog |-> FALSE,
-  brow |-> FALSE,
-  stab |-> <<FALSE, FALSE>>,
-  down |-> FALSE,
-  faults |-> 0,
-  leaked |-> FALSE,
-  stray |-> FALSE,
-  redeploy |-> FALSE ]
-
-State 11: <wd_bugReclaimNoGuard_workload_deletion_EvaluateService line 1762, col 3 to line 1803, col 155 of module wd_bugReclaimNoGuard>
-/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
-  hv |-> 2,
-  creates |-> 1,
-  floor |-> 1,
-  body |-> TRUE,
-  stopF |-> FALSE,
-  spec |-> 1,
-  dreq |-> TRUE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<1, 0, 0, 1>>,
-  place |-> 0,
-  due |-> 1,
-  sq |-> FALSE,
-  sOld |-> FALSE,
-  supDue |-> FALSE,
-  row |-> <<4, 0>>,
-  lp |-> <<0, 0>>,
-  alive |-> <<FALSE, FALSE>>,
-  nxt |-> 2,
-  cbase |-> 1,
-  vol |-> 1,
-  claim |-> 1,
-  dirty |-> FALSE,
-  rph |-> 0,
-  vip |-> FALSE,
-  fr |-> FALSE,
-  facts |-> FALSE,
-  backends |-> FALSE,
-  prog |-> FALSE,
-  brow |-> FALSE,
-  stab |-> <<FALSE, FALSE>>,
-  down |-> FALSE,
-  faults |-> 0,
-  leaked |-> FALSE,
-  stray |-> FALSE,
-  redeploy |-> FALSE ]
-
-State 12: <wd_bugReclaimNoGuard_workload_deletion_EvaluateWorkload line 1809, col 3 to line 1920, col 11 of module wd_bugReclaimNoGuard>
-/\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-/\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
-  hv |-> 2,
-  creates |-> 1,
-  floor |-> 1,
-  body |-> TRUE,
-  stopF |-> FALSE,
-  spec |-> 1,
-  dreq |-> TRUE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<1, 0, 0, 1>>,
-  place |-> 0,
-  due |-> 0,
-  sq |-> FALSE,
-  sOld |-> FALSE,
-  supDue |-> FALSE,
+  supDue |-> TRUE,
   row |-> <<4, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
@@ -464,9 +475,10 @@ State 12: <wd_bugReclaimNoGuard_workload_deletion_EvaluateWorkload line 1809, co
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> TRUE ]
 
-State 13: <wd_bugReclaimNoGuard_workload_deletion_ReclaimClaim line 1479, col 3 to line 1494, col 52 of module wd_bugReclaimNoGuard>
+State 13: <wd_bugReclaimNoGuard_workload_deletion_ReclaimClaim line 1516, col 3 to line 1531, col 52 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -479,10 +491,10 @@ State 13: <wd_bugReclaimNoGuard_workload_deletion_ReclaimClaim line 1479, col 3 
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<1, 0, 0, 1>>,
   place |-> 0,
-  due |-> 0,
-  sq |-> FALSE,
-  sOld |-> FALSE,
-  supDue |-> FALSE,
+  due |-> 1,
+  sq |-> TRUE,
+  sOld |-> TRUE,
+  supDue |-> TRUE,
   row |-> <<4, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
@@ -503,9 +515,10 @@ State 13: <wd_bugReclaimNoGuard_workload_deletion_ReclaimClaim line 1479, col 3 
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> TRUE ]
 
-State 14: <wd_bugReclaimNoGuard_workload_deletion_ReclaimZero line 1514, col 3 to line 1521, col 48 of module wd_bugReclaimNoGuard>
+State 14: <wd_bugReclaimNoGuard_workload_deletion_ReclaimZero line 1551, col 3 to line 1558, col 48 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -518,10 +531,10 @@ State 14: <wd_bugReclaimNoGuard_workload_deletion_ReclaimZero line 1514, col 3 t
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<1, 0, 0, 1>>,
   place |-> 0,
-  due |-> 0,
-  sq |-> FALSE,
-  sOld |-> FALSE,
-  supDue |-> FALSE,
+  due |-> 1,
+  sq |-> TRUE,
+  sOld |-> TRUE,
+  supDue |-> TRUE,
   row |-> <<4, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
@@ -542,9 +555,10 @@ State 14: <wd_bugReclaimNoGuard_workload_deletion_ReclaimZero line 1514, col 3 t
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> TRUE ]
 
-State 15: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRelease line 1527, col 3 to line 1540, col 51 of module wd_bugReclaimNoGuard>
+State 15: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRelease line 1564, col 3 to line 1577, col 51 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -557,10 +571,10 @@ State 15: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRelease line 1527, col 
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<1, 0, 0, 1>>,
   place |-> 0,
-  due |-> 0,
-  sq |-> FALSE,
-  sOld |-> FALSE,
-  supDue |-> FALSE,
+  due |-> 1,
+  sq |-> TRUE,
+  sOld |-> TRUE,
+  supDue |-> TRUE,
   row |-> <<4, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
@@ -581,9 +595,10 @@ State 15: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRelease line 1527, col 
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> TRUE ]
 
-State 16: <wd_bugReclaimNoGuard_workload_deletion_GuestWrite line 1589, col 3 to line 1596, col 47 of module wd_bugReclaimNoGuard>
+State 16: <wd_bugReclaimNoGuard_workload_deletion_GuestWrite line 1626, col 3 to line 1633, col 47 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -596,10 +611,10 @@ State 16: <wd_bugReclaimNoGuard_workload_deletion_GuestWrite line 1589, col 3 to
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<1, 0, 0, 1>>,
   place |-> 0,
-  due |-> 0,
-  sq |-> FALSE,
-  sOld |-> FALSE,
-  supDue |-> FALSE,
+  due |-> 1,
+  sq |-> TRUE,
+  sOld |-> TRUE,
+  supDue |-> TRUE,
   row |-> <<4, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
@@ -620,9 +635,10 @@ State 16: <wd_bugReclaimNoGuard_workload_deletion_GuestWrite line 1589, col 3 to
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> TRUE ]
 
-State 17: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRemove line 1546, col 3 to line 1563, col 52 of module wd_bugReclaimNoGuard>
+State 17: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRemove line 1583, col 3 to line 1600, col 52 of module wd_bugReclaimNoGuard>
 /\ wd_bugReclaimNoGuard_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugReclaimNoGuard_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -636,9 +652,9 @@ State 17: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRemove line 1546, col 3
   hpArg |-> <<1, 0, 0, 1>>,
   place |-> 0,
   due |-> 1,
-  sq |-> FALSE,
-  sOld |-> FALSE,
-  supDue |-> FALSE,
+  sq |-> TRUE,
+  sOld |-> TRUE,
+  supDue |-> TRUE,
   row |-> <<4, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
@@ -659,4 +675,5 @@ State 17: <wd_bugReclaimNoGuard_workload_deletion_ReclaimRemove line 1546, col 3
   faults |-> 0,
   leaked |-> TRUE,
   stray |-> FALSE,
-  redeploy |-> FALSE ]
+  redeploy |-> FALSE,
+  hist |-> TRUE ]

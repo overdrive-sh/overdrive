@@ -10,10 +10,14 @@ State 1
   ended = {}
   phase = "Declared"
   histGone = FALSE
+  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
   stuck = {}
   floor = 0
   alloc = {}
   pend = {}
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+  intent = "Run"
   endReq = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
   hiIssued = 0

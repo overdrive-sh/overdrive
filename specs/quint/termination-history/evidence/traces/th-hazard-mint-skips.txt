@@ -1,15 +1,19 @@
-# th-hazard-mint-skips: counterexample, 3 state(s) (from the TLC trace)
+# th-hazard-mint-skips: counterexample, 4 state(s) (from the TLC trace)
 
 State 1
   dupRec = FALSE
   crashes = 0
   rows = << >>
   down = FALSE
+  intent = "Run"
   seen = {}
   endReq = {}
   recs = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
+  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
   histGone = FALSE
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
   ended = {}
   phase = "Declared"
   pend = {}
@@ -19,9 +23,14 @@ State 1
   hiIssued = 0
 
 State 2 [Evaluate]
+  crashes = 1
+  down = TRUE
   hiIssued = 1
 
-State 3 [Evaluate]
+State 3 [Boot]
+  down = FALSE
+
+State 4 [Evaluate]
   rows = (2 :> "Pending")
   seen = {2}
   alloc = {2}

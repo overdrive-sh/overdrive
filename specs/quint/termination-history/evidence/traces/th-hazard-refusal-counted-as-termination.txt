@@ -1,0 +1,29 @@
+# th-hazard-refusal-counted-as-termination: counterexample, 2 state(s) (from the TLC trace)
+
+State 1
+  hiIssued = 0
+  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+  rows = << >>
+  down = FALSE
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+  dupRec = FALSE
+  seen = {}
+  crashes = 0
+  recs = {}
+  ended = {}
+  phase = "Declared"
+  intent = "Run"
+  stuck = {}
+  floor = 0
+  alloc = {}
+  endReq = {}
+  pend = {}
+  histGone = FALSE
+
+State 2 [Refuse]
+  rf = [ seq |-> 1, refs |-> {[seq |-> 1, ord |-> 1]}, cell |-> [ver |-> 1, first |-> 1, count |-> 1] ]
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 1]
+  recs = {1}
+  ended = {1}

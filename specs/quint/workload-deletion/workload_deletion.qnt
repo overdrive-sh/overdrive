@@ -146,7 +146,10 @@ module workload_deletion {
     down: bool, faults: int,
     leaked: bool,         // ghost: a volume was removed while not clean
     stray: bool,          // ghost: a stop/restart committed on a head that was not Declared
-    redeploy: bool        // ghost: a Declared revision was appended while the head was Deleting
+    redeploy: bool,       // ghost: a Declared revision was appended while the head was Deleting
+    hist: bool            // the workload holds termination history (ADR-0427, ADR-0436): set by any write that ends an allocation row (the
+                          // termination record and the refusal family are written in the row's own mutation or inside the serialised
+                          // dispatch), cleared by the teardown stage `RetiringHistory` (ADR-0431) once EndingAllocations is satisfied
   }
 
   var st: S
@@ -157,8 +160,13 @@ module workload_deletion {
   // `stab` is meaningful only while the allocation's row is Running (a Stable claim on an ended row is never read again)
   def normStab(s: S): S = { ...s, stab: AL.mapBy(a => s.stab.get(a) and s.row.get(a) == R_RUN) }
 
+  // ADR-0427: a write that ends an allocation row (any row that becomes R_END) writes the termination record in the same mutation,
+  // so the workload holds history from then on
+  def markHist(c: S, n: S): S =
+    if (AL.exists(a => c.row.get(a) != R_END and n.row.get(a) == R_END)) { ...n, hist: true } else n
+
   action commit(n: S, t: ConfStep): bool = all {
-    st' = normStab(routeRows(cur, n)),
+    st' = normStab(routeRows(cur, markHist(cur, n))),
     conf_step' = if (REC) t else conf_step,
   }
 
@@ -167,13 +175,13 @@ module workload_deletion {
   // takes a slot younger than every entry the dispatch's own writes queued. `rqWl` / `rqSvc`: this evaluation's reconciler re-submits
   // now (an evaluation whose dispatch returns later, the placement and the reclaim call, re-submits at its return instead).
   action commitEval(n: S, t: ConfStep, rqWl: bool, rqSvc: bool): bool = all {
-    st' = normStab(reSubmit(routeRows(cur, n), rqWl, rqSvc)),
+    st' = normStab(reSubmit(routeRows(cur, markHist(cur, n)), rqWl, rqSvc)),
     conf_step' = if (REC) t else conf_step,
   }
 
   // a step that does not go through the interest router (boot's own submissions are explicit)
   action commitRaw(n: S, t: ConfStep): bool = all {
-    st' = normStab(n),
+    st' = normStab(markHist(cur, n)),
     conf_step' = if (REC) t else conf_step,
   }
 
@@ -185,7 +193,7 @@ module workload_deletion {
       row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false),
       nxt: 1, cbase: 0, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
       vip: false, fr: false, facts: false, backends: false, prog: false, brow: false, stab: AL.mapBy(a => false),
-      down: false, faults: FB, leaked: false, stray: false, redeploy: false
+      down: false, faults: FB, leaked: false, stray: false, redeploy: false, hist: false
     },
     conf_step' = variant("Init", ()),
   }
@@ -235,6 +243,9 @@ module workload_deletion {
   def purgeSat(s: S): bool = not(isSvc(s.spec)) or (not(s.backends) and not(s.prog))
   def addrSat(s: S): bool = not(s.facts) and not(s.fr) and not(s.vip)
   def volSat(s: S): bool = not(volApplies(s)) or s.vol == V_ABSENT
+  // ADR-0431 (RetiringHistory, declared last): satisfied when EndingAllocations is satisfied and the workload holds no termination
+  // record, placement-refusal record or tally cell; no other stage is its prerequisite
+  def histSat(s: S): bool = not(s.hist)
 
   // The target `workload/<id>` is held by one evaluation at a time (WorkloadLifecycle, ServiceLifecycle and svid-lifecycle all use
   // it). A WorkloadLifecycle evaluation holds it while an executor it dispatched has not returned: the placement's StartAllocation
@@ -370,14 +381,16 @@ module workload_deletion {
   def placeEmit(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s)) and s.nxt <= NA
   def relFrEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and (s.facts or s.fr)
   def relVipEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and emitVip(s)
+  // ADR-0431: RetireWorkloadHistory is emitted once EndingAllocations is satisfied and the workload holds history
+  def relHistEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and s.hist
   // Hazard "reclaimNoGuard": no live-allocation gate and no kernel claim.
   def reclaimEmit(s: S): bool =
     s.ph == H_DELETING and volApplies(s) and s.vol != V_ABSENT and (endSat(s) or OFF.contains("reclaimNoGuard"))
   // Hazard "completeEarly": the completion is emitted without waiting for the stages.
   def completeEmit(s: S): bool =
-    s.ph == H_DELETING and (OFF.contains("completeEarly") or and { endSat(s), purgeSat(s), addrSat(s), volSat(s) })
+    s.ph == H_DELETING and (OFF.contains("completeEarly") or and { endSat(s), purgeSat(s), addrSat(s), volSat(s), histSat(s) })
   def hasWork(s: S): bool =
-    (stopEmit(s) and runVis(s)) or placeEmit(s) or relFrEmit(s) or relVipEmit(s) or reclaimEmit(s) or completeEmit(s)
+    (stopEmit(s) and runVis(s)) or placeEmit(s) or relFrEmit(s) or relVipEmit(s) or reclaimEmit(s) or relHistEmit(s) or completeEmit(s)
 
   def endRunning(s: S): S =
     AL.fold(s, (acc, a) =>
@@ -399,10 +412,12 @@ module workload_deletion {
     val s2 = if (relFrEmit(cur)) { ...s1, facts: false, fr: false } else s1
     val s3 = if (relVipEmit(cur)) (if (vipFail) { ...s2, faults: s2.faults - 1 } else { ...s2, vip: false }) else s2
     val s4 = if (reclaimEmit(cur)) { ...s3, vol: V_ACTIVE, rph: RP_BEGUN } else s3
+    // ADR-0431: the history stage runs after EndingAllocations (retire_workload_history, one idempotent mutation)
+    val s4h = if (relHistEmit(cur)) { ...s4, hist: false } else s4
     val s5 = if (completeEmit(cur))
-      { ...s4, ph: H_DELETED, hv: s4.hv + 1, body: false, stopF: false,
-        floor: if (OFF.contains("noFloor")) s4.floor else raisedFloor(s4), supDue: false }
-    else s4
+      { ...s4h, ph: H_DELETED, hv: s4.hv + 1, body: false, stopF: false,
+        floor: if (OFF.contains("noFloor")) s4h.floor else raisedFloor(s4h), supDue: false }
+    else s4h
     val s6 = if (placeEmit(cur)) { ...s5, nxt: s5.nxt + 1, place: 1 } else s5
     // the entry is admitted (removed from the broker). The service entry a StopAllocation hands off (`EnqueueEvaluation`,
     // ADR-0101) and the one the router queues for the Ended rows are the same entry: `commitEval` queues it on any row change.
@@ -614,7 +629,7 @@ module workload_deletion {
     st.ph == H_DELETING implies st.body,
     st.ph == H_DELETED implies and {
       not(st.body), not(st.stopF), not(anyLive(st)), AL.forall(a => not(st.alive.get(a))),
-      volSat(st), st.rph == RP_IDLE,
+      volSat(st), st.rph == RP_IDLE, not(st.hist),
     },
   }
   // DD-6: a Deleted head holds no VIP, no F, no listener facts, no backend row and no dataplane entry
@@ -707,10 +722,13 @@ module workload_deletion {
     .expect(not(st.sq) and not(st.backends) and not(st.brow) and canEvaluate(st))
     .then(EvaluateWorkload(false))
     // the stop's row write queued the service entry and then the workload's: the Job's service evaluation goes first again
-    .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and st.due == 1 and st.sq and st.sOld and canComplete(st)
-            and not(canEvaluate(st)) and Safety)
+    // the ended row wrote its termination record: the history stage (ADR-0431) is the one left, completion is not yet emitted
+    .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and st.due == 1 and st.sq and st.sOld and st.hist
+            and not(canComplete(st)) and not(canEvaluate(st)) and Safety)
     .then(EvaluateService).then(EvaluateWorkload(false))
-    .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and st.nxt == 2 and not(liveVis(st))
+    .expect(not(st.hist) and canComplete(st) and st.ph == H_DELETING and st.body and Safety)
+    .then(EvaluateWorkload(false))
+    .expect(st.ph == H_DELETED and not(st.body) and not(st.hist) and st.floor == 2 and st.nxt == 2 and not(liveVis(st))
             and AL.forall(a => not(vis(st, a))) and Safety)
 
   // a Service with a volume: the ordered stages (end, purge, release, erase), completion last, nothing leaked
@@ -843,6 +861,7 @@ module workload_deletion {
     .then(DeleteSupersede)
     // each Job evaluation of the workload is preceded by service-lifecycle's no-op evaluation: the router queued its entry first
     .then(EvaluateService).then(EvaluateWorkload(false)).then(EvaluateService).then(EvaluateWorkload(false))
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and st.floor == 2 and canCreateRead(st, 0) and Safety)
     .then(CreateRead(0)).then(CreateCommit)
     .expect(st.ph == H_DECL and st.creates == 2 and st.floor == 2 and AL.forall(a => not(vis(st, a)))
@@ -884,6 +903,7 @@ module workload_deletion {
     .expect(st.hp.get(K_ST) == -1 and not(st.stopF) and not(st.stray) and st.ph == H_DELETING and st.body and Safety)
     .then(DeleteSupersede)
     .then(EvaluateService).then(EvaluateWorkload(false)).then(EvaluateService).then(EvaluateWorkload(false))
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and not(st.stopF) and not(st.stray) and not(st.body) and Safety)
 
   // a killed lvremove leaves the volume present and inactive: presence still reports Present, the next reclaim activates it,
@@ -928,7 +948,7 @@ module workload_deletion {
 
   // run-readable enabled-ness (the planner's emission conditions)
   def canPlace(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s))
-  def canComplete(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and addrSat(s) and volSat(s)
+  def canComplete(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and addrSat(s) and volSat(s) and histSat(s)
   def canRelFrontend(s: S): bool = relFrEmit(s)
   def canRelVip(s: S): bool = relVipEmit(s)
   def canReclaim(s: S): bool = reclaimEmit(s) and not(busy(s))

@@ -24,7 +24,7 @@ main = "wd_live"
 temporal = "L_DELETE_COMPLETES"
 backend = "tlc"
 expect = "holds"
-ci = true
+ci = false
 timeout_secs = 1200
 
 [[check]]

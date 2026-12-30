@@ -1,0 +1,41 @@
+# th-replica-refusals: counterexample, 6 state(s) (from the TLC trace)
+
+State 1
+  hiIssued = 0
+  dupRec = FALSE
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  stuck = {}
+  floor = 0
+  alloc = {}
+  pend = {}
+  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+  intent = "Run"
+  endReq = {}
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+  crashes = 0
+  rows = << >>
+  histGone = FALSE
+  down = FALSE
+  seen = {}
+  recs = {}
+  ended = {}
+  phase = "Declared"
+
+State 2 [Refuse]
+  rf = [ seq |-> 1, refs |-> {[seq |-> 1, ord |-> 1]}, cell |-> [ver |-> 1, first |-> 1, count |-> 1] ]
+  gh = [ rec |-> {}, hist |-> <<[first |-> 1, count |-> 1, seq |-> 1, ord |-> 1]>>, rtally |-> 1 ]
+
+State 3 [DeleteBegin]
+  phase = "Deleting"
+
+State 4 [RetireHistory]
+  rf = [seq |-> 1, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  histGone = TRUE
+
+State 5 [DeleteComplete]
+  gh = [ rec |-> {}, hist |-> <<[first |-> 1, count |-> 1, seq |-> 1, ord |-> 1]>>, rtally |-> 0 ]
+  phase = "Deleted"
+
+State 6 [step]
+  rp = [ refs |-> {[seq |-> 1, ord |-> 1]}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {} ]
