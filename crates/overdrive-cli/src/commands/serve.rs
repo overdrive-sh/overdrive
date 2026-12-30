@@ -165,18 +165,6 @@ impl ServeHandle {
             .await
             .map_err(|source| CliError::ServerShutdown { source: Box::new(source) })
     }
-
-    /// Killed mode of the serve lifetime port
-    /// ([`crate::commands::serve_lifetime::ServeSignal::Kill`]): abandon the
-    /// in-process `serve` owner without graceful drain or workload cleanup so
-    /// a test can boot again against the unchanged durable directories. The
-    /// lifetime owner is the only caller; see
-    /// [`overdrive_control_plane::ServerHandle::kill_for_test`] for exactly
-    /// which in-process cleanup still runs.
-    #[cfg(feature = "integration-tests")]
-    pub(crate) async fn kill_for_test(self) {
-        let overdrive_control_plane::AbruptServerResidue { .. } = self.inner.kill_for_test().await;
-    }
 }
 
 /// Start the Phase 1 control-plane server over the host adapters

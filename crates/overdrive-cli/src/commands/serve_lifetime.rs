@@ -48,12 +48,6 @@ pub enum ServeSignal {
     Interrupt,
     /// `SIGTERM`.
     Terminate,
-    /// Killed mode: the in-process stand-in for an uncatchable `SIGKILL`.
-    /// [`OsServeSignals`] never produces it. On receipt the lifetime owner
-    /// abandons the serve owner without graceful shutdown or workload
-    /// cleanup (see [`ServeExit::Killed`]).
-    #[cfg(feature = "integration-tests")]
-    Kill,
 }
 
 impl ServeSignal {
@@ -63,8 +57,6 @@ impl ServeSignal {
         match self {
             Self::Interrupt => "SIGINT",
             Self::Terminate => "SIGTERM",
-            #[cfg(feature = "integration-tests")]
-            Self::Kill => "SIGKILL",
         }
     }
 }
@@ -156,11 +148,6 @@ pub enum ServeExit {
         /// Whether shutdown drained or was abandoned at the outer bound.
         cleanup: FailStopCleanup,
     },
-    /// Killed mode: the serve owner was abandoned in-process without graceful
-    /// shutdown or workload cleanup, leaving workload processes and host
-    /// kernel state for the next boot's reclamation path.
-    #[cfg(feature = "integration-tests")]
-    Killed,
 }
 
 impl ServeExit {
@@ -170,8 +157,6 @@ impl ServeExit {
         match self {
             Self::Stopped { .. } => 0,
             Self::SharedGuestNetworkFailStop { .. } => 1,
-            #[cfg(feature = "integration-tests")]
-            Self::Killed => 137,
         }
     }
 }
@@ -207,24 +192,42 @@ impl<S: ServeSignals> ServeLifetime<S> {
     /// after an operator stop signal fails. A shared guest-network fail-stop
     /// never returns `Err`: its shutdown result is logged and the outcome is
     /// always [`ServeExit::SharedGuestNetworkFailStop`].
-    pub async fn run(mut self, mut handle: ServeHandle) -> Result<ServeExit, CliError> {
+    pub async fn run(self, handle: ServeHandle) -> Result<ServeExit, CliError> {
+        self.run_with(handle, ServeHandle::shutdown_requested, ServeHandle::shutdown).await
+    }
+
+    /// [`Self::run`] over the handle's two operations: `requested` waits for
+    /// the control plane's internal shutdown request while borrowing the
+    /// handle, and `shutdown` consumes the handle on whichever path ends the
+    /// lifetime.
+    async fn run_with<H, R, D>(
+        mut self,
+        mut handle: H,
+        mut requested: R,
+        shutdown: D,
+    ) -> Result<ServeExit, CliError>
+    where
+        R: AsyncFnMut(&mut H) -> ServeShutdownRequest,
+        D: AsyncFnOnce(H) -> Result<(), CliError>,
+    {
         let event = tokio::select! {
             biased;
-            request = handle.shutdown_requested() => LifetimeEvent::Internal(request),
+            request = requested(&mut handle) => LifetimeEvent::Internal(request),
             signal = self.signals.recv() => LifetimeEvent::Signal(signal),
         };
         match event {
             LifetimeEvent::Internal(request) => {
-                Ok(fail_stop(self.clock.as_ref(), handle, request).await)
+                Ok(fail_stop(self.clock.as_ref(), handle, shutdown, request).await)
             }
-            LifetimeEvent::Signal(signal) => stop(handle, signal).await,
+            LifetimeEvent::Signal(signal) => stop(handle, shutdown, signal).await,
         }
     }
 }
 
-async fn fail_stop(
+async fn fail_stop<H>(
     clock: &dyn Clock,
-    handle: ServeHandle,
+    handle: H,
+    shutdown: impl AsyncFnOnce(H) -> Result<(), CliError>,
     request: ServeShutdownRequest,
 ) -> ServeExit {
     tracing::error!(
@@ -235,7 +238,7 @@ async fn fail_stop(
     );
     let cleanup = tokio::select! {
         biased;
-        result = handle.shutdown() => {
+        result = shutdown(handle) => {
             if let Err(error) = result {
                 tracing::error!(
                     name: "serve.fail_stop_shutdown_failed",
@@ -256,17 +259,12 @@ async fn fail_stop(
     ServeExit::SharedGuestNetworkFailStop { request, cleanup }
 }
 
-async fn stop(handle: ServeHandle, signal: ServeSignal) -> Result<ServeExit, CliError> {
-    match signal {
-        ServeSignal::Interrupt | ServeSignal::Terminate => {
-            tracing::info!(signal = signal.as_str(), "{} received; shutting down", signal.as_str());
-            handle.shutdown().await?;
-            Ok(ServeExit::Stopped { signal })
-        }
-        #[cfg(feature = "integration-tests")]
-        ServeSignal::Kill => {
-            handle.kill_for_test().await;
-            Ok(ServeExit::Killed)
-        }
-    }
+async fn stop<H>(
+    handle: H,
+    shutdown: impl AsyncFnOnce(H) -> Result<(), CliError>,
+    signal: ServeSignal,
+) -> Result<ServeExit, CliError> {
+    tracing::info!(signal = signal.as_str(), "{} received; shutting down", signal.as_str());
+    shutdown(handle).await?;
+    Ok(ServeExit::Stopped { signal })
 }
