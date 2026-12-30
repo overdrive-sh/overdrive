@@ -9,21 +9,55 @@
 //! Contract shape: bounded-change. One mTLS connection per session; dropping the session is
 //! the vanished operator.
 
+use std::collections::BTreeSet;
+use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::guest_lane::{GuestLane, console_of};
 use bytes::Bytes;
 use overdrive_control_plane::api::ErrorBody;
 use overdrive_control_plane::tls_bootstrap::load_trust_triple;
 use overdrive_control_plane::tunnel::wire::{
-    FrameDecoder, TUNNEL_MAX_DATA, TUNNEL_UPGRADE_TOKEN, TunnelFrame, encode_frame,
+    FrameDecoder, TUNNEL_MAX_DATA, TUNNEL_UPGRADE_TOKEN, TunnelEnd, TunnelFrame, encode_frame,
 };
 use overdrive_core::id::AllocationId;
+use overdrive_testing::guest_app::tunnel_peer;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf};
 
 /// How long the client waits to connect; the session itself has no total timeout.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// One stream operation of a session completes within this.
+pub const IO_BOUND: Duration = Duration::from_secs(60);
+
+/// A Service reaches Running and its guest listener binds within this.
+pub const RUNNING_BOUND: Duration = Duration::from_secs(120);
+
+/// The operator-observable bound on a teardown: an open tunnel ends within ten seconds of the
+/// Service stop reaching Terminated.
+pub const END_BOUND: Duration = Duration::from_secs(10);
+
+/// The one declared TCP listener the tunnel Services of the conformance scenarios carry.
+pub const TUNNEL_PORT: u16 = 2222;
+
+/// Runs `fut` within `bound`, or panics with `what` and the bound, so the calling test fails
+/// naming the fact it was waiting for.
+pub async fn within<T>(bound: Duration, what: &str, fut: impl Future<Output = T>) -> T {
+    tokio::time::timeout(bound, fut)
+        .await
+        .unwrap_or_else(|_| panic!("{what} did not complete within {bound:?}"))
+}
+
+/// How a session ended, as its reader saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// The server's terminal `END` frame, with its cause.
+    Ended(TunnelEnd),
+    /// The stream closed with no `END` frame.
+    Dropped,
+}
 
 /// A server answer other than `101`: the refusal before any tunnel exists.
 #[derive(Debug, Clone)]
@@ -71,6 +105,38 @@ impl UpgradeClient {
         Ok(Self { client, endpoint: triple.endpoint().trim_end_matches('/').to_owned() })
     }
 
+    /// The port the server listens on, from the trust triple's endpoint.
+    ///
+    /// # Panics
+    ///
+    /// When the endpoint is not a URL naming a port.
+    #[must_use]
+    pub fn serve_port(&self) -> u16 {
+        reqwest::Url::parse(&self.endpoint)
+            .ok()
+            .and_then(|url| url.port_or_known_default())
+            .unwrap_or_else(|| panic!("the endpoint {} names a port", self.endpoint))
+    }
+
+    /// [`Self::open`] for a tunnel the server must accept.
+    ///
+    /// # Panics
+    ///
+    /// On a refusal, naming its status and message.
+    pub async fn connect(
+        &self,
+        workload: &str,
+        port: u16,
+        alloc: Option<&AllocationId>,
+    ) -> TunnelSession {
+        self.open(workload, port, alloc).await.unwrap_or_else(|refusal| {
+            panic!(
+                "the tunnel to {workload}:{port} was refused: {} {} {}",
+                refusal.status, refusal.body.error, refusal.body.message
+            )
+        })
+    }
+
     /// Opens a tunnel to `port` of `workload`, pinned to `alloc` when given.
     ///
     /// # Errors
@@ -112,7 +178,12 @@ impl UpgradeClient {
         let (reader, writer) = tokio::io::split(upgraded);
         Ok(TunnelSession {
             writer: TunnelWriter { writer },
-            reader: TunnelReader { reader, decoder: FrameDecoder::new(), ended: false },
+            reader: TunnelReader {
+                reader,
+                decoder: FrameDecoder::new(),
+                ended: false,
+                spill: Vec::new(),
+            },
         })
     }
 }
@@ -152,6 +223,26 @@ impl TunnelSession {
     /// See [`TunnelReader::next_frame`].
     pub async fn next_frame(&mut self) -> Option<TunnelFrame> {
         self.reader.next_frame().await
+    }
+
+    /// See [`TunnelReader::read_exactly`].
+    pub async fn read_exactly(&mut self, n: usize) -> Vec<u8> {
+        self.reader.read_exactly(n).await
+    }
+
+    /// See [`TunnelReader::read_line`].
+    pub async fn read_line(&mut self) -> String {
+        self.reader.read_line().await
+    }
+
+    /// See [`TunnelReader::stays_quiet`].
+    pub async fn stays_quiet(&mut self, quiet: Duration) -> bool {
+        self.reader.stays_quiet(quiet).await
+    }
+
+    /// See [`TunnelReader::read_until_end`].
+    pub async fn read_until_end(&mut self, bound: Duration, what: &str) -> (Vec<u8>, Ending) {
+        self.reader.read_until_end(bound, what).await
     }
 }
 
@@ -198,6 +289,8 @@ pub struct TunnelReader {
     reader: ReadHalf<reqwest::Upgraded>,
     decoder: FrameDecoder,
     ended: bool,
+    /// `DATA` bytes received beyond what the byte-oriented readers have handed out.
+    spill: Vec<u8>,
 }
 
 impl TunnelReader {
@@ -223,9 +316,179 @@ impl TunnelReader {
             match self.reader.read(&mut chunk).await {
                 Ok(0) => self.ended = true,
                 Ok(read) => self.decoder.push(&chunk[..read]),
-                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => self.ended = true,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::BrokenPipe
+                    ) =>
+                {
+                    self.ended = true;
+                }
                 Err(error) => panic!("reading the tunnel failed: {error}"),
             }
         }
     }
+
+    /// Takes one more `DATA` frame into the byte buffer.
+    ///
+    /// # Panics
+    ///
+    /// When the stream ends or half-closes first, naming what was awaited.
+    async fn fill(&mut self, awaiting: &str) {
+        match self.next_frame().await {
+            Some(TunnelFrame::Data(bytes)) => self.spill.extend_from_slice(&bytes),
+            other => panic!("the tunnel ended before {awaiting}: {other:?}"),
+        }
+    }
+
+    /// Exactly `n` payload bytes, in order; bytes beyond them stay buffered for the next read.
+    ///
+    /// # Panics
+    ///
+    /// When the stream ends or half-closes first, or `n` bytes do not arrive within
+    /// [`IO_BOUND`].
+    pub async fn read_exactly(&mut self, n: usize) -> Vec<u8> {
+        within(IO_BOUND, &format!("reading {n} bytes of the tunnel"), async {
+            while self.spill.len() < n {
+                self.fill(&format!("{n} bytes arrived")).await;
+            }
+            self.spill.drain(..n).collect()
+        })
+        .await
+    }
+
+    /// One `\n`-terminated line of the payload, without the `\n`.
+    ///
+    /// # Panics
+    ///
+    /// When the stream ends or half-closes first, or no line arrives within [`IO_BOUND`].
+    pub async fn read_line(&mut self) -> String {
+        within(IO_BOUND, "reading a line of the tunnel", async {
+            loop {
+                if let Some(at) = self.spill.iter().position(|byte| *byte == b'\n') {
+                    let mut line: Vec<u8> = self.spill.drain(..=at).collect();
+                    line.pop();
+                    return String::from_utf8_lossy(&line).into_owned();
+                }
+                self.fill("a line ended").await;
+            }
+        })
+        .await
+    }
+
+    /// Whether the server sends nothing at all within `quiet`. A `DATA` frame that arrives is
+    /// kept for the next read.
+    pub async fn stays_quiet(&mut self, quiet: Duration) -> bool {
+        match tokio::time::timeout(quiet, self.next_frame()).await {
+            Err(_) => true,
+            Ok(Some(TunnelFrame::Data(bytes))) => {
+                self.spill.extend_from_slice(&bytes);
+                false
+            }
+            Ok(_) => false,
+        }
+    }
+
+    /// Every remaining payload byte up to the end of the session, and how it ended. A server
+    /// `HALF_CLOSE` is not the end: the session ends with `END` or with the stream.
+    ///
+    /// # Panics
+    ///
+    /// When the session does not end within `bound`, naming `what`.
+    pub async fn read_until_end(&mut self, bound: Duration, what: &str) -> (Vec<u8>, Ending) {
+        within(bound, what, async {
+            let mut payload = std::mem::take(&mut self.spill);
+            loop {
+                match self.next_frame().await {
+                    Some(TunnelFrame::Data(bytes)) => payload.extend_from_slice(&bytes),
+                    Some(TunnelFrame::HalfClose) => {}
+                    Some(TunnelFrame::End(cause)) => return (payload, Ending::Ended(cause)),
+                    None => return (payload, Ending::Dropped),
+                }
+            }
+        })
+        .await
+    }
+}
+
+/// Deploys a one-instance Service whose guest is the `tunnel-peer` listener on [`TUNNEL_PORT`]
+/// (tag = `id`), and waits until its allocation is Running and the guest has bound the port.
+pub async fn deploy_peer(lane: &GuestLane, id: &str) -> AllocationId {
+    lane.deploy_service(id, &[TUNNEL_PORT], &["tunnel-peer", &TUNNEL_PORT.to_string(), id]).await;
+    let alloc = lane.running_alloc(id, RUNNING_BOUND).await;
+    wait_listening(lane, &alloc, TUNNEL_PORT).await;
+    alloc
+}
+
+/// Waits until the guest of `alloc` printed that it bound `port`.
+pub async fn wait_listening(lane: &GuestLane, alloc: &AllocationId, port: u16) {
+    let needle = format!("{}{port}", tunnel_peer::LISTENING_PREFIX);
+    lane.wait_console(alloc, RUNNING_BOUND, |console| console.contains(&needle))
+        .await
+        .unwrap_or_else(|console| panic!("the guest listener did not bind {port}:\n{console}"));
+}
+
+/// The per-connection lines the guest of `alloc` has printed.
+#[must_use]
+pub fn conn_lines(alloc: &AllocationId) -> Vec<String> {
+    console_of(alloc)
+        .lines()
+        .filter_map(|line| {
+            line.find(tunnel_peer::CONN_PREFIX).map(|at| line[at..].trim().to_owned())
+        })
+        .collect()
+}
+
+/// Every listening TCP socket the node has (IPv4 and IPv6), as `file:local`.
+#[must_use]
+pub fn listening_sockets() -> BTreeSet<String> {
+    tcp_table(|state, _local, _remote| state == "0A")
+}
+
+/// The established TCP sockets that have `port` as their local or remote port (the connections to
+/// and from the server's endpoint).
+#[must_use]
+pub fn established_with_port(port: u16) -> BTreeSet<String> {
+    let suffix = format!(":{port:04X}");
+    tcp_table(|state, local, remote| {
+        state == "01" && (local.ends_with(&suffix) || remote.ends_with(&suffix))
+    })
+}
+
+/// Waits until the established connections naming `port` are exactly `expected`, within `bound`;
+/// the set last seen otherwise.
+pub async fn wait_established_equals(
+    port: u16,
+    expected: &BTreeSet<String>,
+    bound: Duration,
+) -> BTreeSet<String> {
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        let open = established_with_port(port);
+        if &open == expected || tokio::time::Instant::now() >= deadline {
+            return open;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn tcp_table(keep: impl Fn(&str, &str, &str) -> bool) -> BTreeSet<String> {
+    let mut rows = BTreeSet::new();
+    for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let text = std::fs::read_to_string(file)
+            .unwrap_or_else(|error| panic!("precondition: read {file}: {error}"));
+        for line in text.lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if let (Some(local), Some(remote), Some(state)) =
+                (fields.get(1), fields.get(2), fields.get(3))
+                && keep(state, local, remote)
+            {
+                rows.insert(format!("{file} {local} {remote}"));
+            }
+        }
+    }
+    rows
 }

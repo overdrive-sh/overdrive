@@ -193,6 +193,12 @@ impl GuestWorld {
         &self.api
     }
 
+    /// The path of the operator trust config the running server wrote.
+    #[must_use]
+    pub fn trust_config_path(&self) -> PathBuf {
+        self.config_dir.join(".overdrive/config")
+    }
+
     /// The production data directory.
     #[must_use]
     pub fn data_dir(&self) -> &Path {

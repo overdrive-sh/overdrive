@@ -21,10 +21,6 @@
 mod scripted_control_plane;
 
 mod integration {
-    // GH #295 (NO-OVERRIDE-SEAMS, PORTS-CONFIG, FWD-PREREQ): the one
-    // composition every in-process `serve` fixture boots through.
-    mod serve_fixture;
-
     // The end read over a real hypervisor with the exit gate closed.
     mod guest_end_observed_real_vmm;
 
@@ -112,16 +108,4 @@ mod integration {
     // A `[vm]` spec deploys through the same verb as any other workload, over a scripted control
     // plane. The VM journey itself runs in `tests/conformance`.
     mod vm_walking_skeleton;
-
-    // The guest lane the operator-tunnel tests below run on. The vsock walking skeleton, fault
-    // matrix and density cells, and the guest-stack egress cases, run in `tests/conformance`.
-    mod vsock_support;
-
-    // operator-tcp-tunnel (US-OTT-1..4): `commands::tunnel::tunnel` with injected stdio against a
-    // real `serve`. All three drive a real guest running `tunnel-peer` and are gated behind
-    // `kvm-tests` by their file-level cfg. The refusals that need no guest are control-plane tests.
-    mod operator_tunnel_routing;
-    mod operator_tunnel_session;
-    mod operator_tunnel_support;
-    mod operator_tunnel_teardown;
 }

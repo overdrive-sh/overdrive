@@ -167,17 +167,7 @@ const CLI_TESTS_DIR: &str = "crates/overdrive-cli/tests";
 /// server or system behaviour goes to its owning crate or `tests/conformance`.
 /// A file that no longer boots the server is reported as stale; delete its
 /// entry.
-const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
-    // The files GH #428 lists.
-    "crates/overdrive-cli/tests/integration/serve_fixture.rs",
-    "crates/overdrive-cli/tests/integration/vsock_support.rs",
-    // Files that boot the server and are not in GH #428's list. They need the
-    // same disposition; the issue's file list is to be extended with them.
-    "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
-    "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
-    "crates/overdrive-cli/tests/integration/operator_tunnel_support.rs",
-    "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
-];
+const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[];
 
 const CLI_SERVER_BOOT_REMEDY: &str = "move the test to the crate that owns the behaviour or to \
      tests/conformance, or script the control plane (see testing.md \"overdrive-cli tests \

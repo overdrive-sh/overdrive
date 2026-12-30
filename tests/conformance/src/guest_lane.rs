@@ -334,6 +334,24 @@ impl GuestLane {
         id.to_owned()
     }
 
+    /// Deploys a one-replica Service whose operator command is the guest application with `args`
+    /// and which declares one TCP listener per entry of `listeners`; returns the workload id.
+    pub async fn deploy_service(&self, id: &str, listeners: &[u16], args: &[&str]) -> String {
+        let args_toml = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
+        let mut body = format!(
+            "[service]\nid = \"{id}\"\nreplicas = 1\n\n[vm]\ncommand = \"{GUEST_PEER_GUEST_PATH}\"\n\
+             args = [{args_toml}]\nkernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\n\
+             cpu = \"500m\"\nmemory = \"{LANE_VM_MEMORY}\"\n",
+            self.kit.kernel_path.display(),
+            self.image.rootfs.display(),
+        );
+        for port in listeners {
+            write!(&mut body, "\n[[listener]]\nport = {port}\nprotocol = \"tcp\"\n")
+                .expect("write listener TOML to a String");
+        }
+        self.deploy_service_toml(id, args, &body).await
+    }
+
     /// Deploys the fault matrix's long-running `hold` workload as a Service.
     /// RESTART-SSOT finalizes a naturally crashed Job, while a Service below
     /// its restart ceiling places a successor. The declared listener is the
@@ -414,6 +432,19 @@ impl GuestLane {
     /// Stops a workload through the public API.
     pub async fn stop(&self, id: &str) {
         self.world.public_api().stop_workload(id).await;
+    }
+
+    /// `workload restart` through the public API; the request must be accepted.
+    pub async fn restart(&self, id: &str) {
+        let response = self.world.public_api().restart_workload(id).await;
+        assert!(response.status().is_success(), "workload restart of {id}: {}", response.status());
+    }
+
+    /// An HTTP/1 upgrade client for the tunnel route, pinned to the running server's trust triple.
+    #[must_use]
+    pub fn upgrade_client(&self) -> crate::tunnel_client::UpgradeClient {
+        crate::tunnel_client::UpgradeClient::from_trust_config(&self.world.trust_config_path())
+            .unwrap_or_else(|error| panic!("the tunnel client builds: {error}"))
     }
 
     /// The workload's status snapshot.

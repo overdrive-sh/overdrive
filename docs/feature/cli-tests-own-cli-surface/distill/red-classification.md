@@ -437,3 +437,24 @@ RED run `e6290b901ed7272947a101de` (3 failed, 0 passed); the temporary edits wer
 Compile: conformance `b9504a123e5fd7471662ed77` (with `tunnel_client.rs`; `cargo tree -p overdrive-system-conformance` names no `overdrive-cli`). `UpgradeClient` has no test in this step: its consumers are the three conformance tunnel files that move in step 09-02, and a test of its own would need a server.
 
 Gates: clippy `-D warnings` on overdrive-cli with `integration-tests,kvm-tests` `4e113774a8a09a73bf753410`, on conformance with `a013dae3d5f01bb0b93e03a9` and without `3b4bc0093a6c2d3ff92c8980` the feature (the first two runs, `6f9e20604ef03b72296db342` and `a6973edeeaa55918aa8d2248`, failed `doc_markdown` and `format_push_string` in `tunnel_client.rs`, fixed); `placement-lint` `fd08445baf8d1a3f1e7240ce`, `conformance-lint` `d5d44dc993e8696ecc24da2f`, `dst-lint` `4290feeb8f1ffb310f363880` exit 0.
+
+
+## DELIVER: step 09-02 (the three operator tunnel suites move to conformance; the last CLI fixtures go)
+
+Native Metal (`substrate=native`). `operator_tunnel_routing` (6), `operator_tunnel_session` (7) and `operator_tunnel_teardown` (6) now run in `tests/conformance/tests/` under their original names, through `UpgradeClient` (profile `nested`, no `serial`: each guest is its own isolation boundary). `overdrive-cli` lost the three sources and `serve_fixture.rs`, `vsock_support.rs`, `operator_tunnel_support.rs`; `CLI_SERVER_BOOT_ALLOWLIST` is `&[]`.
+
+Stimulus withheld: the `Connection: Upgrade` and `Upgrade: overdrive-tunnel/1` request headers of `UpgradeClient::open` (replaced by an inert header) in one temporary edit, reverted (`grep -c stimulus-withheld tunnel_client.rs` is 0).
+
+| Class | Tests | RED | Class |
+|---|---|---|---|
+| positive sessions (12 session and teardown tests, plus the pin and restart routing journeys) | every test that `connect`s | `the tunnel to <svc>:2222 was refused: 400 validation the tunnel route needs HTTP/1.1 with Connection: Upgrade and Upgrade: overdrive-tunnel/1` | MISSING_FUNCTIONALITY |
+| refusal tests (`a_stopped_service_...`, `an_undeclared_port_...`, `a_running_guest_that_accepts_nothing_...`) | assertion `(400, "validation")` against the expected `(409, "tunnel_no_running_instance")`, `(409, "tunnel_port_not_declared")`, `(502, "tunnel_guest_refused")` | MISSING_FUNCTIONALITY |
+| `the_six_failure_classes_print_six_distinct_messages` | five identical refusal bodies, so the five-distinct-messages assertion fails | MISSING_FUNCTIONALITY |
+
+RED run `aa7a78a0a15e813d942f6749`: 19 of 19 FAIL. GREEN run `d894713f528365116582418a`: 19 of 19 pass (30 s).
+
+Baseline mapping for rows 26, 27 and 29 (19 tests, 0 lost): every test resolves to its conformance destination under the original name. D19: `stopping_the_service_...allocation_ended_cause...` drops the pinned CLI text of `AllocationEnded` (the CLI texts are `tunnel_cli_surface`'s). D20: `the_six_failure_classes_print_six_distinct_messages` keeps the five refusal bodies and the mid-session stop ending `AllocationEnded`, and drops its CLI-text half. The stalled-operator test splits: conformance asserts the stream ends with no `END` frame and that shutdown returns; the CLI half is the existing `a_scripted_upgrade_then_drop_maps_to_connection_lost`. Refusal tests no longer assert an empty stdout: a refusal opens no session, so there is no stream.
+
+Harness additions (one copy each): `GuestLane::deploy_service`, `restart`, `upgrade_client`; `GuestWorld::trust_config_path`; in `tunnel_client.rs`: byte readers on the session (`read_exactly`, `read_line`, `stays_quiet`, `read_until_end`), `Ending`, `within`, the bound constants, `deploy_peer`, `wait_listening`, `conn_lines`, and the `/proc/net/tcp` observers. `next_frame` now treats a connection reset or abort as the end of stream with no `END`. The established-connection check waits for the set to equal its baseline rather than for it to be empty.
+
+Gates: clippy `-D warnings`: overdrive-cli `integration-tests,kvm-tests` `6eec63a5636bb4e8db0f55ac`, conformance with `c9f1a4477238705cd3d83701` and without `5c8effdb66c75052d9ce19f1` the feature, xtask `27f16b11c36e145ea3ab6032`; `placement-lint` `c809b8c45cf5e81cf0d31c24` (no `cli-test-starts-server`, no `stale-cli-server-boot-allowlist`), `conformance-lint` `662dd1f89ee2f2ba2efc5a66`, `dst-lint` `097619f0f52f9c7a65d2d315`, all exit 0. `grep -rn 'overdrive_cli::commands' tests/conformance` returns nothing. The `placement_lint.rs` unit tests pass their own allowlists, so the empty const needed no change to them; the end shape stays step 10-02.

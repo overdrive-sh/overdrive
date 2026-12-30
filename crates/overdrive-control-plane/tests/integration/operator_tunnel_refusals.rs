@@ -14,8 +14,8 @@
 //! **Gap recorded, not worked around.** A tunnel that reaches a *simulated*
 //! guest through production entry points does not exist in this lane:
 //! `run_server` composes the real guest-flow owner's `OwnerDial`. So the
-//! guest-reaching scenarios live in the guest-group lane of the CLI's
-//! `operator_tunnel_session.rs`, `_teardown.rs` and `_routing.rs`.
+//! guest-reaching scenarios live in the guest-group lane of
+//! `tests/conformance` (`operator_tunnel_session.rs`, `_teardown.rs` and `_routing.rs`).
 //!
 //! CONTRACT_SHAPE: pure-function on the refusal. Universe: the refusal's HTTP
 //! status and typed `ErrorBody` (`error`, `message`, `field`).

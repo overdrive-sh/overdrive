@@ -766,6 +766,32 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 filter = 'package(overdrive-system-conformance) & (binary(guest_public_dns) | binary(nested_virtualization_guest) | binary(vm_crash_mid_launch) | binary(vm_boot_failure_vocabulary) | binary(vm_resources_sizing))'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# Operator tunnel journeys moved from overdrive-cli (cli-tests-own-cli-surface). Each body runs in
+# its own disposable guest, so the guest is the isolation boundary and the binaries join no test
+# group. Each timeout is the smallest integer strictly greater than the worst sum of the stated
+# bounds of one test, divided by 60 s; derived, not measured. A Service reaches Running within
+# 120 s and its listener binds within 120 s (240 s per `deploy_peer`); one stream operation is
+# bounded by 60 s; a tunnel ends within 10 s.
+#   operator_tunnel_routing: 13. The worst tests are the pin journey (deploy 240 s, five boot-id
+#     sessions at 70 s, a restart's Running 120 s and bind 120 s, two refusals at 10 s: 710 s) and
+#     the failure-class journey (five refusals, three deploys, two stops: 720 s).
+#   operator_tunnel_session: 11. The worst test is the two-sessions journey (deploy 240 s, five
+#     stream operations at 60 s, three ends at 10 s: 570 s, with the stop and shutdown under 600 s).
+#   operator_tunnel_teardown: 14. The worst test is the restart journey (deploy 240 s, a request
+#     and its reply 120 s, a 60 s end, a 120 s restart and 120 s bind, a new session 130 s: 790 s
+#     with the establishment settles).
+[[profile.default.overrides]]
+filter = 'package(overdrive-system-conformance) & binary(operator_tunnel_routing)'
+slow-timeout = { period = "60s", terminate-after = 13 }
+
+[[profile.default.overrides]]
+filter = 'package(overdrive-system-conformance) & binary(operator_tunnel_session)'
+slow-timeout = { period = "60s", terminate-after = 11 }
+
+[[profile.default.overrides]]
+filter = 'package(overdrive-system-conformance) & binary(operator_tunnel_teardown)'
+slow-timeout = { period = "60s", terminate-after = 14 }
+
 # Node-local persistent volume journeys (GH #348, conformance `volume_survives.rs`): each test boots
 # the volume-pool guest, then `serve`, deploys a VM workload and drives one or more
 # restarts, each waiting for a nested guest boot (up to 120 s) beside an 8 s settle or a
