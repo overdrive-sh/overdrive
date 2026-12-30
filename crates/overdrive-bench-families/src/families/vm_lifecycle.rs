@@ -11,8 +11,7 @@
 //! complete is a recorded failure and the stages after it are absent, never zero.
 
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddr};
-use std::os::unix::fs::PermissionsExt;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -22,7 +21,7 @@ use futures::StreamExt;
 use futures::future::join_all;
 use overdrive_bench::{HostClock, HostInstant, Replicate, ReplicateFailure};
 use overdrive_cli::commands::deploy::{DeployArgs, StopArgs, deploy, stop};
-use overdrive_cli::commands::serve::{ServeArgs, ServeHandle, run_with_adapters};
+use overdrive_cli::commands::serve::{ServeHandle, run_with_adapters};
 use overdrive_control_plane::{NodeAdapters, VmCapability};
 use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::traits::observation_store::{
@@ -38,20 +37,19 @@ use overdrive_host::{CloudHypervisorVmm, RealCgroupFs, VsockBeaconIo};
 use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::{SimDataplaneComposer, SimKek};
 use overdrive_testing::guest_app::{GUEST_PEER_GUEST_PATH, subcommand};
-use overdrive_testing::guest_kit::{GuestImage, GuestImageSpec, GuestKit};
-use overdrive_testing::vm_fixture::default_staging_root;
 use overdrive_testing_macros::overdrive_bench;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::SubscriberExt;
 
+use super::vm_support::{Fixture, NodeBase, UmaskGuard, fail, image, wait_until};
+
 const LISTEN_PORT: u16 = 18081;
 const VM_MEMORY: &str = "128MiB";
 const VM_CPU: &str = "500m";
 const STABLE_BOUND: Duration = Duration::from_secs(90);
 const CLEANUP_BOUND: Duration = Duration::from_secs(40);
-const POLL: Duration = Duration::from_millis(20);
 const STOP_GRACE_PROFILE: &str = "stop-grace-deadline";
 const GUEST_RECEIVED_STAGE: &str = "shutdown-received";
 const GUEST_COMPLETE_STAGE: &str = "group-complete";
@@ -111,10 +109,6 @@ fn vm_lifecycle_stages(rep: &mut Replicate) -> Result<(), ReplicateFailure> {
     }
 }
 
-fn fail(message: &str) -> ReplicateFailure {
-    ReplicateFailure::fixture(message)
-}
-
 /// What a profile varies.
 #[derive(Clone, Copy)]
 struct Shape {
@@ -150,59 +144,6 @@ impl Shape {
             Cache::Cold => "cold: page cache dropped before the replicate",
             Cache::Warm => "warm: image read through before the replicate",
         }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Guest image fixture
-// ---------------------------------------------------------------------------------------------
-
-struct Fixture {
-    kit: GuestKit,
-    image: GuestImage,
-}
-
-/// The guest kit's workload image, built once per process under the staging root (the
-/// image directory is reused across runs and replaced when rebuilt).
-fn image() -> Result<&'static Fixture, ReplicateFailure> {
-    static IMAGE: OnceLock<Result<Fixture, String>> = OnceLock::new();
-    IMAGE
-        .get_or_init(|| {
-            let staging = default_staging_root();
-            let kit = GuestKit::provision(&staging).map_err(|error| {
-                format!(
-                    "the guest kit is not ready ({error}); run `cargo xtask kmod-build` and `cargo xtask guest-kit-prepare`"
-                )
-            })?;
-            let directory = staging.join("nbp-vm-lifecycle");
-            std::fs::create_dir_all(&directory)
-                .map_err(|error| format!("creating {}: {error}", directory.display()))?;
-            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755))
-                .map_err(|error| format!("opening {}: {error}", directory.display()))?;
-            let image = kit
-                .image(&directory, "workload", &GuestImageSpec::workload())
-                .map_err(|error| format!("building the workload image: {error}"))?;
-            Ok(Fixture { kit, image })
-        })
-        .as_ref()
-        .map_err(|message| fail(message))
-}
-
-/// Restores the process umask on drop. The Metal runner's umask is 027 and `serve` runs under
-/// 022; the confined VMM identity traverses every directory it must cross by name.
-struct UmaskGuard(libc::mode_t);
-
-impl UmaskGuard {
-    fn set(mask: libc::mode_t) -> Self {
-        // SAFETY: `umask` has no preconditions and cannot fail.
-        Self(unsafe { libc::umask(mask) })
-    }
-}
-
-impl Drop for UmaskGuard {
-    fn drop(&mut self) {
-        // SAFETY: `umask` has no preconditions and cannot fail.
-        unsafe { libc::umask(self.0) };
     }
 }
 
@@ -546,42 +487,19 @@ fn prepare_cache(shape: Shape, fixture: &Fixture) -> Result<(), ReplicateFailure
 /// The node's directories and the service specs of one replicate, written before the runtime
 /// starts so no blocking file call runs inside an async context.
 struct NodeDir {
-    /// Held so the directory is removed when the replicate ends.
-    _directory: tempfile::TempDir,
-    data_dir: PathBuf,
-    config_dir: PathBuf,
-    /// The node configuration file `serve` loads: kernel-assigned vsock ports, so no replicate
-    /// collides with another `serve` on the host.
-    node_config: PathBuf,
+    base: NodeBase,
     specs: Vec<(String, PathBuf)>,
 }
 
 impl NodeDir {
     fn prepare(shape: Shape, fixture: &Fixture) -> Result<Self, ReplicateFailure> {
-        let directory = tempfile::Builder::new()
-            .prefix("nbp-vm-lifecycle-")
-            .tempdir_in(default_staging_root())
-            .map_err(|error| fail(&format!("the node directory could not be created: {error}")))?;
-        open_to_the_vmm_identity(directory.path())?;
-        let data_dir = directory.path().join("data");
-        let config_dir = directory.path().join("conf");
-        for path in [&data_dir, &config_dir] {
-            std::fs::create_dir_all(path)
-                .map_err(|error| fail(&format!("creating {}: {error}", path.display())))?;
-            open_to_the_vmm_identity(path)?;
-        }
-        let node_config = directory.path().join("node.toml");
-        std::fs::write(
-            &node_config,
-            "[vsock]\nbeacon_port = 0\nflow_stream_port = 0\nflow_control_port = 0\n",
-        )
-        .map_err(|error| fail(&format!("writing {}: {error}", node_config.display())))?;
+        let base = NodeBase::prepare("nbp-vm-lifecycle-")?;
         let command =
             if shape.ignores_stop { subcommand::LISTEN_IGNORING_STOP } else { subcommand::LISTEN };
         let mut specs: Vec<(String, PathBuf)> = Vec::with_capacity(shape.concurrency);
         for index in 0..shape.concurrency {
             let id = format!("nbp-vl-{index}");
-            let spec = directory.path().join(format!("{id}.toml"));
+            let spec = base.directory.path().join(format!("{id}.toml"));
             std::fs::write(
                 &spec,
                 service_toml(&id, &fixture.kit.kernel_path, &fixture.image.rootfs, command),
@@ -589,18 +507,12 @@ impl NodeDir {
             .map_err(|error| fail(&format!("writing {}: {error}", spec.display())))?;
             specs.push((id, spec));
         }
-        Ok(Self { _directory: directory, data_dir, config_dir, node_config, specs })
+        Ok(Self { base, specs })
     }
 
-    /// The operator config the CLI calls read, as `serve` writes it under its config directory.
     fn config_path(&self) -> PathBuf {
-        self.config_dir.join(".overdrive").join("config")
+        self.base.config_path()
     }
-}
-
-fn open_to_the_vmm_identity(path: &Path) -> Result<(), ReplicateFailure> {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| fail(&format!("opening {}: {error}", path.display())))
 }
 
 /// Boots `serve`, measures the workloads, and shuts `serve` down whatever the measurement
@@ -622,16 +534,7 @@ async fn boot(
     trace: &Arc<Trace>,
     observation: &Arc<OnceLock<Arc<dyn ObservationStore>>>,
 ) -> Result<ServeHandle, ReplicateFailure> {
-    let args = ServeArgs {
-        bind: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-        data_dir: node.data_dir.clone(),
-        config_dir: node.config_dir.clone(),
-        node_config: Some(node.node_config.clone()),
-        gateway_address: None,
-        gateway_certified_key_id: None,
-        gateway_certificate_chain: None,
-        gateway_private_key: None,
-    };
+    let args = node.base.serve_args();
     let (vmm_trace, beacon_trace, shared) =
         (Arc::clone(trace), Arc::clone(trace), Arc::clone(observation));
     #[allow(
@@ -771,13 +674,6 @@ async fn cycles(trace: &Arc<Trace>, node: &NodeDir) -> Result<Vec<CycleOutcome>,
     .await;
 
     Ok(deployed.iter().map(|cycle| cycle_outcome(trace, cycle)).collect())
-}
-
-async fn wait_until(bound: Duration, mut done: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + bound;
-    while !done() && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(POLL).await;
-    }
 }
 
 // ---------------------------------------------------------------------------------------------

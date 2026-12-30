@@ -47,3 +47,17 @@ Growth is +14.4 s for 28 added tests. Guest-placed tests run in parallel guests,
 
 `provision` takes an `flock` on `<staging_root>/.provision-lock`. In a guest-placed test the staging root is `/srv/vm/metal/<run-id>` (or `/srv/vm/overdrive-testing`) on the XFS image the guest mounts at `/srv/vm` itself (`prepare_nested_attempt`, `crates/overdrive-testing/src/guest_suite.rs`), so the lock file is on the guest's own filesystem. The lock is therefore per guest: it serialises only provisioning calls inside one guest, and guests running in parallel on the host never contend on it.
 
+
+## V10: the `vsock-density` smoke replicate (step 08-04)
+
+| Field | Value |
+|---|---|
+| Command | `cargo xtask metal run -- cargo nextest run -p overdrive-bench-families --features integration-tests -E 'test(vsock_density)'` |
+| Host | native x86_64/KVM, guest kernel 7.0.0-48-generic |
+| Test | `families::vsock_density::smoke_vsock_density_attachments`, 1 run, 1 passed (Metal run `6ea2dd67505afdb5a1ae5643`) |
+| Smoke replicate wall time | 37.9 s (nextest summary), inside a nested `cgroup-default` guest, 64 VMs |
+| Bound | the family's 600 s per-replicate bound; the replicate used about 6% of it |
+
+The smoke fits the nextest budget (slow-test budget 60 s). Nothing to surface to the user. The
+same lane's `vm_lifecycle` tests, before and after the helper extraction: 10 passed, 42.6 s
+(run `4cf7f5d49ace051480ceb3f7`) and 10 passed, 44.1 s (run `506c70425c7b987c2ddea56d`).
