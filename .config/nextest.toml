@@ -304,13 +304,6 @@ filter = '''
         | test(maglev_real_distribution_under_xdp_trafficgen)
         | test(real_tcp_connection_completes_through_vip_with_payload_echo)
         | test(removing_backend_purges_reverse_nat_entry_no_stale_rewrite)
-        | test(s_02_01_job_exits_zero_reports_succeeded)
-        | test(s_02_02_job_exits_nonzero_reports_failed_with_attempts)
-        | test(s_02_03_intermediate_attempt_failure_does_not_close_stream)
-        | test(s_02_04_third_attempt_zero_reports_succeeded)
-        | test(s_02_05_anti_scenario_no_is_running_with)
-        | test(s_02_06_submit_echo_names_kind_upfront)
-        | test(s_02_09_k1_honesty_100_trials)
         | (package(overdrive-control-plane) & (
             test(alloc_netns_lifecycle)
             | test(veth_provision_idempotent)
@@ -475,21 +468,6 @@ test-group = 'host-kernel-shared'
 # not scope creep (same lesson as the NXDOMAIN module's earlier omission).
 # Matched BY-MODULE (`test(dns_responder_bind)`), rename-proof.
 
-# S-02-09 K1 honesty 100-trial test (workload-kind-discriminator slice
-# 02-07). Each trial spawns a real `/bin/bash` workload via the
-# production `ExecDriver` against the per-allocation cgroup hierarchy,
-# waits for the natural-exit observation row, projects to a streaming
-# `JobSubmitEvent` terminal, and consumes via the CLI handler. Solo
-# wall-clock per trial is ~1–2s; 100 trials × 2s = 200s upper bound.
-# A 600s budget (60s × 10) absorbs the worst-case cold-cache + Lima
-# virtio-net contention without weakening the K1 deadline. Per
-# `.claude/rules/testing.md` § "Flaky DST is a bug, never a 'just
-# rerun it'": K1 below threshold means the code is wrong, NOT the
-# test — do not lower the trial count or threshold.
-[[profile.default.overrides]]
-filter = 'binary(integration) & test(s_02_09_k1_honesty_100_trials)'
-slow-timeout = { period = "60s", terminate-after = 10 }
-
 # metal-lease contention test (`xtask::bin/xtask`
 # metal_qualification_tests::metal_run_sync_and_bootstrap_share_one_pre_mutation_lease,
 # guest-stack-transparent-mtls-intercept / #42 metal qualification). Unlike
@@ -517,7 +495,7 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 # and action-shim composition with VM-shaped `SimDriver` fixtures. Those
 # fixtures still use the default host-network mutation port unless they opt
 # into the explicit test adapter, so their `ovd-*` names share the same kernel
-# namespace as the Tier-3 CLI scenarios. Serialize the binary with the same
+# namespace as the Tier-3 conformance scenarios. Serialize the binary with the same
 # cross-process domain to prevent an acceptance fixture from racing a native
 # guest-stack boot.
 [[profile.default.overrides]]
@@ -589,7 +567,7 @@ test-group = 'host-kernel-shared'
 # GH #295 S-ND295-72 (E22 (d), (e)): the source-local, `integration-tests`-gated
 # `guest_network::shared_owner_link_address_kernel` module converges the real
 # node bridge `ovd-gbr0`, its bridge guard table, and the owner's bpffs pins —
-# the same node-global names the control-plane and CLI integration binaries
+# the same node-global names the control-plane and system-conformance integration binaries
 # converge. It lives in the crate's library test binary because the host owner's
 # constructor is crate-private. `testing.md` § "Node-global kernel state requires
 # a catch-all nextest group": a module filter is easy to leave stale when a new

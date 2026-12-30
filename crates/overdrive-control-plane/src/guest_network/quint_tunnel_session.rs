@@ -72,7 +72,7 @@
 //! effect seam (`SimGuestFlowIo`'s vsock far side) is their authentic arbiter.
 //! Paired Tier-3 scenario: the same bytes-in/half-close/reset assertions
 //! against a real guest process over a real vsock in the `cgroup-default`
-//! group (CLI guest-lane tests `operator_tunnel_session`/`operator_tunnel_teardown`).
+//! group (conformance tests `operator_tunnel_session`/`operator_tunnel_teardown`).
 //!
 //! # Replay status
 //!

@@ -89,10 +89,10 @@ mod integration {
     // and reach the ServiceSubmitEvent consumer.
     mod service_submit_streaming_cli_dispatch;
 
-    // backend-instance-replacement slice 01 step 01-04 — the e2e
-    // production-loop closer: `overdrive workload restart` driven as a
-    // direct CLI handler-call against an in-process run_server through
-    // the production POST /v1/workloads/:id/restart route.
+    // `overdrive workload restart` driven as a direct CLI handler-call against a scripted
+    // control plane: the CLI preserves the server's outcome label and maps a 404 to a typed
+    // error. When the server answers `Restarted` or `Resumed` is asserted in
+    // `overdrive-control-plane`.
     //   * S-BIR-CLI-RESTART-SUCCESS — declared workload (absent /stop) →
     //     RestartOutput with deterministic Restarted label.
     //   * S-BIR-CLI-RESTART-RESUMED — declared workload stopped via the

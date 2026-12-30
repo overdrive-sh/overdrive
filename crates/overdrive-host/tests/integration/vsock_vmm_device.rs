@@ -29,7 +29,7 @@
 //! named sad or boundary path. The driver's classification of these exits
 //! (`VmGuestExitUnreported` before READY, `WorkloadCrashedImmediately`
 //! after) and the restart budget are the composed cells of
-//! `overdrive-cli`'s `vsock_fault_matrix`.
+//! `tests/conformance`'s `vsock_fault_matrix`.
 //!
 //! Lane: `integration-tests,kvm-tests`, through the Metal runner
 //! (`cargo xtask metal run -- cargo nextest run -p overdrive-host --features

@@ -168,13 +168,18 @@ const CLI_SERVER_BOOT_REMEDY: &str = "move the test to the crate that owns the b
 /// `overdrive_control_plane`, so a TLS stack's own `ServerConfig` does not.
 fn starts_server(tokens: &[Token], helpers: &[String]) -> bool {
     let names_control_plane = tokens.contains(&Token::Ident("overdrive_control_plane".to_owned()));
+    let (imports_serve_run, serve_aliases) = serve_imports(tokens);
+    if imports_serve_run {
+        return true;
+    }
     tokens.iter().enumerate().any(|(index, token)| {
         let Token::Ident(ident) = token else { return false };
         let before = &tokens[..index];
         let after_mod = matches!(before.last(), Some(Token::Ident(word)) if word == "mod");
         let after_serve_path = matches!(
             before,
-            [.., Token::Ident(word), Token::Punct(':'), Token::Punct(':')] if word == "serve"
+            [.., Token::Ident(word), Token::Punct(':'), Token::Punct(':')]
+                if word == "serve" || serve_aliases.contains(word)
         );
         match ident.as_str() {
             "ServerConfig" => names_control_plane,
@@ -183,6 +188,38 @@ fn starts_server(tokens: &[Token], helpers: &[String]) -> bool {
             name => !after_mod && helpers.iter().any(|helper| helper == name),
         }
     })
+}
+
+/// What the `use` items that name `serve` import: whether one brings `run` into
+/// scope (`serve::{ServeArgs, run}`, `serve::{self, run}`), and the aliases it
+/// gives `serve` (`serve as s`, `serve::{self as s}`), so `s::run` is
+/// recognised as the boot. A `use` item that does not name `serve` is ignored,
+/// so an unrelated `run` does not count.
+fn serve_imports(tokens: &[Token]) -> (bool, Vec<String>) {
+    let mut imports_run = false;
+    let mut aliases = Vec::new();
+    for item in tokens.split(|token| *token == Token::Punct(';')) {
+        let Some(start) = item.iter().position(|t| matches!(t, Token::Ident(w) if w == "use"))
+        else {
+            continue;
+        };
+        let item = &item[start..];
+        if !item.contains(&Token::Ident("serve".to_owned())) {
+            continue;
+        }
+        for (index, token) in item.iter().enumerate() {
+            match token {
+                Token::Ident(word) if word == "run" => imports_run = true,
+                Token::Ident(word) if word == "as" => {
+                    if let Some(Token::Ident(alias)) = item.get(index + 1) {
+                        aliases.push(alias.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (imports_run, aliases)
 }
 
 /// The tokens of a source file, or an error when it does not tokenize.
@@ -319,8 +356,22 @@ mod tests {
             "async fn t() { serve::run(args).await; }",
             "async fn t() { run_with_adapters(args, fs, build).await; }",
             "use overdrive_control_plane::ServerConfig;\nfn c() { ServerConfig::new(); }",
+            "use overdrive_cli::commands::serve::{ServeArgs, run};\nasync fn t() { run(args).await; }",
+            "use overdrive_cli::commands::serve::{self, run};\nasync fn t() { run(args).await; }",
+            "use overdrive_cli::commands::serve as s;\nasync fn t() { s::run(args).await; }",
         ] {
             assert_eq!(scan(&[(UNLISTED, boot)]).len(), 1, "{boot}");
+        }
+    }
+
+    #[test]
+    fn a_run_that_is_not_the_servers_is_not_a_boot_surface() {
+        for source in [
+            "fn run() {}\nfn t() { run(); }",
+            "use other::run;\nfn t() { run(); }",
+            "use other::{a, run};\nfn t() { run(a); }",
+        ] {
+            assert_eq!(scan(&[(UNLISTED, source)]), Vec::<String>::new(), "{source}");
         }
     }
 
@@ -370,7 +421,7 @@ mod tests {
     /// Scope: this scans `crates/overdrive-cli/tests` only. The `#[cfg(test)]` modules of
     /// `crates/overdrive-cli/src` are outside it by design: the refusals in `commands/serve.rs`
     /// call `run_with_adapters` over simulated ports and a builder that never builds, so they refuse
-    /// before any server starts (OQ-7, A6). A test that boots a server from `src` is not caught by
+    /// before any server starts. A test that boots a server from `src` is not caught by
     /// this lint and is rejected at review.
     #[test]
     fn the_workspace_cli_tests_hold_to_the_rule() {

@@ -478,7 +478,22 @@ async fn restart_orphan_terminal_row_is_byte_unchanged_after_reclamation() {
     let workload = api
         .deploy_vm_job("vm-s25a", "/sbin/exit0", &guest.fixture.kernel_path, &guest.rootfs)
         .await;
-    let out = api.poll_until_every_row_terminal(&workload, TERMINAL_WAIT).await;
+    api.poll_until_every_row_terminal(&workload, TERMINAL_WAIT).await;
+    // The exit observer's Terminated row carries no terminal claim; the reconciler's
+    // `FinalizeFailed` write follows with one. Snapshot only the settled row, or the comparison
+    // races that second write.
+    let settled = api
+        .poll_first_row(&workload, TERMINAL_WAIT, Duration::from_millis(500), |row| {
+            row.state == AllocStateWire::Terminated && row.terminal.is_some()
+        })
+        .await;
+    assert!(
+        settled.reached,
+        "the natural exit must settle with the reconciler's terminal claim; observed {:?}, last \
+         rows {:?}",
+        settled.observed, settled.last.rows
+    );
+    let out = settled.last;
     let alloc_id = first_alloc_id(&out);
     let seeded_row: AllocStatusRowBody = row_of(&out, &alloc_id).clone();
     assert_eq!(
@@ -542,10 +557,26 @@ async fn failed_stop_orphan_terminal_row_is_byte_unchanged_after_reclamation() {
 
     let blocker = add_cgroup_child_blocker(&scope_path(&alloc_id));
     api.stop_workload(&workload).await;
-    let stopped = api.poll_until_every_row_terminal(&workload, TERMINAL_WAIT).await;
+    api.poll_until_every_row_terminal(&workload, TERMINAL_WAIT).await;
+    // The exit observer can write an intentional-stop Terminated row before the shim's own
+    // `StopAllocation` row; snapshot only the shim's, which is the last write.
+    let settled = api
+        .poll_first_row(&workload, TERMINAL_WAIT, Duration::from_millis(500), |row| {
+            row.state == AllocStateWire::Terminated
+                && matches!(
+                    row.reason,
+                    Some(TransitionReason::Stopped { by: StoppedBy::Reconciler })
+                )
+        })
+        .await;
+    let stopped = settled.last;
     let seeded_row: AllocStatusRowBody = row_of(&stopped, &alloc_id).clone();
     assert!(
-        matches!(seeded_row.reason, Some(TransitionReason::Stopped { by: StoppedBy::Reconciler })),
+        settled.reached
+            && matches!(
+                seeded_row.reason,
+                Some(TransitionReason::Stopped { by: StoppedBy::Reconciler })
+            ),
         "the shim's StopAllocation arm authors Stopped {{ by: Reconciler }}, got {:?}",
         seeded_row.reason
     );
@@ -621,7 +652,8 @@ async fn reclaiming_an_svid_holding_allocation_submits_the_fourth_evaluation() {
     // Durable occurrence proof: the exact PlatformReclaimed row is retained while a distinct
     // replacement becomes current, with no inherited retry or failure history.
     let api = world.public_api();
-    let restarted = api.poll_until_fresh_vm_running_after_reclaim(&workload, &alloc_id, REPLACEMENT_WAIT).await;
+    let restarted =
+        api.poll_until_fresh_vm_running_after_reclaim(&workload, &alloc_id, REPLACEMENT_WAIT).await;
     let predecessor_row = row_of(&restarted, &alloc_id);
     assert!(
         matches!(
@@ -704,8 +736,9 @@ async fn reclaim_then_fresh_start_retains_predecessor_and_resets_history() {
 
     // The workload was never stopped, so the same live WorkloadLifecycle owner starts a fresh physical
     // VM while preserving the predecessor row as history.
-    let restarted =
-        api.poll_until_fresh_vm_running_after_reclaim(&workload, &predecessor_id, REPLACEMENT_WAIT).await;
+    let restarted = api
+        .poll_until_fresh_vm_running_after_reclaim(&workload, &predecessor_id, REPLACEMENT_WAIT)
+        .await;
     let predecessor_row = row_of(&restarted, &predecessor_id);
     assert!(
         matches!(

@@ -1601,6 +1601,17 @@ Before slice 10 the guard test passes only because the allowlist exempts the rem
 
 The planned prune of `kvm-tests = []` from `crates/overdrive-cli/Cargo.toml` is reversed: the feature stays as a deliberate no-op that gates no CLI test. Live references pass `-p overdrive-cli --features integration-tests,kvm-tests` (`infra/metal/README.md`, `website/content/docs/how-to/run-verification-on-metal.mdx`, `.claude/rules/testing.md` twice, and the random-allocation-identity feature's roadmap commands), and `placement-lint` lists tests with `overdrive-cli/kvm-tests`; removing it would fail all of them with "does not contain this feature". The `integration-tests` forward and the unused dev-dependencies are still pruned. The stale comment in `crates/overdrive-init/Cargo.toml` that named the CLI's `kvm-tests` gate is corrected.
 
+### Slice 10 review decisions
+
+- **S-3:** helper-module propagation in the lint is kept. It flags users of a booting support module as well as the support file itself, which is harmless and stricter.
+- **S-5:** `kvm-tests = []` is kept on `overdrive-cli` as a no-op, per the slice 10 note above.
+- **S-2:** the `DirectHandlerInstance` methods are pre-existing harness surface and are not touched.
+- **P-1:** the final conformance O-wall is 604.7 s with 138 tests, against a reference of 544.1 s with 43 tests: +11% for 3.2x the tests. One loaded sample included a failed attempt. The 34 s over slice 09 is attributed to that attempt and to host load.
+- **B-H1:** the lint does not see a `#[path]` include of a file outside `crates/overdrive-cli/tests`, or a boot behind a differently named helper in another crate. This is a known limit of a token scan.
+- **B-2:** the server-boot detector also flags `use ...::serve::{ServeArgs, run};`, `use ...::serve::{self, run};` and `use ...::serve as s;` with `s::run(...)`. A local `fn run`, `use other::run;` and `use other::{a, run};` are not flagged.
+- **F3 / B-1:** `restart_orphan_terminal_row_is_byte_unchanged_after_reclamation` snapshots the settled row (`terminal.is_some()`), not the exit observer's first write; `failed_stop_orphan_terminal_row_is_byte_unchanged_after_reclamation` waits for the shim's `Stopped { by: Reconciler }` row.
+- **S-1:** the nextest filter and override for the retired `s_02_*` tests are deleted.
+
 ### Derived: `vsock_density` at 3 VMs (slice 08)
 
 The two source bodies (`vsock_density.rs:192`, `:269`) are re-pointed, not rewritten. Edit set for the acceptance designer: (1) `ATTACHMENTS = 64` becomes `3` and the 600 s bounds become the bound `vsock_walking_skeleton` carries; (2) `Lane` becomes `GuestWorld` (`kill_serve` becomes `GuestWorld::kill`, the next boot becomes `GuestWorld::reboot`); (3) placement becomes `profile = "nested"`; (4) assertions are kept as written: unique per-VM `workload_addr`, unique CIDs, each tag served once from `node_side_addr`, serve-down dial refused with no host-socket reach before and after `kill`, reboot reclaims every VM and re-places the CID set. A guard that the count is a distinct-path count: the first test asserts `distinct attachments == ATTACHMENTS` and `ATTACHMENTS >= 3` so shrinking it to 2 (a pair, which does not distinguish "unique" from "a pair") fails.
