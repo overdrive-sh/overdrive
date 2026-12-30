@@ -79,7 +79,7 @@ use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
 use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput, WorkloadIntent};
 use overdrive_core::guest_network::GuestNetworkExecSupervisor;
 use overdrive_core::id::{AllocationId, NodeId};
-use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::reconcilers::{TargetResource, TickNonce};
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType, ExitKind};
 use overdrive_core::traits::observation_store::{
@@ -87,6 +87,7 @@ use overdrive_core::traits::observation_store::{
 };
 use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::driver::SimDriver;
+use overdrive_sim::adapters::entropy::SimEntropy;
 use overdrive_sim::adapters::guest_network::SimSharedGuestNetworkOwner;
 use overdrive_sim::adapters::observation_store::SimObservationStore;
 use overdrive_store_local::LocalIntentStore;
@@ -109,7 +110,6 @@ struct Harness {
     sim_obs: Arc<SimObservationStore>,
     sim_driver: Arc<SimDriver>,
     target: TargetResource,
-    alloc_id: AllocationId,
     #[allow(dead_code)]
     sim_clock: Arc<SimClock>,
     #[allow(dead_code)]
@@ -195,7 +195,6 @@ async fn build_harness(tmp: &TempDir) -> Harness {
 
     let target = TargetResource::new("workload/running-gate").expect("valid target");
     // Phase 1 alloc id derivation per ADR-0023 — `alloc-{workload_id}-0`.
-    let alloc_id = AllocationId::new("alloc-running-gate-0").expect("alloc id");
 
     // Background ticker: advances logical time so any
     // `clock.sleep(...)` parked inside `SimDriver::inject_exit_after`
@@ -215,7 +214,6 @@ async fn build_harness(tmp: &TempDir) -> Harness {
         sim_obs,
         sim_driver,
         target,
-        alloc_id,
         sim_clock,
         ticker_handle,
     }
@@ -247,6 +245,14 @@ async fn watcher_cannot_emit_exit_before_running_row_committed() {
     // transient `Failed` once the next reconciler tick restarts.
     let mut events = h.state.lifecycle_events.subscribe();
 
+    // The exit is injected before the first tick places the allocation, so
+    // the id cannot be read from a row yet. The first tick mints it from the
+    // first nonce the runtime draws from its injected `SimEntropy::new(0)`;
+    // a second source with the same seed yields that same first nonce through
+    // the production minting function. The terminal-row assertions below
+    // fail if the placed allocation carries any other id.
+    let alloc_id = AllocationId::mint(&TickNonce::draw(&SimEntropy::new(0)));
+
     // Inject exit BEFORE any convergence tick runs — the spawned
     // exit task parks on `clock.sleep(Duration::from_micros(1))`,
     // which under the SimClock harness wakes on the very first
@@ -259,7 +265,7 @@ async fn watcher_cannot_emit_exit_before_running_row_committed() {
     // `RetryOutcome::NoPriorRow`. AC2: no `tokio::time::sleep`,
     // no real-clock dependency.
     h.sim_driver.inject_exit_after(
-        &h.alloc_id,
+        &alloc_id,
         Duration::from_micros(1),
         ExitKind::Crashed { exit_code: Some(1), signal: None },
     );
@@ -302,7 +308,7 @@ async fn watcher_cannot_emit_exit_before_running_row_committed() {
             tokio::task::yield_now().await;
         }
         while let Ok(ev) = events.try_recv() {
-            if ev.alloc_id == h.alloc_id
+            if ev.alloc_id == alloc_id
                 && matches!(ev.to, AllocStateWire::Failed | AllocStateWire::Terminated)
             {
                 found_terminal_event = Some(ev.to);
@@ -316,7 +322,7 @@ async fn watcher_cannot_emit_exit_before_running_row_committed() {
     // Running.
     let rows = h.state.obs.alloc_status_rows().await.expect("read rows");
     let terminal_row = rows.iter().find(|r| {
-        r.alloc_id == h.alloc_id && matches!(r.state, AllocState::Failed | AllocState::Terminated)
+        r.alloc_id == alloc_id && matches!(r.state, AllocState::Failed | AllocState::Terminated)
     });
     assert!(
         terminal_row.is_some(),
@@ -396,8 +402,8 @@ async fn degraded_escalation_still_fires_running_gate() {
     // Drive to Running first — the action shim's StartAllocation
     // arm fires the gate post-`obs.write(Running)` Ok at this stage.
     let mut tick_n: u64 = 0;
-    let mut reached_running = false;
-    while tick_n < 30 && !reached_running {
+    let mut running_alloc: Option<AllocationId> = None;
+    while tick_n < 30 && running_alloc.is_none() {
         run_convergence_tick_with_guest_network_provisioner_for_test(
             &h.state,
             &workload_lifecycle_name,
@@ -410,12 +416,13 @@ async fn degraded_escalation_still_fires_running_gate() {
         .await
         .expect("tick");
         let rows = h.state.obs.alloc_status_rows().await.expect("read rows");
-        reached_running =
-            rows.iter().any(|r| r.alloc_id == h.alloc_id && matches!(r.state, AllocState::Running));
+        running_alloc = rows
+            .iter()
+            .find(|r| matches!(r.state, AllocState::Running))
+            .map(|r| r.alloc_id.clone());
         tick_n += 1;
     }
-    assert!(
-        reached_running,
+    let alloc_id = running_alloc.expect(
         "alloc must reach Running before the test injects exit + write \
          failures (the gate fires at the action shim's post-Running-Ok \
          site here, validating the success path of AC1)",
@@ -446,7 +453,7 @@ async fn degraded_escalation_still_fires_running_gate() {
     // via `Option::take` + `oneshot::Sender::send` consume-self —
     // a no-op on the success-path code that already fired).
     h.sim_driver.inject_exit_after(
-        &h.alloc_id,
+        &alloc_id,
         Duration::from_millis(500),
         ExitKind::Crashed { exit_code: Some(1), signal: None },
     );
@@ -476,7 +483,7 @@ async fn degraded_escalation_still_fires_running_gate() {
             tokio::task::yield_now().await;
         }
         while let Ok(ev) = events.try_recv() {
-            if ev.alloc_id == h.alloc_id
+            if ev.alloc_id == alloc_id
                 && matches!(ev.to, AllocStateWire::Failed | AllocStateWire::Terminated)
             {
                 saw_degraded_event = true;

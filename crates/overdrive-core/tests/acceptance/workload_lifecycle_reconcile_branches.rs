@@ -180,12 +180,16 @@ fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
 /// `fresh_tick`; `tick_at_unix` adds the explicit `tick` counter for
 /// multi-tick test chains where the counter must advance.
 fn tick_at_unix(now: Instant, now_unix: UnixInstant, tick: u64) -> TickContext {
+    // Each numbered evaluation draws its own nonce, as the runtime does, so two
+    // ticks of one chain never mint the same allocation id.
+    let mut nonce = [0_u8; 16];
+    nonce[..8].copy_from_slice(&tick.to_be_bytes());
     TickContext {
         now,
         now_unix,
         tick,
         deadline: now + Duration::from_secs(1),
-        nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+        nonce: overdrive_core::reconcilers::TickNonce::from_bytes(nonce),
     }
 }
 

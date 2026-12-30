@@ -38,7 +38,7 @@ use overdrive_control_plane::reconciler_runtime::{
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
 use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput, WorkloadIntent};
 use overdrive_core::guest_network::GuestNetworkExecSupervisor;
-use overdrive_core::id::{AllocationId, NodeId};
+use overdrive_core::id::NodeId;
 use overdrive_core::reconcilers::TargetResource;
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{AllocationHandle, Driver, DriverType, ExitEvent, ExitKind};
@@ -70,7 +70,6 @@ struct Harness {
     state: AppState,
     sim_driver: Arc<SimDriver>,
     target: TargetResource,
-    alloc_id: AllocationId,
     /// Shared with `sim_driver` so the background `_ticker` task
     /// advances logical time past `inject_exit_after`'s deadline.
     /// Per `.claude/rules/development.md` § "Production code is not
@@ -182,7 +181,6 @@ async fn build_harness(tmp: &TempDir) -> Harness {
 
     let target = TargetResource::new("workload/exitobs").expect("valid target");
     // Phase 1 alloc id derivation per ADR-0023 — `alloc-{workload_id}-0`.
-    let alloc_id = AllocationId::new("alloc-exitobs-0").expect("alloc id");
 
     // Background ticker: advances logical time so any
     // `clock.sleep(...)` parked inside `SimDriver::inject_exit_after`
@@ -202,7 +200,6 @@ async fn build_harness(tmp: &TempDir) -> Harness {
         state,
         sim_driver,
         target,
-        alloc_id,
         sim_clock,
         ticker_handle,
     }
@@ -265,6 +262,7 @@ async fn simulated_crash_writes_failed_to_obs_within_budget() {
     let h = build_harness(&tmp).await;
     let start = Instant::now();
     let prior_running_row = drive_to_first_running(&h, start).await;
+    let alloc_id = prior_running_row.alloc_id.clone();
 
     // Subscribe to the lifecycle event bus BEFORE injecting the
     // exit. The `Failed` row is transient under LWW: once the
@@ -288,7 +286,7 @@ async fn simulated_crash_writes_failed_to_obs_within_budget() {
     // Inject a non-zero exit (signal=None means it's a clean wait()
     // result, exit_code=Some(1) ⇒ Crashed classification).
     h.sim_driver.inject_exit_after(
-        &h.alloc_id,
+        &alloc_id,
         Duration::from_millis(500),
         ExitKind::Crashed { exit_code: Some(1), signal: None },
     );
@@ -326,7 +324,7 @@ async fn simulated_crash_writes_failed_to_obs_within_budget() {
             tokio::task::yield_now().await;
         }
         while let Ok(ev) = events.try_recv() {
-            if ev.alloc_id == h.alloc_id && ev.to == AllocStateWire::Failed {
+            if ev.alloc_id == alloc_id && ev.to == AllocStateWire::Failed {
                 found_failed_at = Some(ev.at);
                 break 'outer;
             }
@@ -357,12 +355,13 @@ async fn simulated_intentional_stop_writes_terminated_to_obs() {
     let tmp = TempDir::new().expect("tempdir");
     let h = build_harness(&tmp).await;
     let start = Instant::now();
-    let _prior_running_row = drive_to_first_running(&h, start).await;
+    let prior_running_row = drive_to_first_running(&h, start).await;
+    let alloc_id = prior_running_row.alloc_id.clone();
 
     // Stop is operator-driven: the action shim calls Driver::stop with
     // an AllocationHandle whose alloc field matches `alloc_id`. The
     // intentional_stop flag propagates through the watcher.
-    let handle = AllocationHandle { alloc: h.alloc_id.clone(), pid: None };
+    let handle = AllocationHandle { alloc: alloc_id.clone(), pid: None };
     h.state
         .drivers
         .get(overdrive_core::traits::driver::DriverType::Vm)
@@ -373,7 +372,7 @@ async fn simulated_intentional_stop_writes_terminated_to_obs() {
 
     // Inject natural exit immediately AFTER stop — the watcher must
     // honour intentional_stop=true and classify as Terminated.
-    h.sim_driver.inject_exit_after(&h.alloc_id, Duration::ZERO, ExitKind::CleanExit);
+    h.sim_driver.inject_exit_after(&alloc_id, Duration::ZERO, ExitKind::CleanExit);
 
     drive_ticks(&h, start, 30_u64..50).await;
 
@@ -402,10 +401,11 @@ async fn crashed_alloc_eventually_reaches_non_running() {
     let h = build_harness(&tmp).await;
     let start = Instant::now();
     let prior = drive_to_first_running(&h, start).await;
+    let alloc_id = prior.alloc_id.clone();
     let prior_counter = prior.updated_at.counter;
 
     h.sim_driver.inject_exit_after(
-        &h.alloc_id,
+        &alloc_id,
         Duration::ZERO,
         ExitKind::Crashed { exit_code: Some(137), signal: None },
     );
@@ -433,7 +433,7 @@ async fn crashed_alloc_eventually_reaches_non_running() {
         .await
         .expect("tick");
         let rows = h.state.obs.alloc_status_rows().await.expect("read rows");
-        let post = rows.iter().find(|r| r.alloc_id == h.alloc_id);
+        let post = rows.iter().find(|r| r.alloc_id == alloc_id);
         if let Some(row) = post
             && row.updated_at.counter > prior_counter
             && (matches!(row.state, AllocState::Failed) || row.state == AllocState::Running)
@@ -462,9 +462,10 @@ async fn intentional_stop_flag_serialises_with_natural_exit_race() {
         let tmp = TempDir::new().expect("tempdir");
         let h = build_harness(&tmp).await;
         let start = Instant::now();
-        let _prior = drive_to_first_running(&h, start).await;
+        let prior = drive_to_first_running(&h, start).await;
+        let alloc_id = prior.alloc_id.clone();
 
-        let handle = AllocationHandle { alloc: h.alloc_id.clone(), pid: None };
+        let handle = AllocationHandle { alloc: alloc_id.clone(), pid: None };
         // Same logical tick: stop sets intentional_stop, exit fires.
         h.state
             .drivers
@@ -474,7 +475,7 @@ async fn intentional_stop_flag_serialises_with_natural_exit_race() {
             .await
             .expect("driver stop");
         h.sim_driver.inject_exit_after(
-            &h.alloc_id,
+            &alloc_id,
             Duration::ZERO,
             ExitKind::Crashed { exit_code: Some(1), signal: None },
         );
@@ -498,7 +499,8 @@ async fn intentional_stop_flag_serialises_with_natural_exit_race() {
         let tmp = TempDir::new().expect("tempdir");
         let h = build_harness(&tmp).await;
         let start = Instant::now();
-        let _prior = drive_to_first_running(&h, start).await;
+        let prior = drive_to_first_running(&h, start).await;
+        let alloc_id = prior.alloc_id.clone();
 
         // Subscribe BEFORE injection so we capture every transition
         // the observer broadcasts. Same rationale as test 1: under
@@ -510,7 +512,7 @@ async fn intentional_stop_flag_serialises_with_natural_exit_race() {
         while events.try_recv().is_ok() {}
 
         h.sim_driver.inject_exit_after(
-            &h.alloc_id,
+            &alloc_id,
             Duration::ZERO,
             ExitKind::Crashed { exit_code: Some(1), signal: None },
         );
@@ -539,7 +541,7 @@ async fn intentional_stop_flag_serialises_with_natural_exit_race() {
                 tokio::task::yield_now().await;
             }
             while let Ok(ev) = events.try_recv() {
-                if ev.alloc_id == h.alloc_id && ev.to == AllocStateWire::Failed {
+                if ev.alloc_id == alloc_id && ev.to == AllocStateWire::Failed {
                     saw_failed = true;
                     break 'outer;
                 }
@@ -547,7 +549,7 @@ async fn intentional_stop_flag_serialises_with_natural_exit_race() {
         }
         assert!(saw_failed, "natural exit before stop must classify as Failed (Crashed)");
 
-        let handle = AllocationHandle { alloc: h.alloc_id.clone(), pid: None };
+        let handle = AllocationHandle { alloc: alloc_id.clone(), pid: None };
         let _ = h
             .state
             .drivers
@@ -584,7 +586,8 @@ async fn exit_observer_lifecycle_from_reflects_prior_running_state() {
     h.state.mtls_worker.start_shared_owner().await.expect("the fixture's shared mTLS owner starts");
     let start = Instant::now();
     // Drive to Running so the prior row exists before the crash.
-    let _prior = drive_to_first_running(&h, start).await;
+    let prior = drive_to_first_running(&h, start).await;
+    let alloc_id = prior.alloc_id.clone();
 
     let mut events = h.state.lifecycle_events.subscribe();
     // Drain any startup events so only post-injection emissions are inspected.
@@ -592,7 +595,7 @@ async fn exit_observer_lifecycle_from_reflects_prior_running_state() {
 
     // Inject a crash — the observer must emit from: Running, to: Failed.
     h.sim_driver.inject_exit_after(
-        &h.alloc_id,
+        &alloc_id,
         Duration::from_millis(500),
         ExitKind::Crashed { exit_code: Some(1), signal: None },
     );
@@ -618,7 +621,7 @@ async fn exit_observer_lifecycle_from_reflects_prior_running_state() {
             tokio::task::yield_now().await;
         }
         while let Ok(ev) = events.try_recv() {
-            if ev.alloc_id == h.alloc_id && ev.to == AllocStateWire::Failed {
+            if ev.alloc_id == alloc_id && ev.to == AllocStateWire::Failed {
                 found_ev = Some(ev);
                 break 'outer;
             }
@@ -746,7 +749,6 @@ async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exi
     declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
     let target = TargetResource::new("workload/exitobs").expect("valid target");
-    let alloc_id = AllocationId::new("alloc-exitobs-0").expect("alloc id");
     let workload_lifecycle_name =
         overdrive_core::reconcilers::ReconcilerName::new("workload-lifecycle")
             .expect("workload-lifecycle reconciler name");
@@ -766,8 +768,8 @@ async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exi
 
     // Drive to Running.
     let mut tick_n = 0_u64;
-    let mut running = false;
-    while tick_n < 30 && !running {
+    let mut running: Option<AllocStatusRow> = None;
+    while tick_n < 30 && running.is_none() {
         run_convergence_tick_with_guest_network_provisioner_for_test(
             &state,
             &workload_lifecycle_name,
@@ -780,10 +782,10 @@ async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exi
         .await
         .expect("tick");
         let rows = state.obs.alloc_status_rows().await.expect("read rows");
-        running = rows.iter().any(|r| r.state == AllocState::Running);
+        running = rows.into_iter().find(|r| r.state == AllocState::Running);
         tick_n += 1;
     }
-    assert!(running, "alloc must reach Running before the injected exit");
+    let alloc_id = running.expect("alloc must reach Running before the injected exit").alloc_id;
 
     // Subscribe to the lifecycle bus BEFORE injecting (the Failed row is
     // transient under LWW; the bus is its permanent record) and drain any

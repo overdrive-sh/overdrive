@@ -11,7 +11,7 @@ emitted_actions:
 [
     StartAllocation {
         alloc_id: AllocationId(
-            "alloc-traj-job-0",
+            "alloc-00000000000000000000000000000000",
         ),
         workload_id: WorkloadId(
             "traj-job",
@@ -21,7 +21,7 @@ emitted_actions:
         ),
         spec: AllocationSpec {
             alloc: AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ),
             identity: SpiffeId {
                 canonical: "spiffe://overdrive.local/workload/traj-job",
@@ -68,13 +68,13 @@ WorkloadLifecycle(
     WorkloadLifecycleView {
         restart_counts: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         last_failure_seen_at: {},
         issued_generation: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         reclaim_attempts: {},
@@ -92,13 +92,13 @@ WorkloadLifecycle(
     WorkloadLifecycleView {
         restart_counts: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         last_failure_seen_at: {},
         issued_generation: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         reclaim_attempts: {},
@@ -137,13 +137,13 @@ WorkloadLifecycle(
     WorkloadLifecycleView {
         restart_counts: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         last_failure_seen_at: {},
         issued_generation: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         reclaim_attempts: {},
@@ -182,13 +182,13 @@ WorkloadLifecycle(
     WorkloadLifecycleView {
         restart_counts: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         last_failure_seen_at: {},
         issued_generation: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         reclaim_attempts: {},
@@ -206,13 +206,13 @@ WorkloadLifecycle(
     WorkloadLifecycleView {
         restart_counts: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         last_failure_seen_at: {},
         issued_generation: {
             AllocationId(
-                "alloc-traj-job-0",
+                "alloc-00000000000000000000000000000000",
             ): 0,
         },
         reclaim_attempts: {},

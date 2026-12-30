@@ -28,7 +28,7 @@ use overdrive_control_plane::worker::exit_observer;
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
 use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, WorkloadIntent};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
-use overdrive_core::id::{AllocationId, NodeId};
+use overdrive_core::id::NodeId;
 use overdrive_core::reconcilers::TargetResource;
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType, ExitKind};
@@ -194,7 +194,6 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    let successor = AllocationId::new("alloc-recovery-1").expect("valid successor allocation ID");
 
     // Phase 3: drive convergence until a distinct successor reaches Running.
     let mut recovered: Option<AllocStatusRow> = None;
@@ -212,8 +211,14 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
         .expect("tick");
         tokio::time::sleep(Duration::from_millis(20)).await;
         let rows = state.obs.alloc_status_rows().await.expect("read rows");
-        recovered =
-            rows.into_iter().find(|r| r.state == AllocState::Running && r.alloc_id == successor);
+        // The successor is learned from the rows production wrote: the same
+        // workload's Running allocation with a later ordinal than the
+        // predecessor.
+        recovered = rows.into_iter().find(|r| {
+            r.state == AllocState::Running
+                && r.workload_id == prior.workload_id
+                && r.ordinal > prior.ordinal
+        });
         tick_n += 1;
     }
     let row = recovered.expect(
@@ -221,7 +226,7 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
          within the Phase-3 tick budget",
     );
 
-    assert_eq!(row.alloc_id, successor);
+    assert_ne!(row.alloc_id, prior.alloc_id, "the successor is a distinct allocation id");
     assert_eq!(row.restart_count, 0, "fresh successor starts per-key history at zero");
     assert!(row.last_terminated.is_none(), "fresh successor inherits no predecessor snapshot");
     assert!(

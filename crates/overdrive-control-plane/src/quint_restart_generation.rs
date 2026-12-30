@@ -588,6 +588,9 @@ struct Node {
     ca: Arc<ToggleCa>,
     /// The VM host surfaces the node's VMMs leave (the OS owns them: a `serve` crash keeps them).
     host: SimVmHostState,
+    /// The node's entropy: one stream for the node's life, so a restarted `serve` keeps drawing
+    /// fresh tick nonces instead of replaying the first process's allocation ids.
+    entropy: Arc<SimEntropy>,
 }
 
 impl Node {
@@ -596,6 +599,7 @@ impl Node {
         Self {
             tmp,
             host: SimVmHostState::new(),
+            entropy: Arc::new(SimEntropy::new(0)),
             clock: Arc::new(SimClock::new()),
             obs: HoldObs::over(Arc::new(SimObservationStore::single_peer(node_id()))),
             ca: Arc::new(ToggleCa {
@@ -649,11 +653,9 @@ fn boot_serve(node: &Node) -> Serve {
         assert!(wiring.supervisor().open_after_boot(), "the composition's EXEC gate opens");
         let worker = mtls_worker();
         worker.start_shared_owner().await.expect("the test mTLS owner's start_shared_owner passes");
-        let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
-            &root,
-            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
-        )
-        .expect("the reconciler runtime over the node's view store");
+        let mut runtime =
+            ReconcilerRuntime::new_with_redb_view_store_for_test(&root, node.entropy.clone())
+                .expect("the reconciler runtime over the node's view store");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         let store_path = root.join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("the intent store opens"));

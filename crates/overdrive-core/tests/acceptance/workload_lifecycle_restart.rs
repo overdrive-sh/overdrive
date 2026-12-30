@@ -1134,8 +1134,10 @@ fn s_roh_a_08_crash_and_liveness_share_one_budget() {
         1,
         vec![alloc_liveness_terminated(crash_successor.as_str(), "payments", "local")],
     );
-    let later_tick =
+    // A later evaluation draws its own nonce, as the runtime draws one per evaluation.
+    let mut later_tick =
         fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(10)));
+    later_tick.nonce = overdrive_core::reconcilers::TickNonce::from_bytes([1; 16]);
     let (liveness_out, after_liveness) = WorkloadLifecycle::canonical().reconcile(
         &liveness_desired,
         &liveness_actual,

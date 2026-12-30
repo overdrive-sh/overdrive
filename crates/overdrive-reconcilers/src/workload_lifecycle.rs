@@ -3520,6 +3520,23 @@ mod netns_density_lifecycle_fixture {
         WorkloadLifecycle::canonical().reconcile(desired, actual, view, &tick(now))
     }
 
+    /// Reconcile one evaluation that drew its own nonce, as the runtime draws
+    /// a fresh one per evaluation: `draw` distinguishes the evaluation, so two
+    /// evaluations never mint the same allocation id.
+    pub(super) fn reconcile_drawing(
+        desired: &WorkloadLifecycleState,
+        actual: &WorkloadLifecycleState,
+        view: &WorkloadLifecycleView,
+        now: UnixInstant,
+        draw: u32,
+    ) -> (Vec<Action>, WorkloadLifecycleView) {
+        let mut nonce = [0_u8; 16];
+        nonce[..4].copy_from_slice(&draw.to_be_bytes());
+        let mut tick = tick(now);
+        tick.nonce = overdrive_core::reconcilers::TickNonce::from_bytes(nonce);
+        WorkloadLifecycle::canonical().reconcile(desired, actual, view, &tick)
+    }
+
     pub(super) fn next_evaluation_at(
         desired: &WorkloadLifecycleState,
         actual: &WorkloadLifecycleState,
@@ -3604,7 +3621,7 @@ mod restart_gating_acceptance {
 
     use super::netns_density_lifecycle_fixture::{
         Intent, LEASES, RowFact, aid, at, lifecycle_actions, next_evaluation_at, observation,
-        reconcile, row, states, view,
+        reconcile, reconcile_drawing, row, states, view,
     };
     use super::{RESTART_BACKOFF_CEILING, backoff_for_attempt};
 
@@ -3751,7 +3768,7 @@ mod restart_gating_acceptance {
             let mut current = initial.clone();
             let mut reserved = Vec::new();
             for refusal in 0..raced_refusals {
-                let (actions, next) = reconcile(&desired, &actual, &current, now);
+                let (actions, next) = reconcile_drawing(&desired, &actual, &current, now, refusal);
                 let emitted = lifecycle_actions(&actions);
                 let successor = match emitted.as_slice() {
                     [Action::RestartAllocation { alloc_id, spec, .. }] if *alloc_id == predecessor => {
@@ -3808,7 +3825,7 @@ mod restart_gating_acceptance {
             let freed = observation(CAP - 1, 0, BTreeMap::new());
             let (desired_freed, actual_freed) =
                 states(Intent::Declared, WorkloadKind::Service, rows, &freed);
-            let (actions, after_room) = reconcile(&desired_freed, &actual_freed, &after_cap, now);
+            let (actions, after_room) = reconcile_drawing(&desired_freed, &actual_freed, &after_cap, now, raced_refusals);
             match lifecycle_actions(&actions).as_slice() {
                 [Action::RestartAllocation { alloc_id, spec, .. }] if *alloc_id == predecessor => {
                     prop_assert!(

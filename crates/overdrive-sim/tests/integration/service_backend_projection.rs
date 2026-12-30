@@ -160,6 +160,9 @@ struct World {
     vip: Option<ServiceVip>,
     listeners: Vec<(ServiceId, u16, Proto)>,
     views: Arc<RedbViewStore>,
+    /// The one entropy source every runtime this world builds draws from, so a
+    /// reload continues the draw sequence the way a restarted node keeps drawing.
+    entropy: Arc<SimEntropy>,
     events: LagAwareSubscription,
     history: Vec<ObservationRow>,
     seed: u64,
@@ -249,7 +252,8 @@ impl World {
             ),
         });
         let views = Arc::new(RedbViewStore::open(directory.path()).unwrap());
-        let runtime = registered_runtime(directory.path(), views.clone()).await;
+        let entropy = Arc::new(SimEntropy::new(seed));
+        let runtime = registered_runtime(directory.path(), views.clone(), entropy.clone()).await;
         let store = Arc::new(LocalIntentStore::open(directory.path().join("intent.redb")).unwrap());
         let allocator =
             overdrive_control_plane::test_default_allocator(store.clone() as Arc<dyn IntentStore>);
@@ -348,6 +352,7 @@ impl World {
             vip: assigned_vip,
             listeners,
             views,
+            entropy,
             events,
             history: Vec::new(),
             seed,
@@ -395,7 +400,9 @@ impl World {
     async fn reload_runtime(&mut self) {
         // The normal constructor/register load path reads this program's real
         // redb-written View. No old version, migration, or fabricated blob.
-        let runtime = registered_runtime(self.directory.path(), self.views.clone()).await;
+        let runtime =
+            registered_runtime(self.directory.path(), self.views.clone(), self.entropy.clone())
+                .await;
         self.state.runtime = Arc::new(runtime);
     }
 
@@ -416,12 +423,14 @@ impl World {
             .unwrap();
         let view =
             AnyReconcilerView::ServiceLifecycle(views.remove(&self.target).unwrap_or_default());
+        let mut nonce = [0_u8; 16];
+        nonce[..8].copy_from_slice(&(self.tick + 1).to_be_bytes());
         let tick = TickContext {
             now: self.clock.now(),
             now_unix: overdrive_core::UnixInstant::from_clock(self.clock.as_ref()),
             tick: self.tick + 1,
             deadline: self.clock.now() + Duration::from_secs(30),
-            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes(nonce),
         };
         reconciler.reconcile(&desired, &actual, &view, &tick).0
     }
@@ -600,13 +609,9 @@ fn print_seed(seed: u64) {
 async fn registered_runtime(
     directory: &std::path::Path,
     views: Arc<RedbViewStore>,
+    entropy: Arc<SimEntropy>,
 ) -> ReconcilerRuntime {
-    let mut runtime = ReconcilerRuntime::new(
-        directory,
-        views,
-        std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
-    )
-    .unwrap();
+    let mut runtime = ReconcilerRuntime::new(directory, views, entropy).unwrap();
     runtime.register(workload_lifecycle()).await.unwrap();
     runtime.register(service_lifecycle()).await.unwrap();
     runtime.register(service_map_hydrator()).await.unwrap();

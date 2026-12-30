@@ -193,6 +193,9 @@ struct RaWorld {
     /// restart rebuilds the runtime over it (the redb file stays open, as one
     /// process holds one handle to it).
     view_store: Arc<dyn ViewStore>,
+    /// The runtime's tick-nonce entropy: one stream for the world's life, so a rebuilt runtime
+    /// keeps drawing fresh nonces instead of replaying the first runtime's allocation ids.
+    entropy: Arc<SimEntropy>,
     tmp: TempDir,
 }
 
@@ -262,12 +265,10 @@ impl RaWorld {
         let view_store: Arc<dyn ViewStore> = Arc::new(
             crate::view_store::redb::RedbViewStore::open(tmp.path()).expect("open the view store"),
         );
-        let mut runtime = ReconcilerRuntime::new(
-            tmp.path(),
-            Arc::clone(&view_store),
-            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
-        )
-        .expect("reconciler runtime");
+        let entropy = Arc::new(SimEntropy::new(0));
+        let mut runtime =
+            ReconcilerRuntime::new(tmp.path(), Arc::clone(&view_store), entropy.clone())
+                .expect("reconciler runtime");
         runtime.register(crate::service_lifecycle()).await.expect("register service-lifecycle");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
 
@@ -336,6 +337,7 @@ impl RaWorld {
             returned_finalize: Vec::new(),
             observer_stop,
             view_store,
+            entropy,
             tmp,
         }
     }
@@ -362,7 +364,7 @@ impl RaWorld {
         let mut rebuilt = ReconcilerRuntime::new(
             self.tmp.path(),
             Arc::clone(&self.view_store),
-            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+            self.entropy.clone(),
         )
         .map_err(|error| DriverError::Tick(error.to_string()))?;
         rebuilt
@@ -422,7 +424,7 @@ impl RaWorld {
             now_unix: UnixInstant::from_clock(&*self.state.clock),
             tick: self.tick_n,
             deadline: now + Duration::from_secs(1),
-            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+            nonce: overdrive_core::reconcilers::TickNonce::draw(&*self.entropy),
         };
         let actions = {
             let reconciler = self

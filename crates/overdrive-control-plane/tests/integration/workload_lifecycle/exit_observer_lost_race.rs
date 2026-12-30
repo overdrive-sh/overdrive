@@ -394,7 +394,6 @@ async fn a_crash_that_loses_the_write_race_to_a_stable_row_is_still_failed_and_r
     );
 
     // Production places the replacement under a fresh allocation id.
-    let successor = AllocationId::new("alloc-lostrace-1").expect("valid successor allocation id");
     let mut replaced = false;
     while tick_n < 150 && !replaced {
         run_convergence_tick_with_guest_network_provisioner_for_test(
@@ -409,13 +408,11 @@ async fn a_crash_that_loses_the_write_race_to_a_stable_row_is_still_failed_and_r
         .await
         .expect("tick");
         tokio::time::sleep(Duration::from_millis(20)).await;
-        replaced = state
-            .obs
-            .alloc_status_rows()
-            .await
-            .expect("read rows")
-            .iter()
-            .any(|r| r.state == AllocState::Running && r.alloc_id == successor);
+        replaced = state.obs.alloc_status_rows().await.expect("read rows").iter().any(|r| {
+            r.state == AllocState::Running
+                && r.workload_id == prior.workload_id
+                && r.ordinal > prior.ordinal
+        });
         tick_n += 1;
     }
     assert!(replaced, "the crashed allocation is replaced by a Running successor");

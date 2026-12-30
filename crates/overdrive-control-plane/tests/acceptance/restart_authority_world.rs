@@ -422,23 +422,26 @@ impl RestartWorld {
             .collect()
     }
 
-    /// The allocation ids in placement order (the shim mints them in order).
+    /// The allocation ids in placement order: ascending by the ordinal each
+    /// row carries (an id's text says nothing about order).
     pub async fn attempts(&self) -> Vec<AllocationId> {
-        self.rows().await.into_keys().collect()
+        let mut rows: Vec<AllocStatusRow> = self.rows().await.into_values().collect();
+        rows.sort_by_key(|row| row.ordinal);
+        rows.into_iter().map(|row| row.alloc_id).collect()
     }
 
     /// The workload address the shim wrote on the most recently placed
     /// allocation that carries one: the address its probes dial.
     async fn current_workload_addr(&self) -> Ipv4Addr {
-        self.rows()
-            .await
-            .into_values()
+        let mut rows: Vec<AllocStatusRow> = self.rows().await.into_values().collect();
+        rows.sort_by_key(|row| row.ordinal);
+        rows.into_iter()
             .rev()
             .find_map(|row| row.workload_addr)
             .expect("a placed allocation carries the workload address the shim assigned")
     }
 
-    /// The most recently placed allocation (the highest-ordered id).
+    /// The most recently placed allocation (the highest ordinal).
     pub async fn current(&self) -> AllocationId {
         self.attempts().await.pop().expect("an allocation exists")
     }

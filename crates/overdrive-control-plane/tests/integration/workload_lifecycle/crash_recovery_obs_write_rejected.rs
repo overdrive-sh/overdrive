@@ -72,7 +72,6 @@ struct Harness {
     sim_obs: Arc<SimObservationStore>,
     sim_driver: Arc<SimDriver>,
     target: TargetResource,
-    alloc_id: AllocationId,
     #[allow(dead_code)]
     sim_clock: Arc<SimClock>,
     #[allow(dead_code)]
@@ -158,7 +157,6 @@ async fn build_harness(tmp: &TempDir) -> Harness {
     declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
     let target = TargetResource::new("workload/obswrite").expect("valid target");
-    let alloc_id = AllocationId::new("alloc-obswrite-0").expect("alloc id");
 
     let ticker_clock = sim_clock.clone();
     let ticker_handle = tokio::spawn(async move {
@@ -175,20 +173,19 @@ async fn build_harness(tmp: &TempDir) -> Harness {
         sim_obs,
         sim_driver,
         target,
-        alloc_id,
         sim_clock,
         ticker_handle,
     }
 }
 
-async fn drive_to_first_running(h: &Harness, start: Instant) {
+async fn drive_to_first_running(h: &Harness, start: Instant) -> AllocationId {
     let workload_lifecycle_name =
         overdrive_core::reconcilers::ReconcilerName::new("workload-lifecycle")
             .expect("workload-lifecycle reconciler name");
     let deadline = start + Duration::from_secs(120);
     let mut tick_n = 0_u64;
-    let mut reached_running = false;
-    while tick_n < 30 && !reached_running {
+    let mut running: Option<AllocationId> = None;
+    while tick_n < 30 && running.is_none() {
         run_convergence_tick_with_guest_network_provisioner_for_test(
             &h.state,
             &workload_lifecycle_name,
@@ -201,10 +198,10 @@ async fn drive_to_first_running(h: &Harness, start: Instant) {
         .await
         .expect("tick");
         let rows = h.state.obs.alloc_status_rows().await.expect("read rows");
-        reached_running = rows.iter().any(|r| r.state == AllocState::Running);
+        running = rows.iter().find(|r| r.state == AllocState::Running).map(|r| r.alloc_id.clone());
         tick_n += 1;
     }
-    assert!(reached_running, "alloc must reach Running before the test injects exit");
+    running.expect("alloc must reach Running before the test injects exit")
 }
 
 // -----------------------------------------------------------------------
@@ -225,7 +222,7 @@ async fn transient_obs_write_recovers_on_retry() {
     let tmp = TempDir::new().expect("tempdir");
     let h = build_harness(&tmp).await;
     let start = Instant::now();
-    drive_to_first_running(&h, start).await;
+    let alloc_id = drive_to_first_running(&h, start).await;
 
     let mut events = h.state.lifecycle_events.subscribe();
     while events.try_recv().is_ok() {}
@@ -239,7 +236,7 @@ async fn transient_obs_write_recovers_on_retry() {
     )));
 
     h.sim_driver.inject_exit_after(
-        &h.alloc_id,
+        &alloc_id,
         Duration::from_millis(500),
         ExitKind::Crashed { exit_code: Some(1), signal: None },
     );
@@ -267,7 +264,7 @@ async fn transient_obs_write_recovers_on_retry() {
             tokio::task::yield_now().await;
         }
         while let Ok(ev) = events.try_recv() {
-            if ev.alloc_id == h.alloc_id && ev.to == AllocStateWire::Failed {
+            if ev.alloc_id == alloc_id && ev.to == AllocStateWire::Failed {
                 saw_failed_event = true;
                 break 'outer;
             }
@@ -300,7 +297,7 @@ async fn terminal_obs_write_escalates_via_lifecycle_event() {
     let tmp = TempDir::new().expect("tempdir");
     let h = build_harness(&tmp).await;
     let start = Instant::now();
-    drive_to_first_running(&h, start).await;
+    let alloc_id = drive_to_first_running(&h, start).await;
 
     let mut events = h.state.lifecycle_events.subscribe();
     while events.try_recv().is_ok() {}
@@ -317,7 +314,7 @@ async fn terminal_obs_write_escalates_via_lifecycle_event() {
     }
 
     h.sim_driver.inject_exit_after(
-        &h.alloc_id,
+        &alloc_id,
         Duration::from_millis(500),
         ExitKind::Crashed { exit_code: Some(1), signal: None },
     );
@@ -343,7 +340,7 @@ async fn terminal_obs_write_escalates_via_lifecycle_event() {
             tokio::task::yield_now().await;
         }
         while let Ok(ev) = events.try_recv() {
-            if ev.alloc_id == h.alloc_id
+            if ev.alloc_id == alloc_id
                 && matches!(ev.reason, TransitionReason::DriverInternalError { .. })
             {
                 found_degraded_event = Some(ev);

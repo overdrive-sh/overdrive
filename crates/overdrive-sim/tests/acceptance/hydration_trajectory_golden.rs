@@ -296,6 +296,10 @@ async fn run_trajectory() -> String {
             hydrate_actual_for_test(&reconciler, &tgt, &state).await.expect("hydrate_actual");
 
         let now = base + Duration::from_millis((i as u64) * 100);
+        // Each evaluation draws its own nonce, as the runtime does, so no two
+        // ticks mint the same allocation id.
+        let mut nonce = [0_u8; 16];
+        nonce[..8].copy_from_slice(&(i as u64).to_be_bytes());
         let tick = TickContext {
             now,
             now_unix: UnixInstant::from_unix_duration(Duration::from_secs(
@@ -303,7 +307,7 @@ async fn run_trajectory() -> String {
             )),
             tick: i as u64,
             deadline: now + Duration::from_secs(3600),
-            nonce: overdrive_core::reconcilers::TickNonce::from_bytes([0; 16]),
+            nonce: overdrive_core::reconcilers::TickNonce::from_bytes(nonce),
         };
 
         let (actions, next_view) = reconciler.reconcile(&desired, &actual, &view, &tick);

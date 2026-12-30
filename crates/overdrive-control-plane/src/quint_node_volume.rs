@@ -376,6 +376,9 @@ pub struct Node {
     /// `serve` composes `SimVolumePoolProbe::composed` over `backing` when it does and
     /// `SimVolumePoolProbe::absent()` when it does not (`StoreAbsentBoot`).
     pub(crate) pool_present: bool,
+    /// The node's tick-nonce entropy: one stream for the node's life, so a restarted `serve`
+    /// keeps drawing fresh nonces instead of replaying the first process's allocation ids.
+    pub(crate) entropy: Arc<SimEntropy>,
 }
 
 impl Node {
@@ -395,6 +398,7 @@ impl Node {
             attached: Arc::new(Mutex::new(BTreeMap::new())),
             gate: Arc::new(CreateGate::default()),
             pool_present: true,
+            entropy: Arc::new(SimEntropy::new(0)),
             tmp,
         }
     }
@@ -519,12 +523,9 @@ pub fn boot_serve(node: &Node, boot: u32) -> (Serve, Arc<ReconcilerRuntime>) {
         let config = crate::ServerConfig { data_dir: root.clone(), ..crate::ServerConfig::new() };
         let stores =
             crate::StoreAdapters::open(&config).expect("the node's stores reopen from disk");
-        let mut runtime = ReconcilerRuntime::new(
-            &root,
-            Arc::clone(&stores.views),
-            std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
-        )
-        .expect("the reconciler runtime over the node's view store");
+        let mut runtime =
+            ReconcilerRuntime::new(&root, Arc::clone(&stores.views), node.entropy.clone())
+                .expect("the reconciler runtime over the node's view store");
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         let reconcilers = Arc::new(runtime);
         let pool = Arc::new(GuestAddressPool::new(
