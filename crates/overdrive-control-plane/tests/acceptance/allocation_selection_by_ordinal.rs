@@ -79,12 +79,13 @@ fn node() -> NodeId {
     NodeId::from_str("node-a").expect("node id")
 }
 
-fn app_state(tmp: &TempDir) -> (AppState, Arc<SimClock>) {
-    let runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+async fn app_state(tmp: &TempDir) -> (AppState, Arc<SimClock>) {
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
         tmp.path(),
         Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
     )
     .expect("runtime");
+    runtime.register(overdrive_control_plane::workload_lifecycle()).await.expect("register");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node()));
@@ -222,7 +223,6 @@ fn decode_lines(lines: &[Result<Bytes, std::io::Error>]) -> Vec<JobSubmitEvent> 
 /// Pending-RED until the tie-break reads ordinals: today an identical
 /// timestamp falls to the greater id text.
 #[test]
-#[should_panic(expected = "the tunnel must dial the Running instance with the greatest ordinal")]
 fn the_tunnel_dials_the_greatest_ordinal_when_timestamps_tie() {
     let workload = WorkloadId::new(WORKLOAD).expect("workload id");
     let (older, newer) = (opaque('f'), opaque('1'));
@@ -247,10 +247,9 @@ fn the_tunnel_dials_the_greatest_ordinal_when_timestamps_tie() {
 /// Pending-RED until the snapshot read selects by ordinal: today it
 /// takes the row with the greatest `updated_at` counter.
 #[tokio::test]
-#[should_panic(expected = "the snapshot terminal must come from the newest allocation")]
 async fn the_snapshot_terminal_comes_from_the_newest_allocation() {
     let tmp = TempDir::new().expect("tmpdir");
-    let (state, _clock) = app_state(&tmp);
+    let (state, _clock) = app_state(&tmp).await;
     let workload = WorkloadId::new(WORKLOAD).expect("workload id");
     let (older, newer) = (suffixed(9), suffixed(1));
     write(
@@ -304,10 +303,9 @@ async fn the_snapshot_terminal_comes_from_the_newest_allocation() {
 /// Pending-RED until the attempt count reads the newest allocation by ordinal: today it takes the row with the
 /// greatest `updated_at` counter.
 #[tokio::test]
-#[should_panic(expected = "the best-effort attempt count must be the newest allocation's")]
 async fn the_best_effort_attempt_count_is_the_newest_allocations() {
     let tmp = TempDir::new().expect("tmpdir");
-    let (mut state, clock) = app_state(&tmp);
+    let (mut state, clock) = app_state(&tmp).await;
     state.streaming_cap = Duration::from_secs(5);
     let workload = WorkloadId::new(WORKLOAD).expect("workload id");
     let (older, newer) = (suffixed(9), suffixed(1));
@@ -347,12 +345,9 @@ async fn the_best_effort_attempt_count_is_the_newest_allocations() {
 /// Pending-RED until the restart budget scans by ordinal: today it
 /// scans the rows in id-text order and finds the oldest allocation's claim first.
 #[tokio::test]
-#[should_panic(
-    expected = "the restart budget must come from the newest allocation holding a claim"
-)]
 async fn the_restart_budget_comes_from_the_newest_allocation_holding_a_claim() {
     let tmp = TempDir::new().expect("tmpdir");
-    let (state, _clock) = app_state(&tmp);
+    let (state, _clock) = app_state(&tmp).await;
     let workload = install_workload(&state, WORKLOAD).await;
     write(
         &state,

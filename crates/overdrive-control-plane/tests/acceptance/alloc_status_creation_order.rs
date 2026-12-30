@@ -10,11 +10,10 @@
 //!
 //! ## Fixture assumption: creation order
 //!
-//! The allocation row has no ordinal field yet. A fixture in this file states a row's creation
-//! order through the order it is written in and through ascending `updated_at` counters, and
-//! the expectations list rows in that order. When the ordinal field lands, the same fixtures
-//! stamp ordinal `1..=n` in creation order, and set the counters so they disagree with that
-//! order, so the assertions bind to the ordinal and not to the per-key stamp.
+//! Every row carries the `ordinal` of its creation order (`1..=n` per workload). A fixture in
+//! this file stamps that ordinal explicitly, and sets the `updated_at` counters and the ids so
+//! they disagree with it, so the assertions bind to the ordinal and not to the per-key stamp or
+//! the id text.
 //!
 //! CONTRACT_SHAPE: pure-function over the handler's wire output (the store is only read).
 
@@ -35,7 +34,7 @@ use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::TransitionReason;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput, WorkloadKind};
-use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::id::{AllocationId, AllocationOrdinal, NodeId, WorkloadId};
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{
@@ -60,6 +59,10 @@ const NEIGHBOUR: &str = "ledger-v1";
 /// digit order.
 fn opaque(digit: char) -> AllocationId {
     AllocationId::new(&format!("alloc-{}", digit.to_string().repeat(32))).expect("opaque id")
+}
+
+fn ord(n: u32) -> AllocationOrdinal {
+    n.to_string().parse().expect("a valid ordinal")
 }
 
 fn node() -> NodeId {
@@ -126,12 +129,13 @@ async fn install_workload(state: &AppState, id: &str) -> WorkloadId {
     job.id
 }
 
-/// Write a running row of `workload` under `alloc`, carrying `counter` as its LWW stamp and
-/// `terminal` as its claim.
+/// Write a row of `workload` under `alloc`, the `ordinal`-th allocation, carrying `counter` as
+/// its LWW stamp and `terminal` as its claim.
 async fn write_row(
     state: &AppState,
     workload: &WorkloadId,
     alloc: AllocationId,
+    ordinal: u32,
     counter: u64,
     row_state: AllocState,
     terminal: Option<TerminalCondition>,
@@ -152,7 +156,7 @@ async fn write_row(
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: overdrive_core::id::AllocationOrdinal::first(),
+        ordinal: ord(ordinal),
     };
     state.obs.write_alloc_lifecycle(row, TransitionSource::Reconciler).await.expect("obs write");
 }
@@ -171,7 +175,6 @@ async fn listed_alloc_ids(state: &AppState, workload: &str) -> Vec<String> {
 /// A workload whose three opaque ids sort in the reverse of their creation order lists all three
 /// rows, oldest first, and lists nothing of a neighbouring workload whose ids sit between them.
 #[tokio::test]
-#[should_panic(expected = "every allocation of the workload must be listed")]
 async fn opaque_allocation_ids_are_listed_in_creation_order() {
     let tmp = TempDir::new().expect("tmpdir");
     let state = app_state(&tmp);
@@ -180,13 +183,14 @@ async fn opaque_allocation_ids_are_listed_in_creation_order() {
 
     // Creation order: oldest `f`, then `8`, then newest `1`; id order is the reverse.
     let (oldest, middle, newest) = (opaque('f'), opaque('8'), opaque('1'));
-    write_row(&state, &workload, oldest.clone(), 2, AllocState::Failed, None).await;
-    write_row(&state, &workload, middle.clone(), 3, AllocState::Failed, None).await;
-    write_row(&state, &workload, newest.clone(), 4, AllocState::Running, None).await;
+    // The stamps run against creation order too, so only the ordinal can order the rows.
+    write_row(&state, &workload, oldest.clone(), 1, 4, AllocState::Failed, None).await;
+    write_row(&state, &workload, middle.clone(), 2, 3, AllocState::Failed, None).await;
+    write_row(&state, &workload, newest.clone(), 3, 2, AllocState::Running, None).await;
     // The neighbour's ids interleave with the workload's: one above the oldest's text, one below
     // the newest's.
-    write_row(&state, &neighbour, opaque('a'), 2, AllocState::Failed, None).await;
-    write_row(&state, &neighbour, opaque('5'), 3, AllocState::Running, None).await;
+    write_row(&state, &neighbour, opaque('a'), 1, 2, AllocState::Failed, None).await;
+    write_row(&state, &neighbour, opaque('5'), 2, 3, AllocState::Running, None).await;
 
     let listed = listed_alloc_ids(&state, WORKLOAD).await;
 
@@ -208,15 +212,14 @@ async fn opaque_allocation_ids_are_listed_in_creation_order() {
 /// Ten allocations in, the allocation created after the ninth carries the lexically smaller
 /// text: the listing follows creation order, not the order of the ids' text.
 #[tokio::test]
-#[should_panic(expected = "rows must list in creation order")]
 async fn rows_are_listed_in_creation_order_not_in_id_text_order() {
     let tmp = TempDir::new().expect("tmpdir");
     let state = app_state(&tmp);
     let workload = install_workload(&state, WORKLOAD).await;
     let ninth = AllocationId::new(&format!("alloc-{WORKLOAD}-9")).expect("id");
     let tenth = AllocationId::new(&format!("alloc-{WORKLOAD}-10")).expect("id");
-    write_row(&state, &workload, ninth.clone(), 2, AllocState::Failed, None).await;
-    write_row(&state, &workload, tenth.clone(), 3, AllocState::Running, None).await;
+    write_row(&state, &workload, ninth.clone(), 1, 3, AllocState::Failed, None).await;
+    write_row(&state, &workload, tenth.clone(), 2, 2, AllocState::Running, None).await;
 
     let listed = listed_alloc_ids(&state, WORKLOAD).await;
 
@@ -230,7 +233,6 @@ async fn rows_are_listed_in_creation_order_not_in_id_text_order() {
 /// An older allocation gave up by attempt budget; a newer one was then placed and itself gave
 /// up as an early exit. The budget the operator reads is the newest allocation's claim.
 #[tokio::test]
-#[should_panic(expected = "the restart budget must come from the newest allocation")]
 async fn the_newest_allocations_give_up_decides_the_restart_budget() {
     let tmp = TempDir::new().expect("tmpdir");
     let state = app_state(&tmp);
@@ -242,7 +244,8 @@ async fn the_newest_allocations_give_up_decides_the_restart_budget() {
         &state,
         &workload,
         older,
-        2,
+        1,
+        3,
         AllocState::Failed,
         Some(TerminalCondition::BackoffExhausted { attempts: 3 }),
     )
@@ -251,7 +254,8 @@ async fn the_newest_allocations_give_up_decides_the_restart_budget() {
         &state,
         &workload,
         newer,
-        3,
+        2,
+        2,
         AllocState::Failed,
         Some(TerminalCondition::ServiceFailed {
             reason: ServiceFailureReason::EarlyExit { exit_code: Some(1) },
