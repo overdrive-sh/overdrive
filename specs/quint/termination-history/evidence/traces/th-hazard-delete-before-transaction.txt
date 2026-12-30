@@ -1,0 +1,44 @@
+# th-hazard-delete-before-transaction: counterexample, 6 state(s) (from the TLC trace)
+
+State 1
+  crashes = 0
+  held = FALSE
+  ended = {}
+  phase = "Declared"
+  seen = << >>
+  cells = << >>
+  inc = 1
+  recs = {}
+  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
+  hiIssued = 0
+  dupRec = FALSE
+  stuck = {}
+  floor = 0
+  alloc = {}
+  pend = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  intent = "Run"
+  booted = FALSE
+  cleanReq = {}
+  rows = << >>
+  down = FALSE
+  refSeq = 0
+
+State 2 [Evaluate]
+  seen = <<1>>
+  alloc = {1}
+  rows = <<"Pending">>
+
+State 3 [SetIntent]
+  intent = "Stopped"
+
+State 4 [Launch]
+  ended = {1}
+  recs = {[ord |-> 1, inc |-> 1]}
+  rows = <<"Failed">>
+
+State 5 [DeleteBegin]
+  phase = "Deleting"
+
+State 6 [step]
+  recs = {}

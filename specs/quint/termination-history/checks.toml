@@ -1,10 +1,12 @@
-# Checks for specs/quint/termination-history/ (feature `restart-history-across-replacement`), PROPOSED design D1-D4, D6, D8-D11.
+# Checks for specs/quint/termination-history/ (feature `restart-history-across-replacement`), ACCEPTED design D1-D4, D6, D8, D10, D11.
 # Decisions: D1 ADR-0427 (record in the row's own mutation), D2 ADR-0428 (count from ordinals), D3 ADR-0430 (newest-N, bounded),
-# D4 ADR-0431 (completion deletes the history), D6 ADR-0436 (placement refusals), D8 ADR-0433 (outstanding launch ended before a
-# successor), D9 ADR-0434 (late write over a retired row is a no-op), D10 ADR-0435 (visibility is a function of the record set and
-# the head's incarnation identity), D11 ADR-0437 (the incarnation identity). One hazard per decision (D1, D2, D3, D4, D6, D8, D9,
-# D10, D11); D5 and D7 have no protocol rule. th_conf_main hosts the named runs of the writer's own actions, th_ret_conf_main those
-# of the retirement actions (D9), th_main and th_gossip the exhaustive Safety (th_gossip folds the replica and its refusals in).
+# D4 ADR-0431 (the head transaction advances the incarnation, then the history is reclaimed; boot reclaims), D6 ADR-0436 (the
+# placement-refusal tally cell), D8 ADR-0433 (outstanding launch ended before a successor; its re-emission paced), D10 ADR-0435
+# (visibility is a function of the record set and the head's incarnation identity), D11 ADR-0437 (the incarnation identity).
+# One hazard per decision (D1, D2, D3, D4, D6, D8 outstanding launch, D8 pacing, D10, D11); D5 and D7 have no protocol rule; D9
+# (the write basis) moved to terminal-alloc-retirement and the replica model is deferred (GH #337). th_conf_main hosts the 13 named
+# runs the base conformance driver pins; th_main is the exhaustive Safety; th_live the three liveness checks. Ceiling (user,
+# 2026-12-30): 120 s per check, 1,000,000 distinct states per main, 12 minutes in series.
 
 [[check]]
 name = "th-safety"
@@ -14,27 +16,7 @@ invariant = "Safety"
 backend = "tlc"
 expect = "holds"
 ci = true
-timeout_secs = 900
-
-[[check]]
-name = "th-gossip-safety"
-spec = "termination_history.qnt"
-main = "th_gossip"
-invariant = "Safety"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 900
-
-[[check]]
-name = "th-ret-safety"
-spec = "termination_history.qnt"
-main = "th_ret_main"
-invariant = "Safety"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-live-delete-completes"
@@ -44,7 +26,7 @@ temporal = "L_DELETE_COMPLETES"
 backend = "tlc"
 expect = "holds"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-live-pending-ended"
@@ -54,7 +36,17 @@ temporal = "L_PENDING_ENDED"
 backend = "tlc"
 expect = "holds"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
+
+[[check]]
+name = "th-live-stale-reclaimed"
+spec = "termination_history.qnt"
+main = "th_live"
+temporal = "L_STALE_RECLAIMED"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 120
 
 [[check]]
 name = "th-hazard-record-in-separate-step"
@@ -64,7 +56,7 @@ invariant = "RecordIffEnded"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-hazard-mint-skips"
@@ -74,7 +66,7 @@ invariant = "DenseOrdinals"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-hazard-no-eviction"
@@ -84,17 +76,17 @@ invariant = "Bounded"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
-name = "th-hazard-completion-leaves-history"
+name = "th-hazard-delete-before-transaction"
 spec = "hazard/termination_history_hazards.qnt"
-main = "th_bugCompletionLeavesHistory"
-invariant = "IncarnationScoped"
+main = "th_bugDeleteBeforeTransaction"
+invariant = "ExactCount"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-hazard-refusal-counted-as-termination"
@@ -104,7 +96,7 @@ invariant = "RefusalsOutsideTerminations"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-hazard-mint-over-pending"
@@ -114,37 +106,37 @@ invariant = "LowerAllocationsEnded"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
-name = "th-hazard-late-write-creates"
+name = "th-hazard-backoff-never-elapses"
 spec = "hazard/termination_history_hazards.qnt"
-main = "th_bugLateWriteCreates"
-invariant = "IncarnationScoped"
+main = "th_bugBackoffNeverElapses"
+temporal = "L_PENDING_ENDED"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-hazard-visible-from-physical"
 spec = "hazard/termination_history_hazards.qnt"
 main = "th_bugVisibleFromPhysical"
-invariant = "ReplicaVisibleEqualsWriter"
+invariant = "IncarnationScoped"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-hazard-visible-by-ordinal"
 spec = "hazard/termination_history_hazards.qnt"
 main = "th_bugVisibleByOrdinal"
-invariant = "ReplicaNeverShowsOtherIncarnation"
+invariant = "ExactRefusals"
 backend = "tlc"
 expect = "violation"
 ci = true
-timeout_secs = 900
+timeout_secs = 120
 
 [[check]]
 name = "th-run-crash-loop-beyond-window-keeps-count"
@@ -246,37 +238,19 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "th-run-redelivery-after-eviction-and-redeploy-invisible"
+name = "th-run-crash-between-completion-transaction-and-reclaim"
 spec = "termination_history.qnt"
 main = "th_conf_main"
-run = "RedeliveryAfterEvictionAndRedeployInvisible"
+run = "CrashBetweenCompletionTransactionAndReclaim"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
 [[check]]
-name = "th-run-count-survives-row-retirement-while-deleting"
-spec = "termination_history.qnt"
-main = "th_ret_conf_main"
-run = "CountSurvivesRowRetirementWhileDeleting"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "th-run-late-write-after-retirement-is-no-op"
-spec = "termination_history.qnt"
-main = "th_ret_conf_main"
-run = "LateWriteAfterRetirementIsNoOp"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "th-run-refusal-only-incarnation-redelivered-invisible"
+name = "th-run-persistent-cleanup-failure-paced"
 spec = "termination_history.qnt"
 main = "th_conf_main"
-run = "RefusalOnlyIncarnationRedeliveredInvisible"
+run = "PersistentCleanupFailurePaced"
 backend = "evaluator"
 expect = "holds"
 ci = true

@@ -5,20 +5,22 @@ State 1
   rows = << >>
   down = FALSE
   intent = "Run"
+  held = FALSE
+  booted = FALSE
   seen = << >>
-  endReq = {}
   inc = 1
   recs = {}
   hiIssued = 0
+  refSeq = 0
   crashes = 0
-  rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
-  rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
   pend = {}
-  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
   ended = {}
   phase = "Declared"
   conf_step = [init |-> [tag |-> "UNIT"]]
+  cells = << >>
   dupRec = FALSE
+  cleanReq = {}
   stuck = {}
   floor = 0
 

@@ -7,20 +7,22 @@ State 1
   floor = 0
   alloc = {}
   intent = "Run"
-  endReq = {}
+  cleanReq = {}
+  booted = FALSE
   inc = 1
+  refSeq = 0
   rows = << >>
   down = FALSE
   crashes = 0
+  held = FALSE
   hiIssued = 0
   seen = << >>
   recs = {}
   dupRec = FALSE
-  rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
   ended = {}
   phase = "Declared"
-  rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
-  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+  cells = << >>
+  gh = [rtally |-> 0, lastRef |-> 0, cfirst |-> << >>]
 
 State 2 [Evaluate]
   pend = {1}
