@@ -421,6 +421,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-30T17:37:39Z"
+    },
+    {
+      "sid": "10-03",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: accounting step; no behaviour under test",
+      "t": "2026-12-30T17:39:00Z"
+    },
+    {
+      "sid": "10-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-30T18:03:42Z"
+    },
+    {
+      "sid": "10-03",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-30T18:03:49Z"
     }
   ]
 }

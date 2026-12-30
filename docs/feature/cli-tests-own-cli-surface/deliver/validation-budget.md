@@ -79,3 +79,18 @@ Compile-checked only: `UpgradeClient::open` is built the way the CLI's `open_tun
 | nextest run time (O-wall) | 570.43 s, 138 tests (Metal run `b9c0f5942eb4a29f55e1658b`) |
 
 The moved tunnel tests ran in the CLI lane before, so total workspace work is unchanged; the conformance lane carries them now.
+
+## Final O-wall at close-out (step 10-03)
+
+| Field | Value |
+|---|---|
+| Command | `cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests --no-fail-fast` |
+| Commit | `9d708e12bf887c9fd85b3df5f6a6c40e63008036` (only `.serena/project.yml` and the DES log dirty) |
+| Host | native x86_64/KVM, guest kernel 7.0.0-48-generic |
+| Tests | 138 run, 137 passed (30 slow), 1 failed, 0 skipped, 26 binaries (Metal run `442d30950538bec131909e94`) |
+| nextest run time (O-wall) | 604.713 s |
+| Failure | `vm_reclamation restart_orphan_terminal_row_is_byte_unchanged_after_reclamation`, not on the known-flake list. The row captured before reclamation predated the natural exit's terminal write. Passed alone in 18.16 s (run `ae320a459603175a72b6c527`). Surfaced in `close-out-accounting.md` |
+
+Growth against the references: +60.6 s over the 544.072 s before slice 01 (+34.3 s over the 570.43 s after slice 09), for 138 tests against 43 before and 138 after slice 09. The test count equals the slice 09 count, so slice 10 added no conformance test; part of the difference from 570.43 s is the failing test's 58.8 s guest attempt and the load-dependent spread seen between full runs. Nothing else to flag; the final figure is one measurement of a loaded host, not a controlled benchmark.
+
+The `nextest list` calls for the accounting check ran as `--exclusive` runs, because the ordinary-run grammar does not accept `nextest list`; each held the maintenance barrier for a compile and a listing and ran no test.
