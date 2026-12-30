@@ -234,7 +234,6 @@ proptest! {
     /// Pending-RED until the issue rule reads ordinals: today the
     /// ordinal is derived from the id's text, which an opaque id does not carry.
     #[test]
-    #[should_panic(expected = "the issued ordinal must be max(floor, 1 + greatest in-scope ordinal)")]
     fn the_issued_ordinal_is_one_above_the_greatest_held_ordinal_or_the_floor(
         ordinals in ordinal_sets(),
         raw_floor in 0u32..80,
@@ -264,7 +263,6 @@ proptest! {
     /// Pending-RED until the issue rule reads the floor: today a
     /// workload with no rows is always numbered 1.
     #[test]
-    #[should_panic(expected = "the first ordinal of an empty scope must be max(floor, 1)")]
     fn the_first_ordinal_of_an_empty_scope_is_the_floor_or_one(raw_floor in 0u32..80) {
         let (desired, actual) =
             states(WorkloadKind::Service, Vec::new(), floor(raw_floor));

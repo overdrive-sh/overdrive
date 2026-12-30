@@ -1124,9 +1124,15 @@ impl WorkloadLifecycle {
             // Capacity is the only thing in the way: emit nothing. A leased
             // predecessor's row-neutral reclaim is appended by the wrapper.
             StartDecision::BlockedOnlyByCapacity => (Vec::new(), view.clone()),
-            StartDecision::Start(Launch::Restart(restart)) => {
-                Self::restart_outcome(job, desired, &allocs_vec, view, tick, &restart)
-            }
+            StartDecision::Start(Launch::Restart(restart)) => Self::restart_outcome(
+                job,
+                desired,
+                &allocs_vec,
+                view,
+                tick,
+                &restart,
+                actual.ordinal_floor,
+            ),
             StartDecision::Start(Launch::Fresh { .. }) => {
                 Self::fresh_outcome(job, desired, actual, &allocs_vec, view)
             }
@@ -1295,6 +1301,7 @@ impl WorkloadLifecycle {
         view: &WorkloadLifecycleView,
         tick: &TickContext,
         restart: &Restart<'_>,
+        ordinal_floor: AllocFloor,
     ) -> (Vec<Action>, WorkloadLifecycleView) {
         let Restart { failed, basis, attempts, replacement_pending: restart_pending } = *restart;
         let platform_reclaimed = basis.is_some_and(is_platform_reclaimed);
@@ -1317,9 +1324,7 @@ impl WorkloadLifecycle {
         let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
             return (Vec::new(), view.clone());
         };
-        let Some(ordinal) = bridge_ordinal(attempt) else {
-            return (Vec::new(), view.clone());
-        };
+        let ordinal = issued_ordinal(ordinal_floor, allocs_vec);
         let successor_alloc_id = mint_alloc_id(&job.id, attempt);
         let action =
             restart_allocation_action(job, desired, failed, successor_alloc_id.clone(), ordinal);
@@ -1399,9 +1404,7 @@ impl WorkloadLifecycle {
                 let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
                     return (Vec::new(), view.clone());
                 };
-                let Some(ordinal) = bridge_ordinal(attempt) else {
-                    return (Vec::new(), view.clone());
-                };
+                let ordinal = issued_ordinal(actual.ordinal_floor, allocs_vec);
                 let alloc_id = mint_alloc_id(&job.id, attempt);
                 let identity = SpiffeId::for_workload(&job.id);
                 // Per ADR-0031 §5 + Amendment 1 + ADR-0083 § D3
@@ -1477,11 +1480,21 @@ fn mint_alloc_id(workload_id: &WorkloadId, attempt: u32) -> AllocationId {
     AllocationId::new(&raw).expect("derived alloc id format is valid")
 }
 
-/// The ordinal a launch issues while allocation ids are still minted from an
-/// attempt suffix: the attempt number plus one, so ordinal order equals suffix
-/// order. `None` when the number leaves the ordinal range.
-fn bridge_ordinal(attempt: u32) -> Option<AllocationOrdinal> {
-    attempt.checked_add(1)?.to_string().parse().ok()
+/// The ordinal a launch issues: `max(floor, 1 + greatest in-scope ordinal)`,
+/// and `max(floor, 1)` when no in-scope allocation is held. `allocs` are the
+/// workload's in-scope rows, so a redeclared workload continues from its
+/// incarnation floor.
+fn issued_ordinal(floor: AllocFloor, allocs: &[&AllocStatusRow]) -> AllocationOrdinal {
+    let above_held = current_alloc(allocs).map_or_else(AllocationOrdinal::first, |newest| {
+        newest.ordinal.next().unwrap_or_else(|| {
+            unreachable!("hydration refuses a workload whose greatest ordinal is the last one")
+        })
+    });
+    // A zero floor owns every ordinal and is no ordinal itself.
+    floor
+        .to_string()
+        .parse::<AllocationOrdinal>()
+        .map_or(above_held, |floor_ordinal| floor_ordinal.max(above_held))
 }
 
 /// Select the checked successor attempt above every accepted allocation row

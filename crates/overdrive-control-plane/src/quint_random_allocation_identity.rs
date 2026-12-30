@@ -1383,9 +1383,6 @@ fn quint_raid_crash_loop_ordinals_ascend() -> impl QuintDriver {
     test = "CrashAfterViewWriteBeforeRowReissues",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "rows: spec {1: \"Ended\", 2: \"Pending\"}, production {1: \"Ended\", 3: \"Pending\"}"
-)]
 fn quint_raid_crash_after_view_write_before_row_reissues() -> impl QuintDriver {
     RaidDriver::new()
 }
@@ -1427,7 +1424,6 @@ fn quint_raid_redeclare_continues_above_floor() -> impl QuintDriver {
     spec = "../../specs/quint/random-allocation-identity/random_allocation_identity.qnt",
     main = "raid_conf_main"
 )]
-#[should_panic(expected = "random-allocation-identity state divergence: ")]
 fn quint_raid_randomized() -> impl QuintDriver {
     RaidDriver::new()
 }

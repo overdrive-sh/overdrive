@@ -545,7 +545,6 @@ fn an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal() {
 /// number has no ordinal and nothing is issued; once the ordinal is read from the held rows
 /// the id space is the only limit this test exercises.
 #[test]
-#[should_panic(expected = "exactly one allocation action")]
 fn allocator_issues_final_u32_identity_once_then_stops_without_wrap() {
     for driver in ComposedDriver::ALL {
         let workload = "vm-exhaustion";
