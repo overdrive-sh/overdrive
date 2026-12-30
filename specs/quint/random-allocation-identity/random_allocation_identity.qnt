@@ -10,7 +10,8 @@
  * TickNonce when it builds the TickContext (modelled as a `nondet` pool pick inside Evaluate, never an action
  * parameter), hydrates the held in-scope rows (ordinal, state) and the incarnation floor, `reconcile` decides, the
  * View is persisted (fsync) and THEN every action is dispatched (here: the one StartAllocation / RestartAllocation,
- * whose dispatch creates a `Pending` first row stamped with the action's ordinal and id). An Evaluate under Deleting with
+ * whose dispatch creates a `Pending` first row stamped with the action's ordinal and id). An Evaluate under Deleting with a Running row ends every Running row (StopAllocation, awaited in the
+ * tick) and runs no address stage; an Evaluate under Deleting with
  * every row terminal advances the teardown by ONE stage and awaits that stage's synchronous effect in the same tick:
  * plan_teardown emits ReleaseServiceFrontend (listener facts and F), then ReleaseServiceVip, then, once no stage
  * remains, CompleteWorkloadDeletion (head Deleted, floor raised to 1 + the highest in-scope ordinal). The fixture is a
@@ -97,6 +98,8 @@ module random_allocation_identity {
   pure def nonTerminal(rs: int -> str): int = rs.keys().filter(k => not(terminal(rs.get(k)))).size()
   // a launch is parked inside the issuing evaluation's dispatch (a Pending row): the target is still held by the scheduler
   pure def parked(rs: int -> str): bool = rs.keys().exists(k => rs.get(k) == "Pending")
+  // plan_teardown's EndingAllocations stage: every Running row gets StopAllocation{Stopped{SystemGc}}, dispatched and awaited in the tick
+  pure def endRunning(rs: int -> str): int -> str = rs.keys().mapBy(k => if (rs.get(k) == "Running") "Terminated" else rs.get(k))
 
   action init = all {
     phase' = "Declared", floor' = 0, rows' = Map(), stages' = 0, viewCount' = 0, rowId' = Map(), pool' = TOKS, kept' = 0,
@@ -145,7 +148,10 @@ module random_allocation_identity {
       } else all {
         crash == "none",
         pool' = pool, kept' = kept, down' = down, viewCount' = viewCount, issued' = issued, dupIssue' = dupIssue,
-        mintOk' = mintOk, rows' = rows, rowId' = rowId, dupOrd' = dupOrd,
+        mintOk' = mintOk, rowId' = rowId, dupOrd' = dupOrd,
+        // Deleting with a Running row: the allocation stage ends every Running row in this tick (no address stage runs, `stages` unchanged);
+        // every other non-issuing Evaluate (Declared with a Running or no-restart current, Deleting with all rows terminal, Deleted) leaves rows as they are
+        rows' = if (phase == "Deleting") endRunning(rows) else rows,
       },
     }
   }

@@ -54,7 +54,7 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
   `LaunchLostWithControlPlane`); `Redeclare` (`submit_workload` on a `Deleted` head; unreachable while parked because
   `Deleted` needs every row terminal). `DeleteBegin` is enabled only on a `Declared` head, so it cannot occur twice; a
   second `delete_workload` over a `Deleting` or `Deleted` head changes nothing the model projects.
-- The three-stage teardown evaluations and the non-issuing evaluations are atomic: they have no park, so no environment
+- The teardown evaluations and the non-issuing evaluations are atomic: they have no park, so no environment
   action lands inside them. The only yield inside a held evaluation is the launch park.
 - **Deletion takes one evaluation per teardown stage, and each stage's effect is synchronous within its tick.** Under a
   `Deleting` head, `plan_teardown` (`workload_lifecycle.rs:2362-2422`) decides from the facts hydrated that tick. With
@@ -73,9 +73,12 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
   No stage completes asynchronously in the fixture: each effect is dispatched and awaited inside the `run_convergence_tick`
   that emitted it, and the next tick re-hydrates it. The model is one `stages` counter: `DeleteBegin` sets it to
   `TEARDOWN = 2`; an `Evaluate` under `Deleting` with every row terminal decrements it while it is above zero and completes
-  (head `Deleted`, floor raised) when it is zero. An `Evaluate` under `Deleting` with a non-terminal row changes nothing
-  (the allocation stage is still remaining and only emits `StopAllocation`; a `Running` row ends through `Exit`; a `Pending`
-  row means the target is held, so no `Evaluate` runs until `Launch` or `Boot` ends it).
+  (head `Deleted`, floor raised) when it is zero. An `Evaluate` under `Deleting` with a `Running` row ends every `Running`
+  row in the same evaluation and decrements nothing: the allocation stage is remaining, so `plan_teardown` returns only
+  `StopAllocation { terminal: Stopped { by: SystemGc } }` per `Running` row (`workload_lifecycle.rs:2389-2399`, routed from
+  `reconcile_inner` `:1019-1023`), dispatched and awaited in the tick; the address reads stay unread while a row is live
+  (`:686`), so no address stage can run on that tick. A `Pending` row means the target is held, so no `Evaluate` runs
+  until `Launch` or `Boot` ends it.
   Pacing does not delay a stage in the fixture: the two release actions carry distinct correlation keys, each is first
   emitted at its stage, and the driver advances the clock past the backoff before every tick. The model abstracts the
   volume stage as absent (no `[vm.volume]`). A non-issuing `Evaluate` still needs a free pool token (the nondet draw is
@@ -90,6 +93,32 @@ floor. `viewCount` is the number of persisted `restart_counts` keys.
   predicate equals production's under the fixture's conditions"): the restart budget and backoff, an operator stop, a
   Job's natural exit and placement failure issue nothing in production where the model issues. The model checks
   identity and order per issue, not the budget.
+
+## Evaluate audit: (phase x row state) to production path to spec branch
+
+Fixture: Service, one listener, F and VIP, no volume, restart budget not exhausted, clock past backoff, `Exit` is a crash
+exit, no operator stop, no generation bump, placement succeeds. `workload_lifecycle.rs` unless named. "current" is the
+highest in-scope ordinal (`current_alloc`, `:1535`); in-scope rows are those at or above the head's floor
+(`hydrate_workload_lifecycle_actual`).
+
+| Phase | In-scope rows | Production path | Spec branch |
+|---|---|---|---|
+| Declared | none | `start_rules` `:1792-1836` -> `Launch::Fresh{None}` -> `fresh_outcome` `:1369`: StartAllocation, ordinal `issued_ordinal` `:1501` = max(floor, 1) | `act`, `wants` (cur < 0) |
+| Declared | current Pending | held target: the issuing evaluation's dispatch is parked (`convergence_scheduler.rs` `active_targets`); no second evaluation | `not(parked(rows))` disables Evaluate |
+| Declared | a Running row (current) | `start_rules` finds an active Running row (`:1810-1815`) -> `Withheld::Running`, `withheld_outcome` `:1148`: no action (replacement not pending: no generation bump) | not `act` (`wants` false), rows unchanged |
+| Declared | current Failed / Terminated (not intentionally stopped; includes a `Boot`-closed abandoned launch) | `Launch::Restart` `:1835`; `restart_outcome` `:1300`: backoff elapsed (fixture), `issued_ordinal` = max(floor, 1 + greatest): RestartAllocation | `act`, `nxt = max(floor, top + 1)` |
+| Declared | older rows terminal below a terminal current | same as the previous row: only the greatest ordinal decides (`current_alloc`) | `pickCurrent`, `wants` |
+| Declared | Failed / Terminated current, restart budget spent | `Withheld::BudgetSpent` -> FinalizeFailed: no successor | not modelled: excluded by the fixture (README, assumptions); the model's issue predicate is a superset |
+| Deleting | a Running row (any other rows terminal; no Pending, which would hold the target) | `reconcile_inner` `:1019-1023` (`desired.deletion` is Some) -> `plan_teardown` `:2374`: EndingAllocations remains (`stage_satisfied` `:2291`), emits `StopAllocation{Stopped{SystemGc}}` per Running row `:2389-2399`; dispatched and awaited in the tick | not `act`: `rows' = endRunning(rows)` (coarse class Ended), `stages` unchanged (`tearing` needs every row terminal) |
+| Deleting | Pending row | held target (parked launch); `Launch` ends it Terminated by lane supersession, or `Boot` ends it | Evaluate disabled by `parked`; `Launch` under Deleting -> Terminated |
+| Deleting | every row terminal, `stages > 0` | `plan_teardown`: purge landed, F held then VIP held: `ReleaseServiceFrontend` (`:2409-2414`) then `ReleaseServiceVip` (`:2417-2423`), each awaited in the tick | `tearing`, `stages' = stages - 1` |
+| Deleting | every row terminal, `stages == 0` | `remaining_stages` empty: `CompleteWorkloadDeletion` (`:2383-2387`), `complete_workload_deletion::dispatch` moves the head to Deleted and raises the floor above every row (`action_shim/complete_workload_deletion.rs:76-84`) | `completes`: phase Deleted, floor = max(floor, top + 1) when a row is in scope |
+| Deleted | none in scope (the floor was raised above every row) | the completion deletes the workload body (`complete_workload_deletion.rs:100`), so `desired.job` is None: the Absent branch `:1069-1110` stops in-scope Running rows, there are none: no action | not `act` (phase is not Declared), rows unchanged; `tearing` false |
+| Declared (after `Redeclare`) | none in scope; held rows below the floor | head back to Declared, floor carried; `in_scope_alloc_rows` drops rows below the floor; `Launch::Fresh{None}` with `issued_ordinal` = max(floor, 1) | `Redeclare` keeps `floor`; `ins` filters; `nxt = max(floor, top + 1)` |
+| any | the process is down | `Boot` precedes any evaluation; `close_lost_launches` ends every Pending row Terminated | `not(down)`; `Boot` |
+
+Cases the spec does not distinguish (identical to the listed ones for what is projected): Deleting with a Draining row
+and a Declared head with a Draining current are not reachable in the fixture (no driver drain).
 
 ## Invariants (named after the decision they defend)
 
