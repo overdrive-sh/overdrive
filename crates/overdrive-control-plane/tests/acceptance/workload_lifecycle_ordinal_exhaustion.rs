@@ -164,9 +164,6 @@ async fn write_row(obs: &SimObservationStore, workload: &WorkloadId, ordinal: &s
 /// A stored allocation whose ordinal is the last one leaves no successor to number, so
 /// hydration refuses the workload; one ordinal below the ceiling it still hydrates.
 #[tokio::test]
-#[should_panic(
-    expected = "must refuse a workload whose greatest stored allocation ordinal is u32::MAX"
-)]
 async fn hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ordinal() {
     let tmp = TempDir::new().expect("tmpdir");
     let intent_path = tmp.path().join("intent.redb");
@@ -197,7 +194,6 @@ async fn hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ord
 }
 
 #[tokio::test]
-#[should_panic(expected = "must refuse a workload whose incarnation floor is u32::MAX")]
 async fn hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal() {
     let tmp = TempDir::new().expect("tmpdir");
     let intent_path = tmp.path().join("intent.redb");

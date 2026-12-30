@@ -899,6 +899,9 @@ async fn hydrate_workload_lifecycle_actual(
     let allocations: BTreeMap<AllocationId, AllocStatusRow> =
         in_scope.into_iter().map(|row| (row.alloc_id.clone(), row.clone())).collect();
     let current_attempt = current_alloc(&allocations.values().collect::<Vec<_>>());
+    if ordinal_space_exhausted(ordinal_floor, current_attempt) {
+        return Err(HydrateError::OrdinalExhausted { workload_id: workload_id.clone() });
+    }
     let current_startup_probe = if let Some(row) = current_attempt
         .filter(|row| matches!(row.state, AllocState::Failed | AllocState::Terminated))
     {
@@ -1480,7 +1483,18 @@ fn mint_alloc_id(workload_id: &WorkloadId, attempt: u32) -> AllocationId {
     AllocationId::new(&raw).expect("derived alloc id format is valid")
 }
 
-/// The ordinal a launch issues: `max(floor, 1 + greatest in-scope ordinal)`,
+/// Whether the workload has no ordinal left to issue: its incarnation floor or
+/// its greatest in-scope allocation ordinal is the last ordinal. Reads each
+/// bound directly rather than through the saturating floor raise.
+fn ordinal_space_exhausted(floor: AllocFloor, newest: Option<&AllocStatusRow>) -> bool {
+    let floor_is_last = floor
+        .to_string()
+        .parse::<AllocationOrdinal>()
+        .is_ok_and(|floor_ordinal| floor_ordinal.next().is_none());
+    floor_is_last || newest.is_some_and(|row| row.ordinal.next().is_none())
+}
+
+/// The ordinal a launch issues:`max(floor, 1 + greatest in-scope ordinal)`,
 /// and `max(floor, 1)` when no in-scope allocation is held. `allocs` are the
 /// workload's in-scope rows, so a redeclared workload continues from its
 /// incarnation floor.
