@@ -28,8 +28,8 @@ use std::time::Duration;
 use overdrive_control_plane::tunnel::wire::TunnelEnd;
 use overdrive_system_conformance::guest_lane::GuestLane;
 use overdrive_system_conformance::tunnel_client::{
-    END_BOUND, Ending, IO_BOUND, TUNNEL_PORT, conn_lines, deploy_peer, established_with_port,
-    listening_sockets, wait_established_equals, within,
+    END_BOUND, Ending, IO_BOUND, TUNNEL_PORT, conn_lines, connection_established, deploy_peer,
+    listening_sockets, wait_connection_gone, within,
 };
 use overdrive_testing::guest_app::tunnel_peer;
 use overdrive_testing::overdrive_test;
@@ -300,13 +300,12 @@ async fn two_concurrent_sessions_to_one_service_do_not_interfere() {
 
 /// Disconnect (design boundary scenario 5): the operator side vanishes mid-session. The server
 /// ends the session with no `END`, releases its connection and the guest's flow: the guest sees
-/// its connection end, no established connection to the server remains beyond those present
-/// before, and a new tunnel afterwards is a fresh working session (never a resume).
+/// its connection end, the session's own connection to the server is gone, and a new tunnel afterwards is a fresh working session (never a resume).
 /// Quint run: `client_vanishes_mid_dial` (the mid-session shape; a vanish inside the dial's 3 s
 /// pairing window is not drivable through the production entry points and is covered by the
 /// seeded simulation).
 /// Tier 3; placement guest `cgroup-default`. Contract shape: bounded-change (the
-/// established-connection universe returns to its prior value).
+/// session's connection to the server is released).
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_vanished_operator_releases_the_session_and_a_new_tunnel_starts_fresh() {
@@ -314,21 +313,21 @@ async fn a_vanished_operator_releases_the_session_and_a_new_tunnel_starts_fresh(
     let client = lane.upgrade_client();
     let alloc = deploy_peer(&lane, "tunnel-vanish").await;
     let port = client.serve_port();
-    let established_before = established_with_port(port);
 
     let mut session = client.connect("tunnel-vanish", TUNNEL_PORT, None).await;
     session.send_data(&tunnel_peer::request("tunnel-vanish")).await.expect("send the request");
     let _ = session.read_exactly(tunnel_peer::response("tunnel-vanish").len()).await;
-    assert_ne!(
-        established_with_port(port),
-        established_before,
+    let session_port = session.local_port();
+    assert!(
+        connection_established(session_port, port),
         "precondition: the open session holds a connection to the server"
     );
     drop(session);
 
-    let still_open =
-        wait_established_equals(port, &established_before, Duration::from_secs(10)).await;
-    assert_eq!(still_open, established_before, "the vanished operator's connection is gone");
+    assert!(
+        wait_connection_gone(session_port, port, Duration::from_secs(10)).await,
+        "the vanished operator's connection is gone"
+    );
     lane.wait_console(&alloc, Duration::from_secs(10), |c| c.contains("cmd=echo"))
         .await
         .unwrap_or_else(|c| panic!("the guest saw its connection end:\n{c}"));

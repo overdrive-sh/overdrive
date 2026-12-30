@@ -70,3 +70,12 @@ Resolved: holds. `scripted_control_plane.rs` answers `101` with `Connection: Upg
 ## V5: a reqwest `http1_only` client takes `resp.upgrade()` from conformance (step 09-01)
 
 Compile-checked only: `UpgradeClient::open` is built the way the CLI's `open_tunnel` is (`http1_only`, pinned CA, client identity, `resp.upgrade()`), and `cargo check -p overdrive-system-conformance --all-targets --features integration-tests` is green (`b9504a123e5fd7471662ed77`). It is first exercised against a server by the conformance tunnel files in step 09-02.
+
+## O-wall after slice 09 (operator tunnel tests moved to conformance)
+
+| Field | Value |
+|---|---|
+| Command | `cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests` |
+| nextest run time (O-wall) | 570.43 s, 138 tests (Metal run `b9c0f5942eb4a29f55e1658b`) |
+
+The moved tunnel tests ran in the CLI lane before, so total workspace work is unchanged; the conformance lane carries them now.

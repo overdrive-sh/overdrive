@@ -25,6 +25,7 @@ use overdrive_control_plane::tunnel::TunnelRefusal;
 use overdrive_control_plane::tunnel::wire::{TunnelEnd, TunnelFrame};
 use overdrive_core::id::WorkloadId;
 use overdrive_core::net::ListenPort;
+use overdrive_core::traits::observation_store::AllocState;
 use overdrive_testing::placement;
 
 use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa, UpgradeScript};
@@ -163,7 +164,8 @@ fn the_abnormal_endings_have_pairwise_distinct_texts() {
 const BOUND: Duration = Duration::from_secs(30);
 
 /// C1, US-OTT-1, US-OTT-4: a refusal the control plane answers before `101` (an
-/// unknown service, a non-VM workload) ends the verb as `CliError::Tunnel`
+/// unknown service, a non-VM workload, an undeclared port, no running instance, an
+/// allocation that is not running, a guest that refuses) ends the verb as `CliError::Tunnel`
 /// carrying the status and the typed body, prints the server's message verbatim
 /// as its text, and writes nothing to stdout, so a pipe reading it sees no byte.
 /// The server's own refusals are asserted in `overdrive-control-plane`
@@ -181,6 +183,15 @@ async fn a_scripted_tunnel_refusal_prints_nothing_to_stdout() {
             resource: "herdr-bxo: no such workload; declared workloads: herdr-box".to_owned(),
         }),
         to_response(ControlPlaneError::Tunnel(TunnelRefusal::NotVmService)),
+        to_response(ControlPlaneError::Tunnel(TunnelRefusal::PortNotDeclared {
+            declared: vec![ListenPort::new(2222).expect("non-zero port")],
+        })),
+        to_response(ControlPlaneError::Tunnel(TunnelRefusal::NoRunningInstance {
+            workload: WorkloadId::new("herdr-bxo").expect("valid id"),
+            observed: vec![AllocState::Terminated],
+        })),
+        to_response(ControlPlaneError::Tunnel(TunnelRefusal::AllocNotRunning)),
+        to_response(ControlPlaneError::Tunnel(TunnelRefusal::GuestRefused)),
     ];
     for (status, body) in cases {
         let status = status.as_u16();

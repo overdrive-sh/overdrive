@@ -359,16 +359,7 @@ impl GuestLane {
     /// outbound hold flow.
     pub async fn deploy_hold_service(&self, id: &str, args: &[&str]) -> String {
         const ADMISSION_PORT: u16 = 8080;
-        let args_toml = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
-        let body = format!(
-            "[service]\nid = \"{id}\"\nreplicas = 1\n\n[vm]\ncommand = \"{GUEST_PEER_GUEST_PATH}\"\n\
-             args = [{args_toml}]\nkernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\n\
-             cpu = \"500m\"\nmemory = \"{LANE_VM_MEMORY}\"\n\n[[listener]]\n\
-             port = {ADMISSION_PORT}\nprotocol = \"tcp\"\n",
-            self.kit.kernel_path.display(),
-            self.image.rootfs.display(),
-        );
-        self.deploy_service_toml(id, args, &body).await
+        self.deploy_service(id, &[ADMISSION_PORT], args).await
     }
 
     /// Deploys the V6 peer Service with `population` listeners and its TCP and HTTP readiness

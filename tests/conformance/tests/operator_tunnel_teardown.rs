@@ -29,8 +29,8 @@ use overdrive_control_plane::api::AllocStateWire;
 use overdrive_control_plane::tunnel::wire::TunnelEnd;
 use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, hypervisor_of};
 use overdrive_system_conformance::tunnel_client::{
-    END_BOUND, Ending, TUNNEL_PORT, deploy_peer, established_with_port, listening_sockets,
-    wait_established_equals, wait_listening, within,
+    END_BOUND, Ending, TUNNEL_PORT, deploy_peer, listening_sockets, wait_connection_gone,
+    wait_listening, within,
 };
 use overdrive_testing::guest_app::tunnel_peer;
 use overdrive_testing::overdrive_test;
@@ -43,8 +43,8 @@ const STOP_NOT_ENDED: &str = "a Service stop did not end the open tunnel with Al
 
 /// US-OTT-3 AC 1 (K3, D7): a Service stop ends an open mid-transfer tunnel within the bound with
 /// the single cause `AllocationEnded`. Bytes delivered before the end are an exact prefix of the
-/// guest's stream. After the end the universe is back to baseline: no new listener, no
-/// established connection to the server beyond the baseline, no VMM.
+/// guest's stream. After the end the universe is back to baseline: no new listener, the
+/// session's connection to the server is gone, no VMM.
 /// Quint run: `service_stop_mid_transfer`. Tier 3; placement guest `cgroup-default`. Contract
 /// shape: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
@@ -56,9 +56,9 @@ async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_caus
     let alloc = deploy_peer(&lane, "tunnel-stop").await;
     let port = client.serve_port();
     let listening_before = listening_sockets();
-    let established_before = established_with_port(port);
 
     let mut session = client.connect("tunnel-stop", TUNNEL_PORT, None).await;
+    let session_port = session.local_port();
     session.send_data(&tunnel_peer::bulk(STREAM_BYTES)).await.expect("send the command");
     let first = session.read_exactly(1024 * 1024).await;
     assert_eq!(first, tunnel_peer::guest_stream("tunnel-stop", first.len()), "bytes flow");
@@ -86,10 +86,9 @@ async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_caus
 
     assert!(hypervisor_of(&alloc).is_none(), "no VMM remains");
     assert_eq!(listening_sockets(), listening_before, "no listener was left behind");
-    assert_eq!(
-        wait_established_equals(port, &established_before, Duration::from_secs(10)).await,
-        established_before,
-        "no connection to the server was left behind"
+    assert!(
+        wait_connection_gone(session_port, port, Duration::from_secs(10)).await,
+        "the session's connection to the server was left behind"
     );
     lane.shutdown().await;
 }
@@ -214,8 +213,8 @@ async fn a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause() {
 }
 
 /// US-OTT-3 AC 3: after an ending, nothing is left and a new tunnel works after `workload
-/// restart` and the new instance running. Compares the universes (listening sockets, established
-/// connections to the server) before the first session and after the ending, then opens a new
+/// restart` and the new instance running. Compares the listening sockets before the first session and
+/// after the ending, checks the session's own connection to the server is gone, then opens a new
 /// session against the replacement instance.
 /// Tier 3; placement guest `cgroup-default`. Contract shape: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
@@ -226,18 +225,18 @@ async fn nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart() 
     let alloc = deploy_peer(&lane, "tunnel-again").await;
     let port = client.serve_port();
     let listening_before = listening_sockets();
-    let established_before = established_with_port(port);
 
     let mut session = client.connect("tunnel-again", TUNNEL_PORT, None).await;
+    let session_port = session.local_port();
     session.send_data(&tunnel_peer::request("tunnel-again")).await.expect("send the request");
     let _ = session.read_exactly(tunnel_peer::response("tunnel-again").len()).await;
     lane.stop("tunnel-again").await;
     let (_, ending) = session.read_until_end(Duration::from_secs(60), STOP_NOT_ENDED).await;
     assert_eq!(ending, Ending::Ended(TunnelEnd::AllocationEnded), "{STOP_NOT_ENDED}");
     assert_eq!(listening_sockets(), listening_before);
-    assert_eq!(
-        wait_established_equals(port, &established_before, Duration::from_secs(10)).await,
-        established_before
+    assert!(
+        wait_connection_gone(session_port, port, Duration::from_secs(10)).await,
+        "the session's connection to the server was left behind"
     );
 
     lane.restart("tunnel-again").await;

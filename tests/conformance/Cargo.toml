@@ -51,6 +51,8 @@ overdrive-testing.workspace = true
 # route-priority operation, and an unmetered default would displace the host's own.
 rtnetlink.workspace = true
 rcgen.workspace = true
+# `HttpInfo`: the local address of a tunnel session's own connection, read from the 101 response.
+hyper-util.workspace = true
 reqwest.workspace = true
 rustls-pemfile.workspace = true
 # The external public TLS client: TLS 1.3 over a real socket, system trust is

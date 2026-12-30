@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use crate::guest_lane::{GuestLane, console_of};
 use bytes::Bytes;
+use hyper_util::client::legacy::connect::HttpInfo;
 use overdrive_control_plane::api::ErrorBody;
 use overdrive_control_plane::tls_bootstrap::load_trust_triple;
 use overdrive_control_plane::tunnel::wire::{
@@ -94,6 +95,7 @@ impl UpgradeClient {
         let identity = reqwest::Identity::from_pem(&identity_pem)
             .map_err(|error| format!("parse client identity: {error}"))?;
         let client = reqwest::Client::builder()
+            .tls_built_in_root_certs(false)
             .add_root_certificate(root)
             .identity(identity)
             .https_only(true)
@@ -171,17 +173,23 @@ impl UpgradeClient {
                 .unwrap_or_else(|error| panic!("a {status} refusal carries an ErrorBody: {error}"));
             return Err(Refusal { status, body });
         }
+        let Some(info) = response.extensions().get::<HttpInfo>() else {
+            panic!("the 101 response records its connection's local address");
+        };
+        let local_port = info.local_addr().port();
         let upgraded = response
             .upgrade()
             .await
             .unwrap_or_else(|error| panic!("the 101 upgrade completes: {error}"));
         let (reader, writer) = tokio::io::split(upgraded);
         Ok(TunnelSession {
+            local_port,
             writer: TunnelWriter { writer },
             reader: TunnelReader {
                 reader,
                 decoder: FrameDecoder::new(),
                 ended: false,
+                undecoded: 0,
                 spill: Vec::new(),
             },
         })
@@ -191,11 +199,18 @@ impl UpgradeClient {
 /// One open tunnel. Dropping it (or both halves) is the operator vanishing.
 #[derive(Debug)]
 pub struct TunnelSession {
+    local_port: u16,
     writer: TunnelWriter,
     reader: TunnelReader,
 }
 
 impl TunnelSession {
+    /// The local port of the session's own connection to the server.
+    #[must_use]
+    pub const fn local_port(&self) -> u16 {
+        self.local_port
+    }
+
     /// Splits into the writing and the reading half, so the two directions can run
     /// concurrently.
     pub fn split(self) -> (TunnelWriter, TunnelReader) {
@@ -289,33 +304,51 @@ pub struct TunnelReader {
     reader: ReadHalf<reqwest::Upgraded>,
     decoder: FrameDecoder,
     ended: bool,
+    /// Bytes pushed to the decoder that no returned frame has accounted for: a partial frame
+    /// when the stream ends.
+    undecoded: usize,
     /// `DATA` bytes received beyond what the byte-oriented readers have handed out.
     spill: Vec<u8>,
 }
 
 impl TunnelReader {
-    /// The next frame. `None` is the end of the stream with no `END` frame; an `END` is
+    /// The next frame. `None` is the end of the stream at a frame boundary with no `END` frame; an `END` is
     /// `Some(TunnelFrame::End(..))`, so the two are distinct. A TLS stream closed without a
     /// close-notify is the same end of stream.
     ///
     /// # Panics
     ///
-    /// On any other transport failure or an undecodable frame, naming it, so the calling
-    /// test fails.
+    /// On any other transport failure, an undecodable frame, or a stream that ends in the
+    /// middle of a frame, naming it, so the calling test fails.
     pub async fn next_frame(&mut self) -> Option<TunnelFrame> {
         let mut chunk = vec![0_u8; TUNNEL_MAX_DATA];
         loop {
             match self.decoder.next_frame() {
-                Ok(Some(frame)) => return Some(frame),
+                Ok(Some(frame)) => {
+                    let mut encoded = Vec::new();
+                    encode_frame(&frame, &mut encoded)
+                        .unwrap_or_else(|_| unreachable!("a decoded frame re-encodes"));
+                    self.undecoded -= encoded.len();
+                    return Some(frame);
+                }
                 Ok(None) => {}
                 Err(error) => panic!("the server sent an undecodable frame: {error}"),
             }
             if self.ended {
+                assert!(
+                    self.undecoded == 0,
+                    "the stream ended in the middle of a frame ({} undecoded bytes), which is not a \
+                     clean drop",
+                    self.undecoded
+                );
                 return None;
             }
             match self.reader.read(&mut chunk).await {
                 Ok(0) => self.ended = true,
-                Ok(read) => self.decoder.push(&chunk[..read]),
+                Ok(read) => {
+                    self.undecoded += read;
+                    self.decoder.push(&chunk[..read]);
+                }
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -448,28 +481,28 @@ pub fn listening_sockets() -> BTreeSet<String> {
     tcp_table(|state, _local, _remote| state == "0A")
 }
 
-/// The established TCP sockets that have `port` as their local or remote port (the connections to
-/// and from the server's endpoint).
+/// Whether the established TCP connection between local port `client_port` and the server's
+/// `serve_port` exists, seen from either end.
 #[must_use]
-pub fn established_with_port(port: u16) -> BTreeSet<String> {
-    let suffix = format!(":{port:04X}");
-    tcp_table(|state, local, remote| {
-        state == "01" && (local.ends_with(&suffix) || remote.ends_with(&suffix))
+pub fn connection_established(client_port: u16, serve_port: u16) -> bool {
+    let client = format!(":{client_port:04X}");
+    let serve = format!(":{serve_port:04X}");
+    !tcp_table(|state, local, remote| {
+        state == "01"
+            && ((local.ends_with(&client) && remote.ends_with(&serve))
+                || (local.ends_with(&serve) && remote.ends_with(&client)))
     })
+    .is_empty()
 }
 
-/// Waits until the established connections naming `port` are exactly `expected`, within `bound`;
-/// the set last seen otherwise.
-pub async fn wait_established_equals(
-    port: u16,
-    expected: &BTreeSet<String>,
-    bound: Duration,
-) -> BTreeSet<String> {
+/// Waits until the connection of `client_port` to `serve_port` is gone from both ends, within
+/// `bound`; whether it is gone.
+pub async fn wait_connection_gone(client_port: u16, serve_port: u16, bound: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + bound;
     loop {
-        let open = established_with_port(port);
-        if &open == expected || tokio::time::Instant::now() >= deadline {
-            return open;
+        let present = connection_established(client_port, serve_port);
+        if !present || tokio::time::Instant::now() >= deadline {
+            return !present;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
