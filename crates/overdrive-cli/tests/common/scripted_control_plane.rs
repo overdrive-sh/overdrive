@@ -29,11 +29,17 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::State;
 use axum::http::{Request, Response, StatusCode, header};
 use futures::StreamExt as _;
+use hyper::upgrade::OnUpgrade;
+use hyper_util::rt::TokioIo;
 use overdrive_control_plane::api::{IdempotencyOutcome, SubmitWorkloadResponse};
 use overdrive_control_plane::tls_bootstrap::{
     load_server_tls_config, mint_ephemeral_ca, write_trust_triple,
 };
+use overdrive_control_plane::tunnel::wire::{
+    FrameDecoder, TUNNEL_MAX_DATA, TUNNEL_UPGRADE_TOKEN, TunnelEnd, TunnelFrame, encode_frame,
+};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::task::JoinHandle;
 
 /// Which certificate authority the trust triple the CLI reads pins.
@@ -53,6 +59,19 @@ pub enum Answer {
     Ndjson { lines: Vec<String> },
     /// The same stream, but the connection fails shortly after the lines instead of ending.
     NdjsonThenBreak { lines: Vec<String> },
+    /// An HTTP/1 upgrade answered `101`, then the scripted tunnel conversation.
+    Upgrade(UpgradeScript),
+}
+
+/// What the plane does on an upgraded connection, after the `101`.
+#[derive(Clone)]
+pub enum UpgradeScript {
+    /// Writes `frames`, then `END(end)`.
+    SendThenEnd { frames: Vec<TunnelFrame>, end: TunnelEnd },
+    /// Reads the client's frames; on `HALF_CLOSE` writes `END(end)`.
+    EndAfterHalfClose { end: TunnelEnd },
+    /// Closes the connection with no `END`.
+    DropAfter101,
 }
 
 /// How long `NdjsonThenBreak` waits after its lines before the connection fails.
@@ -76,6 +95,7 @@ struct Route {
 struct Script {
     routes: Mutex<Vec<Route>>,
     requests: Mutex<Vec<RecordedRequest>>,
+    client_frames: Mutex<Vec<TunnelFrame>>,
 }
 
 /// A TLS listener on loopback that answers as scripted and records what it served.
@@ -136,6 +156,11 @@ impl ScriptedControlPlane {
     pub fn requests(&self) -> Vec<RecordedRequest> {
         self.script.requests.lock().expect("the request log lock").clone()
     }
+
+    /// The frames the upgrade route decoded from the client, in order.
+    pub fn client_tunnel_frames(&self) -> Vec<TunnelFrame> {
+        self.script.client_frames.lock().expect("the client frame log lock").clone()
+    }
 }
 
 impl Drop for ScriptedControlPlane {
@@ -189,8 +214,9 @@ fn path_matches(pattern: &str, path: &str) -> bool {
 
 async fn serve_request(
     State(script): State<Arc<Script>>,
-    request: Request<Body>,
+    mut request: Request<Body>,
 ) -> Response<Body> {
+    let upgrade = hyper::upgrade::on(&mut request);
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, usize::MAX).await.expect("the request body is readable").to_vec();
     let method = parts.method.as_str().to_owned();
@@ -228,6 +254,14 @@ async fn serve_request(
                     })),
             ))
         }
+        Some(Answer::Upgrade(upgrade_script)) => {
+            tokio::spawn(drive_upgrade(upgrade, upgrade_script, Arc::clone(&script)));
+            builder
+                .status(StatusCode::SWITCHING_PROTOCOLS)
+                .header(header::CONNECTION, "Upgrade")
+                .header(header::UPGRADE, TUNNEL_UPGRADE_TOKEN)
+                .body(Body::empty())
+        }
         None => builder
             .status(StatusCode::NOT_FOUND)
             .header(header::CONTENT_TYPE, "application/json")
@@ -240,4 +274,48 @@ async fn serve_request(
 
 fn ndjson_chunks(lines: Vec<String>) -> impl Iterator<Item = Result<Bytes, std::io::Error>> {
     lines.into_iter().map(|line| Ok(Bytes::from(format!("{line}\n"))))
+}
+
+/// The scripted conversation on an upgraded connection.
+async fn drive_upgrade(upgrade: OnUpgrade, script: UpgradeScript, log: Arc<Script>) {
+    let Ok(upgraded) = upgrade.await else { return };
+    let mut io = TokioIo::new(upgraded);
+    match script {
+        UpgradeScript::DropAfter101 => {}
+        UpgradeScript::SendThenEnd { frames, end } => {
+            let mut encoded = Vec::new();
+            for frame in frames.iter().chain(std::iter::once(&TunnelFrame::End(end))) {
+                encode_frame(frame, &mut encoded).expect("a scripted frame is in bounds");
+            }
+            if io.write_all(&encoded).await.is_ok() && io.flush().await.is_ok() {
+                let _ = io.shutdown().await;
+            }
+        }
+        UpgradeScript::EndAfterHalfClose { end } => {
+            let mut decoder = FrameDecoder::new();
+            let mut chunk = vec![0_u8; TUNNEL_MAX_DATA];
+            loop {
+                let read = match io.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(read) => read,
+                };
+                decoder.push(&chunk[..read]);
+                while let Some(frame) =
+                    decoder.next_frame().expect("the CLI sends well-formed frames")
+                {
+                    let half_close = frame == TunnelFrame::HalfClose;
+                    log.client_frames.lock().expect("the client frame log lock").push(frame);
+                    if half_close {
+                        let mut encoded = Vec::new();
+                        encode_frame(&TunnelFrame::End(end), &mut encoded)
+                            .expect("END always encodes");
+                        if io.write_all(&encoded).await.is_ok() && io.flush().await.is_ok() {
+                            let _ = io.shutdown().await;
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
 }

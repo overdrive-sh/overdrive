@@ -62,3 +62,11 @@ Growth is +14.4 s for 28 added tests. Guest-placed tests run in parallel guests,
 
 The smoke fits the nextest budget. Nothing to surface to the user. The same lane's `vm_lifecycle`
 tests, unchanged (10 passed, run `ae0358d090e98e1c6e31c99d`, which also ran the smoke).
+
+## V6: the scripted helper answers an HTTP/1 upgrade over rustls (step 09-01)
+
+Resolved: holds. `scripted_control_plane.rs` answers `101` with `Connection: Upgrade` and `Upgrade: overdrive-tunnel/1` from its existing axum-server handler and takes the upgraded connection with `hyper::upgrade::on(&mut request)`, the call the production tunnel handler makes, wrapped in `hyper_util::rt::TokioIo`. No raw tokio-rustls listener was needed, so the helper still takes its TLS config from `load_server_tls_config(&mint_ephemeral_ca())`, spells no `ServerConfig`, and user ruling P1 (the in-crate `duplex` alternative) does not apply. Evidence: the three scripted tunnel tests ran against it on native Metal (RED `e6290b901ed7272947a101de`, GREEN `7d9ada87052744807fe222d8`), `placement-lint` run `fd08445baf8d1a3f1e7240ce` exit 0. The helper's pinned capability is unchanged. It adds `hyper` and `hyper-util` (workspace entries) to the `overdrive-cli` dev-dependencies.
+
+## V5: a reqwest `http1_only` client takes `resp.upgrade()` from conformance (step 09-01)
+
+Compile-checked only: `UpgradeClient::open` is built the way the CLI's `open_tunnel` is (`http1_only`, pinned CA, client identity, `resp.upgrade()`), and `cargo check -p overdrive-system-conformance --all-targets --features integration-tests` is green (`b9504a123e5fd7471662ed77`). It is first exercised against a server by the conformance tunnel files in step 09-02.

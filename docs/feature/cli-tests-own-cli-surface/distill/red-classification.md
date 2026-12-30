@@ -421,3 +421,19 @@ The temporary edits were reverted (`3600` and `from_millis(1)` counts 0 in the t
 
 Gates: compile `953babc23670478428ede0ef`; clippy `-D warnings` on conformance, bench families, control plane and CLI with `integration-tests,kvm-tests` `881aeea8dc4a9ec8998d25d3` (the first run `aec6cf12523499d8ff4f599c` failed `too_long_first_doc_paragraph` on two doc comments, fixed); `conformance-lint` `4a5947e8fe22bf0cc599ef0c`; `placement-lint` `d4f93654b038c48aba51bd98`; `dst-lint` `553d6ef085c08c03799ac976`.
 
+
+## DELIVER: step 09-01 (scripted upgrade route, three scripted tunnel tests, conformance `UpgradeClient`)
+
+Native Metal (`substrate=native`). The helper answers the upgrade through the same axum-server stack as the JSON routes (V6, see `deliver/validation-budget.md`); `CLI_SERVER_BOOT_ALLOWLIST` is unchanged at 6.
+
+| Test | Stimulus withheld (scripted answer changed) | RED | Class |
+|---|---|---|---|
+| `end_of_stdin_is_sent_to_the_connection_as_half_close` | `EndAfterHalfClose` replaced by `DropAfter101` | `the session ends END(Completed): Err(Tunnel { source: ConnectionLost })` | MISSING_FUNCTIONALITY |
+| `a_silent_stdin_does_not_stall_what_the_connection_sends_to_stdout` | `SendThenEnd` replaced by `DropAfter101` | `the session ends END(Completed): Err(Tunnel { source: ConnectionLost })` | MISSING_FUNCTIONALITY |
+| `a_scripted_upgrade_then_drop_maps_to_connection_lost` | `DropAfter101` replaced by `SendThenEnd { frames: [], end: Completed }` | `a drop with no END is ConnectionLost: Ok(())` | MISSING_FUNCTIONALITY |
+
+RED run `e6290b901ed7272947a101de` (3 failed, 0 passed); the temporary edits were reverted (the test file restored byte for byte). GREEN: `tunnel_cli_surface` (the three new tests plus the slice 03 refusal test and the pure tests) run `7d9ada87052744807fe222d8`, 10 of 10, default lane, no server.
+
+Compile: conformance `b9504a123e5fd7471662ed77` (with `tunnel_client.rs`; `cargo tree -p overdrive-system-conformance` names no `overdrive-cli`). `UpgradeClient` has no test in this step: its consumers are the three conformance tunnel files that move in step 09-02, and a test of its own would need a server.
+
+Gates: clippy `-D warnings` on overdrive-cli with `integration-tests,kvm-tests` `4e113774a8a09a73bf753410`, on conformance with `a013dae3d5f01bb0b93e03a9` and without `3b4bc0093a6c2d3ff92c8980` the feature (the first two runs, `6f9e20604ef03b72296db342` and `a6973edeeaa55918aa8d2248`, failed `doc_markdown` and `format_push_string` in `tunnel_client.rs`, fixed); `placement-lint` `fd08445baf8d1a3f1e7240ce`, `conformance-lint` `d5d44dc993e8696ecc24da2f`, `dst-lint` `4290feeb8f1ffb310f363880` exit 0.

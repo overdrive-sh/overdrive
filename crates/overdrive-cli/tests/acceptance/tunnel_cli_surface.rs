@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use axum::body::Bytes;
 use clap::{CommandFactory as _, Parser as _};
 use overdrive_cli::cli::{Cli, Command};
 use overdrive_cli::commands::tunnel::{TunnelArgs, TunnelCliError, tunnel};
@@ -21,12 +22,12 @@ use overdrive_cli::http_client::CliError;
 use overdrive_control_plane::api::ErrorBody;
 use overdrive_control_plane::error::{ControlPlaneError, to_response};
 use overdrive_control_plane::tunnel::TunnelRefusal;
-use overdrive_control_plane::tunnel::wire::TunnelEnd;
+use overdrive_control_plane::tunnel::wire::{TunnelEnd, TunnelFrame};
 use overdrive_core::id::WorkloadId;
 use overdrive_core::net::ListenPort;
 use overdrive_testing::placement;
 
-use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa};
+use crate::scripted_control_plane::{Answer, ScriptedControlPlane, TrustCa, UpgradeScript};
 
 placement!(host_pure);
 
@@ -226,4 +227,95 @@ async fn a_scripted_tunnel_refusal_prints_nothing_to_stdout() {
             ("GET", "/v1/workloads/herdr-bxo/tunnel"),
         );
     }
+}
+
+fn tunnel_args(plane: &ScriptedControlPlane) -> TunnelArgs {
+    TunnelArgs {
+        workload: WorkloadId::new("herdr-box").expect("valid id"),
+        port: ListenPort::new(22).expect("non-zero port"),
+        alloc: None,
+        config_path: plane.config_path(),
+    }
+}
+
+/// A2: end of stdin reaches the connection as one `HALF_CLOSE` after the data.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn end_of_stdin_is_sent_to_the_connection_as_half_close() {
+    use tokio::io::AsyncReadExt as _;
+
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on(
+        "GET",
+        "/v1/workloads/:id/tunnel",
+        Answer::Upgrade(UpgradeScript::EndAfterHalfClose { end: TunnelEnd::Completed }),
+    );
+    let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+
+    let result = tokio::time::timeout(BOUND, tunnel(tunnel_args(&plane), &b"hello"[..], stdout))
+        .await
+        .expect("the session ends");
+
+    assert!(result.is_ok(), "the session ends END(Completed): {result:?}");
+    assert_eq!(
+        plane.client_tunnel_frames(),
+        vec![TunnelFrame::Data(Bytes::from_static(b"hello")), TunnelFrame::HalfClose],
+        "stdin's bytes, then exactly one HALF_CLOSE at end of input"
+    );
+    let mut printed = Vec::new();
+    stdout_peer.read_to_end(&mut printed).await.expect("stdout closes");
+    assert!(printed.is_empty());
+}
+
+/// A2: the two directions are independent: a stdin that never yields does not stall what the
+/// connection sends to stdout.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn a_silent_stdin_does_not_stall_what_the_connection_sends_to_stdout() {
+    use tokio::io::AsyncReadExt as _;
+
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on(
+        "GET",
+        "/v1/workloads/:id/tunnel",
+        Answer::Upgrade(UpgradeScript::SendThenEnd {
+            frames: vec![TunnelFrame::Data(Bytes::from_static(b"banner\n"))],
+            end: TunnelEnd::Completed,
+        }),
+    );
+    let (_stdin_peer, stdin) = tokio::io::duplex(64); // never written, never closed
+    let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+
+    let result = tokio::time::timeout(BOUND, tunnel(tunnel_args(&plane), stdin, stdout))
+        .await
+        .expect("the session ends although stdin is silent");
+
+    assert!(result.is_ok(), "the session ends END(Completed): {result:?}");
+    let mut printed = Vec::new();
+    stdout_peer.read_to_end(&mut printed).await.expect("stdout closes");
+    assert_eq!(printed, b"banner\n", "the connection's bytes reach stdout verbatim");
+}
+
+/// A1: a connection that ends after 101 with no `END` is a lost connection, not a clean ending.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test]
+async fn a_scripted_upgrade_then_drop_maps_to_connection_lost() {
+    use tokio::io::AsyncReadExt as _;
+
+    let plane = ScriptedControlPlane::start(TrustCa::Matching).await;
+    plane.on("GET", "/v1/workloads/:id/tunnel", Answer::Upgrade(UpgradeScript::DropAfter101));
+    let (_stdin_peer, stdin) = tokio::io::duplex(64);
+    let (stdout, mut stdout_peer) = tokio::io::duplex(1024);
+
+    let result = tokio::time::timeout(BOUND, tunnel(tunnel_args(&plane), stdin, stdout))
+        .await
+        .expect("the session ends");
+
+    assert!(
+        matches!(result, Err(CliError::Tunnel { source: TunnelCliError::ConnectionLost })),
+        "a drop with no END is ConnectionLost: {result:?}"
+    );
+    let mut printed = Vec::new();
+    stdout_peer.read_to_end(&mut printed).await.expect("stdout closes");
+    assert!(printed.is_empty());
 }

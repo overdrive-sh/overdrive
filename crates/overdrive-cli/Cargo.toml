@@ -129,6 +129,10 @@ axum.workspace                = true
 # without a wall-clock wait (feature service-allocation-readiness-and-ending, S-36).
 tokio = { workspace = true, features = ["test-util"] }
 axum-server.workspace         = true
+# The scripted control plane's upgrade route takes the upgraded connection the way the
+# production tunnel handler does (`hyper::upgrade::on`), wrapped for tokio I/O.
+hyper.workspace               = true
+hyper-util.workspace          = true
 async-trait.workspace         = true
 overdrive-control-plane.path = "../overdrive-control-plane"
 tempfile.workspace           = true

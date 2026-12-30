@@ -2362,6 +2362,8 @@ dependencies = [
  "color-eyre",
  "eyre",
  "futures",
+ "hyper",
+ "hyper-util",
  "insta",
  "libc",
  "nix 0.30.1",

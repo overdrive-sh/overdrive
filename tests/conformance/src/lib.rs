@@ -35,6 +35,7 @@ pub mod guest_lane;
 pub mod guest_stack;
 pub mod guest_world;
 pub mod route_reference;
+pub mod tunnel_client;
 pub mod vm_job;
 pub mod vm_lifecycle;
 pub mod wire_capture;
