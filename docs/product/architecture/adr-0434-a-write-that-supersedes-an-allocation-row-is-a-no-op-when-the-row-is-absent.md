@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed, owned by `terminal-alloc-retirement`; moved out of `restart-history-across-replacement` (user ruling Y2, 2026-12-30). Not accepted by that feature, which neither carries nor depends on it.** The state this decision defends is created only by row retirement, so the basis, its model and its checks belong to the feature that creates the state. Obligation on terminal-alloc-retirement: this decision (the required basis on `write_alloc_lifecycle`, both adapters, every caller, the `StopAllocation` re-read) must land before or with that feature's first allocation-row deletion; that feature's owner accepts or revises it with its own decision record. That feature is not edited here.
+**Proposed, owned by `terminal-alloc-retirement`; moved out of `restart-history-across-replacement` (user ruling Y2, 2026-12-30). Not accepted by that feature, which neither carries nor depends on it.** The state this decision defends is created only by row retirement, so the basis, its model and its checks belong to the feature that creates the state. Obligation on terminal-alloc-retirement: this decision (the required basis on `write_alloc_lifecycle`, both adapters, every caller, the `StopAllocation` re-read) must land before or with that feature's first allocation-row deletion; that feature's owner accepts or revises it with its own decision record. That feature is not edited here. Tracked in GH #320 (terminal-alloc-retirement); the obligation is stated once, in the feature delta § Interaction with terminal-alloc-retirement.
 
 ## Context
 
