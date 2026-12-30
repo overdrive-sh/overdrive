@@ -31,6 +31,10 @@
 
 #![cfg(feature = "integration-tests")]
 #![allow(clippy::missing_panics_doc, clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::doc_markdown,
+    reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
+)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -43,7 +47,10 @@ use overdrive_core::TransitionReason;
 use overdrive_core::transition_reason::StoppedBy;
 use overdrive_core::vm::config::{clone_index_dir, clone_staging_dir};
 use overdrive_host::CloudHypervisorVmm;
-use overdrive_system_conformance::guest_world::{AdapterAdjust, BootOptions, GuestWorld};
+use overdrive_system_conformance::guest_world::{
+    AdapterAdjust, BootOptions, GuestWorld, VM_RUN_ROOT, WORKLOAD_SCOPES,
+    assert_vm_survived_server_loss,
+};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::{
     VmFixture, build_exit_code_binary, build_spin_binary, default_staging_root,
@@ -51,12 +58,6 @@ use overdrive_testing::vm_fixture::{
 };
 use overdrive_testing::vmm_process::{find_cloud_hypervisor_pid, process_alive};
 use tempfile::TempDir;
-
-/// The cgroup directory every workload allocation scope lives under.
-const WORKLOAD_SCOPES: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
-
-/// The directory the driver creates each allocation's run directory under.
-const VM_RUN_ROOT: &str = "/run/overdrive/vm";
 
 /// A directory the artificial-strand tests hold a stranded clone FILE in; the reclamation sweep finds
 /// it through the clone-index link the test records under the server's data directory.
@@ -294,6 +295,7 @@ fn assert_without_stop_ending_left_nothing(alloc_id: &str, staging_dir: &Path, i
 /// The second boot is composed over a `cloud-hypervisor` that is not there, so its VMM probe fails and
 /// the node boots without a `Vm` driver. The clone is not asserted here: S-VM-84 owns the clone-leak
 /// claim.
+/// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_survivor_with_no_vm_registry_entry_is_reclaimed_via_observed_empty() {
@@ -313,6 +315,7 @@ async fn vm_survivor_with_no_vm_registry_entry_is_reclaimed_via_observed_empty()
     let alloc_id = first_alloc_id(&running);
     assert!(scope_path(&alloc_id).exists(), "sanity: the scope must exist while Running");
     kill_server(&mut world).await;
+    assert_vm_survived_server_loss(&alloc_id);
 
     // Boot #2 over the same data directory, with no hypervisor on the node. The boot-epoch drive runs
     // inside `run_server`, so reclamation has finished when the boot returns.
@@ -333,6 +336,7 @@ async fn vm_survivor_with_no_vm_registry_entry_is_reclaimed_via_observed_empty()
 /// machinery), must complete the boot rather than refuse it. Reclamation has finished before the second
 /// boot returns: the scope and run dir are gone. (S-VM-30 covers the same reclamation on a node with no
 /// `[vm]` driver; S-VM-84 owns the clone.)
+/// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn restart_under_the_production_composition_reclaims_a_surviving_vm_before_serving() {
@@ -345,6 +349,7 @@ async fn restart_under_the_production_composition_reclaims_a_surviving_vm_before
     let running = api.poll_until_running(&workload, RUNNING_WAIT).await;
     let alloc_id = first_alloc_id(&running);
     kill_server(&mut world).await;
+    assert_vm_survived_server_loss(&alloc_id);
 
     // Boot #2 over the same data directory, composed as production is, over the tree boot #1 left.
     world.reboot().await;
@@ -361,6 +366,7 @@ async fn restart_under_the_production_composition_reclaims_a_surviving_vm_before
 /// anywhere in this test) whose boot-epoch drive finds nothing (the workload does not exist yet at
 /// boot), then strands a scope WHILE ALREADY RUNNING, and the periodic `VM_RECLAMATION_SWEEP_INTERVAL`
 /// tick, with NO manual nudge, reclaims it. Proves the wake mechanism (§105a.8) fires.
+/// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn steady_state_sweep_reclaims_a_stranded_scope_without_restarting_serve() {
@@ -418,6 +424,7 @@ async fn steady_state_sweep_reclaims_a_stranded_scope_without_restarting_serve()
 /// asserts, "the surviving VMM process, its cgroup scope, run directory and rootfs clone are all gone
 /// after the sweep", by capturing the real PID BEFORE the stop (proving a real VMM existed) and
 /// asserting it is gone AFTER the sweep, beside the scope, run dir and clone.
+/// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn steady_state_sweep_kills_a_surviving_vmm_at_a_later_tick() {
@@ -460,6 +467,7 @@ async fn steady_state_sweep_kills_a_surviving_vmm_at_a_later_tick() {
 /// (`DiscardStrandedArtifacts`: no row write, no evaluation, structurally per DD-5) and the row is
 /// BYTE-UNCHANGED at every field the wire surface exposes. The clone is not asserted here: S-VM-84 owns
 /// it.
+/// CONTRACT_SHAPE: unbounded-preservation.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn restart_orphan_terminal_row_is_byte_unchanged_after_reclamation() {
@@ -486,9 +494,15 @@ async fn restart_orphan_terminal_row_is_byte_unchanged_after_reclamation() {
     assert!(!run_dir_path(&alloc_id).exists(), "the run dir must be reclaimed at boot");
 
     let after = world.public_api().describe_once(&workload).await;
-    let after_row = row_of(&after, &alloc_id);
+    // `network_cleanup_pending` is a describe-time projection of the lease, not a stored field, and on
+    // the real dataplane it can flip between the seed read and this one; compare the stored row with it
+    // normalised out.
+    let mut seeded_stored = seeded_row.clone();
+    let mut after_stored = row_of(&after, &alloc_id).clone();
+    seeded_stored.network_cleanup_pending = false;
+    after_stored.network_cleanup_pending = false;
     assert_eq!(
-        after_row, &seeded_row,
+        after_stored, seeded_stored,
         "DiscardStrandedArtifacts writes no row at all (DD-5, structural: the executor takes no \
          ObservationStore parameter) -- the row observed on every field this wire surface \
          exposes (state, reason, restart_count, last_terminated, started_at, error) must be \
@@ -511,6 +525,7 @@ async fn restart_orphan_terminal_row_is_byte_unchanged_after_reclamation() {
 /// stored: describe projects it from the guest pool's lease, so it reads `true` while the stop's lease is
 /// still Admitted and `false` once reclamation releases it. It is excluded from the stored-row
 /// comparison.
+/// CONTRACT_SHAPE: unbounded-preservation.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_stop_orphan_terminal_row_is_byte_unchanged_after_reclamation() {
@@ -577,10 +592,6 @@ async fn failed_stop_orphan_terminal_row_is_byte_unchanged_after_reclamation() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[expect(
-    clippy::doc_markdown,
-    reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
-)]
 async fn reclaiming_an_svid_holding_allocation_submits_the_fourth_evaluation() {
     let guest = stage_spin("vm-reclaim-s81-");
     let mut world = GuestWorld::boot().await;
@@ -602,6 +613,7 @@ async fn reclaiming_an_svid_holding_allocation_submits_the_fourth_evaluation() {
     // The intent is never withdrawn, which is what makes the restart, not a stay-terminal finish, the
     // correct next act.
     kill_server(&mut world).await;
+    assert_vm_survived_server_loss(&alloc_id);
 
     // Boot #2: the boot-epoch reclaim runs synchronously inside `run_server`.
     world.reboot().await;
@@ -609,7 +621,7 @@ async fn reclaiming_an_svid_holding_allocation_submits_the_fourth_evaluation() {
     // Durable occurrence proof: the exact PlatformReclaimed row is retained while a distinct
     // replacement becomes current, with no inherited retry or failure history.
     let api = world.public_api();
-    let restarted = api.poll_until_fresh_vm_running(&workload, &alloc_id, REPLACEMENT_WAIT).await;
+    let restarted = api.poll_until_fresh_vm_running_after_reclaim(&workload, &alloc_id, REPLACEMENT_WAIT).await;
     let predecessor_row = row_of(&restarted, &alloc_id);
     assert!(
         matches!(
@@ -650,10 +662,6 @@ async fn reclaiming_an_svid_holding_allocation_submits_the_fourth_evaluation() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[expect(
-    clippy::doc_markdown,
-    reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
-)]
 async fn reclaim_then_fresh_start_retains_predecessor_and_resets_history() {
     let guest = stage_spin("vm-reclaim-s28-");
     let mut world = GuestWorld::boot().await;
@@ -671,6 +679,7 @@ async fn reclaim_then_fresh_start_retains_predecessor_and_resets_history() {
 
     // Abandon the server; NEVER stop the workload. The intent still stands and the row stays Running.
     kill_server(&mut world).await;
+    assert_vm_survived_server_loss(&predecessor_id);
 
     // Boot #2: the boot-epoch drive reclaims the still-non-terminal row, synchronously inside
     // `run_server`.
@@ -696,7 +705,7 @@ async fn reclaim_then_fresh_start_retains_predecessor_and_resets_history() {
     // The workload was never stopped, so the same live WorkloadLifecycle owner starts a fresh physical
     // VM while preserving the predecessor row as history.
     let restarted =
-        api.poll_until_fresh_vm_running(&workload, &predecessor_id, REPLACEMENT_WAIT).await;
+        api.poll_until_fresh_vm_running_after_reclaim(&workload, &predecessor_id, REPLACEMENT_WAIT).await;
     let predecessor_row = row_of(&restarted, &predecessor_id);
     assert!(
         matches!(
@@ -728,6 +737,8 @@ async fn reclaim_then_fresh_start_retains_predecessor_and_resets_history() {
 // `VmReclamation` pass is an idempotent recovery check for the same durable
 // surfaces after a restart.
 //
+// `@contract-shape:bounded-change` on all three endings.
+//
 // ```gherkin
 // Given a [job] + [vm] spec whose rootfs master sits in an
 //   operator-chosen directory that is NOT any platform-owned directory
@@ -751,6 +762,7 @@ async fn reclaim_then_fresh_start_retains_predecessor_and_resets_history() {
 /// S-VM-84 ending (1) — the guest exits on its own. The guest execs and exits 0, and the exit watcher
 /// emits an `ExitEvent` after reclaiming the per-launch clone and index entry. The boot-epoch pass then
 /// runs again and must find nothing left. MUST NOT call `stop`.
+/// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn guest_self_exit_without_stop_leaves_no_rootfs_clone_in_operator_dir() {
@@ -789,6 +801,7 @@ async fn guest_self_exit_without_stop_leaves_no_rootfs_clone_in_operator_dir() {
 /// `cloud-hypervisor` is killed with `SIGKILL` so the allocation ends via a dead VMM rather than `stop`. The exit
 /// observer reclaims the clone and index entry while preserving the terminal observation; the
 /// boot-epoch pass then stays idempotent. MUST NOT call `stop`.
+/// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hypervisor_death_without_stop_leaves_no_rootfs_clone_in_operator_dir() {
@@ -802,6 +815,11 @@ async fn hypervisor_death_without_stop_leaves_no_rootfs_clone_in_operator_dir() 
         api.deploy_vm_job("vm-s84b", "/sbin/spin", &guest.fixture.kernel_path, &guest.rootfs).await;
     let running = api.poll_until_running(&workload, RUNNING_WAIT).await;
     let alloc_id = first_alloc_id(&running);
+    assert!(
+        clone_path(&staging_dir, &alloc_id).exists()
+            && clone_link_path(&index_dir, &alloc_id).exists(),
+        "sanity: both the platform-staged clone and its durable index link exist while Running"
+    );
 
     // The hypervisor dies out from under the platform.
     let vmm_pid = find_cloud_hypervisor_pid();
@@ -839,6 +857,7 @@ async fn hypervisor_death_without_stop_leaves_no_rootfs_clone_in_operator_dir() 
 /// boot-epoch drive reclaims the clone SOLELY by reading the DURABLE clone index under
 /// `<data_dir>/vm/clone-index/` (§D3g: `data_dir`, not `/run`; the index must survive the process).
 /// MUST NOT call `stop`.
+/// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn serve_restart_losing_in_memory_rootfs_plan_leaves_no_rootfs_clone() {
@@ -860,6 +879,12 @@ async fn serve_restart_losing_in_memory_rootfs_plan_leaves_no_rootfs_clone() {
         "sanity: both the platform-staged clone and its durable index link exist while Running"
     );
     kill_server(&mut world).await;
+    assert_vm_survived_server_loss(&alloc_id);
+    assert!(
+        clone_path(&staging_dir, &alloc_id).exists()
+            && clone_link_path(&index_dir, &alloc_id).exists(),
+        "the clone and its index link must survive the loss of the server"
+    );
 
     // Boot #2: the brand-new driver has no in-memory plan for this allocation.
     world.reboot().await;

@@ -36,14 +36,12 @@ use std::time::Duration;
 
 use overdrive_control_plane::node_adapters::VmCapability;
 use overdrive_host::{CloudHypervisorVmm, VsockBeaconIo};
-use overdrive_system_conformance::guest_world::{BootOptions, GuestWorld};
+use overdrive_system_conformance::guest_world::{BootOptions, GuestWorld, VM_RUN_ROOT, WORKLOAD_SCOPES};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
 use overdrive_testing::vmm_process::process_alive;
 
 const STANDIN_SOURCE: &str = include_str!("fixtures/standin_hypervisor.rs");
-const RUN_DIR_ROOT: &str = "/run/overdrive/vm";
-const SCOPE_ROOT: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
 
 fn staging_root() -> PathBuf {
     overdrive_testing::vm_fixture::default_staging_root()
@@ -83,7 +81,7 @@ struct Record {
 
 /// Every complete record (claim written) under the run directory root.
 fn records() -> Vec<Record> {
-    let Ok(entries) = std::fs::read_dir(RUN_DIR_ROOT) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(VM_RUN_ROOT) else { return Vec::new() };
     let mut found = Vec::new();
     for entry in entries.flatten() {
         let Ok(text) = std::fs::read_to_string(entry.path().join("standin.record")) else {
@@ -213,7 +211,7 @@ async fn a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_sc
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    let scope = PathBuf::from(SCOPE_ROOT).join(format!("{}.scope", crashed.alloc));
+    let scope = PathBuf::from(WORKLOAD_SCOPES).join(format!("{}.scope", crashed.alloc));
     assert!(
         !scope.exists(),
         "the crashed VM's scope {} must be removed by boot reclamation",

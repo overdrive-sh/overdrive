@@ -59,6 +59,7 @@ use rcgen::{
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{CipherSuite, ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
+use crate::guest_world::WORKLOAD_SCOPES;
 use crate::{
     CleanupObservation, PublicApi, TraceEvent, TraceHistory, assert_kvm_substrate, command_output,
     wait_until,
@@ -1499,9 +1500,6 @@ fn find_string_field(value: &serde_json::Value, name: &str) -> Option<String> {
         _ => None,
     }
 }
-
-/// The cgroup directory every Service allocation scope lives under.
-const WORKLOAD_SCOPES: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
 
 impl GatewayWorld {
     /// Compose the production server over the real adapters with the gateway

@@ -166,7 +166,9 @@ use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo, BeaconSocket};
 use overdrive_core::vm::config::{VmConfig, VmRunDir};
 use overdrive_host::CloudHypervisorVmm;
 use overdrive_system_conformance::PublicApi;
-use overdrive_system_conformance::guest_world::{AdapterAdjust, BootOptions, GuestWorld};
+use overdrive_system_conformance::guest_world::{
+    AdapterAdjust, BootOptions, GuestWorld, assert_vm_survived_server_loss,
+};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::{
     VmFixture, build_exit_code_binary, build_spin_binary, build_static_binary,
@@ -370,7 +372,7 @@ fn rootfs_fingerprint(path: &Path) -> (u64, u64) {
 ///
 /// * marker PRESENT — a prior life's write survived, i.e. this boot adopted a
 ///   MUTATED clone. The clean-copy invariant is violated; exit `66` so the
-///   allocation lands a crash terminal `PublicApi::poll_until_fresh_vm_running` never reaches.
+///   allocation lands a crash terminal `PublicApi::poll_until_fresh_vm_running_after_reclaim` never reaches.
 ///   This branch must NEVER fire on a fresh clone.
 /// * marker ABSENT — a fresh clone. WRITE the marker (the "modified its
 ///   rootfs" Given), then RE-READ it to confirm the write actually landed on
@@ -1017,7 +1019,7 @@ async fn unresponsive_guest_is_stopped_within_bounded_grace_never_a_crash() {
 /// NO marker (fresh clone) and spins again under a distinct Running row with
 /// `restart_count == 0` and no prior termination. Had the replacement booted the MUTATED clone, the guest
 /// would find the marker and exit `66` → a crash terminal, and
-/// `poll_until_fresh_vm_running` would time out. So the replacement reaching `Running`
+/// `poll_until_fresh_vm_running_after_reclaim` would time out. So the replacement reaching `Running`
 /// under a fresh allocation identity IS the proof the boot was from a clean
 /// copy.
 ///
@@ -1071,6 +1073,7 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     // reclaims it and the SAME live serve session's WorkloadLifecycle
     // re-drives it under a fresh identity (S-VM-28's transitioned sequence).
     world.shutdown().await.expect("shutdown boot #1 without stopping the workload");
+    assert_vm_survived_server_loss(&predecessor_id);
 
     // Boot #2 -- SAME data_dir. The boot-epoch reclaim discards the mutated
     // clone; the intent-still-stands re-drive starts a fresh allocation,
@@ -1082,7 +1085,7 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     // clone, it would exit 66 (crash) and this poll would time out.
     let restarted = world
         .public_api()
-        .poll_until_fresh_vm_running(&submit, &predecessor_id, Duration::from_secs(120))
+        .poll_until_fresh_vm_running_after_reclaim(&submit, &predecessor_id, Duration::from_secs(120))
         .await;
     let predecessor_row = restarted
         .rows

@@ -38,13 +38,35 @@ use crate::{CleanupObservation, PublicApi, assert_kvm_substrate, wait_until};
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
 
 /// The cgroup directory every workload allocation scope lives under.
-const WORKLOAD_SCOPES: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
+pub const WORKLOAD_SCOPES: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
 
 /// The directory the driver creates each allocation's run directory under.
-pub(crate) const VM_RUN_ROOT: &str = "/run/overdrive/vm";
+pub const VM_RUN_ROOT: &str = "/run/overdrive/vm";
 
 /// The descriptor budget the host bundle opens its flow adapter with.
 const NOFILE_SOFT: u64 = 1_048_576;
+
+/// Assert that `alloc_id`'s VM outlived the loss of its server.
+///
+/// The allocation scope and run directory are still on disk and the `cloud-hypervisor` process is
+/// alive. A restart test calls this
+/// between the loss and the reboot, so the reboot's reclamation is proven to have had a surviving VM
+/// to reclaim. Assumes exactly one VM is booted, as in a guest of its own with one allocation.
+pub fn assert_vm_survived_server_loss(alloc_id: &str) {
+    assert!(
+        Path::new(WORKLOAD_SCOPES).join(format!("{alloc_id}.scope")).exists(),
+        "the scope of {alloc_id} must survive the loss of the server"
+    );
+    assert!(
+        Path::new(VM_RUN_ROOT).join(alloc_id).exists(),
+        "the run directory of {alloc_id} must survive the loss of the server"
+    );
+    let vmm_pid = overdrive_testing::vmm_process::find_cloud_hypervisor_pid();
+    assert!(
+        overdrive_testing::vmm_process::process_alive(vmm_pid),
+        "the VMM of {alloc_id} (pid {vmm_pid}) must be alive after the loss of the server"
+    );
+}
 
 /// What a boot is given beyond the production defaults.
 #[derive(Default)]

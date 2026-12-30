@@ -331,10 +331,14 @@ Native Metal (`substrate=native`), conformance with `integration-tests`. The ele
 
 The one temporary edit (`deploy_vm_job` skips `submit_workload`) is the stimulus every test shares; it was reverted (`grep -c RED-WITHHELD` is 0) before GREEN.
 
-GREEN: run `92216cedfa26520f95dd07ac`, 11 passed in 47.0 s. `restarted_vm_boots_from_a_clean_unmodified_rootfs_copy` (it now calls the shared `PublicApi::poll_until_fresh_vm_running`) passes in run `a8938d1d29318e274c54bde9`.
+GREEN: run `92216cedfa26520f95dd07ac`, 11 passed in 47.0 s. `restarted_vm_boots_from_a_clean_unmodified_rootfs_copy` (it now calls the shared `PublicApi::poll_until_fresh_vm_running_after_reclaim`) passes in run `a8938d1d29318e274c54bde9`.
 
-Shared-poller change: `tests/conformance/src/vm_job.rs` gains `poll_until_every_row_terminal` (the old per-file poller waited for every row terminal; `poll_until_terminal` reads the first row) and `poll_until_fresh_vm_running`, which moved from `vm_stop_restart_and_vmm_death.rs` so the helper has one copy.
+Shared-poller change: `tests/conformance/src/vm_job.rs` gains `poll_until_every_row_terminal` (the old per-file poller waited for every row terminal; `poll_until_terminal` reads the first row) and `poll_until_fresh_vm_running_after_reclaim`, which moved from `vm_stop_restart_and_vmm_death.rs` so the helper has one copy.
 
 Other changes: the CLI source and its `mod` line are gone; `CLI_SERVER_BOOT_ALLOWLIST` reads 14; the `host-kernel-shared` nextest override that named the file is deleted (each test now runs in its own guest). Two doc references to the old file were updated (`overdrive-cli/Cargo.toml`, `overdrive-sim/src/invariants/vm_reclamation.rs`) and the doc in `vm_stop_restart_and_vmm_death.rs`.
 
 Gates on the final tree: clippy `-D warnings` on overdrive-system-conformance with `integration-tests` (`f534895819bdc75542870d52`) and without (`0be6e3d33065fe623a045663`), overdrive-cli with `integration-tests,kvm-tests` (`54ef908ff67978bd05b537df`), xtask (`d6714bde415132c119103dcf`); `placement-lint` (`47270051a86cd875ebc36e12`), `conformance-lint` (`4a925b7c9d4e8f6c722f64e5`) and `dst-lint` (`73bdaf751a3abff12408a1d7`) exit 0.
+
+### Slice 06 review fixes (B-1)
+
+The survival check `assert_vm_survived_server_loss` runs between the loss of the server and the reboot. RED: every `GuestWorld::kill` was replaced by a stop of the workload, a wait for every row terminal and a graceful shutdown; S-VM-30, 23, 81, 28 and 84c all failed on `the scope of <alloc> must survive the loss of the server`, run `8aba7b59bacca8c55c467a3e`, 0 passed, 5 failed (MISSING_FUNCTIONALITY of the survival, not a setup error). The edit was reverted. GREEN: run `a968564ceb43e659a372fee4`, 34 passed across `vm_reclamation`, `vm_stop_restart_and_vmm_death`, `vm_crash_mid_launch` and the two gateway tests. Gates: clippy `-D warnings` on overdrive-system-conformance without `integration-tests` `1bbb25138961be5cf74f831d`, with `92d9b407c98c075817862bb7`; `conformance-lint` `a9a8dc6a453f17b8114c5c36`; `placement-lint` `3e7867b6af14cdd22e878497`.

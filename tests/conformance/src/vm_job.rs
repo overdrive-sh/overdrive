@@ -211,7 +211,7 @@ impl PublicApi {
     /// Poll until Platform Reclamation retains `predecessor_id` as `Terminated` and a distinct
     /// allocation is `Running` with fresh-row history (no restarts, no prior termination);
     /// panics on a timeout.
-    pub async fn poll_until_fresh_vm_running(
+    pub async fn poll_until_fresh_vm_running_after_reclaim(
         &self,
         workload_id: &str,
         predecessor_id: &str,

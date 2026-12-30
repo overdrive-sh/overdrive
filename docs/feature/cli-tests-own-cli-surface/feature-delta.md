@@ -1945,3 +1945,17 @@ All approved by the user.
 - S-2: one `gateway_adapters` and one `write_public_key_files` in `tests/common/node_adapters.rs`, used by `gateway_status_wire.rs` and `public_ingress_gateway_boot_shutdown.rs`; both local copies are deleted. The conformance crate's `route_reference.rs` copy stays: it is another crate, and its home is the conformance harness.
 - P-1 (sharing one guest between the two gateway-disabled conformance tests): not adopted, for the `run_server` node-global reasons recorded for slice 03 ("Shared guests not adopted").
 - P-2 (the invalid-id 400 test in conformance): not adopted; the test stays in `tests/conformance/tests/public_ingress_gateway.rs` where DESIGN placed it.
+
+### Slice 06 review decisions (2026-12-30)
+
+All approved by the user.
+
+- F1: every test in `vm_reclamation.rs` carries a `CONTRACT_SHAPE:` declaration. S-VM-25 (a) and (b) are `unbounded-preservation` (a terminal row stays byte-unchanged); the other nine are `bounded-change`. The S-VM-84 block regains its `@contract-shape:bounded-change` tag.
+- F2: S-VM-25 (a) compares the stored row with `network_cleanup_pending` normalised out, as (b) does. That field is a describe-time lease projection and can flip between the seed read and the post-reboot read on the real dataplane.
+- B-1: `guest_world::assert_vm_survived_server_loss(alloc_id)` asserts the scope and run directory exist and the VMM is alive. It runs after `kill_server` (S-VM-30, 23, 81, 28, 84c) and after the graceful shutdown in `restarted_vm_boots_from_a_clean_unmodified_rootfs_copy`, before the reboot. S-VM-84c also asserts the clone and its index link survive the kill.
+- B-2: S-VM-84b asserts the clone and its index link exist while the VM is Running, as 84c does.
+- F5: `poll_until_fresh_vm_running` is `poll_until_fresh_vm_running_after_reclaim`, since it requires a `PlatformReclaimed` predecessor.
+- S-2: `WORKLOAD_SCOPES` and `VM_RUN_ROOT` are `pub` in `guest_world.rs`; the copies in `vm_reclamation.rs`, `vm_crash_mid_launch.rs` and `gateway.rs` are deleted.
+- S-1: the `vm_boot_failure_vocabulary` nextest override comment no longer refers to "the two modules above".
+
+Observation (another feature's test, not this slice's): `route_withdrawal` flaked in the slice 06 full run on its 2 s gateway shutdown deadline under load, and passed when run alone.
