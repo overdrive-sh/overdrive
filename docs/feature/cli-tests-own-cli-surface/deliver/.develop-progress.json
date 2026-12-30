@@ -1,7 +1,7 @@
 {
   "project_id": "",
   "total_steps": 21,
-  "completed_steps": 14,
+  "completed_steps": 15,
   "completed_step_ids": [
     "01-01",
     "01-02",
@@ -16,10 +16,10 @@
     "06-01",
     "07-01",
     "08-01",
-    "08-02"
+    "08-02",
+    "08-03"
   ],
   "pending_step_ids": [
-    "08-03",
     "08-04",
     "09-01",
     "09-02",
