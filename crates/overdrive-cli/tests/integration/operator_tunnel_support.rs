@@ -34,8 +34,7 @@ use overdrive_testing::guest_app::{GUEST_PEER_GUEST_PATH, tunnel_peer};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::task::JoinHandle;
 
-use super::vm_walking_skeleton::write_toml;
-use super::vsock_support::{LANE_VM_MEMORY_BYTES, Lane, console_of};
+use super::vsock_support::{LANE_VM_MEMORY_BYTES, Lane, console_of, write_toml};
 
 /// The one declared TCP listener the tunnel Services of these lanes carry.
 pub(super) const TUNNEL_PORT: u16 = 2222;

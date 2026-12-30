@@ -1,0 +1,272 @@
+//! Host-side `/proc` readers and process-liveness helpers for Tier-3 tests
+//! that observe a real `cloud-hypervisor` process.
+//!
+//! Every locator matches `argv[0]` of `/proc/<pid>/cmdline`, never
+//! `/proc/<pid>/comm`: `TASK_COMM_LEN` caps `comm` at 15 visible characters
+//! and `cloud-hypervisor` is 16, so a `comm` match can never succeed.
+
+#![cfg(target_os = "linux")]
+#![allow(clippy::doc_markdown, reason = "kernel and process names in prose")]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::missing_panics_doc,
+    clippy::too_long_first_doc_paragraph,
+    clippy::similar_names,
+    reason = "test-support readers: an unreadable /proc entry or a malformed field fails the test loudly"
+)]
+
+use std::path::Path;
+use std::time::Duration;
+
+use overdrive_core::id::AllocationId;
+use overdrive_core::vm::config::VmRunDir;
+
+/// The full NUL-joined argv of the live `cloud-hypervisor` process serving
+/// THIS allocation, located by the allocation's own [`VmRunDir`] path.
+///
+/// [`find_cloud_hypervisor_pid`] cannot be used where more than one VM is
+/// booted concurrently — its own contract pins "exactly one VM is booted at
+/// the time of the call", and it would return whichever allocation's
+/// `/proc` entry was yielded first. This is the allocation-scoped shape
+/// `vm_boot_failure_vocabulary.rs` already proved out (a file-local copy —
+/// sibling test modules cannot see each other's private items).
+///
+/// Matches on `argv[0]`, never the `TASK_COMM_LEN`-truncated
+/// `/proc/<pid>/comm` (15 chars, shorter than the 16-char binary name).
+pub fn hypervisor_argv_for_alloc(alloc: &AllocationId) -> String {
+    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), alloc);
+    let needle = run_dir.path().to_string_lossy().into_owned();
+    for entry_result in std::fs::read_dir("/proc").expect("read /proc") {
+        let entry = match entry_result {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("read /proc entry while locating allocation {alloc}: {error}"),
+        };
+        if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
+            continue;
+        }
+        let cmdline = match std::fs::read(entry.path().join("cmdline")) {
+            Ok(cmdline) => cmdline,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("read /proc cmdline while locating allocation {alloc}: {error}"),
+        };
+        let argv0 = cmdline.split(|&byte| byte == 0).next().unwrap_or(&[]);
+        let argv0 = String::from_utf8_lossy(argv0);
+        if Path::new(argv0.as_ref()).file_name() != Some(std::ffi::OsStr::new("cloud-hypervisor")) {
+            continue;
+        }
+        let argv = String::from_utf8_lossy(&cmdline).replace('\0', " ");
+        if argv.contains(&needle) {
+            return argv;
+        }
+    }
+    panic!("no live cloud-hypervisor process found whose argv references {needle}")
+}
+
+/// Finds the single running `cloud-hypervisor` process's pid by scanning
+/// `/proc` for a matching `argv[0]` basename. Assumes exactly one VM is
+/// booted at the time of the call (true for every scenario in this file
+/// — each test uses its own server + its own single allocation).
+///
+/// Matches on `argv[0]` (the first NUL-delimited field of
+/// `/proc/<pid>/cmdline`), NOT `/proc/<pid>/comm`: the kernel's
+/// `TASK_COMM_LEN` caps `comm` at 15 visible characters (16 bytes
+/// including the trailing NUL), and `"cloud-hypervisor"` is exactly 16
+/// characters, so the kernel-reported `comm` for the real binary is
+/// always truncated to `"cloud-hyperviso"` — confirmed directly against
+/// the real binary on the metal box (`argv[0]` reads `cloud-hypervisor`,
+/// len 16; `comm` reads `cloud-hyperviso`, len 15). A `comm`-based exact
+/// match can never succeed against this binary name, which is why this
+/// helper previously panicked even when a real VMM was running.
+pub fn find_cloud_hypervisor_pid() -> u32 {
+    for entry_result in std::fs::read_dir("/proc").expect("read /proc") {
+        let entry = match entry_result {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("read /proc entry while locating Cloud Hypervisor: {error}"),
+        };
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+        let cmdline_path = entry.path().join("cmdline");
+        let cmdline = match std::fs::read(&cmdline_path) {
+            Ok(cmdline) => cmdline,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("read {}: {error}", cmdline_path.display()),
+        };
+        let argv0 = cmdline.split(|&b| b == 0).next().unwrap_or(&[]);
+        let argv0 = String::from_utf8_lossy(argv0);
+        if Path::new(argv0.as_ref()).file_name() == Some(std::ffi::OsStr::new("cloud-hypervisor")) {
+            return pid;
+        }
+    }
+    panic!("no running cloud-hypervisor process found in /proc");
+}
+
+/// The parsed `Seccomp:` mode from one `/proc/<pid>/task/<tid>/status`
+/// file. `0` is `SECCOMP_MODE_DISABLED` (no filter installed on that
+/// thread); a confined thread reports `2` (`SECCOMP_MODE_FILTER`, the mode
+/// `--seccomp true` installs).
+pub fn thread_seccomp_mode(vmm_pid: u32, tid: &str) -> u32 {
+    let path = format!("/proc/{vmm_pid}/task/{tid}/status");
+    let status = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Seccomp:") {
+            return rest
+                .trim()
+                .parse::<u32>()
+                .unwrap_or_else(|e| panic!("parse Seccomp: field in {path}: {e}"));
+        }
+    }
+    panic!("no Seccomp: field found in {path}")
+}
+
+/// Every thread's `comm` name for `vmm_pid`, keyed by tid, read via
+/// `/proc/<pid>/task/<tid>/comm`. Cloud Hypervisor names its threads
+/// distinctly (`vmm`, `http-server`, `vcpu0`, ...) -- all well under
+/// `TASK_COMM_LEN`'s 15-visible-character cap, unlike `cloud-hypervisor`
+/// itself (see [`find_cloud_hypervisor_pid`]'s doc comment).
+pub fn thread_names(vmm_pid: u32) -> std::collections::BTreeMap<String, String> {
+    let task_dir = format!("/proc/{vmm_pid}/task");
+    let mut out = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(&task_dir).unwrap_or_else(|e| panic!("read {task_dir}: {e}")) {
+        let entry = entry.unwrap_or_else(|e| panic!("read {task_dir} entry: {e}"));
+        let tid = entry.file_name().to_string_lossy().into_owned();
+        let comm_path = entry.path().join("comm");
+        let comm = std::fs::read_to_string(&comm_path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", comm_path.display()));
+        out.insert(tid, comm.trim().to_owned());
+    }
+    out
+}
+
+/// `true` iff no `cloud-hypervisor` process is running anywhere on the
+/// host. Mirrors [`find_cloud_hypervisor_pid`]'s `/proc` scan, inverted
+/// -- this file's own established single-VM-at-a-time assumption (see
+/// that function's doc comment) makes "no CH process found anywhere" an
+/// honest "this allocation's VMM is gone" signal under
+/// `#[serial(cgroup)]`'s exclusivity.
+///
+/// Matches on `argv[0]` via `/proc/<pid>/cmdline`, NOT `/proc/<pid>/comm`
+/// -- the SAME `TASK_COMM_LEN`=16 truncation bug [`find_cloud_hypervisor_pid`]
+/// above was fixed to avoid. `comm` caps at 15 visible characters and
+/// `"cloud-hypervisor"` is exactly 16, so a `comm`-based match against
+/// the real binary can NEVER succeed: this helper was vacuously always
+/// `true` regardless of whether a real VMM process remained, silently
+/// masking the deadline-arm cleanup leak this file's own module doc
+/// documents (01-08 review remediation).
+pub fn no_cloud_hypervisor_process_running() -> bool {
+    let entries = std::fs::read_dir("/proc").expect("read /proc");
+    for entry_result in entries {
+        let entry = match entry_result {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("read /proc entry while checking Cloud Hypervisor: {error}"),
+        };
+        let Ok(_pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+        let cmdline_path = entry.path().join("cmdline");
+        let cmdline = match std::fs::read(&cmdline_path) {
+            Ok(cmdline) => cmdline,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("read {}: {error}", cmdline_path.display()),
+        };
+        let argv0 = cmdline.split(|&b| b == 0).next().unwrap_or(&[]);
+        let argv0 = String::from_utf8_lossy(argv0);
+        if Path::new(argv0.as_ref()).file_name() == Some(std::ffi::OsStr::new("cloud-hypervisor")) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The CID of a VMM's one `--vsock cid=<cid>,backend=vhost-kernel` device.
+pub fn vsock_cid(argv: &str) -> u32 {
+    let at = argv.find("cid=").unwrap_or_else(|| panic!("no --vsock cid= in {argv}"));
+    argv[at + 4..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or_else(|| panic!("a decimal CID in {argv}"))
+}
+
+/// Whether `pid` is a live (not zombie) process.
+pub fn process_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| stat.rsplit_once(") ").map(|(_, rest)| !rest.starts_with('Z')))
+        .unwrap_or(false)
+}
+
+/// Waits up to `bound` for `pid` to end.
+pub async fn wait_process_gone(pid: u32, bound: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + bound;
+    while process_alive(pid) {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    true
+}
+
+/// `/proc/<pid>/status`'s `Uid:` / `Gid:` lines → `(real_uid, eff_uid,
+/// real_gid, eff_gid)`. The thread-group LEADER's status reports the whole
+/// PROCESS's uid/gid — uid-drop is process-wide, unlike seccomp which installs
+/// per-thread (spike P5 correction 1) — so the leader is the correct read for
+/// the uid/gid assertions here.
+pub fn proc_status_ids(pid: u32) -> (u32, u32, u32, u32) {
+    let status =
+        std::fs::read_to_string(format!("/proc/{pid}/status")).expect("read /proc/<pid>/status");
+    let cols = |rest: &str| -> Vec<u32> {
+        rest.split_whitespace().filter_map(|c| c.parse::<u32>().ok()).collect()
+    };
+    let mut uid: Option<(u32, u32)> = None;
+    let mut gid: Option<(u32, u32)> = None;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            let c = cols(rest);
+            uid = Some((c[0], c[1]));
+        } else if let Some(rest) = line.strip_prefix("Gid:") {
+            let c = cols(rest);
+            gid = Some((c[0], c[1]));
+        }
+    }
+    let (real_uid, eff_uid) = uid.expect("/proc status carries a Uid: line");
+    let (real_gid, eff_gid) = gid.expect("/proc status carries a Gid: line");
+    (real_uid, eff_uid, real_gid, eff_gid)
+}
+
+/// A named `/proc/<pid>/limits` row → `(soft, hard)`, with `unlimited` mapped
+/// to `u64::MAX`. `limit_name` matches the row label exactly (`"Max file
+/// size"`, `"Max open files"`); the two columns after the label are the soft
+/// and hard limits.
+pub fn proc_limit(pid: u32, limit_name: &str) -> (u64, u64) {
+    let limits =
+        std::fs::read_to_string(format!("/proc/{pid}/limits")).expect("read /proc/<pid>/limits");
+    let parse = |tok: &str| -> u64 {
+        if tok == "unlimited" {
+            u64::MAX
+        } else {
+            tok.parse::<u64>().expect("numeric limit column")
+        }
+    };
+    for line in limits.lines() {
+        if let Some(rest) = line.strip_prefix(limit_name) {
+            let c: Vec<&str> = rest.split_whitespace().collect();
+            return (parse(c[0]), parse(c[1]));
+        }
+    }
+    panic!("no {limit_name:?} row in /proc/{pid}/limits");
+}
+
+/// `/proc/<pid>/cmdline` split into argv tokens (NUL-separated, empties
+/// dropped). After the `prlimit → setpriv → cloud-hypervisor` execve chain
+/// this is the FINAL `cloud-hypervisor` argv — the wrapper images are
+/// replaced in place (same pid), so the hypervisor's own flags (including
+/// `--landlock` / `--landlock-rules`) are what remain.
+pub fn proc_cmdline_args(pid: u32) -> Vec<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).expect("read /proc/<pid>/cmdline");
+    raw.split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect()
+}

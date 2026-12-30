@@ -56,8 +56,9 @@ use overdrive_testing::overdrive_test;
 use serial_test::serial;
 use tokio::task::JoinSet;
 
-use super::vm_walking_skeleton::TeardownBound;
-use super::vsock_support::{Lane, alloc_of, arg, hypervisor_of, process_alive, vsock_cid};
+use overdrive_testing::vmm_process::{process_alive, vsock_cid};
+
+use super::vsock_support::{Lane, TeardownBound, alloc_of, arg, hypervisor_of};
 
 /// VMs per node in these cells (V-9's smallest density point above one).
 const ATTACHMENTS: usize = 64;

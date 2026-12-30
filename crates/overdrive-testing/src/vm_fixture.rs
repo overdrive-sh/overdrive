@@ -113,9 +113,11 @@
 
 use std::fs;
 use std::io;
+use std::os::fd::RawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use overdrive_core::guest_transport::GUEST_FORWARDER_MODULE_PATH;
 use overdrive_core::vm::beacon::{GUEST_VSOCK_MODULE_DIR, GUEST_VSOCK_MODULE_FILES};
@@ -1618,6 +1620,190 @@ impl VmFixtureError {
 // first real exercise of this fixture is step 01-06 -- so these cover
 // only the two genuinely pure-logic helpers the review flagged.
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Per-test rootfs staging and guest-binary builders shared by the CLI's Tier-3
+// VM tests.
+// ---------------------------------------------------------------------------
+
+/// Stages a PER-TEST COPY of the shared fixture's rootfs image with an
+/// additional static binary injected at `/sbin/<guest_name>`, via a
+/// loopback mount on the HOST (before the guest ever boots) — the shared
+/// fixture's own artifact at `fixture.rootfs_path` is never mutated, so
+/// concurrent Tier-3 VM test files reusing the SAME shared staging root
+/// (per AC5) are unaffected.
+///
+/// Runs as root (this whole suite runs under `cargo xtask metal run --`,
+/// which is root), so `losetup`/`mount`/`umount` need no further
+/// escalation.
+#[allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::too_long_first_doc_paragraph,
+    reason = "test-support staging: a failed host command fails the test loudly"
+)]
+pub fn stage_rootfs_with_extra_binary(
+    tmp: &Path,
+    fixture: &VmFixture,
+    host_bin: &Path,
+    guest_name: &str,
+) -> PathBuf {
+    stage_rootfs_with_extra_binaries(tmp, fixture, &[(host_bin, guest_name)])
+}
+
+/// Stage a per-test rootfs copy with multiple static guest binaries injected
+/// at `/sbin/<guest_name>`. A VM-to-VM scenario may need both a long-lived
+/// Service peer and a Job caller in the same image; keeping this composition
+/// in one mount/copy/unmount operation prevents the second binary from being
+/// accidentally omitted or from mutating the shared fixture image.
+#[allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::too_long_first_doc_paragraph,
+    reason = "test-support staging: a failed host command fails the test loudly"
+)]
+pub fn stage_rootfs_with_extra_binaries(
+    tmp: &Path,
+    fixture: &VmFixture,
+    binaries: &[(&Path, &str)],
+) -> PathBuf {
+    let rootfs_copy = tmp.join("rootfs.ext4");
+    std::fs::copy(&fixture.rootfs_path, &rootfs_copy)
+        .expect("copy the shared fixture rootfs into a per-test working copy");
+
+    let mnt = tmp.join("rootfs-mnt");
+    std::fs::create_dir_all(&mnt).expect("create loopback mount point");
+
+    let losetup_out = Command::new("losetup")
+        .arg("--find")
+        .arg("--show")
+        .arg(&rootfs_copy)
+        .output()
+        .expect("spawn losetup --find --show");
+    assert!(
+        losetup_out.status.success(),
+        "losetup --find --show failed: {}",
+        String::from_utf8_lossy(&losetup_out.stderr)
+    );
+    let loop_dev = String::from_utf8_lossy(&losetup_out.stdout).trim().to_owned();
+
+    let mount_status =
+        Command::new("mount").arg(&loop_dev).arg(&mnt).status().expect("spawn mount");
+    assert!(mount_status.success(), "mount {loop_dev} {} failed", mnt.display());
+
+    for (host_bin, guest_name) in binaries {
+        let dest = mnt.join("sbin").join(guest_name);
+        std::fs::copy(host_bin, &dest).expect("copy the extra binary into the mounted rootfs");
+        let mut perms =
+            std::fs::metadata(&dest).expect("stat the copied guest binary").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&dest, perms).expect("chmod the copied guest binary executable");
+    }
+
+    let umount_status = Command::new("umount").arg(&mnt).status().expect("spawn umount");
+    assert!(umount_status.success(), "umount {} failed", mnt.display());
+    // Best-effort loop-device detach — a leaked loop device does not
+    // affect correctness of THIS test's assertions, only host hygiene.
+    let _ = Command::new("losetup").arg("-d").arg(&loop_dev).status();
+
+    rootfs_copy
+}
+
+/// Cross-builds a static-musl binary named `name` from `source` via a direct
+/// `rustc` invocation (no throwaway Cargo project), for staging into a guest
+/// rootfs. `x86_64-unknown-linux-musl` is the only target this fixture's
+/// kernel staging supports.
+#[allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::too_long_first_doc_paragraph,
+    reason = "test-support staging: a failed host command fails the test loudly"
+)]
+pub fn build_static_binary(tmp: &Path, name: &str, source: &str) -> PathBuf {
+    let src = tmp.join(format!("{name}.rs"));
+    std::fs::write(&src, source).expect("write static test fixture source");
+    let out = tmp.join(name);
+    let status = Command::new("rustc")
+        .arg("--edition")
+        .arg("2021")
+        .arg("-C")
+        .arg("opt-level=0")
+        .arg("-C")
+        .arg("target-feature=+crt-static")
+        .arg("--target")
+        .arg("x86_64-unknown-linux-musl")
+        .arg("-o")
+        .arg(&out)
+        .arg(&src)
+        .status()
+        .expect("spawn rustc for static test fixture");
+    assert!(status.success(), "rustc must build {name}");
+    out
+}
+
+/// Cross-builds a tiny static-musl binary that loops forever until killed.
+/// The reliably-observable Running window is shared by scenarios that must
+/// inspect a live Cloud Hypervisor process or a live allocation surface.
+#[allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::too_long_first_doc_paragraph,
+    reason = "test-support staging: a failed host command fails the test loudly"
+)]
+pub fn build_spin_binary(tmp: &Path) -> PathBuf {
+    build_static_binary(
+        tmp,
+        "spinmtls",
+        "fn main() { loop { std::thread::sleep(std::time::Duration::from_secs(3600)); } }",
+    )
+}
+
+/// How long a sealed capture waits before its final drain. A delivery that
+/// passed the socket's filter before the seal completes inside the receive
+/// path's RCU read section; the settle lets such a frame land in the queue so
+/// the final drain reads it. A frame that still lands later is counted but
+/// unread, and the reconciliation fails it closed; it never passes.
+#[allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::too_long_first_doc_paragraph,
+    reason = "test-support staging: a failed host command fails the test loudly"
+)]
+pub const PACKET_SOCKET_SEAL_SETTLE: Duration = Duration::from_millis(50);
+
+/// Seals an `AF_PACKET` socket before its final drain: attach a
+/// one-instruction classic BPF program that accepts nothing. `packet_rcv`
+/// rejects a frame the filter refuses before it counts or queues it, so after
+/// the seal the queue and `PACKET_STATISTICS.tp_packets` describe the same
+/// closed population.
+#[allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::too_long_first_doc_paragraph,
+    reason = "test-support staging: a failed host command fails the test loudly"
+)]
+pub fn seal_packet_socket(fd: RawFd) -> std::io::Result<()> {
+    let mut reject_all = [libc::sock_filter {
+        code: u16::try_from(libc::BPF_RET | libc::BPF_K).expect("BPF_RET|BPF_K fits u16"),
+        jt: 0,
+        jf: 0,
+        k: 0,
+    }];
+    let program = libc::sock_fprog { len: 1, filter: reject_all.as_mut_ptr() };
+    // SAFETY: `program` points at one live instruction for the duration of the
+    // call; the kernel copies the program before returning.
+    let result = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_FILTER,
+            std::ptr::from_ref(&program).cast(),
+            libc::socklen_t::try_from(std::mem::size_of::<libc::sock_fprog>())
+                .expect("sock_fprog size fits socklen_t"),
+        )
+    };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
 #[cfg(all(test, feature = "integration-tests"))]
 mod tests {
     // Mirrors `overdrive-core`'s crate-level `#![cfg_attr(test,

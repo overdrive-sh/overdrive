@@ -336,7 +336,7 @@ fn live_vmm_cids() -> Vec<u32> {
         if args.first().is_some_and(|a| a.ends_with("cloud-hypervisor"))
             && args.iter().any(|a| a.contains("cid="))
         {
-            cids.push(super::vsock_support::vsock_cid(&args.join(" ")));
+            cids.push(overdrive_testing::vmm_process::vsock_cid(&args.join(" ")));
         }
     }
     cids
@@ -956,7 +956,8 @@ async fn a_node_boots_past_a_vm_stuck_in_exit_left_over_by_a_serve_crash() {
     let old_vmm = cloud_hypervisor_pid(&first_alloc);
     // The stuck VMM's CID, read from its own `--vsock cid=` argument while it is alive: a killed
     // VMM held in exit is a zombie whose command line is gone.
-    let stuck_cid = super::vsock_support::vsock_cid(&cloud_hypervisor_argv(&first_alloc).join(" "));
+    let stuck_cid =
+        overdrive_testing::vmm_process::vsock_cid(&cloud_hypervisor_argv(&first_alloc).join(" "));
     // The stuck VMM's guest address (its CID derives from it one to one), read from its own row.
     let stuck_addr = first
         .snapshot

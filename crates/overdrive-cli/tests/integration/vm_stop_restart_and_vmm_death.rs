@@ -180,7 +180,8 @@ use overdrive_host::CloudHypervisorVmm;
 use overdrive_sim::SimVmm;
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
 use overdrive_testing::overdrive_test;
-use overdrive_testing::vm_fixture::VmFixture;
+use overdrive_testing::vm_fixture::{VmFixture, build_spin_binary, stage_rootfs_with_extra_binary};
+use overdrive_testing::vmm_process::{proc_cmdline_args, proc_limit, proc_status_ids};
 use serial_test::serial;
 use tempfile::TempDir;
 use tracing::field::{Field, Visit};
@@ -329,22 +330,6 @@ fn build_exit_code_binary(tmp: &Path, exit_code: u8) -> PathBuf {
     out
 }
 
-/// Cross-builds a tiny static-musl binary that loops forever until killed —
-/// the "reaches Running and stays there" shape S-VM-43 and S-VM-45 need. A
-/// guest command that exits promptly makes `Running` a transient window the
-/// poller can legitimately miss.
-fn build_spin_binary(tmp: &Path) -> PathBuf {
-    let src = tmp.join("spin.rs");
-    std::fs::write(
-        &src,
-        "fn main() { loop { std::thread::sleep(std::time::Duration::from_secs(3600)); } }",
-    )
-    .expect("write the long-lived spin source");
-    let out = tmp.join("spin");
-    rustc_static_musl(&src, &out);
-    out
-}
-
 /// Cross-builds a static-musl PID-1 replacement that `sync(2)`s then
 /// `reboot(2)`s with `LINUX_REBOOT_CMD_POWER_OFF` — a clean guest power-off
 /// that never dials the beacon. Booted as `/sbin/init`, it makes
@@ -410,24 +395,6 @@ fn rustc_static_musl(src: &Path, out: &Path) {
         .status()
         .expect("spawn rustc for a static-musl guest binary");
     assert!(status.success(), "rustc must build the static-musl guest binary at {}", out.display());
-}
-
-/// Stages a PER-TEST COPY of the shared fixture's rootfs with an additional
-/// static binary injected at `/sbin/<guest_name>`, via a HOST-side loopback
-/// mount before the guest ever boots. The shared fixture artifact is never
-/// mutated, so concurrent Tier-3 VM files reusing the same staging root
-/// (AC5) are unaffected. Runs as root (this suite runs under
-/// `cargo xtask metal run --`).
-fn stage_rootfs_with_extra_binary(
-    tmp: &Path,
-    fixture: &VmFixture,
-    host_bin: &Path,
-    guest_name: &str,
-) -> PathBuf {
-    with_mounted_rootfs_copy(tmp, fixture, |mnt| {
-        let dest = mnt.join("sbin").join(guest_name);
-        install_guest_binary(host_bin, &dest);
-    })
 }
 
 fn install_static_guest_shell(mount: &Path) {
@@ -1667,69 +1634,6 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
 // path against a REAL Cloud Hypervisor VMM. No production file is modified by
 // the tests themselves; they read the confined process's own `/proc` surface.
 // ---------------------------------------------------------------------------
-
-/// `/proc/<pid>/status`'s `Uid:` / `Gid:` lines → `(real_uid, eff_uid,
-/// real_gid, eff_gid)`. The thread-group LEADER's status reports the whole
-/// PROCESS's uid/gid — uid-drop is process-wide, unlike seccomp which installs
-/// per-thread (spike P5 correction 1) — so the leader is the correct read for
-/// the uid/gid assertions here.
-fn proc_status_ids(pid: u32) -> (u32, u32, u32, u32) {
-    let status =
-        std::fs::read_to_string(format!("/proc/{pid}/status")).expect("read /proc/<pid>/status");
-    let cols = |rest: &str| -> Vec<u32> {
-        rest.split_whitespace().filter_map(|c| c.parse::<u32>().ok()).collect()
-    };
-    let mut uid: Option<(u32, u32)> = None;
-    let mut gid: Option<(u32, u32)> = None;
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("Uid:") {
-            let c = cols(rest);
-            uid = Some((c[0], c[1]));
-        } else if let Some(rest) = line.strip_prefix("Gid:") {
-            let c = cols(rest);
-            gid = Some((c[0], c[1]));
-        }
-    }
-    let (real_uid, eff_uid) = uid.expect("/proc status carries a Uid: line");
-    let (real_gid, eff_gid) = gid.expect("/proc status carries a Gid: line");
-    (real_uid, eff_uid, real_gid, eff_gid)
-}
-
-/// A named `/proc/<pid>/limits` row → `(soft, hard)`, with `unlimited` mapped
-/// to `u64::MAX`. `limit_name` matches the row label exactly (`"Max file
-/// size"`, `"Max open files"`); the two columns after the label are the soft
-/// and hard limits.
-fn proc_limit(pid: u32, limit_name: &str) -> (u64, u64) {
-    let limits =
-        std::fs::read_to_string(format!("/proc/{pid}/limits")).expect("read /proc/<pid>/limits");
-    let parse = |tok: &str| -> u64 {
-        if tok == "unlimited" {
-            u64::MAX
-        } else {
-            tok.parse::<u64>().expect("numeric limit column")
-        }
-    };
-    for line in limits.lines() {
-        if let Some(rest) = line.strip_prefix(limit_name) {
-            let c: Vec<&str> = rest.split_whitespace().collect();
-            return (parse(c[0]), parse(c[1]));
-        }
-    }
-    panic!("no {limit_name:?} row in /proc/{pid}/limits");
-}
-
-/// `/proc/<pid>/cmdline` split into argv tokens (NUL-separated, empties
-/// dropped). After the `prlimit → setpriv → cloud-hypervisor` execve chain
-/// this is the FINAL `cloud-hypervisor` argv — the wrapper images are
-/// replaced in place (same pid), so the hypervisor's own flags (including
-/// `--landlock` / `--landlock-rules`) are what remain.
-fn proc_cmdline_args(pid: u32) -> Vec<String> {
-    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).expect("read /proc/<pid>/cmdline");
-    raw.split(|&b| b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf8_lossy(s).into_owned())
-        .collect()
-}
 
 /// Every value that immediately FOLLOWS a `--landlock-rules` token in `args`
 /// — the EXPLICIT Landlock grants the platform passed (CH's auto-derived

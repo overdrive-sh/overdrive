@@ -52,6 +52,9 @@ pub mod netns;
 pub mod pids_max;
 pub mod placement;
 pub mod vm_fixture;
+/// Host-side `/proc` readers and process-liveness helpers for tests that
+/// observe a real `cloud-hypervisor` process.
+pub mod vmm_process;
 pub mod vsock;
 
 /// Declares on a test that its body runs inside a fresh guest of the named

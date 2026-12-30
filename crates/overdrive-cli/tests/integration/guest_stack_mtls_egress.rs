@@ -67,10 +67,13 @@ use proptest::prelude::*;
 use serial_test::serial;
 use tempfile::TempDir;
 
-use super::vm_walking_skeleton::{
-    PACKET_SOCKET_SEAL_SETTLE, build_spin_binary, config_path, poll_until_running,
-    poll_until_terminal, seal_packet_socket, shared_staging_root, stage_rootfs_with_extra_binary,
-    vm_job_toml, write_toml,
+use overdrive_testing::vm_fixture::{
+    PACKET_SOCKET_SEAL_SETTLE, build_spin_binary, build_static_binary, default_staging_root,
+    seal_packet_socket, stage_rootfs_with_extra_binary,
+};
+
+use super::vsock_support::{
+    config_path, poll_until_running, poll_until_terminal, vm_job_toml, write_toml,
 };
 
 pub(super) const SERVICE_PORT: u16 = 18_951;
@@ -93,7 +96,7 @@ const OPERATOR_CONSOLE_MARKER: &str = "GTI_OPERATOR_ACTION_RAN";
 pub(super) async fn spawn_mtls_server() -> (ServeHandle, TempDir) {
     let tmp = tempfile::Builder::new()
         .prefix("gti-serve-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("serve tempdir on the reflink-capable metal staging root");
     let data_dir = tmp.path().join("data");
     let config_dir = tmp.path().join("conf");
@@ -156,7 +159,7 @@ impl Vmm for CaptureReadyVmm {
 async fn spawn_capture_observed_mtls_server() -> (ServeHandle, TempDir, VmmCutReceiver) {
     let tmp = tempfile::Builder::new()
         .prefix("gti-serve-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("serve tempdir on the reflink-capable metal staging root");
     let data_dir = tmp.path().join("data");
     let config_dir = tmp.path().join("conf");
@@ -321,7 +324,7 @@ async fn spawn_failure_observed_mtls_server() -> (
 ) {
     let tmp = tempfile::Builder::new()
         .prefix("gti-failure-serve-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("serve tempdir on the reflink-capable metal staging root");
     let data_dir = tmp.path().join("data");
     let config_dir = tmp.path().join("conf");
@@ -370,28 +373,6 @@ async fn spawn_failure_observed_mtls_server_at(
     .await
     .expect("start production-mTLS serve with failure-observed real VMM");
     (handle, Arc::new(std::sync::Mutex::new(cuts)), created, boundary_observed, inner)
-}
-
-pub(super) fn build_static_binary(tmp: &Path, name: &str, source: &str) -> PathBuf {
-    let src = tmp.join(format!("{name}.rs"));
-    std::fs::write(&src, source).expect("write static test fixture source");
-    let out = tmp.join(name);
-    let status = Command::new("rustc")
-        .arg("--edition")
-        .arg("2021")
-        .arg("-C")
-        .arg("opt-level=0")
-        .arg("-C")
-        .arg("target-feature=+crt-static")
-        .arg("--target")
-        .arg("x86_64-unknown-linux-musl")
-        .arg("-o")
-        .arg(&out)
-        .arg(&src)
-        .status()
-        .expect("spawn rustc for static test fixture");
-    assert!(status.success(), "rustc must build {name}");
-    out
 }
 
 fn build_exit_78_binary(tmp: &Path) -> PathBuf {
@@ -1742,10 +1723,10 @@ fn run_ip(args: &[&str]) {
 #[serial(cgroup)]
 async fn the_same_guest_reaches_a_non_mesh_destination_in_the_clear() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("gti-non-mesh-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("non-mesh fixture tempdir on metal staging root");
     let (handle, server_tmp) = spawn_mtls_server().await;
     let cfg = config_path(server_tmp.path());
@@ -1842,10 +1823,10 @@ async fn the_same_guest_reaches_a_non_mesh_destination_in_the_clear() {
 #[serial(cgroup)]
 async fn the_operator_sees_the_microvm_workloads_own_mesh_address_not_its_transit_hop() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("gti-describe-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("describe fixture tempdir on metal staging root");
     let spin = build_spin_binary(tmp.path());
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &spin, "gti-spin");
@@ -2458,10 +2439,10 @@ where
 #[serial(cgroup)]
 async fn early_observation_failure_awaits_every_cleanup_owner_before_reporting() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("gti-early-failure-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("early-failure tempdir on metal staging root");
     let spin = build_spin_binary(tmp.path());
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &spin, "gti-refused");
@@ -2540,10 +2521,10 @@ async fn early_observation_failure_awaits_every_cleanup_owner_before_reporting()
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
 async fn operator_exit_78_after_ready_is_an_ordinary_result() {
-    let fixture = VmFixture::provision(&shared_staging_root()).expect("provision VM fixture");
+    let fixture = VmFixture::provision(&default_staging_root()).expect("provision VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("gti-exit-78-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("exit-78 tempdir on metal staging root");
     let exit_78 = build_exit_78_binary(tmp.path());
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &exit_78, "gti-exit-78");

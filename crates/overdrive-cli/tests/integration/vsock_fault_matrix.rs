@@ -62,10 +62,10 @@ use overdrive_testing::guest_app::{
 use overdrive_testing::overdrive_test;
 use serial_test::serial;
 
-use super::vm_walking_skeleton::TeardownBound;
+use overdrive_testing::vmm_process::{process_alive, vsock_cid, wait_process_gone};
+
 use super::vsock_support::{
-    Lane, alloc_of, arg, console_of, hypervisor_of, process_alive, vsock_cid, wait_console,
-    wait_process_gone,
+    Lane, TeardownBound, alloc_of, arg, console_of, hypervisor_of, wait_console,
 };
 
 /// How long a fault's effect may take to reach every far end.

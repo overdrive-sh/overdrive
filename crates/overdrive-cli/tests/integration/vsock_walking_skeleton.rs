@@ -38,10 +38,10 @@ use overdrive_testing::overdrive_test;
 use serial_test::serial;
 
 use super::guest_stack_mtls_egress::assert_exact_operator_stopped_service_lifecycle_delta;
-use super::vm_walking_skeleton::TeardownBound;
 use super::vsock_support::{
-    EphemeralRangeGuard, Lane, PacketCapture, UplinkGuard, V6ClientSpec, alloc_of, arg,
-    assert_population_absent, assert_population_option_set, console_of, hypervisor_of, socket_rows,
+    EphemeralRangeGuard, Lane, PacketCapture, TeardownBound, UplinkGuard, V6ClientSpec, alloc_of,
+    arg, assert_population_absent, assert_population_option_set, console_of, hypervisor_of,
+    socket_rows,
 };
 
 /// P6-S13 — a VM workload deployed through `overdrive deploy` against a

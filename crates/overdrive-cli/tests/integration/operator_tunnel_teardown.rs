@@ -31,8 +31,7 @@ use super::operator_tunnel_support::{
     END_BOUND, SMALL_PIPE, STOP_NOT_ENDED, TUNNEL_PORT, TunnelRun, assert_ended_with, cfg_of,
     deploy_peer, expect_ended, listening_sockets, serve_port, wait_listening, wait_no_established,
 };
-use super::vm_walking_skeleton::TeardownBound;
-use super::vsock_support::{Lane, alloc_of, hypervisor_of};
+use super::vsock_support::{Lane, TeardownBound, alloc_of, hypervisor_of};
 
 const STREAM_BYTES: u64 = 1 << 30;
 
@@ -241,7 +240,7 @@ async fn a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause() {
     assert_eq!(expect_ended(result), TunnelEnd::GuestReset);
     assert!(rest.is_empty(), "nothing but tunnel bytes on stdout");
     assert!(
-        super::vsock_support::wait_process_gone(
+        overdrive_testing::vmm_process::wait_process_gone(
             hypervisor_of(&alloc).map_or(0, |(pid, _)| pid),
             Duration::from_secs(30)
         )

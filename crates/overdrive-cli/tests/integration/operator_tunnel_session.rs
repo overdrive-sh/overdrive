@@ -30,8 +30,7 @@ use super::operator_tunnel_support::{
     END_BOUND, IO_BOUND, SMALL_PIPE, TUNNEL_PORT, TunnelRun, cfg_of, conn_lines, deploy_peer,
     listening_sockets, propagate, serve_port, wait_no_established,
 };
-use super::vm_walking_skeleton::TeardownBound;
-use super::vsock_support::Lane;
+use super::vsock_support::{Lane, TeardownBound};
 
 const BULK_BYTES: usize = 16 * 1024 * 1024;
 

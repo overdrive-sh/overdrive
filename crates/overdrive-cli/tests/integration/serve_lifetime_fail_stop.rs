@@ -127,7 +127,7 @@ use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 
 use super::serve_lifetime_support::{RecordingClock, driven_signals};
-use super::vm_walking_skeleton::shared_staging_root;
+use overdrive_testing::vm_fixture::default_staging_root;
 
 const SHARED_IPV4_INTERCEPT_TABLE: &str = "overdrive-mtls";
 const SHARED_IPV4_PREROUTING_CHAIN: &str = "prerouting";
@@ -515,7 +515,7 @@ async fn retarget_one_owned_ipv4_rule(
 }
 
 fn staging_root(prefix: &str) -> tempfile::TempDir {
-    let root = shared_staging_root();
+    let root = default_staging_root();
     // `VmFixture::provision` creates the staging root, and these tests do not
     // call it; create it here, idempotently.
     std::fs::create_dir_all(&root).expect("create the metal staging root");

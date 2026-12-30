@@ -34,8 +34,7 @@ use super::operator_tunnel_support::{
     assert_ended_with, cfg_of, conn_lines, deploy_peer, deploy_service, expect_ended,
     expect_refused, wait_listening,
 };
-use super::vm_walking_skeleton::{TeardownBound, write_toml};
-use super::vsock_support::{LANE_VM_MEMORY_BYTES, Lane, alloc_of};
+use super::vsock_support::{LANE_VM_MEMORY_BYTES, Lane, TeardownBound, alloc_of, write_toml};
 
 /// Opens a tunnel, asks the guest for its boot identity, ends the session.
 async fn boot_id(cfg: &std::path::Path, workload: &str, alloc: Option<&AllocationId>) -> String {

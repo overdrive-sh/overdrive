@@ -241,18 +241,17 @@
 #![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
 #![allow(clippy::missing_panics_doc, clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use overdrive_cli::commands::deploy::{DeployArgs, StopArgs, deploy, stop};
 use overdrive_cli::commands::serve::ServeHandle;
-use overdrive_cli::commands::workload::{DescribeArgs, WorkloadDescribeOutput, describe};
+use overdrive_cli::commands::workload::{DescribeArgs, describe};
 use overdrive_control_plane::api::{AllocStateWire, IdempotencyOutcome};
 use overdrive_core::TransitionReason;
 use overdrive_core::cgroup::CgroupPath;
@@ -265,7 +264,16 @@ use overdrive_testing::vm_fixture::VmFixture;
 use serial_test::serial;
 use tempfile::TempDir;
 
-use super::vsock_support::vsock_cid;
+use overdrive_testing::vm_fixture::{build_spin_binary, stage_rootfs_with_extra_binary};
+use overdrive_testing::vmm_process::{
+    find_cloud_hypervisor_pid, hypervisor_argv_for_alloc, no_cloud_hypervisor_process_running,
+    thread_names, thread_seccomp_mode, vsock_cid,
+};
+
+use super::vsock_support::{
+    TeardownBound, config_path, poll_until_running, poll_until_terminal,
+    server_tmp_on_staging_root, vm_job_toml, write_toml,
+};
 
 // ---------------------------------------------------------------------
 // Fixture staging — real kernel/rootfs + a per-test injected guest
@@ -275,22 +283,8 @@ use super::vsock_support::vsock_cid;
 /// The shared staging root every Tier-3 VM test file provisions against
 /// (per `vm_fixture`'s own AC5 concurrency contract — safe under
 /// concurrent nextest processes).
-pub(super) fn shared_staging_root() -> PathBuf {
+fn shared_staging_root() -> PathBuf {
     overdrive_testing::vm_fixture::default_staging_root()
-}
-
-/// A server-side tempdir (holding `data/` + `conf/`) on the reflink-capable
-/// staging root, NOT the system tmpdir. Required because each per-launch rootfs
-/// clone is FICLONE'd into `clone_staging_dir(data_dir)`, and FICLONE is
-/// intra-filesystem (ADR-0082 2026-08-18 fourth amendment): with `data_dir` on
-/// tmpfs and the master on the xfs staging root, the clone would fail `EXDEV`
-/// and the VM boot would refuse. Co-locating `data_dir` with the masters
-/// respects the production invariant (one VM data partition holds both).
-pub(super) fn server_tmp_on_staging_root() -> TempDir {
-    tempfile::Builder::new()
-        .prefix("vm-serve-")
-        .tempdir_in(shared_staging_root())
-        .expect("server tempdir on the reflink-capable staging root")
 }
 
 /// Cross-builds a tiny static-musl binary that does nothing but
@@ -322,77 +316,6 @@ fn build_exit_code_binary(tmp: &Path, exit_code: u8) -> PathBuf {
         .expect("spawn rustc for the tiny static exit-code binary");
     assert!(status.success(), "rustc must build the tiny static-musl exit-code binary");
     out
-}
-
-/// Stages a PER-TEST COPY of the shared fixture's rootfs image with an
-/// additional static binary injected at `/sbin/<guest_name>`, via a
-/// loopback mount on the HOST (before the guest ever boots) — the shared
-/// fixture's own artifact at `fixture.rootfs_path` is never mutated, so
-/// concurrent Tier-3 VM test files reusing the SAME shared staging root
-/// (per AC5) are unaffected.
-///
-/// Runs as root (this whole suite runs under `cargo xtask metal run --`,
-/// which is root), so `losetup`/`mount`/`umount` need no further
-/// escalation.
-pub(super) fn stage_rootfs_with_extra_binary(
-    tmp: &Path,
-    fixture: &VmFixture,
-    host_bin: &Path,
-    guest_name: &str,
-) -> PathBuf {
-    stage_rootfs_with_extra_binaries(tmp, fixture, &[(host_bin, guest_name)])
-}
-
-/// Stage a per-test rootfs copy with multiple static guest binaries injected
-/// at `/sbin/<guest_name>`. A VM-to-VM scenario may need both a long-lived
-/// Service peer and a Job caller in the same image; keeping this composition
-/// in one mount/copy/unmount operation prevents the second binary from being
-/// accidentally omitted or from mutating the shared fixture image.
-pub(super) fn stage_rootfs_with_extra_binaries(
-    tmp: &Path,
-    fixture: &VmFixture,
-    binaries: &[(&Path, &str)],
-) -> PathBuf {
-    let rootfs_copy = tmp.join("rootfs.ext4");
-    std::fs::copy(&fixture.rootfs_path, &rootfs_copy)
-        .expect("copy the shared fixture rootfs into a per-test working copy");
-
-    let mnt = tmp.join("rootfs-mnt");
-    std::fs::create_dir_all(&mnt).expect("create loopback mount point");
-
-    let losetup_out = Command::new("losetup")
-        .arg("--find")
-        .arg("--show")
-        .arg(&rootfs_copy)
-        .output()
-        .expect("spawn losetup --find --show");
-    assert!(
-        losetup_out.status.success(),
-        "losetup --find --show failed: {}",
-        String::from_utf8_lossy(&losetup_out.stderr)
-    );
-    let loop_dev = String::from_utf8_lossy(&losetup_out.stdout).trim().to_owned();
-
-    let mount_status =
-        Command::new("mount").arg(&loop_dev).arg(&mnt).status().expect("spawn mount");
-    assert!(mount_status.success(), "mount {loop_dev} {} failed", mnt.display());
-
-    for (host_bin, guest_name) in binaries {
-        let dest = mnt.join("sbin").join(guest_name);
-        std::fs::copy(host_bin, &dest).expect("copy the extra binary into the mounted rootfs");
-        let mut perms =
-            std::fs::metadata(&dest).expect("stat the copied guest binary").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&dest, perms).expect("chmod the copied guest binary executable");
-    }
-
-    let umount_status = Command::new("umount").arg(&mnt).status().expect("spawn umount");
-    assert!(umount_status.success(), "umount {} failed", mnt.display());
-    // Best-effort loop-device detach — a leaked loop device does not
-    // affect correctness of THIS test's assertions, only host hygiene.
-    let _ = Command::new("losetup").arg("-d").arg(&loop_dev).status();
-
-    rootfs_copy
 }
 
 /// Builds an EMPTY, validly-formatted 64 MiB ext4 image with NO staged
@@ -463,275 +386,6 @@ pub(super) async fn spawn_vm_server_mtls_composed() -> (ServeHandle, TempDir) {
         .await
         .expect("serve must start (host dataplane)");
     (handle, tmp)
-}
-
-pub(super) fn config_path(tmp: &Path) -> PathBuf {
-    tmp.join("conf").join(".overdrive").join("config")
-}
-
-// ---------------------------------------------------------------------
-// Spec authoring + polling
-// ---------------------------------------------------------------------
-
-/// A `[job]`+`[vm]`+`[resources]` TOML — the shape `WorkloadSpecInput::
-/// from_toml_str`'s job-family branch parses (confirmed GREEN by
-/// S-VM-06/S-VM-07 in the VM parser acceptance suite).
-pub(super) fn vm_job_toml(
-    id: &str,
-    command: &str,
-    args: &[&str],
-    kernel: &Path,
-    rootfs: &Path,
-) -> String {
-    let args_toml = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
-    format!(
-        "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"{command}\"\nargs = [{args_toml}]\n\
-         kernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\ncpu = '500m'\n\
-         memory = '128MiB'\n",
-        kernel.display(),
-        rootfs.display(),
-    )
-}
-
-pub(super) fn write_toml(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, body).expect("write toml");
-    path
-}
-
-/// Polls `workload describe` every 500ms until the workload's first
-/// allocation row reaches a terminal [`AllocStateWire`] (`Terminated` or
-/// `Failed`), returning the final snapshot. Real wall-clock polling —
-/// this is a Tier-3 test against a real kernel boot, there is no
-/// `SimClock` at this layer. `max_wait` should comfortably exceed
-/// `VM_BOOT_DEADLINE` (30s) for scenarios that must observe the deadline
-/// elapse.
-pub(super) async fn poll_until_terminal(
-    cfg: &Path,
-    workload_id: &str,
-    max_wait: Duration,
-) -> WorkloadDescribeOutput {
-    poll_until_state(
-        cfg,
-        workload_id,
-        |state| matches!(state, AllocStateWire::Terminated | AllocStateWire::Failed),
-        "a terminal state",
-        max_wait,
-    )
-    .await
-}
-
-/// [`poll_until_state`] specialised to `Running`. Multiple VM and guest-stack
-/// scenarios share it so their row-selection rule and timeout diagnostics
-/// cannot drift.
-pub(super) async fn poll_until_running(
-    cfg: &Path,
-    workload_id: &str,
-    max_wait: Duration,
-) -> WorkloadDescribeOutput {
-    poll_until_state(
-        cfg,
-        workload_id,
-        |state| state == AllocStateWire::Running,
-        "Running",
-        max_wait,
-    )
-    .await
-}
-
-/// The ONE row-selection rule and the ONE timeout message every poller in
-/// this file shares (the shape `vm_boot_failure_vocabulary.rs` settled on).
-///
-/// Fails fast on a terminal first row it does not want. An allocation never
-/// leaves `Terminated` or `Failed` (`AllocState::is_terminal`; a restart is a
-/// fresh allocation, never this row), and this poller reads only the first
-/// row, so such a row can never become wanted. Waiting out `max_wait` would
-/// only delay the same verdict (a baseline guest-boot failure otherwise cost
-/// each body its full 90 s).
-async fn poll_until_state(
-    cfg: &Path,
-    workload_id: &str,
-    wanted: impl Fn(AllocStateWire) -> bool,
-    wanted_label: &str,
-    max_wait: Duration,
-) -> WorkloadDescribeOutput {
-    let deadline = tokio::time::Instant::now() + max_wait;
-    loop {
-        let out =
-            describe(DescribeArgs { id: workload_id.to_owned(), config_path: cfg.to_owned() })
-                .await
-                .expect("workload describe must succeed while polling");
-        if out.snapshot.rows.first().is_some_and(|row| wanted(row.state)) {
-            return out;
-        }
-        if let Some(row) =
-            out.snapshot.rows.first().filter(|row| {
-                matches!(row.state, AllocStateWire::Terminated | AllocStateWire::Failed)
-            })
-        {
-            panic!(
-                "workload {workload_id} reached the terminal state {:?} and can never reach \
-                 {wanted_label}; observed row: {row:?}",
-                row.state,
-            );
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "workload {workload_id} did not reach {wanted_label} within {max_wait:?}; \
-             last observed row: {:?}",
-            out.snapshot.rows.first(),
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-}
-
-/// How long a failed native body's teardown may run before [`TeardownBound`]
-/// ends the test process.
-const TEARDOWN_BOUND: Duration = Duration::from_secs(30);
-
-/// Bounds the teardown of a native body that boots an in-process `serve` and
-/// then fails.
-///
-/// After such a body panics, `#[tokio::test]` drops its runtime, and tokio's
-/// runtime drop waits without limit for blocking-pool work. The in-process
-/// serve's DNS responder loop runs there and stops only on the graceful
-/// `ServeHandle::shutdown` the panicking body never reaches, so the test
-/// otherwise hangs until nextest's `terminate-after` (600 s for the #295
-/// native-fault modules, `.config/nextest.toml`).
-///
-/// Declare it as a body's FIRST statement so it drops last. When it drops
-/// while the thread is unwinding, it arms a watchdog thread. After
-/// [`TEARDOWN_BOUND`] the watchdog writes `cgroup.kill` for every workload
-/// scope the body created (so no Cloud Hypervisor outlives the run; the
-/// module is in `host-kernel-shared`, so no other test's scope can be new),
-/// reports what it killed, and exits the process with libtest's failure
-/// status 101. The panic message is already on stderr by then. A body that
-/// passes, or whose teardown ends inside the bound, is unaffected: the
-/// process exits first.
-pub(super) struct TeardownBound {
-    baseline: BTreeSet<String>,
-}
-
-impl TeardownBound {
-    const WORKLOAD_SCOPES: &'static str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
-
-    /// Records the workload scopes that exist before the body runs.
-    pub(super) fn arm() -> Self {
-        Self { baseline: Self::workload_scopes() }
-    }
-
-    fn workload_scopes() -> BTreeSet<String> {
-        match std::fs::read_dir(Self::WORKLOAD_SCOPES) {
-            Ok(entries) => entries
-                .map(|entry| {
-                    entry
-                        .expect("read a workload scope entry")
-                        .file_name()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .filter(|name| {
-                    name.starts_with("alloc-")
-                        && Path::new(name).extension().is_some_and(|extension| extension == "scope")
-                })
-                .collect(),
-            Err(error) if error.kind() == ErrorKind::NotFound => BTreeSet::new(),
-            Err(error) => panic!("read {}: {error}", Self::WORKLOAD_SCOPES),
-        }
-    }
-}
-
-impl Drop for TeardownBound {
-    #[allow(
-        clippy::print_stderr,
-        reason = "the watchdog runs after the body panicked; stderr, which the harness captures, \
-                  is its only channel for saying what it killed and why the process ends"
-    )]
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            return;
-        }
-        let baseline = std::mem::take(&mut self.baseline);
-        std::thread::spawn(move || {
-            std::thread::sleep(TEARDOWN_BOUND);
-            let created: Vec<String> = match std::fs::read_dir(Self::WORKLOAD_SCOPES) {
-                Ok(entries) => entries
-                    .filter_map(|entry| match entry {
-                        Ok(entry) => Some(entry.file_name().to_string_lossy().into_owned()),
-                        Err(error) => {
-                            eprintln!("teardown bound: read a workload scope entry: {error}");
-                            None
-                        }
-                    })
-                    .filter(|name| {
-                        name.starts_with("alloc-")
-                            && Path::new(name)
-                                .extension()
-                                .is_some_and(|extension| extension == "scope")
-                            && !baseline.contains(name)
-                    })
-                    .collect(),
-                Err(error) => {
-                    eprintln!("teardown bound: cannot list {}: {error}", Self::WORKLOAD_SCOPES);
-                    Vec::new()
-                }
-            };
-            for scope in &created {
-                let kill = Path::new(Self::WORKLOAD_SCOPES).join(scope).join("cgroup.kill");
-                if let Err(error) = std::fs::write(&kill, "1") {
-                    eprintln!("teardown bound: write {}: {error}", kill.display());
-                }
-            }
-            eprintln!(
-                "teardown bound: the failed body's teardown exceeded {TEARDOWN_BOUND:?} (the \
-                 in-process serve was never shut down); killed the workload scopes it created: \
-                 {created:?}; ending the test process"
-            );
-            std::process::exit(101);
-        });
-    }
-}
-
-/// The full NUL-joined argv of the live `cloud-hypervisor` process serving
-/// THIS allocation, located by the allocation's own [`VmRunDir`] path.
-///
-/// [`find_cloud_hypervisor_pid`] cannot be used where more than one VM is
-/// booted concurrently — its own contract pins "exactly one VM is booted at
-/// the time of the call", and it would return whichever allocation's
-/// `/proc` entry was yielded first. This is the allocation-scoped shape
-/// `vm_boot_failure_vocabulary.rs` already proved out (a file-local copy —
-/// sibling test modules cannot see each other's private items).
-///
-/// Matches on `argv[0]`, never the `TASK_COMM_LEN`-truncated
-/// `/proc/<pid>/comm` (15 chars, shorter than the 16-char binary name).
-pub(super) fn hypervisor_argv_for_alloc(alloc: &AllocationId) -> String {
-    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), alloc);
-    let needle = run_dir.path().to_string_lossy().into_owned();
-    for entry_result in std::fs::read_dir("/proc").expect("read /proc") {
-        let entry = match entry_result {
-            Ok(entry) => entry,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read /proc entry while locating allocation {alloc}: {error}"),
-        };
-        if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
-            continue;
-        }
-        let cmdline = match std::fs::read(entry.path().join("cmdline")) {
-            Ok(cmdline) => cmdline,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read /proc cmdline while locating allocation {alloc}: {error}"),
-        };
-        let argv0 = cmdline.split(|&byte| byte == 0).next().unwrap_or(&[]);
-        let argv0 = String::from_utf8_lossy(argv0);
-        if Path::new(argv0.as_ref()).file_name() != Some(std::ffi::OsStr::new("cloud-hypervisor")) {
-            continue;
-        }
-        let argv = String::from_utf8_lossy(&cmdline).replace('\0', " ");
-        if argv.contains(&needle) {
-            return argv;
-        }
-    }
-    panic!("no live cloud-hypervisor process found whose argv references {needle}")
 }
 
 // ---------------------------------------------------------------------
@@ -982,44 +636,6 @@ async fn vm_workload_deploys_through_the_same_verb_as_a_process_workload() {
 // S-VM-05 — the platform contains the hypervisor it started.
 // ---------------------------------------------------------------------
 
-/// Finds the single running `cloud-hypervisor` process's pid by scanning
-/// `/proc` for a matching `argv[0]` basename. Assumes exactly one VM is
-/// booted at the time of the call (true for every scenario in this file
-/// — each test uses its own server + its own single allocation).
-///
-/// Matches on `argv[0]` (the first NUL-delimited field of
-/// `/proc/<pid>/cmdline`), NOT `/proc/<pid>/comm`: the kernel's
-/// `TASK_COMM_LEN` caps `comm` at 15 visible characters (16 bytes
-/// including the trailing NUL), and `"cloud-hypervisor"` is exactly 16
-/// characters, so the kernel-reported `comm` for the real binary is
-/// always truncated to `"cloud-hyperviso"` — confirmed directly against
-/// the real binary on the metal box (`argv[0]` reads `cloud-hypervisor`,
-/// len 16; `comm` reads `cloud-hyperviso`, len 15). A `comm`-based exact
-/// match can never succeed against this binary name, which is why this
-/// helper previously panicked even when a real VMM was running.
-pub(super) fn find_cloud_hypervisor_pid() -> u32 {
-    for entry_result in std::fs::read_dir("/proc").expect("read /proc") {
-        let entry = match entry_result {
-            Ok(entry) => entry,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read /proc entry while locating Cloud Hypervisor: {error}"),
-        };
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
-        let cmdline_path = entry.path().join("cmdline");
-        let cmdline = match std::fs::read(&cmdline_path) {
-            Ok(cmdline) => cmdline,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read {}: {error}", cmdline_path.display()),
-        };
-        let argv0 = cmdline.split(|&b| b == 0).next().unwrap_or(&[]);
-        let argv0 = String::from_utf8_lossy(argv0);
-        if Path::new(argv0.as_ref()).file_name() == Some(std::ffi::OsStr::new("cloud-hypervisor")) {
-            return pid;
-        }
-    }
-    panic!("no running cloud-hypervisor process found in /proc");
-}
-
 /// S-VM-05 — The platform contains the hypervisor it started: the real
 /// `cloud-hypervisor` process this alloc's `VmDriver::start` spawned is
 /// confined to the allocation's own cgroup scope, verified on the
@@ -1147,43 +763,6 @@ async fn vm_platform_contains_the_hypervisor_it_started() {
 // S-ND295-45 — every Cloud Hypervisor thread carries the launch filter
 // (retargets S-VM-09, whose leader-disabled claim D-295-R22 falsifies).
 // ---------------------------------------------------------------------
-
-/// The parsed `Seccomp:` mode from one `/proc/<pid>/task/<tid>/status`
-/// file. `0` is `SECCOMP_MODE_DISABLED` (no filter installed on that
-/// thread); a confined thread reports `2` (`SECCOMP_MODE_FILTER`, the mode
-/// `--seccomp true` installs).
-pub(super) fn thread_seccomp_mode(vmm_pid: u32, tid: &str) -> u32 {
-    let path = format!("/proc/{vmm_pid}/task/{tid}/status");
-    let status = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("Seccomp:") {
-            return rest
-                .trim()
-                .parse::<u32>()
-                .unwrap_or_else(|e| panic!("parse Seccomp: field in {path}: {e}"));
-        }
-    }
-    panic!("no Seccomp: field found in {path}")
-}
-
-/// Every thread's `comm` name for `vmm_pid`, keyed by tid, read via
-/// `/proc/<pid>/task/<tid>/comm`. Cloud Hypervisor names its threads
-/// distinctly (`vmm`, `http-server`, `vcpu0`, ...) -- all well under
-/// `TASK_COMM_LEN`'s 15-visible-character cap, unlike `cloud-hypervisor`
-/// itself (see [`find_cloud_hypervisor_pid`]'s doc comment).
-pub(super) fn thread_names(vmm_pid: u32) -> std::collections::BTreeMap<String, String> {
-    let task_dir = format!("/proc/{vmm_pid}/task");
-    let mut out = std::collections::BTreeMap::new();
-    for entry in std::fs::read_dir(&task_dir).unwrap_or_else(|e| panic!("read {task_dir}: {e}")) {
-        let entry = entry.unwrap_or_else(|e| panic!("read {task_dir} entry: {e}"));
-        let tid = entry.file_name().to_string_lossy().into_owned();
-        let comm_path = entry.path().join("comm");
-        let comm = std::fs::read_to_string(&comm_path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", comm_path.display()));
-        out.insert(tid, comm.trim().to_owned());
-    }
-    out
-}
 
 /// `SECCOMP_MODE_FILTER` — the `Seccomp:` mode a thread reports once at
 /// least one seccomp filter confines it.
@@ -1425,112 +1004,9 @@ async fn every_cloud_hypervisor_thread_carries_the_launch_filter_under_its_own_f
 // Shared long-lived guest fixture.
 // ---------------------------------------------------------------------
 
-/// Cross-builds a tiny static-musl binary that loops forever until killed.
-/// The reliably-observable Running window is shared by scenarios that must
-/// inspect a live Cloud Hypervisor process or a live allocation surface.
-pub(super) fn build_spin_binary(tmp: &Path) -> PathBuf {
-    let src = tmp.join("spinmtls.rs");
-    std::fs::write(
-        &src,
-        "fn main() { loop { std::thread::sleep(std::time::Duration::from_secs(3600)); } }",
-    )
-    .expect("write spin source");
-    let out = tmp.join("spinmtls");
-    let status = Command::new("rustc")
-        .arg("--edition")
-        .arg("2021")
-        .arg("-C")
-        .arg("opt-level=0")
-        .arg("-C")
-        .arg("target-feature=+crt-static")
-        .arg("--target")
-        .arg("x86_64-unknown-linux-musl")
-        .arg("-o")
-        .arg(&out)
-        .arg(&src)
-        .status()
-        .expect("spawn rustc for the long-lived spinmtls binary");
-    assert!(status.success(), "rustc must build the long-lived spinmtls binary");
-    out
-}
-
-/// How long a sealed capture waits before its final drain. A delivery that
-/// passed the socket's filter before the seal completes inside the receive
-/// path's RCU read section; the settle lets such a frame land in the queue so
-/// the final drain reads it. A frame that still lands later is counted but
-/// unread, and the reconciliation fails it closed; it never passes.
-pub(super) const PACKET_SOCKET_SEAL_SETTLE: Duration = Duration::from_millis(50);
-
-/// Seals an `AF_PACKET` socket before its final drain: attach a
-/// one-instruction classic BPF program that accepts nothing. `packet_rcv`
-/// rejects a frame the filter refuses before it counts or queues it, so after
-/// the seal the queue and `PACKET_STATISTICS.tp_packets` describe the same
-/// closed population.
-pub(super) fn seal_packet_socket(fd: RawFd) -> std::io::Result<()> {
-    let mut reject_all = [libc::sock_filter {
-        code: u16::try_from(libc::BPF_RET | libc::BPF_K).expect("BPF_RET|BPF_K fits u16"),
-        jt: 0,
-        jf: 0,
-        k: 0,
-    }];
-    let program = libc::sock_fprog { len: 1, filter: reject_all.as_mut_ptr() };
-    // SAFETY: `program` points at one live instruction for the duration of the
-    // call; the kernel copies the program before returning.
-    let result = unsafe {
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_ATTACH_FILTER,
-            std::ptr::from_ref(&program).cast(),
-            libc::socklen_t::try_from(std::mem::size_of::<libc::sock_fprog>())
-                .expect("sock_fprog size fits socklen_t"),
-        )
-    };
-    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-}
-
 // ---------------------------------------------------------------------
 // S-VM-14 — the deadline arm of the three-way boot race leaks nothing.
 // ---------------------------------------------------------------------
-
-/// `true` iff no `cloud-hypervisor` process is running anywhere on the
-/// host. Mirrors [`find_cloud_hypervisor_pid`]'s `/proc` scan, inverted
-/// -- this file's own established single-VM-at-a-time assumption (see
-/// that function's doc comment) makes "no CH process found anywhere" an
-/// honest "this allocation's VMM is gone" signal under
-/// `#[serial(cgroup)]`'s exclusivity.
-///
-/// Matches on `argv[0]` via `/proc/<pid>/cmdline`, NOT `/proc/<pid>/comm`
-/// -- the SAME `TASK_COMM_LEN`=16 truncation bug [`find_cloud_hypervisor_pid`]
-/// above was fixed to avoid. `comm` caps at 15 visible characters and
-/// `"cloud-hypervisor"` is exactly 16, so a `comm`-based match against
-/// the real binary can NEVER succeed: this helper was vacuously always
-/// `true` regardless of whether a real VMM process remained, silently
-/// masking the deadline-arm cleanup leak this file's own module doc
-/// documents (01-08 review remediation).
-pub(super) fn no_cloud_hypervisor_process_running() -> bool {
-    let entries = std::fs::read_dir("/proc").expect("read /proc");
-    for entry_result in entries {
-        let entry = match entry_result {
-            Ok(entry) => entry,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read /proc entry while checking Cloud Hypervisor: {error}"),
-        };
-        let Ok(_pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
-        let cmdline_path = entry.path().join("cmdline");
-        let cmdline = match std::fs::read(&cmdline_path) {
-            Ok(cmdline) => cmdline,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => panic!("read {}: {error}", cmdline_path.display()),
-        };
-        let argv0 = cmdline.split(|&b| b == 0).next().unwrap_or(&[]);
-        let argv0 = String::from_utf8_lossy(argv0);
-        if Path::new(argv0.as_ref()).file_name() == Some(std::ffi::OsStr::new("cloud-hypervisor")) {
-            return false;
-        }
-    }
-    true
-}
 
 /// S-VM-14 — The deadline arm of the three-way boot race leaks nothing:
 /// a guest that never beacons ready (the SAME broken-init fixture

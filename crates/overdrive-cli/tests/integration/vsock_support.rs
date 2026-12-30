@@ -41,9 +41,9 @@
 #![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
 #![allow(dead_code, reason = "shared by three kvm-gated lane modules")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
@@ -55,7 +55,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use overdrive_cli::commands::deploy::{DeployArgs, StopArgs, deploy, stop};
 use overdrive_cli::commands::serve::ServeHandle;
-use overdrive_cli::commands::workload::{DescribeArgs, describe};
+use overdrive_cli::commands::workload::{DescribeArgs, WorkloadDescribeOutput, describe};
 use overdrive_control_plane::api::{AllocStateWire, AllocStatusResponse, AllocStatusRowBody};
 use overdrive_control_plane::ca_boot;
 use overdrive_control_plane::node_adapters::{CaAdapters, IntentStoreAdapter};
@@ -70,6 +70,8 @@ use overdrive_testing::guest_app::{
     V6_POPULATION_BASE_PORT, V6_TCP_PROBE_PORT,
 };
 use overdrive_testing::guest_kit::{GuestImage, GuestImageSpec, GuestKit, kvm_module_files};
+use overdrive_testing::vm_fixture::default_staging_root;
+use overdrive_testing::vmm_process::process_alive;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::verify_server_cert_signed_by_trust_anchor;
 use rustls::crypto::CryptoProvider;
@@ -79,10 +81,6 @@ use rustls::{CertificateError, DigitallySignedStruct, Error as RustlsError, Sign
 use tempfile::TempDir;
 use tracing_subscriber::EnvFilter;
 use x509_parser::prelude::FromDer as _;
-
-use super::vm_walking_skeleton::{
-    config_path, server_tmp_on_staging_root, shared_staging_root, write_toml,
-};
 
 /// Where the VM driver keeps each allocation's run directory (and the
 /// console log the VMM writes there).
@@ -274,7 +272,7 @@ impl Lane {
     /// is `node_file` (nested-virtualization-for-vm-workloads: the declaration lives there).
     pub(super) async fn boot_with_node_file(name: &str, node_file: Option<&str>) -> Self {
         init_serve_trace_output();
-        let kit = GuestKit::provision(&shared_staging_root())
+        let kit = GuestKit::provision(&default_staging_root())
             .expect("precondition: the guest kit provisions (kernel, ovd_fwd.ko, guest programs)");
         let server_tmp = server_tmp_on_staging_root();
         let data_dir = server_tmp.path().join("data");
@@ -1510,36 +1508,6 @@ pub(super) fn hypervisor_of(alloc: &AllocationId) -> Option<(u32, String)> {
     None
 }
 
-/// The CID of a VMM's one `--vsock cid=<cid>,backend=vhost-kernel` device.
-pub(super) fn vsock_cid(argv: &str) -> u32 {
-    let at = argv.find("cid=").unwrap_or_else(|| panic!("no --vsock cid= in {argv}"));
-    argv[at + 4..]
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|digits| digits.parse().ok())
-        .unwrap_or_else(|| panic!("a decimal CID in {argv}"))
-}
-
-/// Whether `pid` is a live (not zombie) process.
-pub(super) fn process_alive(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| stat.rsplit_once(") ").map(|(_, rest)| !rest.starts_with('Z')))
-        .unwrap_or(false)
-}
-
-/// Waits up to `bound` for `pid` to end.
-pub(super) async fn wait_process_gone(pid: u32, bound: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + bound;
-    while process_alive(pid) {
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    true
-}
-
 /// The allocation's guest console so far.
 pub(super) fn console_of(alloc: &AllocationId) -> String {
     let path = VmRunDir::for_alloc(Path::new(VM_RUN_ROOT), alloc).console_log();
@@ -1579,4 +1547,249 @@ pub(super) async fn wait_console(
 /// Formats an address for a guest application argument.
 pub(super) fn arg(addr: SocketAddrV4) -> String {
     addr.to_string()
+}
+
+// ---------------------------------------------------------------------
+// Serve-side helpers shared by the VM and vsock suites.
+// ---------------------------------------------------------------------
+
+/// A server-side tempdir (holding `data/` + `conf/`) on the reflink-capable
+/// staging root, NOT the system tmpdir. Required because each per-launch rootfs
+/// clone is FICLONE'd into `clone_staging_dir(data_dir)`, and FICLONE is
+/// intra-filesystem (ADR-0082 2026-08-18 fourth amendment): with `data_dir` on
+/// tmpfs and the master on the xfs staging root, the clone would fail `EXDEV`
+/// and the VM boot would refuse. Co-locating `data_dir` with the masters
+/// respects the production invariant (one VM data partition holds both).
+pub(super) fn server_tmp_on_staging_root() -> TempDir {
+    tempfile::Builder::new()
+        .prefix("vm-serve-")
+        .tempdir_in(default_staging_root())
+        .expect("server tempdir on the reflink-capable staging root")
+}
+
+pub(super) fn config_path(tmp: &Path) -> PathBuf {
+    tmp.join("conf").join(".overdrive").join("config")
+}
+
+// ---------------------------------------------------------------------
+// Spec authoring + polling
+// ---------------------------------------------------------------------
+
+/// A `[job]`+`[vm]`+`[resources]` TOML — the shape `WorkloadSpecInput::
+/// from_toml_str`'s job-family branch parses (confirmed GREEN by
+/// S-VM-06/S-VM-07 in the VM parser acceptance suite).
+pub(super) fn vm_job_toml(
+    id: &str,
+    command: &str,
+    args: &[&str],
+    kernel: &Path,
+    rootfs: &Path,
+) -> String {
+    let args_toml = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
+    format!(
+        "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"{command}\"\nargs = [{args_toml}]\n\
+         kernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\ncpu = '500m'\n\
+         memory = '128MiB'\n",
+        kernel.display(),
+        rootfs.display(),
+    )
+}
+
+pub(super) fn write_toml(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, body).expect("write toml");
+    path
+}
+
+/// Polls `workload describe` every 500ms until the workload's first
+/// allocation row reaches a terminal [`AllocStateWire`] (`Terminated` or
+/// `Failed`), returning the final snapshot. Real wall-clock polling —
+/// this is a Tier-3 test against a real kernel boot, there is no
+/// `SimClock` at this layer. `max_wait` should comfortably exceed
+/// `VM_BOOT_DEADLINE` (30s) for scenarios that must observe the deadline
+/// elapse.
+pub(super) async fn poll_until_terminal(
+    cfg: &Path,
+    workload_id: &str,
+    max_wait: Duration,
+) -> WorkloadDescribeOutput {
+    poll_until_state(
+        cfg,
+        workload_id,
+        |state| matches!(state, AllocStateWire::Terminated | AllocStateWire::Failed),
+        "a terminal state",
+        max_wait,
+    )
+    .await
+}
+
+/// [`poll_until_state`] specialised to `Running`. Multiple VM and guest-stack
+/// scenarios share it so their row-selection rule and timeout diagnostics
+/// cannot drift.
+pub(super) async fn poll_until_running(
+    cfg: &Path,
+    workload_id: &str,
+    max_wait: Duration,
+) -> WorkloadDescribeOutput {
+    poll_until_state(
+        cfg,
+        workload_id,
+        |state| state == AllocStateWire::Running,
+        "Running",
+        max_wait,
+    )
+    .await
+}
+
+/// The ONE row-selection rule and the ONE timeout message every poller in
+/// this file shares (the shape `vm_boot_failure_vocabulary.rs` settled on).
+///
+/// Fails fast on a terminal first row it does not want. An allocation never
+/// leaves `Terminated` or `Failed` (`AllocState::is_terminal`; a restart is a
+/// fresh allocation, never this row), and this poller reads only the first
+/// row, so such a row can never become wanted. Waiting out `max_wait` would
+/// only delay the same verdict (a baseline guest-boot failure otherwise cost
+/// each body its full 90 s).
+async fn poll_until_state(
+    cfg: &Path,
+    workload_id: &str,
+    wanted: impl Fn(AllocStateWire) -> bool,
+    wanted_label: &str,
+    max_wait: Duration,
+) -> WorkloadDescribeOutput {
+    let deadline = tokio::time::Instant::now() + max_wait;
+    loop {
+        let out =
+            describe(DescribeArgs { id: workload_id.to_owned(), config_path: cfg.to_owned() })
+                .await
+                .expect("workload describe must succeed while polling");
+        if out.snapshot.rows.first().is_some_and(|row| wanted(row.state)) {
+            return out;
+        }
+        if let Some(row) =
+            out.snapshot.rows.first().filter(|row| {
+                matches!(row.state, AllocStateWire::Terminated | AllocStateWire::Failed)
+            })
+        {
+            panic!(
+                "workload {workload_id} reached the terminal state {:?} and can never reach \
+                 {wanted_label}; observed row: {row:?}",
+                row.state,
+            );
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "workload {workload_id} did not reach {wanted_label} within {max_wait:?}; \
+             last observed row: {:?}",
+            out.snapshot.rows.first(),
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// How long a failed native body's teardown may run before [`TeardownBound`]
+/// ends the test process.
+const TEARDOWN_BOUND: Duration = Duration::from_secs(30);
+
+/// Bounds the teardown of a native body that boots an in-process `serve` and
+/// then fails.
+///
+/// After such a body panics, `#[tokio::test]` drops its runtime, and tokio's
+/// runtime drop waits without limit for blocking-pool work. The in-process
+/// serve's DNS responder loop runs there and stops only on the graceful
+/// `ServeHandle::shutdown` the panicking body never reaches, so the test
+/// otherwise hangs until nextest's `terminate-after` (600 s for the #295
+/// native-fault modules, `.config/nextest.toml`).
+///
+/// Declare it as a body's FIRST statement so it drops last. When it drops
+/// while the thread is unwinding, it arms a watchdog thread. After
+/// [`TEARDOWN_BOUND`] the watchdog writes `cgroup.kill` for every workload
+/// scope the body created (so no Cloud Hypervisor outlives the run; the
+/// module is in `host-kernel-shared`, so no other test's scope can be new),
+/// reports what it killed, and exits the process with libtest's failure
+/// status 101. The panic message is already on stderr by then. A body that
+/// passes, or whose teardown ends inside the bound, is unaffected: the
+/// process exits first.
+pub(super) struct TeardownBound {
+    baseline: BTreeSet<String>,
+}
+
+impl TeardownBound {
+    const WORKLOAD_SCOPES: &'static str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
+
+    /// Records the workload scopes that exist before the body runs.
+    pub(super) fn arm() -> Self {
+        Self { baseline: Self::workload_scopes() }
+    }
+
+    fn workload_scopes() -> BTreeSet<String> {
+        match std::fs::read_dir(Self::WORKLOAD_SCOPES) {
+            Ok(entries) => entries
+                .map(|entry| {
+                    entry
+                        .expect("read a workload scope entry")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .filter(|name| {
+                    name.starts_with("alloc-")
+                        && Path::new(name).extension().is_some_and(|extension| extension == "scope")
+                })
+                .collect(),
+            Err(error) if error.kind() == ErrorKind::NotFound => BTreeSet::new(),
+            Err(error) => panic!("read {}: {error}", Self::WORKLOAD_SCOPES),
+        }
+    }
+}
+
+impl Drop for TeardownBound {
+    #[allow(
+        clippy::print_stderr,
+        reason = "the watchdog runs after the body panicked; stderr, which the harness captures, \
+                  is its only channel for saying what it killed and why the process ends"
+    )]
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let baseline = std::mem::take(&mut self.baseline);
+        std::thread::spawn(move || {
+            std::thread::sleep(TEARDOWN_BOUND);
+            let created: Vec<String> = match std::fs::read_dir(Self::WORKLOAD_SCOPES) {
+                Ok(entries) => entries
+                    .filter_map(|entry| match entry {
+                        Ok(entry) => Some(entry.file_name().to_string_lossy().into_owned()),
+                        Err(error) => {
+                            eprintln!("teardown bound: read a workload scope entry: {error}");
+                            None
+                        }
+                    })
+                    .filter(|name| {
+                        name.starts_with("alloc-")
+                            && Path::new(name)
+                                .extension()
+                                .is_some_and(|extension| extension == "scope")
+                            && !baseline.contains(name)
+                    })
+                    .collect(),
+                Err(error) => {
+                    eprintln!("teardown bound: cannot list {}: {error}", Self::WORKLOAD_SCOPES);
+                    Vec::new()
+                }
+            };
+            for scope in &created {
+                let kill = Path::new(Self::WORKLOAD_SCOPES).join(scope).join("cgroup.kill");
+                if let Err(error) = std::fs::write(&kill, "1") {
+                    eprintln!("teardown bound: write {}: {error}", kill.display());
+                }
+            }
+            eprintln!(
+                "teardown bound: the failed body's teardown exceeded {TEARDOWN_BOUND:?} (the \
+                 in-process serve was never shut down); killed the workload scopes it created: \
+                 {created:?}; ending the test process"
+            );
+            std::process::exit(101);
+        });
+    }
 }
