@@ -3,7 +3,7 @@
  * One authority for a Service allocation's ending (service-allocation-readiness-and-ending): D5 (ServiceLifecycle announces a
  * startup-probe failure only for a live allocation), D6 (WorkloadLifecycle alone authors a crashed allocation's ending and
  * names a pre-startup crash loop at give-up), D7 (a startup-probe failure stops the allocation; WorkloadLifecycle restarts
- * it and names the failure at give-up), D8 (a startup stop that does not land is retried once per new startup probe row).
+ * it and names the failure at give-up), D8 (a startup stop that does not land is retried while it is owed, D12 / ADR-0438: the planned stop is a function of the observed rows alone, with no act-once marker; the backoff that paces the re-emission is abstracted as "any time later").
  * D9 (liveness begins at Stable) is its own module (liveness_gate.qnt); the deploy stream (D10, D11) is deploy_stream.qnt.
  *
  * One workload of kind Service; attempts 0..CEIL, each a fresh allocation id whose row persists (ADR-0105). The restart
@@ -23,7 +23,6 @@
  *   srow     latest startup probe row: absent | fail | pass;  sseq: startup rows written;  sstreak: the producer-counted
  *            consecutive failures, capped at MAXA (the startup max_attempts)
  *   dl       the startup deadline has passed;  stable: Stable announced;  ann: terminal_announced membership
- *   acted    ServiceLifecycleView.startup_last_acted_run for (alloc, 0): the sseq of the row a stop last acted on (0: none)
  *   stopped  outcome of the last startup stop: none | landed | failed;  vm: the VM slot is live
  *   Stop stages (B2, ADR-0266): a stop (startup or liveness) is the shim's StopAllocation arm in the order effects
  *            (VmDriver::stop, mTLS stop, network teardown), terminal row write, on_alloc_terminal hook. The stage parameter is
@@ -58,8 +57,8 @@
  *                                 instead of stopping it
  *   hookBeforeRowWrite (B2)       a row-write failure of a stop has already removed the supervisor (the hook ran before the
  *                                 row write), so nothing converges the stopped-but-Running allocation
- *   stampAtEmission (D8)          the dedup is terminal_announced membership: a startup stop that did not land is never
- *                                 re-emitted
+ *   stampAtEmission (D12)         the stop is gated on terminal_announced membership (not(ann)), which emission sets: a
+ *                                 startup stop that did not land is never re-planned (an announced, failed stop is stranded)
  *
  * ASSUMPTIONS (each discharged by the item after it):
  *   RA-1  The D1 hook ran at a crash or a stop: the supervisor is gone and the startup streak stops growing (hook_ownership
@@ -77,7 +76,7 @@
  * D-UP-1 (conformance step record): `conf_step`, as in probe-count. Model-only, write-only. Conformance projection:
  * see the feature-delta "Pinned conformance projection" (the startup stop is the StopAllocation action of
  * ServiceLifecycleReconciler::reconcile, the restart and give-up are WorkloadLifecycle::reconcile's RestartAllocation and
- * FinalizeFailed; `acted` is ServiceLifecycleView.startup_last_acted_run); row, srow, sseq, sstreak, dl, stable, stopped,
+ * FinalizeFailed; the marker startup_last_acted_run no longer exists, ADR-0438); row, srow, sseq, sstreak, dl, stable, stopped,
  * crashed, sup, vm are inputs the driver supplies or projects through ObservationStore::alloc_status_row.
  */
 module restart_authority_conf {
@@ -108,6 +107,7 @@ module restart_authority {
   const GLFREE: bool    // true: the guest-listener flag gl is free at Deploy (ra_conf only); false: gl is pinned false
 
   val MAXA: int = 2     // startup max_attempts
+  val EMITCAP: int = 3  // saturation bound of the ghost emitCount
   val SMAX: int = 3     // bound on startup rows written per attempt
   val IDS: Set[int] = 0.to(CEIL)
   val BUG_GUARD: bool = OFF.contains("guardAcceptsFailed")
@@ -118,11 +118,11 @@ module restart_authority {
 
   type Att = {
     row: str, sup: bool, srow: str, sseq: int, sstreak: int, dl: bool, stable: bool, ann: bool,
-    acted: int, stopped: str, vm: bool, claim: str, author: str, crashed: bool,
+    stopped: str, vm: bool, claim: str, author: str, crashed: bool,
   }
   type Ghost = {
     startupOverTerm: bool,   // a startup stop was emitted for a row that was not Running
-    emitCount: int,          // startup stops emitted (the named runs pin retries by it)
+    emitCount: int,          // startup stops emitted, saturating at EMITCAP (the named runs pin retries by it; a stop that keeps failing is re-planned unboundedly, so the counter saturates to keep the state space finite)
     stableOverAnn: bool,     // Stable announced for an announced id whose latest startup row is not Pass
   }
 
@@ -138,7 +138,7 @@ module restart_authority {
 
   val blank: Att = {
     row: "none", sup: false, srow: "absent", sseq: 0, sstreak: 0, dl: false, stable: false, ann: false,
-    acted: 0, stopped: "none", vm: false, claim: "", author: "", crashed: false,
+    stopped: "none", vm: false, claim: "", author: "", crashed: false,
   }
 
   action init = all {
@@ -264,7 +264,7 @@ module restart_authority {
   }
   def startupStopEnabled(a: Att): bool =
     startupGates(a) and startupGuard(a) and
-    (if (BUG_STAMP) not(a.ann) else a.sseq > a.acted) and not(BUG_SLSTART)
+    (if (BUG_STAMP) not(a.ann) else true) and not(BUG_SLSTART)
 
   // The post-stop slice of an attempt for a stop stage (B2): landed = Terminated row (t), VM stopped, supervisor removed;
   // pre_hook = unchanged; row_write = VM stopped, row stays Running, supervisor stays (removed in the hazard)
@@ -273,17 +273,18 @@ module restart_authority {
     else if (stage == "row_write") { ...a, vm: false, sup: if (hookFirst) false else a.sup }
     else a
 
-  // D7 item 2 and D8: the startup stop. Emission records the row it acted on and joins terminal_announced; the stop lands
+  // D7 item 2 and D8 / D12: the startup stop. Owed while the gates hold and the row is Running (no marker gates it); emission
+  // joins terminal_announced; the stop lands
   // (the row becomes Terminated / Stopped StartupProbe, the VM stops, the hook runs after the row write) or fails at a stage
   // (the row stays Running).
   action SLStartupStop(i: int, stage: str): bool = {
     val a = at.get(i)
     all {
       startupStopEnabled(a),
-      at' = serviceLifecycleFacts(at, decl).set(i, { ...afterStop(a, stage, "t_startup", BUG_HOOKFIRST), acted: a.sseq, ann: true,
+      at' = serviceLifecycleFacts(at, decl).set(i, { ...afterStop(a, stage, "t_startup", BUG_HOOKFIRST), ann: true,
                         stopped: if (stage == "landed") "landed" else "failed" }),
       g' = { ...g, startupOverTerm: g.startupOverTerm or a.row != "running",
-             emitCount: g.emitCount + 1 },
+             emitCount: if (g.emitCount < EMITCAP) g.emitCount + 1 else EMITCAP },
       deployed' = deployed, decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done,
       conf_step' = if (REC) variant("SLStartupStop", { i: i, stage: stage }) else conf_step,
     }
@@ -425,11 +426,11 @@ module restart_authority {
     fairWL.implies(IDS.forall(i => always((Set("failed_crash", "failed_other").contains(at.get(i).row)).implies(
       eventually(cur > i or done)))))
 
-  // D8 FailedStartupStopIsRetried: an id that stays Running with the gates holding, whose last stop failed and that has a
-  // newer startup row than the one acted on, is stopped again (or leaves Running)
+  // D8 / D12 FailedStartupStopIsRetried: an id that stays Running with the gates holding and whose last stop failed is
+  // stopped again (or leaves Running), with no newer startup row needed: it is owed while the gates hold
   def retryDue(i: int): bool = {
     val a = at.get(i)
-    a.row == "running" and a.stopped == "failed" and startupGates(a) and a.sseq > a.acted
+    a.row == "running" and a.stopped == "failed" and startupGates(a)
   }
   temporal FailedStartupStopIsRetried =
     IDS.forall(i => weakFair(stopAny(i), (at, g))).implies(
@@ -584,8 +585,8 @@ module restart_authority {
 
   // D14 item 3 (PR-3): the guest-listener producer (gl) writes no Fail before the deadline: its first Fail row is written at
   // the deadline with no earlier row, is the first row of the attempt (sstreak 1), and alone enables the stop (the gate
-  // threshold is 1 for gl). D8 for gl: that stop fails before the hook; a second Fail (sstreak 2, sseq 2) is a newer row and
-  // re-emits the stop, which lands (sseq 1 then 2). The successor's Pass is the first row of its attempt (no earlier Fail)
+  // threshold is 1 for gl). D8 / D12 for gl: that stop fails before the hook and stays owed (no newer row needed); its
+  // re-emission lands. The successor's Pass is the first row of its attempt (no earlier Fail)
   run first_fail_at_deadline_with_no_earlier_row_stops = init
     .then(Deploy(true, true, true))
     .expect(not(startupRowEnabled(0, "fail")))
@@ -594,11 +595,9 @@ module restart_authority {
     .then(StartupRow(0, "fail"))
     .expect(at.get(0).sseq == 1 and at.get(0).sstreak == 1 and startupStopEnabled(at.get(0)) and Safety)
     .then(SLStartupStop(0, "pre_hook"))
-    .expect(at.get(0).row == "running" and at.get(0).acted == 1 and not(startupStopEnabled(at.get(0))))
-    .then(StartupRow(0, "fail"))
-    .expect(at.get(0).sseq == 2 and at.get(0).sstreak == 2 and startupStopEnabled(at.get(0)) and retryDue(0))
+    .expect(at.get(0).row == "running" and at.get(0).stopped == "failed" and startupStopEnabled(at.get(0)) and retryDue(0))
     .then(SLStartupStop(0, "landed"))
-    .expect(at.get(0).row == "t_startup" and at.get(0).acted == 2 and g.emitCount == 2 and Safety)
+    .expect(at.get(0).row == "t_startup" and at.get(0).sseq == 1 and g.emitCount == 2 and Safety)
     .then(WLRestart(true))
     .then(StartupRow(1, "pass"))
     .expect(at.get(1).sseq == 1 and at.get(1).srow == "pass" and Safety)
@@ -615,17 +614,15 @@ module restart_authority {
     .then(StartupRow(0, "fail"))
     .expect(at.get(0).sseq == 2 and at.get(0).sstreak == MAXA and startupStopEnabled(at.get(0)) and Safety)
 
-  // D8: the stop fails, a new startup row arrives, the second stop is emitted and lands
-  run failed_startup_stop_is_retried_on_next_row = init
+  // D8 / D12: the stop fails and stays owed (no newer startup row is needed); the second stop is emitted and lands
+  run failed_startup_stop_is_retried_while_owed = init
     .then(Deploy(true, false, true))
     .then(StartupRow(0, "fail")).then(StartupRow(0, "fail")).then(Deadline(0))
     .then(SLStartupStop(0, "pre_hook"))
-    .expect(at.get(0).row == "running" and at.get(0).acted == 2 and at.get(0).stopped == "failed" and at.get(0).ann
-            and not(startupStopEnabled(at.get(0))) and Safety)
-    .then(StartupRow(0, "fail"))
-    .expect(startupStopEnabled(at.get(0)) and retryDue(0))
+    .expect(at.get(0).row == "running" and at.get(0).stopped == "failed" and at.get(0).ann
+            and startupStopEnabled(at.get(0)) and retryDue(0) and Safety)
     .then(SLStartupStop(0, "landed"))
-    .expect(at.get(0).row == "t_startup" and at.get(0).acted == 3 and g.emitCount == 2 and Safety)
+    .expect(at.get(0).row == "t_startup" and g.emitCount == 2 and Safety)
 
   // D8: the stop fails, a Pass row arrives: no further stop; the id reaches Stable and leaves terminal_announced
   run late_pass_after_failed_stop_reaches_stable = init
@@ -638,16 +635,14 @@ module restart_authority {
     .expect(at.get(0).stable and not(at.get(0).ann) and at.get(0).row == "running" and g.emitCount == 1 and Safety)
 
   // B2 (ADR-0266): the stop's row write fails after the effects ran: the VM is stopped, the row stays Running, the supervisor
-  // stays registered (the hook has not run), the next startup row re-emits the stop and the retry lands. The same for a
+  // stays registered (the hook has not run), the stop stays owed and its re-emission lands. The same for a
   // liveness stop.
   run stop_row_write_failure_is_retried = init
     .then(Deploy(true, false, true))
     .then(StartupRow(0, "fail")).then(StartupRow(0, "fail")).then(Deadline(0))
     .then(SLStartupStop(0, "row_write"))
     .expect(at.get(0).row == "running" and not(at.get(0).vm) and at.get(0).sup and at.get(0).stopped == "failed"
-            and at.get(0).acted == 2 and not(startupStopEnabled(at.get(0))) and NoStrandedStop and Safety)
-    .then(StartupRow(0, "fail"))
-    .expect(startupStopEnabled(at.get(0)) and retryDue(0))
+            and startupStopEnabled(at.get(0)) and retryDue(0) and NoStrandedStop and Safety)
     .then(SLStartupStop(0, "landed"))
     .expect(at.get(0).row == "t_startup" and not(at.get(0).vm) and not(at.get(0).sup) and g.emitCount == 2 and Safety)
     .then(WLRestart(true)).then(StartupRow(1, "pass")).then(SLStable(1))
@@ -655,18 +650,6 @@ module restart_authority {
     .expect(at.get(1).row == "running" and not(at.get(1).vm) and at.get(1).sup and at.get(1).stable and NoStrandedStop and Safety)
     .then(SLLivenessStop(1, "landed"))
     .expect(at.get(1).row == "t_liveness" and not(at.get(1).vm) and not(at.get(1).sup) and Safety)
-
-  // D8: the recorded acted run lives in the persisted View, so a control-plane restart (a View reload) keeps it and the
-  // same row is not re-stopped. The model's `acted` is the View field and is not reset by Idle (a reload is a no-op on
-  // persisted state); the run pins that nothing but a newer row re-enables the stop.
-  run control_plane_restart_keeps_acted_run = init
-    .then(Deploy(true, false, true))
-    .then(StartupRow(0, "fail")).then(StartupRow(0, "fail")).then(Deadline(0))
-    .then(SLStartupStop(0, "pre_hook"))
-    .then(Idle)
-    .expect(at.get(0).acted == 2 and not(startupStopEnabled(at.get(0))))
-    .then(StartupRow(0, "fail"))
-    .expect(at.get(0).acted == 2 and startupStopEnabled(at.get(0)) and g.emitCount == 1)
 }
 
 // Main instance for the checks: two attempts (CEIL = 1): the restart, the give-up and a successor are all reached.

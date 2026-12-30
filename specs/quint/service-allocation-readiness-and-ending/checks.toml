@@ -314,10 +314,10 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "ra-run-failed-startup-stop-is-retried-on-next-row"
+name = "ra-run-failed-startup-stop-is-retried-while-owed"
 spec = "restart_authority.qnt"
 main = "ra_conf"
-run = "failed_startup_stop_is_retried_on_next_row"
+run = "failed_startup_stop_is_retried_while_owed"
 backend = "evaluator"
 expect = "holds"
 ci = true
@@ -327,15 +327,6 @@ name = "ra-run-late-pass-after-failed-stop-reaches-stable"
 spec = "restart_authority.qnt"
 main = "ra_conf"
 run = "late_pass_after_failed_stop_reaches_stable"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "ra-run-control-plane-restart-keeps-acted-run"
-spec = "restart_authority.qnt"
-main = "ra_conf"
-run = "control_plane_restart_keeps_acted_run"
 backend = "evaluator"
 expect = "holds"
 ci = true

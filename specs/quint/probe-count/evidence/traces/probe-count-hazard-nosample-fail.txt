@@ -1,7 +1,6 @@
 # probe-count-hazard-nosample-fail: counterexample, 2 state(s) (from the TLC trace)
 
 State 1
-  terms = 0
   rseq = 0
   running = TRUE
   psame = 0
@@ -12,13 +11,11 @@ State 1
   pseq = 0
   pst = ""
   rst = ""
-  tseqs = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
   rsame = 0
-  A = 0
   runs = 0
   M = 0
-  g = [ missTouched |-> FALSE, staleChange |-> FALSE, early |-> FALSE, pt |-> 0, ready |-> FALSE, seen |-> 0, stoppedTerm |-> FALSE, missed |-> FALSE ]
+  g = [ missTouched |-> FALSE, early |-> FALSE, pt |-> 0, ready |-> FALSE, stoppedTerm |-> FALSE, missed |-> FALSE ]
 
 State 2 [ProbeRun]
   rseq = 1
@@ -29,4 +26,4 @@ State 2 [ProbeRun]
   rst = "Fail"
   rsame = 1
   runs = 1
-  g = [ missTouched |-> TRUE, staleChange |-> FALSE, early |-> FALSE, pt |-> 0, ready |-> FALSE, seen |-> 0, stoppedTerm |-> FALSE, missed |-> FALSE ]
+  g = [ missTouched |-> TRUE, early |-> FALSE, pt |-> 0, ready |-> FALSE, stoppedTerm |-> FALSE, missed |-> FALSE ]

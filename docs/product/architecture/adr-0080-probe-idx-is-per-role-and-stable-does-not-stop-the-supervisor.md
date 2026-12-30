@@ -758,7 +758,10 @@ and the `View`'s `startup_attempts_per_alloc`, `liveness_consecutive_failures`
 removes `startup_attempts_per_alloc`, `liveness_consecutive_failures` and
 `startup_last_fail_seen_at` — the thresholds are applied to the probe row's
 producer-recorded `same_status_runs` at read time — and adds
-`liveness_last_acted_run`. It does
+`liveness_last_acted_run`. ADR-0438 (accepted 2026-12-30, not yet
+implemented) deletes `liveness_last_acted_run` and the startup counterpart
+and adds `probe_kill_emissions`, the paced-emission retry memory of the two
+probe-kill stops. It does
 **not** own
 `ServiceSubmitEvent` — that is an API/streaming type, not in this file.
 

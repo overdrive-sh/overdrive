@@ -16,7 +16,6 @@ State 1: <Initial predicate>
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -31,14 +30,13 @@ State 1: <Initial predicate>
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
         crashed |-> FALSE ] )
 
-State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 174, col 3 to line 206, col 62 of module ra_bugSlFinalisesCrash>
+State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 178, col 3 to line 210, col 62 of module ra_bugSlFinalisesCrash>
 /\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
@@ -56,7 +54,6 @@ State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 174, col 3 to lin
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "",
@@ -71,14 +68,13 @@ State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 174, col 3 to lin
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
         crashed |-> FALSE ] )
 
-State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 212, col 3 to line 261, col 62 of module ra_bugSlFinalisesCrash>
+State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 216, col 3 to line 265, col 62 of module ra_bugSlFinalisesCrash>
 /\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
@@ -96,7 +92,6 @@ State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 212, col 3 to line
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -111,14 +106,13 @@ State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 212, col 3 to line
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
         crashed |-> FALSE ] )
 
-State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 696, col 3 to line 732, col 62 of module ra_bugSlFinalisesCrash>
+State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 700, col 3 to line 736, col 62 of module ra_bugSlFinalisesCrash>
 /\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
@@ -136,7 +130,6 @@ State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 696, col
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "early_exit",
@@ -151,7 +144,6 @@ State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 696, col
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",

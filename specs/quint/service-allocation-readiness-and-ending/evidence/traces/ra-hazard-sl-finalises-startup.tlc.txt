@@ -12,7 +12,6 @@ State 1: <Initial predicate>
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -27,7 +26,6 @@ State 1: <Initial predicate>
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -38,7 +36,7 @@ State 1: <Initial predicate>
 /\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 175, col 3 to line 207, col 64 of module ra_bugSlFinalisesStartup>
+State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 179, col 3 to line 211, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -52,7 +50,6 @@ State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 175, col 3 to l
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "",
@@ -67,7 +64,6 @@ State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 175, col 3 to l
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -78,7 +74,7 @@ State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 175, col 3 to l
 /\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 3: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 to line 626, col 64 of module ra_bugSlFinalisesStartup>
+State 3: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 405, col 3 to line 435, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -86,13 +82,12 @@ State 3: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 
 /\ ra_bugSlFinalisesStartup_restart_authority_at = ( 0 :>
       [ row |-> "running",
         sup |-> TRUE,
-        srow |-> "fail",
-        sseq |-> 1,
-        sstreak |-> 1,
-        dl |-> FALSE,
+        srow |-> "absent",
+        sseq |-> 0,
+        sstreak |-> 0,
+        dl |-> TRUE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "",
@@ -107,7 +102,6 @@ State 3: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -118,7 +112,7 @@ State 3: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 
 /\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 4: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 401, col 3 to line 431, col 64 of module ra_bugSlFinalisesStartup>
+State 4: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 584, col 3 to line 630, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -132,7 +126,6 @@ State 4: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 401, col 3 to
         dl |-> TRUE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "",
@@ -147,7 +140,6 @@ State 4: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 401, col 3 to
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -158,7 +150,7 @@ State 4: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 401, col 3 to
 /\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 to line 626, col 64 of module ra_bugSlFinalisesStartup>
+State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 584, col 3 to line 630, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -172,7 +164,6 @@ State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 
         dl |-> TRUE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "",
@@ -187,7 +178,6 @@ State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -198,7 +188,7 @@ State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 580, col 3 
 /\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, emitCount |-> 0, stableOverAnn |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 749, col 3 to line 792, col 64 of module ra_bugSlFinalisesStartup>
+State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 753, col 3 to line 796, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -212,7 +202,6 @@ State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 749,
         dl |-> TRUE,
         stable |-> FALSE,
         ann |-> TRUE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "startup_probe_failed",
@@ -227,7 +216,6 @@ State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 749,
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",

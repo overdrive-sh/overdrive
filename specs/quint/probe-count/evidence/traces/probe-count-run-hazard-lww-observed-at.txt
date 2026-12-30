@@ -6,16 +6,16 @@
 
   1) streak_bugLwwObservedAt::probe_count::ClockStepBackDoesNotLoseRow:
        Error [QNT508]: Expect condition does not hold true
-        at /Users/marcus/conductor/workspaces/helios/wellington-v2/specs/quint/probe-count/probe_count.qnt:318:37
-        318:   run ClockStepBackDoesNotLoseRow = init
+        at /home/administrator/overdrive-worktrees/398705605f97ff6c5474d080cbfd6ffca303c090d036137adc9c2ea0d931c1d5/specs/quint/probe-count/probe_count.qnt:299:37
+        299:   run ClockStepBackDoesNotLoseRow = init
                                                  ^^^^
-        319:     .then(ProbeRun("Fail", "")).then(ProbeRun("Fail", "")).then(ClockBack).then(ProbeRun("Fail", ""))
+        300:     .then(ProbeRun("Fail", "")).then(ProbeRun("Fail", "")).then(ClockBack).then(ProbeRun("Fail", ""))
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        320:     .expect(rseq == 3 and pseq == 3 and Safety)
+        301:     .expect(rseq == 3 and pseq == 3 and Safety)
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    Use --seed=0x753c2e57bcd345bd --match=streak_bugLwwObservedAt::probe_count::ClockStepBackDoesNotLoseRow to repeat.
+    Use --seed=0x86d4de8f73daff8c --match=streak_bugLwwObservedAt::probe_count::ClockStepBackDoesNotLoseRow to repeat.
 
 
   Use --verbosity=3 to show executions.
-  Further debug with: quint test --verbosity=3 /Users/marcus/conductor/workspaces/helios/wellington-v2/specs/quint/probe-count/hazard/probe_count_hazards.qnt
+  Further debug with: quint test --verbosity=3 /home/administrator/overdrive-worktrees/398705605f97ff6c5474d080cbfd6ffca303c090d036137adc9c2ea0d931c1d5/specs/quint/probe-count/hazard/probe_count_hazards.qnt
 error: Tests failed

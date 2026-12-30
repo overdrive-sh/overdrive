@@ -6,9 +6,11 @@ Proposed (DESIGN of `terminal-alloc-retirement`, GH #320). Not accepted until th
 
 ## Context
 
-Per-allocation View maps are insert-only (`restart_counts`, `last_failure_seen_at`, `issued_generation` in `WorkloadLifecycleView`; `observed`, `terminal_announced`, `liveness_last_acted_run`, `startup_last_acted_run` in `ServiceLifecycleView`), so they grow with every allocation even once its rows are retired. Pruning to the hydrated set is the prior-art pattern (kubelet pod workers, status manager) and every site gates it on a complete listing (research F11). `ServiceLifecycle`'s hydration returns an empty state for an absent spec or a non-Service workload, indistinguishable from a complete empty listing.
+Per-allocation View maps are insert-only (`restart_counts`, `last_failure_seen_at`, `issued_generation`, `cleanup_emissions` in `WorkloadLifecycleView`; `observed`, `terminal_announced`, `probe_kill_emissions` in `ServiceLifecycleView`), so they grow with every allocation even once its rows are retired. Pruning to the hydrated set is the prior-art pattern (kubelet pod workers, status manager) and every site gates it on a complete listing (research F11). `ServiceLifecycle`'s hydration returns an empty state for an absent spec or a non-Service workload, indistinguishable from a complete empty listing.
 
 ## Decision
+
+`liveness_last_acted_run` and `startup_last_acted_run` no longer exist: ADR-0438 (accepted 2026-12-30) deletes them and replaces them with `probe_kill_emissions`, and ADR-0433 gives `WorkloadLifecycle` `cleanup_emissions`. The prune list therefore names `cleanup_emissions` and `probe_kill_emissions`, not the two markers.
 
 Each reconciler retains only the per-allocation View keys whose allocation is in the hydrated set, and only when the listing is complete. `WorkloadLifecycle`'s evaluation is complete by construction (a hydration failure ends the evaluation with no View write); it prunes before the tick's own issuance inserts so a successor issued this tick keeps its entries. `ServiceLifecycle` gains `listing: AllocationListing { Complete, Unread }` on its state, set `Complete` only when the spec and every observation read succeeded; on `Unread` it emits nothing new and returns the View unchanged.
 

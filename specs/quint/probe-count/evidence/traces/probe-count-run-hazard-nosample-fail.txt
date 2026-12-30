@@ -6,18 +6,18 @@
 
   1) streak_bugNoSampleFail::probe_count::MissingSampleChangesNothing:
        Error [QNT508]: Expect condition does not hold true
-        at /Users/marcus/conductor/workspaces/helios/wellington-v2/specs/quint/probe-count/probe_count.qnt:274:37
-        274:   run MissingSampleChangesNothing = init
+        at /home/administrator/overdrive-worktrees/398705605f97ff6c5474d080cbfd6ffca303c090d036137adc9c2ea0d931c1d5/specs/quint/probe-count/probe_count.qnt:252:37
+        252:   run MissingSampleChangesNothing = init
                                                  ^^^^
-        275:     .then(ProbeRun("Fail", "")).then(ConsumerLook(true)).expect(rseq == 1 and rsame == 1)
+        253:     .then(ProbeRun("Fail", "")).then(ConsumerLook(true)).expect(rseq == 1 and rsame == 1)
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        276:     .then(ProbeRun("NoSample", "node_capacity")).then(ProbeRun("WriteFail", "")).then(ProbeRun("NoSample", "quiesced"))
+        254:     .then(ProbeRun("NoSample", "node_capacity")).then(ProbeRun("WriteFail", "")).then(ProbeRun("NoSample", "quiesced"))
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        277:     .expect(rseq == 1 and pseq == 1 and rsame == 1 and Safety)
+        255:     .expect(rseq == 1 and pseq == 1 and rsame == 1 and Safety)
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    Use --seed=0x37a902ae67ccf49c --match=streak_bugNoSampleFail::probe_count::MissingSampleChangesNothing to repeat.
+    Use --seed=0x747d6f0e971f0f58 --match=streak_bugNoSampleFail::probe_count::MissingSampleChangesNothing to repeat.
 
 
   Use --verbosity=3 to show executions.
-  Further debug with: quint test --verbosity=3 /Users/marcus/conductor/workspaces/helios/wellington-v2/specs/quint/probe-count/hazard/probe_count_hazards.qnt
+  Further debug with: quint test --verbosity=3 /home/administrator/overdrive-worktrees/398705605f97ff6c5474d080cbfd6ffca303c090d036137adc9c2ea0d931c1d5/specs/quint/probe-count/hazard/probe_count_hazards.qnt
 error: Tests failed

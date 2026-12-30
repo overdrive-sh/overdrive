@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed** (decision D13 of `restart-history-across-replacement`; awaiting the user's ruling). The interface contract, failure projection and dependents are in the feature delta (§ 3.4c). It refines the first-terminal-write rule of ADR-0427 for allocations that a stopper ends.
+**Accepted (2026-12-30)** (decision D13 of `restart-history-across-replacement`, user ruling option (a)). The interface contract, failure projection and dependents are in the feature delta (§ 3.4c). It refines the first-terminal-write rule of ADR-0427 for allocations that a stopper ends.
 
 ## Context
 

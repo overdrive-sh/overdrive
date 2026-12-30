@@ -2,13 +2,11 @@
 
 State 1
   M = 0
-  g = [ missTouched |-> FALSE, staleChange |-> FALSE, early |-> FALSE, pt |-> 0, ready |-> FALSE, seen |-> 0, stoppedTerm |-> FALSE, missed |-> FALSE ]
-  tseqs = {}
+  g = [ missTouched |-> FALSE, early |-> FALSE, pt |-> 0, ready |-> FALSE, stoppedTerm |-> FALSE, missed |-> FALSE ]
   runs = 0
   rsame = 0
   rat = 0
   rseq = 0
-  terms = 0
   conf_step = [init |-> [tag |-> "UNIT"]]
   psame = 0
   hist = <<>>
@@ -17,7 +15,6 @@ State 1
   pst = ""
   rst = ""
   clock = 0
-  A = 0
   pseq = 0
 
 State 2 [ProbeRun]
@@ -55,6 +52,4 @@ State 4 [ProbeRun]
 
 State 5 [ConsumerLook]
   M = 3
-  g = [ missTouched |-> FALSE, staleChange |-> FALSE, early |-> TRUE, pt |-> 0, ready |-> FALSE, seen |-> 3, stoppedTerm |-> FALSE, missed |-> FALSE ]
-  tseqs = {3}
-  terms = 1
+  g = [ missTouched |-> FALSE, early |-> TRUE, pt |-> 0, ready |-> FALSE, stoppedTerm |-> FALSE, missed |-> FALSE ]

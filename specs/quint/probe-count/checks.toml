@@ -14,15 +14,6 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "probe-count-no-react-on-same-row"
-spec = "probe_count.qnt"
-main = "probe_streak"
-invariant = "NoReactOnSameRow"
-backend = "tlc"
-expect = "holds"
-ci = true
-
-[[check]]
 name = "probe-count-no-terminate-when-stopped"
 spec = "probe_count.qnt"
 main = "probe_streak"
@@ -77,15 +68,6 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "probe-count-no-stale-change"
-spec = "probe_count.qnt"
-main = "probe_streak"
-invariant = "NoStaleChange"
-backend = "tlc"
-expect = "holds"
-ci = true
-
-[[check]]
 name = "probe-count-safety"
 spec = "probe_count.qnt"
 main = "probe_streak"
@@ -101,33 +83,6 @@ name = "probe-count-hazard-reconstruct"
 spec = "hazard/probe_count_hazards.qnt"
 main = "streak_bugReconstruct"
 invariant = "NoEarlyTerminate"
-backend = "tlc"
-expect = "violation"
-ci = true
-
-[[check]]
-name = "probe-count-hazard-no-act-once"
-spec = "hazard/probe_count_hazards.qnt"
-main = "streak_bugNoActOnce"
-invariant = "NoReactOnSameRow"
-backend = "tlc"
-expect = "violation"
-ci = true
-
-[[check]]
-name = "probe-count-hazard-once-per-streak"
-spec = "hazard/probe_count_hazards.qnt"
-main = "streak_bugOncePerStreak"
-invariant = "NoMissedTerminate"
-backend = "tlc"
-expect = "violation"
-ci = true
-
-[[check]]
-name = "probe-count-hazard-once-ever"
-spec = "hazard/probe_count_hazards.qnt"
-main = "streak_bugOnceEver"
-invariant = "NoMissedTerminate"
 backend = "tlc"
 expect = "violation"
 ci = true
@@ -180,10 +135,10 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "probe-count-run-re-read-after-failed-stop-does-not-re-terminate"
+name = "probe-count-run-re-read-of-crossed-row-while-running-stays-owed"
 spec = "probe_count.qnt"
 main = "probe_streak_conf"
-run = "ReReadAfterFailedStopDoesNotReTerminate"
+run = "ReReadOfCrossedRowWhileRunningStaysOwed"
 backend = "evaluator"
 expect = "holds"
 ci = true
@@ -245,15 +200,6 @@ expect = "violation"
 ci = true
 
 [[check]]
-name = "probe-count-run-hazard-no-act-once"
-spec = "hazard/probe_count_hazards.qnt"
-main = "streak_bugNoActOnce"
-run = "ReReadAfterFailedStopDoesNotReTerminate"
-backend = "evaluator"
-expect = "violation"
-ci = true
-
-[[check]]
 name = "probe-count-run-hazard-nosample-fail"
 spec = "hazard/probe_count_hazards.qnt"
 main = "streak_bugNoSampleFail"
@@ -271,20 +217,3 @@ backend = "evaluator"
 expect = "violation"
 ci = true
 
-[[check]]
-name = "probe-count-run-hazard-once-per-streak"
-spec = "hazard/probe_count_hazards.qnt"
-main = "streak_bugOncePerStreak"
-run = "FailedStopRetriedOnNextRow"
-backend = "evaluator"
-expect = "violation"
-ci = true
-
-[[check]]
-name = "probe-count-run-hazard-once-ever"
-spec = "hazard/probe_count_hazards.qnt"
-main = "streak_bugOnceEver"
-run = "FailedStopRetriedOnNextRow"
-backend = "evaluator"
-expect = "violation"
-ci = true

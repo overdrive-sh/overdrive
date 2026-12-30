@@ -8,7 +8,6 @@ State 1: <Initial predicate>
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -23,7 +22,6 @@ State 1: <Initial predicate>
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -38,7 +36,7 @@ State 1: <Initial predicate>
 /\ ra_bugHookBeforeRowWrite_restart_authority_gl = FALSE
 /\ ra_bugHookBeforeRowWrite_restart_authority_used = 0
 
-State 2: <ra_bugHookBeforeRowWrite_restart_authority_Deploy line 175, col 3 to line 207, col 64 of module ra_bugHookBeforeRowWrite>
+State 2: <ra_bugHookBeforeRowWrite_restart_authority_Deploy line 179, col 3 to line 211, col 64 of module ra_bugHookBeforeRowWrite>
 /\ ra_bugHookBeforeRowWrite_restart_authority_at = ( 0 :>
       [ row |-> "running",
         sup |-> TRUE,
@@ -48,7 +46,6 @@ State 2: <ra_bugHookBeforeRowWrite_restart_authority_Deploy line 175, col 3 to l
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "",
@@ -63,7 +60,6 @@ State 2: <ra_bugHookBeforeRowWrite_restart_authority_Deploy line 175, col 3 to l
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -78,7 +74,7 @@ State 2: <ra_bugHookBeforeRowWrite_restart_authority_Deploy line 175, col 3 to l
 /\ ra_bugHookBeforeRowWrite_restart_authority_gl = FALSE
 /\ ra_bugHookBeforeRowWrite_restart_authority_used = 0
 
-State 3: <ra_bugHookBeforeRowWrite_restart_authority_SLStable line 934, col 3 to line 983, col 64 of module ra_bugHookBeforeRowWrite>
+State 3: <ra_bugHookBeforeRowWrite_restart_authority_SLStable line 937, col 3 to line 986, col 64 of module ra_bugHookBeforeRowWrite>
 /\ ra_bugHookBeforeRowWrite_restart_authority_at = ( 0 :>
       [ row |-> "running",
         sup |-> TRUE,
@@ -88,7 +84,6 @@ State 3: <ra_bugHookBeforeRowWrite_restart_authority_SLStable line 934, col 3 to
         dl |-> FALSE,
         stable |-> TRUE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> TRUE,
         claim |-> "",
@@ -103,7 +98,6 @@ State 3: <ra_bugHookBeforeRowWrite_restart_authority_SLStable line 934, col 3 to
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -118,7 +112,7 @@ State 3: <ra_bugHookBeforeRowWrite_restart_authority_SLStable line 934, col 3 to
 /\ ra_bugHookBeforeRowWrite_restart_authority_gl = FALSE
 /\ ra_bugHookBeforeRowWrite_restart_authority_used = 0
 
-State 4: <ra_bugHookBeforeRowWrite_restart_authority_SLLivenessStop line 1066, col 3 to line 1100, col 64 of module ra_bugHookBeforeRowWrite>
+State 4: <ra_bugHookBeforeRowWrite_restart_authority_SLLivenessStop line 1068, col 3 to line 1102, col 64 of module ra_bugHookBeforeRowWrite>
 /\ ra_bugHookBeforeRowWrite_restart_authority_at = ( 0 :>
       [ row |-> "running",
         sup |-> FALSE,
@@ -128,7 +122,6 @@ State 4: <ra_bugHookBeforeRowWrite_restart_authority_SLLivenessStop line 1066, c
         dl |-> FALSE,
         stable |-> TRUE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
@@ -143,7 +136,6 @@ State 4: <ra_bugHookBeforeRowWrite_restart_authority_SLLivenessStop line 1066, c
         dl |-> FALSE,
         stable |-> FALSE,
         ann |-> FALSE,
-        acted |-> 0,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",

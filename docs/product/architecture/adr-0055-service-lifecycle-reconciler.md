@@ -27,7 +27,8 @@ are spent by a `Fail` row whose count reaches `max_attempts`. The View loses
 `liveness_last_acted_run` — the run sequence of the row on which a liveness
 terminate was last emitted per probe key; a terminate is emitted only on a
 newer crossed row, so a re-read of one row never stops twice and a failed
-stop is retried on the next row still past the threshold (D-1). A missing
+stop is retried on the next row still past the threshold (D-1; the marker
+is replaced 2026-12-30 by `probe_kill_emissions`, see the amendment log). A missing
 row no longer resets readiness. § 2's `View` sketch, § 3 steps 2–4 (the
 counter arithmetic) and § 6's "the counter lives in
 `View::readiness_consecutive_successes`" are retained as the record of the
@@ -827,3 +828,13 @@ without a real use case.
   is retried on the next row still past the threshold, and a missing row no
   longer resets readiness. Recorded in Status; the sections it replaces are
   retained as the 2026-05-24 record.
+- 2026-12-30 — **Amendment** — decision changed in part by ADR-0438
+  (`restart-history-across-replacement`, D12; accepted 2026-12-30, not yet
+  implemented): `liveness_last_acted_run` and `startup_last_acted_run` are
+  deleted. The View instead carries `probe_kill_emissions`, one retry-memory
+  entry per allocation naming the cause (liveness or startup). A probe-kill
+  `StopAllocation` is planned in every evaluation in which the allocation is
+  observed owed it, its first emission is immediate, and a re-emission of
+  the same cause waits the teardown backoff recomputed from the entry's
+  emission count and last emission instant; a newer probe row does not
+  reset it; the entry is dropped when the stop is no longer planned.
