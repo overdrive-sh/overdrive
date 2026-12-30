@@ -120,12 +120,8 @@ async fn numeric_current_candidate(
         .expect("read allocation candidates")
         .into_iter()
         .filter(|row| &row.workload_id == workload)
-        .filter_map(|row| {
-            let attempt = row.alloc_id.as_str().rsplit_once('-')?.1.parse::<u32>().ok()?;
-            Some((attempt, row.alloc_id))
-        })
-        .max_by_key(|(attempt, _)| *attempt)
-        .map(|(_, alloc_id)| alloc_id)
+        .max_by_key(|row| row.ordinal)
+        .map(|row| row.alloc_id)
 }
 
 /// RED — drive the runtime convergence loop end-to-end against a fully

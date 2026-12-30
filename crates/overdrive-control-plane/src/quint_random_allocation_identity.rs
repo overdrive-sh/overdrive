@@ -1414,11 +1414,8 @@ fn quint_raid_redeclare_continues_above_floor() -> impl QuintDriver {
     RaidDriver::new()
 }
 
-/// Randomized `raid_conf_main` traces (seed printed on failure). Pending until ordinals are
-/// issued by the floor rule and the transitional bridge is gone: the first divergence a seed
-/// reaches is a bridge one (production's ordinal or floor differs from the spec's), and its class
-/// varies by seed: `floor: spec N, production M` or `rows: spec {..}, production {..}`. Every such
-/// divergence carries the fixed `state divergence` prefix, which is the pinned substring.
+/// Randomized `raid_conf_main` traces (seed printed on failure): every trace replays the spec's
+/// ordinal issuance against production and compares the state after each step.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(
     spec = "../../specs/quint/random-allocation-identity/random_allocation_identity.qnt",

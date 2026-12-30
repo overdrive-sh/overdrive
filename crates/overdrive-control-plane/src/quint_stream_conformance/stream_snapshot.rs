@@ -701,7 +701,7 @@ impl State<StreamSnapshotDriver> for StreamSnapshotState {
         Ok(Self {
             st: "closed".to_owned(),
             kind: kind.to_owned(),
-            close_att: attempt_of(row.alloc_id.as_str())?,
+            close_att: attempt_of(&row)?,
             closes: 1,
         })
     }
@@ -718,13 +718,10 @@ fn floor_zero_head() -> overdrive_core::aggregate::lineage::WorkloadHead {
     }
 }
 
-/// The attempt a closing line names: the numeric suffix of its allocation id.
-fn attempt_of(alloc_id: &str) -> Result<i64> {
-    let suffix = alloc_id
-        .rsplit('-')
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("allocation id `{alloc_id}` has no attempt suffix"))?;
-    Ok(suffix.parse()?)
+/// The attempt a closing line names: one below the ordinal its allocation's row carries.
+fn attempt_of(row: &AllocStatusRow) -> Result<i64> {
+    let ordinal: i64 = row.ordinal.to_string().parse()?;
+    Ok(ordinal - 1)
 }
 
 // ----- the runs ----------------------------------------------------------------

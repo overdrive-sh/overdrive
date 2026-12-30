@@ -308,9 +308,6 @@ proptest! {
     ///      other workload's row counts), no row of the workload is in scope for that
     ///      head, and the first ordinal the next incarnation issues, the floor itself,
     ///      is in scope.
-    ///
-    /// Pending: today the floor is one above the greatest attempt number the ids
-    /// carry, which is one below the greatest ordinal.
     #[test]
     fn completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it(
         floor in 0u32..30,

@@ -304,9 +304,8 @@ pub enum Invariant {
     /// was generalized to cover both `Operator` and `SystemGc`
     /// stops, the Run-branch's `active_allocs_vec` filter excluded
     /// SystemGc-stopped rows from placement-candidacy, and
-    /// `mint_alloc_id` was extended to accept an `attempt` index
-    /// so a resubmit mints a distinct `alloc_id` rather than
-    /// reusing the GC'd row's id. Closes #148 AC §1.3.
+    /// the identity minting issues a distinct `alloc_id` on a resubmit
+    /// rather than reusing the GC'd row's id. Closes #148 AC §1.3.
     WorkloadGcResubmitCreatesFresh,
     /// workflow-primitive step 01-07 (ADR-0064 §6, mirroring ADR-0035's
     /// `WriteThroughOrdering`) — always invariant. A raw `WorkflowCtx` over the

@@ -97,10 +97,6 @@ async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
 /// Then the one in-scope allocation is new (ordinal at or above the raised
 ///      floor, above every old ordinal), has restart count 0, no old allocation
 ///      is in scope, and the id is not pre-stopped.
-///
-/// Pending: today the completion raises the floor to the greatest attempt number the
-/// ids carry plus one, which equals the greatest ordinal, so the deleted incarnation's
-/// last row is not below the floor.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() {

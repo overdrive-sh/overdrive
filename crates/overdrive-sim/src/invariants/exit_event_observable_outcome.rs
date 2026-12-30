@@ -165,7 +165,7 @@ pub(crate) type ExitPlan = TimelineFile<RunDraws, ExitRow>;
 
 /// Plan the scenario: a pure function of the seed (ADR-0392). Offsets and the runtime seed come
 /// from `schedule`; counts, exits and delays and the entropy seed from `workload`; workload ids
-/// from `ids` (the first allocation of a workload is `alloc-<workload>-0`).
+/// from `ids` (each workload's one allocation is labelled with its workload id, an opaque label).
 fn plan_exit(seed: RootSeed) -> ExitPlan {
     let invariant = Invariant::ExitEventObservableOutcome;
     let mut schedule = seed.stream(invariant, StreamKind::Schedule);

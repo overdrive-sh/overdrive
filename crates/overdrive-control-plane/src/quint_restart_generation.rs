@@ -238,7 +238,7 @@ fn node_id() -> NodeId {
     NodeId::new(NODE).expect("a valid node id")
 }
 
-/// The production allocation id of the `n`th attempt (`mint_alloc_id`'s grammar).
+/// The production allocation id of the `n`th attempt (the id form the model's attempts are keyed by).
 fn candidate(n: i64) -> AllocationId {
     AllocationId::new(&format!("alloc-{WORKLOAD}-{n}")).expect("a valid allocation id")
 }

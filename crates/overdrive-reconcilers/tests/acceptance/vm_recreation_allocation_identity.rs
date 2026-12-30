@@ -511,9 +511,6 @@ fn retry_deadline_is_derived_only_from_numeric_current_accepted_candidate() {
 /// ordinal and its failure is restarted rather than replaced by a fresh placement. (A
 /// reservation key with no attempt suffix likewise holds no meaning.)
 /// CONTRACT_SHAPE: pure-function.
-///
-/// Pending: today an id with no parseable attempt suffix takes no part in selection, so the
-/// row is skipped and a fresh placement is issued.
 #[test]
 fn an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal() {
     let workload = "vm-unparseable";
@@ -540,10 +537,6 @@ fn an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal() {
 /// `u32::MAX` maximum emits no allocation action or View mutation for either
 /// driver.
 /// CONTRACT_SHAPE: pure-function.
-///
-/// Pending: today the issued ordinal is the attempt number plus one, so the last attempt
-/// number has no ordinal and nothing is issued; once the ordinal is read from the held rows
-/// the id space is the only limit this test exercises.
 #[test]
 fn allocator_issues_final_u32_identity_once_then_stops_without_wrap() {
     for driver in ComposedDriver::ALL {

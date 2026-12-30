@@ -230,9 +230,6 @@ proptest! {
 
     /// With allocations held, the ordinal a reconcile issues is one above the greatest in-scope
     /// ordinal, or the incarnation floor when that is higher.
-    ///
-    /// Pending-RED until the issue rule reads ordinals: today the
-    /// ordinal is derived from the id's text, which an opaque id does not carry.
     #[test]
     fn the_issued_ordinal_is_one_above_the_greatest_held_ordinal_or_the_floor(
         ordinals in ordinal_sets(),
@@ -259,9 +256,6 @@ proptest! {
 
     /// The first allocation of an empty in-scope set is numbered `max(floor, 1)`: a redeclared
     /// workload continues from its floor, never from 1.
-    ///
-    /// Pending-RED until the issue rule reads the floor: today a
-    /// workload with no rows is always numbered 1.
     #[test]
     fn the_first_ordinal_of_an_empty_scope_is_the_floor_or_one(raw_floor in 0u32..80) {
         let (desired, actual) =
@@ -324,9 +318,6 @@ proptest! {
 
     /// `current_alloc` picks the row with the greatest ordinal, whatever the order of the slice
     /// and whatever the ids' text and the LWW counters say.
-    ///
-    /// Pending-RED until selection reads ordinals: today it parses the
-    /// id's attempt suffix, which an opaque id does not carry.
     #[test]
     fn current_alloc_picks_the_greatest_ordinal(
         ordinals in ordinal_sets(),
@@ -393,9 +384,6 @@ proptest! {
 /// Two Running allocations, the lower ordinal holding the lexically first id. The workload has a
 /// newer generation pending, so the reconciler ends the Running instance it finds: the one it
 /// finds is the highest-ordinal Running row, never the first by id text.
-///
-/// Pending-RED until selection reads ordinals: today the current row of
-/// an opaque id is unknown and the Running row found is the lexically first.
 #[test]
 fn the_highest_ordinal_running_allocation_decides() {
     let lower = opaque('2');
@@ -424,9 +412,6 @@ fn the_highest_ordinal_running_allocation_decides() {
 /// A Job holds two allocations that both exited on their own, the lower ordinal holding the
 /// lexically first id. The reconciler finalises the Job on the exit it finds: the
 /// highest-ordinal one.
-///
-/// Pending-RED until selection reads ordinals: today the exit found is
-/// the lexically first.
 #[test]
 fn the_highest_ordinal_natural_exit_decides() {
     let lower = opaque('2');

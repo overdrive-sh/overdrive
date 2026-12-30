@@ -377,22 +377,18 @@ impl RaWorld {
         Ok(())
     }
 
-    /// The workload's allocations in creation order (the trailing `-<n>` of the id).
+    /// The workload's allocations in creation order (by row ordinal).
     async fn attempts(&self) -> Vec<AllocStatusRow> {
-        let mut rows: Vec<(u64, AllocStatusRow)> = self
+        let mut rows: Vec<AllocStatusRow> = self
             .obs
             .alloc_status_rows()
             .await
             .expect("alloc rows")
             .into_iter()
             .filter(|row| row.workload_id == self.workload)
-            .filter_map(|row| {
-                let n = row.alloc_id.as_str().rsplit_once('-')?.1.parse::<u64>().ok()?;
-                Some((n, row))
-            })
             .collect();
-        rows.sort_by_key(|(n, _)| *n);
-        rows.into_iter().map(|(_, row)| row).collect()
+        rows.sort_by_key(|row| row.ordinal);
+        rows
     }
 
     async fn alloc_of(&self, i: i64) -> std::result::Result<AllocationId, DriverError> {

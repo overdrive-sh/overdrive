@@ -1823,8 +1823,8 @@ fn absent_workload_mixed_states_only_stops_running_rows() {
 //   - A mutant broadening the filter to all-terminal (allowing Failed
 //     rows to be filtered out of restart candidacy) fails (h).
 //   - The fresh-id derivation in (e) — distinct alloc_id from the
-//     SystemGc-stopped row — guards against `mint_alloc_id`
-//     regressing to a workload-id-only deterministic form.
+//     SystemGc-stopped row — guards against the identity
+//     minting regressing to a workload-id-only deterministic form.
 
 /// Build an `AllocStatusRow` already in the SystemGc-Terminated
 /// shape (state=Terminated, terminal=Some(Stopped { by: SystemGc })).

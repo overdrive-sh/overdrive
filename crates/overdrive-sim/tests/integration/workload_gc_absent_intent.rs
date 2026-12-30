@@ -1,5 +1,5 @@
 // Scenario docstrings reference concept words (`SystemGc`, `Operator`,
-// `alloc_id`, `is_operator_stopped`, `mint_alloc_id`, `workload_id`,
+// `alloc_id`, `is_operator_stopped`, `workload_id`,
 // `attempt_count`, sub-invariant names like `gc.converges`,
 // `resubmit.places_fresh`) embedded in narrative prose where forcing
 // every occurrence into backticks degrades readability of the scenario
@@ -110,8 +110,8 @@ fn resubmit_after_gc_creates_fresh_alloc() {
          match `Operator` (regressing the SystemGc case), (b) the Run-branch \
          `active_allocs_vec` filter regressed (SystemGc-stopped rows now \
          participate in `running_alloc` / restart / natural-exit decisions \
-         instead of being filtered out), or (c) `mint_alloc_id` lost its \
-         attempt-suffix derivation and started reusing the prior alloc's id.",
+         instead of being filtered out), or (c) the identity \
+         minting stopped issuing a fresh id and started reusing the prior alloc's id.",
         result.cause,
     );
 }

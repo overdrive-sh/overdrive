@@ -349,6 +349,10 @@ fn parse_alloc(raw: &str) -> Option<AllocationId> {
 
 #[derive(Default)]
 struct LedgerState {
+    /// The workload each allocation belongs to, registered by the harness from
+    /// the dispatch that provisioned it and from the allocation's row; an
+    /// allocation id is opaque and carries no workload.
+    workloads: BTreeMap<AllocationId, String>,
     held: BTreeSet<AllocationId>,
     held_per_workload: BTreeMap<String, usize>,
     retired: BTreeSet<AllocationId>,
@@ -365,12 +369,14 @@ struct LedgerState {
 impl LedgerState {
     fn acquire(&mut self, alloc: &AllocationId) {
         if self.held.insert(alloc.clone())
-            && let Some(workload) = workload_of(alloc)
+            && let Some(workload) = self.workloads.get(alloc)
         {
-            *self.held_per_workload.entry(workload.to_owned()).or_default() += 1;
+            *self.held_per_workload.entry(workload.clone()).or_default() += 1;
         }
         let held = self.held.len();
-        let overlap = workload_of(alloc)
+        let overlap = self
+            .workloads
+            .get(alloc)
             .is_some_and(|workload| self.held_per_workload.get(workload).is_some_and(|n| *n > 1));
         self.lease_peak = self.lease_peak.max(held);
         if overlap && self.overlap_peak.as_ref().is_none_or(|(peak, _)| held > *peak) {
@@ -387,7 +393,7 @@ impl LedgerState {
 
     fn release(&mut self, alloc: AllocationId) {
         let was_held = self.held.remove(&alloc);
-        if was_held && let Some(workload) = workload_of(&alloc) {
+        if was_held && let Some(workload) = self.workloads.get(&alloc) {
             let emptied = self.held_per_workload.get_mut(workload).is_some_and(|count| {
                 *count = count.saturating_sub(1);
                 *count == 0
@@ -494,6 +500,42 @@ impl LeaseLedger {
 
     fn holds(&self, alloc: &AllocationId) -> bool {
         self.state.lock().held.contains(alloc)
+    }
+
+    /// Record that `alloc` belongs to `workload`. The first registration wins:
+    /// an allocation never changes workload.
+    fn register_workload(&self, alloc: &AllocationId, workload: &str) {
+        self.state.lock().workloads.entry(alloc.clone()).or_insert_with(|| workload.to_owned());
+    }
+
+    /// Attribute every allocation a refusal named since journal entry `start` and no dispatch
+    /// provisioned (a refusal precedes the provision) to `workload`, the dispatch that ended.
+    fn attribute_refusals(&self, start: usize, workload: &str) {
+        let mut state = self.state.lock();
+        let refused: Vec<AllocationId> = state
+            .journal
+            .get(start..)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|event| match event {
+                LeaseEvent::Refused { alloc, .. } => alloc.clone(),
+                LeaseEvent::Provision { .. }
+                | LeaseEvent::Retired { .. }
+                | LeaseEvent::Released { .. }
+                | LeaseEvent::Malformed { .. } => None,
+            })
+            .collect();
+        for alloc in refused {
+            state.workloads.entry(alloc).or_insert_with(|| workload.to_owned());
+        }
+    }
+
+    fn workloads(&self) -> BTreeMap<AllocationId, String> {
+        self.state.lock().workloads.clone()
+    }
+
+    fn workload_of(&self, alloc: &AllocationId) -> Option<String> {
+        self.state.lock().workloads.get(alloc).cloned()
     }
 
     fn holds_for(&self, workload: &str) -> bool {
@@ -648,9 +690,40 @@ impl GuestStreamDial for LeaseLedger {
     }
 }
 
-/// `mint_alloc_id` grammar: `alloc-<workload>-<attempt>`.
-fn workload_of(alloc: &AllocationId) -> Option<&str> {
-    alloc.as_str().strip_prefix("alloc-")?.rsplit_once('-').map(|(workload, _)| workload)
+/// Provisions through the ledger on behalf of one workload's dispatch, so the
+/// ledger learns which workload each provisioned allocation belongs to without
+/// reading the opaque allocation id.
+struct DispatchFor<'a> {
+    ledger: &'a LeaseLedger,
+    workload: &'a str,
+}
+
+#[async_trait::async_trait]
+impl GuestNetworkProvisioner for DispatchFor<'_> {
+    async fn provision(&self, plan: &GuestNetworkPlan) -> GuestNetworkResult<()> {
+        self.ledger.register_workload(plan.alloc(), self.workload);
+        self.ledger.provision(plan).await
+    }
+
+    async fn activate(&self, plan: &GuestNetworkPlan) -> GuestNetworkResult<ForwardingActivation> {
+        self.ledger.activate(plan).await
+    }
+
+    async fn teardown(&self, plan: &GuestNetworkPlan) -> GuestNetworkResult<()> {
+        self.ledger.teardown(plan).await
+    }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        self.ledger.await_activation_ready(plan).await;
+    }
+}
+
+/// The workload `alloc` belongs to, from the ledger's registrations.
+fn workload_of<'a>(
+    workloads: &'a BTreeMap<AllocationId, String>,
+    alloc: &AllocationId,
+) -> Option<&'a str> {
+    workloads.get(alloc).map(String::as_str)
 }
 
 /// The `guest_network.admission_refused` entries of `events`.
@@ -663,13 +736,15 @@ fn refusals(events: &[LeaseEvent]) -> Vec<LeaseEvent> {
 /// [`LeaseLedger::unaccounted`] before the verdicts, so it is not counted here.
 fn refusal_counts(
     events: &[LeaseEvent],
+    workloads: &BTreeMap<AllocationId, String>,
 ) -> (BTreeMap<AllocationId, usize>, BTreeMap<String, usize>) {
     let mut per_alloc: BTreeMap<AllocationId, usize> = BTreeMap::new();
     let mut per_workload: BTreeMap<String, usize> = BTreeMap::new();
     for event in events {
         if let LeaseEvent::Refused { alloc: Some(alloc), .. } = event {
             *per_alloc.entry(alloc.clone()).or_default() += 1;
-            let workload = workload_of(alloc).unwrap_or_else(|| alloc.as_str()).to_owned();
+            let workload =
+                workload_of(workloads, alloc).unwrap_or_else(|| alloc.as_str()).to_owned();
             *per_workload.entry(workload).or_default() += 1;
         }
     }
@@ -680,6 +755,7 @@ fn refusal_counts(
 /// precedes the successor's first `provision`.
 fn recreate_order(
     events: &[LeaseEvent],
+    workloads: &BTreeMap<AllocationId, String>,
     workload: &str,
     predecessor: &AllocationId,
 ) -> (bool, String) {
@@ -688,7 +764,7 @@ fn recreate_order(
     );
     let successor = events.iter().position(|event| match event {
         LeaseEvent::Provision { alloc, .. } => {
-            let of_workload = workload_of(alloc) == Some(workload);
+            let of_workload = workload_of(workloads, alloc) == Some(workload);
             of_workload && alloc != predecessor
         }
         LeaseEvent::Retired { .. }
@@ -701,7 +777,7 @@ fn recreate_order(
         .filter(|event| match event {
             LeaseEvent::Provision { alloc, .. }
             | LeaseEvent::Retired { alloc }
-            | LeaseEvent::Released { alloc, .. } => workload_of(alloc) == Some(workload),
+            | LeaseEvent::Released { alloc, .. } => workload_of(workloads, alloc) == Some(workload),
             LeaseEvent::Refused { .. } | LeaseEvent::Malformed { .. } => true,
         })
         .cloned()
@@ -1145,17 +1221,26 @@ impl SimNode {
         let n = self.tick.fetch_add(1, Ordering::SeqCst);
         let now = self.clock.now();
         let target = TargetResource::new(&format!("workload/{workload}")).expect("target");
-        Box::pin(run_convergence_tick_with_guest_network_provisioner_for_test(
+        let dispatch = DispatchFor { ledger: self.owner.as_ref(), workload };
+        let journal_start = self.owner.journal_len();
+        let outcome = Box::pin(run_convergence_tick_with_guest_network_provisioner_for_test(
             &self.state,
             &self.reconciler,
             &target,
             now,
             n,
             now + Duration::from_secs(1),
-            self.owner.as_ref(),
+            &dispatch,
         ))
         .await
-        .map_err(|error| format!("{error:?}"))
+        .map_err(|error| format!("{error:?}"));
+        // An allocation refused before it was provisioned still leaves its row,
+        // which names its workload.
+        for (alloc, row) in self.rows().await {
+            self.owner.register_workload(&alloc, row.workload_id.as_str());
+        }
+        self.owner.attribute_refusals(journal_start, workload);
+        outcome
     }
 
     async fn rows(&self) -> BTreeMap<AllocationId, AllocStatusRow> {
@@ -1545,6 +1630,7 @@ async fn node_wide_admission(seed: u64) {
                 );
                 let (ordered, evidence) = recreate_order(
                     &node.owner.journal_since(journal_start),
+                    &node.owner.workloads(),
                     "na3-svc",
                     &crashed_alloc,
                 );
@@ -1618,7 +1704,7 @@ async fn node_wide_admission(seed: u64) {
                         matches!(
                             event,
                             LeaseEvent::Refused { alloc: Some(alloc), .. }
-                                if workload_of(alloc) == Some("na5-parked")
+                                if node.owner.workload_of(alloc).as_deref() == Some("na5-parked")
                         )
                     })
                     .count();
@@ -1757,7 +1843,7 @@ async fn node_wide_admission(seed: u64) {
     // E7 (H13): at most one refused dispatch per contended slot, counted over
     // the whole run per allocation and per workload.
     let run_refusals = refusals(&node.owner.journal_since(0));
-    let (per_alloc, per_workload) = refusal_counts(&run_refusals);
+    let (per_alloc, per_workload) = refusal_counts(&run_refusals, &node.owner.workloads());
     let worst_alloc = per_alloc.values().copied().max().unwrap_or(0);
     let worst_workload = per_workload.values().copied().max().unwrap_or(0);
     report.verdict(

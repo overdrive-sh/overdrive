@@ -3,7 +3,7 @@
 //!
 //! Driving ports: the public constructors and methods the feature-delta pins —
 //! `IntentKey::{for_workload_head, for_workload_revision,
-//! workload_revision_prefix, is_lineage_key}`, `AllocationId::attempt_index`,
+//! workload_revision_prefix, is_lineage_key}`,
 //! `AllocFloor::ZERO` and `in_scope_alloc_rows` (the floor's scope is read through
 //! it), `LifecyclePhase::as_str`, and the
 //! head / revision envelopes through `VersionedEnvelope` and rkyv.
@@ -195,9 +195,6 @@ proptest! {
     /// THEN exactly the rows whose ordinal is at or above the floor are in
     ///      scope: the row whose ordinal equals the floor is the first one
     ///      owned.
-    ///
-    /// Pending: today the scope reads the attempt number the id carries, which
-    /// is one below the ordinal, so the row at the floor is out of scope.
     #[test]
     fn a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it(
         workload in arb_workload(),
@@ -257,51 +254,6 @@ proptest! {
             scoped.len(),
             rows.len(),
             "the zero floor must scope every row of the workload"
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
-// AllocationId::attempt_index
-// ---------------------------------------------------------------------------
-
-proptest! {
-    #![proptest_config(config())]
-
-    /// CONTRACT_SHAPE: pure-function.
-    ///
-    /// GIVEN a minted allocation id `alloc-<workload>-<N>` for any workload id
-    ///       (hyphens and digits included) and any `N`
-    /// WHEN the attempt index is read
-    /// THEN it is `Some(N)`.
-    #[test]
-    fn attempt_index_reads_the_numeric_suffix_of_a_minted_id(
-        workload in arb_workload(),
-        attempt in any::<u32>(),
-    ) {
-        let id = alloc(&workload, attempt);
-        let index = id.attempt_index();
-        prop_assert_eq!(
-            index,
-            Some(attempt),
-            "attempt_index must read the numeric suffix of a minted allocation id"
-        );
-    }
-}
-
-/// CONTRACT_SHAPE: pure-function.
-///
-/// GIVEN allocation ids whose last segment is not a base-10 `u32`
-/// WHEN the attempt index is read
-/// THEN it is `None`, not a guess.
-#[test]
-fn attempt_index_is_none_without_a_numeric_suffix() {
-    for raw in ["alloc-payments-abc", "alloc-payments-4294967296", "alloc-payments-"] {
-        let Ok(id) = AllocationId::new(raw) else { continue };
-        let index = id.attempt_index();
-        assert_eq!(
-            index, None,
-            "an id without a numeric attempt suffix must have no attempt index ({raw})"
         );
     }
 }
@@ -534,10 +486,6 @@ proptest! {
     ///      row that was passed in (none added, cloned or reordered); the id of
     ///      a row decides nothing; and filtering the result again returns it
     ///      unchanged.
-    ///
-    /// Pending: today the scope reads the attempt number the id carries, so a
-    /// row whose id has no attempt number is out of scope and the ordinal is
-    /// never read.
     #[test]
     fn in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns(
         rows in arb_scope_rows(),

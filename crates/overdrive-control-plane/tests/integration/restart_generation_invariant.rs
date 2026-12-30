@@ -536,10 +536,6 @@ fn reconciler() -> ReconcilerName {
     ReconcilerName::new("workload-lifecycle").expect("a valid reconciler name")
 }
 
-fn attempt_suffix(id: &AllocationId) -> u32 {
-    id.as_str().rsplit_once('-').and_then(|(_, n)| n.parse().ok()).unwrap_or(0)
-}
-
 fn is_identity_issue(row: &AllocStatusRow) -> bool {
     matches!(
         &row.reason,
@@ -884,7 +880,7 @@ impl World {
             .into_iter()
             .filter(|row| row.workload_id == id)
             .collect();
-        rows.sort_by_key(|row| attempt_suffix(&row.alloc_id));
+        rows.sort_by_key(|row| row.ordinal);
         rows
     }
 

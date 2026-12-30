@@ -211,8 +211,8 @@ fn plan_svid(seed: RootSeed) -> SvidPlan {
     let mut last_ms = 0;
     for index in 0..allocations {
         let owner = workloads[index % workloads.len()].clone();
-        // The allocation id production mints: `alloc-<workload>-<attempt>`, the attempt being
-        // this workload's running count of allocations.
+        // An allocation id is an opaque label: the world reads no part of its text, and the
+        // workload's running count of allocations only keeps the labels distinct.
         let text = format!("alloc-{owner}-{}", index / workloads.len());
         let alloc = AllocationId::new(&text)
             .unwrap_or_else(|_| unreachable!("{text} is a valid allocation id"));

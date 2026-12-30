@@ -104,7 +104,7 @@ PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_
 PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_stop_racing_delete_conflicts | 02-01
 PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_present_inactive_volume_reclaimed | 02-01
 PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_volume_held_by_draining_vmm_waits | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_randomized | 02-01
+PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_randomized | NONE (design decision: the spec reserves `nxt` for a dropped dispatch, production issues one above the greatest in-scope ordinal)
 PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | current_alloc_picks_the_greatest_ordinal | 02-01
 PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_highest_ordinal_running_allocation_decides | 02-01
 PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_highest_ordinal_natural_exit_decides | 02-01

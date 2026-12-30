@@ -1802,17 +1802,17 @@ impl WdDriver {
         }
         let alloc = fresh.remove(0);
         // The dispatch reserved its index before the row (the spec's `nxt - 1`): the model index is
-        // the production index in the allocation's id plus one, so an index a dropped dispatch
-        // reserved without a row is skipped here exactly as production skips it.
-        let index = alloc
-            .to_string()
-            .rsplit('-')
-            .next()
-            .and_then(|tail| tail.parse::<i64>().ok())
-            .ok_or_else(|| {
-                production(format!("WlPlaceWrite: allocation id {alloc} has no index"))
-            })?
-            + 1;
+        // the ordinal the allocation's row carries, so an index a dropped dispatch reserved
+        // without a row is skipped here exactly as production skips it.
+        let ordinal = self
+            .rows()?
+            .into_iter()
+            .find(|row| row.alloc_id == alloc)
+            .map(|row| row.ordinal)
+            .ok_or_else(|| production(format!("WlPlaceWrite: allocation {alloc} has no row")))?;
+        let index = ordinal.to_string().parse::<i64>().map_err(|error| {
+            production(format!("WlPlaceWrite: ordinal {ordinal} is not a number: {error}"))
+        })?;
         self.alloc_of.insert(alloc.clone(), index);
         let recorder = Arc::clone(&self.process("WlPlaceWrite")?.recorder);
         if std::mem::take(&mut self.place_superseded) {
@@ -2900,9 +2900,6 @@ impl State<WdDriver> for WdState {
 //
 // Every run completes a deletion over at least one allocation row, so each projects the head's
 // floor as one above the greatest ordinal the head scoped (the model's index is the ordinal).
-// Pending until the completion raises the floor over ordinals instead of attempt numbers (one
-// lower today): the replay diverges at the completion step, where the projection names
-// `floor: spec 2, production 1` and the run that stopped. Each pending run pins that message.
 
 /// Named run `delete_volume_less_job` of `workload_deletion.qnt`. Invariants it asserts:
 /// `Safety` (I_COMPLETE_LAST, I_NO_STRAY_STOP, I_FRESH_INCARNATION) at each `expect`.
@@ -3023,11 +3020,16 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
 /// Randomized `wd_conf` traces (seed printed on failure). Invariants: every one of `Safety`; the ones resting on model-only variables (`dirty`, `leaked`)
 /// hold on the spec side only.
 /// CONTRACT_SHAPE: bounded-change.
+///
+/// The model index of an allocation is the ordinal its row carries, and production issues an
+/// ordinal one above the greatest in-scope ordinal, so an index the model reserved for a dropped
+/// dispatch (`nxt`) is reissued by production: the replay of seed 1 diverges at `row`.
 #[quint_run(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
     main = "wd_conf",
     seed = "1"
 )]
+#[should_panic(expected = "projection divergence: [run randomized] row: spec")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }

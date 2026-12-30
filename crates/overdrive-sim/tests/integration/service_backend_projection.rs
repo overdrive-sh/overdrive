@@ -736,12 +736,7 @@ async fn liveness_restart_budget_and_finalization_keep_projection_handoffs() {
         let rows = world.obs.alloc_status_rows().await.unwrap();
         let row = rows
             .iter()
-            .max_by_key(|row| {
-                row.alloc_id
-                    .as_str()
-                    .rsplit_once('-')
-                    .and_then(|(_, suffix)| suffix.parse::<u32>().ok())
-            })
+            .max_by_key(|row| row.ordinal)
             .expect("at least the accepted predecessor row remains")
             .clone();
         if row.state == AllocState::Running && row.alloc_id != current {

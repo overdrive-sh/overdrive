@@ -1762,6 +1762,9 @@ pub struct VolumePoolFixture {
     process_alive: Arc<AtomicBool>,
     /// While set, the pool's report fails (the port answers an error, not a presence).
     report_fails: Arc<AtomicBool>,
+    /// The workload each ensured volume device belongs to: an allocation id is opaque, so the
+    /// VMM learns a launch's workload from the device the pool handed that launch.
+    devices: Arc<Mutex<BTreeMap<std::path::PathBuf, WorkloadId>>>,
 }
 
 impl VolumePoolFixture {
@@ -1779,6 +1782,7 @@ impl VolumePoolFixture {
             log: Arc::new(Mutex::new(Vec::new())),
             process_alive: Arc::new(AtomicBool::new(true)),
             report_fails: Arc::new(AtomicBool::new(false)),
+            devices: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -1802,6 +1806,7 @@ impl VolumePoolFixture {
             inner: self.backing.clone(),
             log: Arc::clone(&self.log),
             report_fails: Arc::clone(&self.report_fails),
+            devices: Arc::clone(&self.devices),
         })
     }
 
@@ -1884,6 +1889,7 @@ impl VolumePoolFixture {
             log: Arc::clone(&self.log),
             process_alive: Arc::new(AtomicBool::new(true)),
             report_fails: Arc::clone(&self.report_fails),
+            devices: Arc::clone(&self.devices),
         }
     }
 
@@ -1941,9 +1947,15 @@ pub struct RecordingPool {
     inner: SimVolumeBacking,
     log: Arc<Mutex<Vec<PoolEvent>>>,
     report_fails: Arc<AtomicBool>,
+    devices: Arc<Mutex<BTreeMap<std::path::PathBuf, WorkloadId>>>,
 }
 
 impl RecordingPool {
+    /// The workload whose volume `device` is.
+    fn workload_of_device(&self, device: &std::path::Path) -> Option<WorkloadId> {
+        self.devices.lock().expect("the device map locks").get(device).cloned()
+    }
+
     fn record(&self, event: PoolEvent) {
         self.log.lock().expect("the pool log locks").push(event);
     }
@@ -1970,7 +1982,11 @@ impl VolumeBacking for RecordingPool {
         size: VolumeSize,
     ) -> Result<std::path::PathBuf, VolumeBackingError> {
         let result = self.inner.ensure(workload, size).await;
-        if result.is_ok() {
+        if let Ok(device) = &result {
+            self.devices
+                .lock()
+                .expect("the device map locks")
+                .insert(device.clone(), workload.clone());
             self.record(PoolEvent::Ensured(workload.to_string()));
         }
         result
@@ -2100,13 +2116,6 @@ struct PoolVmm {
     pool: Option<Arc<RecordingPool>>,
 }
 
-fn workload_of(alloc: &AllocationId) -> WorkloadId {
-    let raw = alloc.as_str();
-    let inner = raw.strip_prefix("alloc-").unwrap_or(raw);
-    let inner = inner.rsplit_once('-').map_or(inner, |(workload, _)| workload);
-    WorkloadId::new(inner).expect("a minted allocation id names a valid workload")
-}
-
 #[async_trait]
 impl Vmm for PoolVmm {
     fn kind(&self) -> &'static str {
@@ -2127,9 +2136,16 @@ impl Vmm for PoolVmm {
                 }
             }
         }
-        let workload = workload_of(&config.alloc);
-        if let (Some(_), Some(pool)) = (&config.volume, &self.pool) {
-            match pool.claim_state(&workload).await {
+        // A launch with a volume carries the device its workload's pool ensured.
+        let volume_workload = match (&config.volume, &self.pool) {
+            (Some(volume), Some(pool)) => Some(
+                pool.workload_of_device(&volume.device)
+                    .expect("a launch's volume device was ensured for a workload"),
+            ),
+            _ => None,
+        };
+        if let (Some(workload), Some(pool)) = (&volume_workload, &self.pool) {
+            match pool.claim_state(workload).await {
                 Ok(ClaimState::Free) => {}
                 Ok(ClaimState::Held) => {
                     return Err(VmmError::Create {
@@ -2144,10 +2160,10 @@ impl Vmm for PoolVmm {
         let process = self.machine.vmm.create(config, cid).await?;
         let pid = process.control.pid;
         self.machine.pids.lock().expect("the pid map locks").insert(config.alloc.clone(), pid);
-        if let (Some(_), Some(pool)) = (&config.volume, &self.pool) {
+        if let (Some(workload), Some(pool)) = (&volume_workload, &self.pool) {
             let alive = Arc::clone(&self.machine.alive);
             let vmm = self.machine.vmm.clone();
-            pool.inner.hold_claim_while_live(&workload, move || {
+            pool.inner.hold_claim_while_live(workload, move || {
                 alive.load(Ordering::SeqCst) && vmm.is_live(pid)
             });
             pool.record(PoolEvent::VmmOpened(workload.to_string()));
