@@ -533,7 +533,7 @@ paths:
         Service (operator-tcp-tunnel C2). Upgrades to `overdrive-tunnel/1`.
       description: |-
         Instance selection: the Running instance on this node with the greatest
-        `updated_at`, ties by the greatest `AllocationId`; `alloc` pins one.
+        `updated_at`, ties by the greatest ordinal; `alloc` pins one.
       operationId: tunnel_workload
       parameters:
       - name: id
