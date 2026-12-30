@@ -40,9 +40,7 @@ use overdrive_testing::guest_app::{
 };
 use overdrive_testing::overdrive_test;
 
-use overdrive_system_conformance::guest_lane::{
-    GuestLane, alloc_of, arg, console_of, hypervisor_of,
-};
+use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, console_of, hypervisor_of};
 use overdrive_system_conformance::guest_stack::{
     EphemeralRangeGuard, PacketCapture, UplinkGuard, V6ClientSpec,
     assert_exact_operator_stopped_service_lifecycle_delta, assert_population_absent,
@@ -63,7 +61,12 @@ async fn a_vm_workload_round_trips_tcp_and_udp_through_serve_and_deploy() {
     let id = lane
         .deploy_job(
             tag,
-            &[subcommand::ROUND_TRIP, &arg(peer.tcp_addr()), &arg(peer.udp_addr()), tag],
+            &[
+                subcommand::ROUND_TRIP,
+                &peer.tcp_addr().to_string(),
+                &peer.udp_addr().to_string(),
+                tag,
+            ],
         )
         .await;
 
@@ -144,7 +147,7 @@ async fn a_vm_workload_round_trips_tcp_and_udp_through_serve_and_deploy() {
     let population = ephemeral.run_unset_control();
     let uplink = UplinkGuard::create();
     let uplink_capture = PacketCapture::start(&uplink.iface);
-    UplinkGuard::positive_control();
+    uplink.positive_control();
     let loopback_capture = PacketCapture::start("lo");
     let client_service = lane
         .deploy_v6_client(V6ClientSpec {

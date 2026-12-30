@@ -67,9 +67,7 @@ use overdrive_testing::overdrive_test;
 
 use overdrive_testing::vmm_process::{process_alive, vsock_cid, wait_process_gone};
 
-use overdrive_system_conformance::guest_lane::{
-    GuestLane, alloc_of, arg, console_of, hypervisor_of, wait_console,
-};
+use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, console_of, hypervisor_of};
 
 /// How long a fault's effect may take to reach every far end.
 const FAR_END_BOUND: Duration = Duration::from_secs(15);
@@ -127,7 +125,7 @@ async fn hold_flowing(
     extra: &[&str],
     workload: HoldWorkload,
 ) -> (String, AllocationId) {
-    let tcp = arg(peer.tcp_addr());
+    let tcp = peer.tcp_addr().to_string();
     let mut args = vec![subcommand::HOLD, tcp.as_str(), tag];
     args.extend_from_slice(extra);
     let id = match workload {
@@ -142,7 +140,7 @@ async fn hold_flowing(
             .is_some_and(|h| h.received >= HOLD_FLOWING_BYTES && h.sent >= HOLD_FLOWING_BYTES)
     })
     .unwrap_or_else(|log| panic!("the healthy baseline: bytes flow both ways; peer log {log:#?}"));
-    wait_console(&alloc, Duration::from_secs(30), |c| c.contains(FLOWING_LINE))
+    lane.wait_console(&alloc, Duration::from_secs(30), |c| c.contains(FLOWING_LINE))
         .await
         .unwrap_or_else(|c| panic!("the guest application sees bytes both ways; console:\n{c}"));
     (id, alloc)
@@ -188,7 +186,8 @@ async fn the_serve_owners_death_resets_every_far_end_and_the_next_boot_reclaims_
     );
 
     assert_eq!(peer_terminal(&peer, tag), TerminalEvent::Reset, "the remote peer reads a reset");
-    let console = wait_console(&alloc, FAR_END_BOUND, |c| terminal_event_in_console(c).is_some())
+    let console = lane
+        .wait_console(&alloc, FAR_END_BOUND, |c| terminal_event_in_console(c).is_some())
         .await
         .unwrap_or_else(|c| panic!("the guest application observes the end; console:\n{c}"));
     assert_eq!(
@@ -319,7 +318,7 @@ async fn a_far_reader_that_stops_blocks_the_sender_and_the_flow_resumes_in_order
     peer.stall_floods(true);
     let lane = GuestLane::boot("vsock-fm-stall").await;
     let tag = "fm-stall";
-    let id = lane.deploy_job(tag, &[subcommand::FLOOD, &arg(peer.tcp_addr()), tag]).await;
+    let id = lane.deploy_job(tag, &[subcommand::FLOOD, &peer.tcp_addr().to_string(), tag]).await;
     let alloc = lane.running_alloc(&id, RUNNING_BOUND).await;
 
     // The flow fills to its bound, then the sender blocks: observed, not
@@ -365,8 +364,9 @@ async fn closed_udp_sockets_release_their_slots_before_and_after_pairing() {
         RemotePeer::start("vsock-fm-churn", 5).expect("precondition: the remote peer starts");
     let lane = GuestLane::boot("vsock-fm-churn").await;
     let tag = "fm-churn";
-    let id =
-        lane.deploy_job(tag, &[subcommand::UDP_CHURN, &arg(peer.udp_addr()), "1100", tag]).await;
+    let id = lane
+        .deploy_job(tag, &[subcommand::UDP_CHURN, &peer.udp_addr().to_string(), "1100", tag])
+        .await;
     let rows = lane
         .wait_rows(&id, Duration::from_secs(180), "a terminal allocation", |rows| {
             rows.first().is_some_and(|r| {

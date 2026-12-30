@@ -61,7 +61,7 @@ use tokio::task::JoinSet;
 use overdrive_testing::vmm_process::{process_alive, vsock_cid};
 
 use overdrive_system_conformance::PublicApi;
-use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, arg, hypervisor_of};
+use overdrive_system_conformance::guest_lane::{GuestLane, alloc_of, hypervisor_of};
 
 /// VMs per node in these cells: the smallest count that distinguishes "every VM holds its own"
 /// from "a pair" (the 64-VM cohort is the `vsock-density` benchmark family's).
@@ -184,7 +184,7 @@ fn assert_dial_reaches_no_host_socket(
     }
 }
 
-/// R5-55 (a) at density: {ATTACHMENTS} VMs each complete their own TCP and UDP round
+/// R5-55 (a) at density: three VMs each complete their own TCP and UDP round
 /// trip through their own attachment; the remote peer serves each tag once,
 /// from the node's address; every VM holds its own workload address.
 /// CONTRACT_SHAPE: bounded-change.
@@ -193,7 +193,7 @@ fn assert_dial_reaches_no_host_socket(
 async fn every_vm_at_density_round_trips_through_its_own_attachment() {
     let peer = RemotePeer::start("vsock-density", 6).expect("precondition: the remote peer starts");
     let lane = GuestLane::boot("vsock-density").await;
-    let (tcp, udp) = (arg(peer.tcp_addr()), arg(peer.udp_addr()));
+    let (tcp, udp) = (peer.tcp_addr().to_string(), peer.udp_addr().to_string());
     let mut ids = Vec::with_capacity(ATTACHMENTS);
     let mut address_observers = JoinSet::new();
     for n in 0..ATTACHMENTS {
@@ -259,7 +259,7 @@ async fn every_vm_at_density_round_trips_through_its_own_attachment() {
     lane.shutdown().await;
 }
 
-/// R5-25 and R5-55 (d), (e) at density: with {ATTACHMENTS} VMs running, `serve` dies.
+/// R5-25 and R5-55 (d), (e) at density: with three VMs running, `serve` dies.
 /// With `serve` up and while it is down, a host-local connection to any VM's
 /// address is refused by the constant rules and reaches no host socket — a
 /// live wildcard listener on the dialled port accepts nothing.

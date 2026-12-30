@@ -1,11 +1,10 @@
-//! Test support for the guest-stack mesh-egress conformance: the exact lifecycle delta of an
-//! allocation row, and the cleanup ordering of an observation that fails early.
+//! Test support for the guest-stack and vsock conformance cases.
+//!
+//! It holds the exact lifecycle delta of an allocation row and the guards (remote identity,
+//! ephemeral-port range, route-disjoint uplink, packet capture) the cases build on.
 //!
 //! The lifecycle delta helpers are shared by the cases that stop a VM workload and compare its
-//! `Running` row with its terminal row; [`finish_after_authoritative_cleanup`] is the ordering
-//! helper those cases' fixtures report through. Its own test is a pure harness test over scripted
-//! cleanup futures (no server, no guest, no AF_PACKET socket) and runs on the host
-//! (`overdrive_test_default!(host_pure)` in `lib.rs`).
+//! `Running` row with its terminal row.
 
 #![allow(
     clippy::doc_markdown,
@@ -24,7 +23,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::FutureExt as _;
 use overdrive_control_plane::api::{AllocStateWire, AllocStatusRowBody};
 use overdrive_control_plane::ca_boot;
 use overdrive_control_plane::node_adapters::{CaAdapters, IntentStoreAdapter};
@@ -34,8 +32,11 @@ use overdrive_core::traits::ca::{SvidMaterial, SvidRequest, TrustBundle};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
 use overdrive_core::{SpiffeId, wall_clock::UnixInstant};
+use overdrive_netlink::{Client as NetlinkClient, NetlinkError, block_on_host_netlink};
 use overdrive_sim::adapters::SimKek;
+use overdrive_testing::cidr_lease::TestCidrLease;
 use overdrive_testing::guest_app::V6_POPULATION_BASE_PORT;
+use overdrive_testing::netns::NetNs;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::verify_server_cert_signed_by_trust_anchor;
 use rustls::crypto::CryptoProvider;
@@ -704,84 +705,131 @@ pub fn assert_population_absent(peer_addr: Ipv4Addr, population: u16) {
     assert_no_live_tcp_rows(&expected, "the closed production population leaves no live row");
 }
 
+/// A route-disjoint uplink for the packet capture.
+///
+/// A veth pair whose far end sits in a namespace of its own, addressed
+/// from a [`TestCidrLease`] (the `10.250.0.0/16` fixture pool, disjoint from the production
+/// workload subnet), with a low-priority default route through it so the packet capture on the
+/// host end observes anything the guest-flow owner routes off the mesh. Built on the
+/// `overdrive-testing` fixtures and the typed rtnetlink surface; no `ip` process is spawned.
 pub struct UplinkGuard {
     pub iface: String,
-    namespace: String,
+    gateway: Ipv4Addr,
+    workload: Ipv4Addr,
+    _namespace: NetNs,
+    _lease: TestCidrLease,
 }
+
+/// The default route's metric: far above any host default route, so the uplink never displaces
+/// the host's own egress.
+const UPLINK_DEFAULT_ROUTE_METRIC: u32 = 42_662;
 
 impl UplinkGuard {
     pub fn create() -> Self {
+        let lease = TestCidrLease::acquire("guest-stack-uplink").expect("lease the uplink CIDR");
         let iface = "ovdv6up0".to_owned();
-        let peer = "ovdv6up1";
-        let namespace = "ovd-v6-sink".to_owned();
-        let _ = ip(&["link", "del", &iface]);
-        let _ = ip(&["netns", "del", &namespace]);
-        ip_ok(&["netns", "add", &namespace]);
-        ip_ok(&["link", "add", &iface, "type", "veth", "peer", "name", peer]);
-        ip_ok(&["link", "set", peer, "netns", &namespace]);
-        ip_ok(&["addr", "add", "198.18.0.1/30", "dev", &iface]);
-        ip_ok(&["link", "set", &iface, "up"]);
-        ip_ok(&["netns", "exec", &namespace, "ip", "addr", "add", "198.18.0.2/30", "dev", peer]);
-        ip_ok(&["netns", "exec", &namespace, "ip", "link", "set", peer, "up"]);
-        ip_ok(&["route", "add", "default", "via", "198.18.0.2", "dev", &iface, "metric", "42662"]);
-        let route = ip(&["-4", "route", "show", "default"]).expect("read default route");
-        assert!(route.contains("default via 198.18.0.2 dev ovdv6up0 metric 42662"));
-        let link = ip(&["-details", "link", "show", "dev", &iface]).expect("read uplink");
-        assert!(link.contains("UP"));
-        Self { iface, namespace }
+        let peer_iface = "ovdv6up1".to_owned();
+        let gateway = lease.host_gateway();
+        let workload = lease.workload_addr();
+        let prefix = lease.prefix_len();
+        let namespace = NetNs::create("ovd-v6-sink").expect("create the uplink sink namespace");
+        let (host, peer, ns_name) = (iface.clone(), peer_iface.clone(), namespace.name.clone());
+        block_on_host_netlink(|| async move {
+            let client = NetlinkClient::new()?;
+            // A veth end left by an aborted run would collide on the name.
+            client.del_link(&host).await?;
+            client.add_veth_pair(&host, &peer).await?;
+            client.move_link_to_netns(&peer, &ns_name).await?;
+            client.add_addr(&host, gateway, prefix).await?;
+            client.set_link_up(&host).await?;
+            add_default_route_with_metric(workload, &host).await?;
+            Ok(())
+        })
+        .expect("build the uplink");
+        namespace
+            .assign_ip_and_up(&peer_iface, &format!("{workload}/{prefix}"))
+            .expect("address the uplink sink end");
+        let guard = Self { iface, gateway, workload, _namespace: namespace, _lease: lease };
+        let (host, gateway) = (guard.iface.clone(), guard.workload);
+        let (up, routed) = block_on_host_netlink(|| async move {
+            let client = NetlinkClient::new()?;
+            Ok((client.observe_link(&host).await?, client.observe_default_route(gateway).await?))
+        })
+        .expect("read the uplink back");
+        assert_eq!(up, Some(true), "the uplink is present and up");
+        assert!(routed, "the uplink carries the default route through its sink end");
+        guard
     }
 
-    pub fn positive_control() {
-        let socket = std::net::UdpSocket::bind((Ipv4Addr::new(198, 18, 0, 1), 0))
-            .expect("bind uplink positive control");
+    pub fn positive_control(&self) {
+        let socket =
+            std::net::UdpSocket::bind((self.gateway, 0)).expect("bind uplink positive control");
         socket
-            .send_to(b"V6-UPLINK-POSITIVE", (Ipv4Addr::new(198, 18, 0, 2), 9))
+            .send_to(b"V6-UPLINK-POSITIVE", (self.workload, 9))
             .expect("send uplink positive control");
     }
 
-    pub fn finish(mut self) {
-        let iface = std::mem::take(&mut self.iface);
-        let namespace = std::mem::take(&mut self.namespace);
-        ip_ok(&["route", "del", "default", "via", "198.18.0.2", "dev", &iface, "metric", "42662"]);
-        ip_ok(&["link", "del", &iface]);
-        ip_ok(&["netns", "del", &namespace]);
-        assert!(ip(&["link", "show", "dev", &iface]).is_err());
-        assert!(!ip(&["-4", "route", "show", "default"]).unwrap_or_default().contains(&iface));
+    pub fn finish(self) {
+        self.remove_link();
+        let (iface, workload) = (self.iface.clone(), self.workload);
+        let (link, routed) = block_on_host_netlink(|| async move {
+            let client = NetlinkClient::new()?;
+            Ok((client.observe_link(&iface).await?, client.observe_default_route(workload).await?))
+        })
+        .expect("read the removed uplink back");
+        assert_eq!(link, None, "the uplink link is gone");
+        assert!(!routed, "the uplink default route left with its link");
+    }
+
+    /// Deleting the host end reaps the veth pair and the default route through it.
+    fn remove_link(&self) {
+        let iface = self.iface.clone();
+        let _ =
+            block_on_host_netlink(|| async move { NetlinkClient::new()?.del_link(&iface).await });
     }
 }
 
 impl Drop for UplinkGuard {
     fn drop(&mut self) {
-        let _ = ip(&[
-            "route",
-            "del",
-            "default",
-            "via",
-            "198.18.0.2",
-            "dev",
-            &self.iface,
-            "metric",
-            "42662",
-        ]);
-        let _ = ip(&["link", "del", &self.iface]);
-        let _ = ip(&["netns", "del", &self.namespace]);
+        // Idempotent after `finish`: an absent link is a no-op. The namespace and the lease are
+        // released by their own `Drop`s after this one.
+        self.remove_link();
     }
 }
 
-fn ip(args: &[&str]) -> Result<String, String> {
-    // The route-disjoint uplink fixture moved unmodified from the CLI lane; its rebuild on
-    // `NetNs` and `TestCidrLease` is slice 09's (`vsock_support.rs` retires there).
-    // subprocess-ok: the uplink fixture shells out to `ip` until that rebuild
-    let output = Command::new("ip").args(args).output().map_err(|e| e.to_string())?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        Err(format!("ip {}: {}", args.join(" "), String::from_utf8_lossy(&output.stderr)))
-    }
-}
-
-fn ip_ok(args: &[&str]) {
-    ip(args).unwrap_or_else(|error| panic!("{error}"));
+/// `ip route add default via <via> dev <iface> metric <UPLINK_DEFAULT_ROUTE_METRIC>`. The shared
+/// netlink client has no metric-carrying default route, and an unmetered default would displace
+/// the host's own.
+async fn add_default_route_with_metric(via: Ipv4Addr, iface: &str) -> Result<(), NetlinkError> {
+    let (connection, handle, _) = rtnetlink::new_connection().map_err(NetlinkError::connect)?;
+    let driver = tokio::spawn(connection);
+    let index = {
+        use futures::TryStreamExt as _;
+        handle
+            .link()
+            .get()
+            .match_name(iface.to_owned())
+            .execute()
+            .try_next()
+            .await
+            .map_err(|err| NetlinkError::link("get", err))?
+            .ok_or_else(|| NetlinkError::link_absent(iface))?
+            .header
+            .index
+    };
+    let route = rtnetlink::RouteMessageBuilder::<Ipv4Addr>::new()
+        .gateway(via)
+        .output_interface(index)
+        .priority(UPLINK_DEFAULT_ROUTE_METRIC)
+        .build();
+    let result = handle
+        .route()
+        .add(route)
+        .execute()
+        .await
+        .map_err(|err| NetlinkError::route("add-default-metric", err));
+    driver.abort();
+    result
 }
 
 #[derive(Debug)]
@@ -1129,122 +1177,4 @@ pub fn assert_exact_lifecycle_complement(
         without_permitted_lifecycle_delta(running),
         "every observable row field outside the seven permitted lifecycle deltas must be equal"
     );
-}
-
-pub fn panic_evidence(payload: &(dyn std::any::Any + Send)) -> String {
-    payload.downcast_ref::<&str>().map_or_else(
-        || {
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .unwrap_or_else(|| "non-string panic payload".to_owned())
-        },
-        |message| (*message).to_owned(),
-    )
-}
-
-pub async fn finish_after_authoritative_cleanup<T, P, S>(
-    observation: Result<T, String>,
-    peer_cleanup: P,
-    server_cleanup: S,
-) -> Result<T, String>
-where
-    P: std::future::Future<Output = Result<(), String>>,
-    S: std::future::Future<Output = Result<(), String>>,
-{
-    // Stop the peer through the still-live control plane first, then drain the
-    // server owner. Catch each cleanup independently: neither an error nor a
-    // panic in the first owner may bypass the second authoritative teardown.
-    let peer = std::panic::AssertUnwindSafe(peer_cleanup)
-        .catch_unwind()
-        .await
-        .map_err(|payload| format!("peer cleanup panicked: {}", panic_evidence(payload.as_ref())))
-        .and_then(|result| result);
-    let server = std::panic::AssertUnwindSafe(server_cleanup)
-        .catch_unwind()
-        .await
-        .map_err(|payload| format!("server cleanup panicked: {}", panic_evidence(payload.as_ref())))
-        .and_then(|result| result);
-    match (observation, peer, server) {
-        (Ok(observation), Ok(()), Ok(())) => Ok(observation),
-        (observation, peer, server) => Err(format!(
-            "observation={:?}; peer_cleanup={peer:?}; server_cleanup={server:?}",
-            observation.err()
-        )),
-    }
-}
-
-/// An observation that fails early, after the real server, the wire capture and
-/// the deployed microVM workload exist, still awaits every cleanup owner before
-/// it reports: the workload is stopped through the still-live control plane,
-/// the capture is joined, and the server listener is drained. The fault is a
-/// refused VMM spawn at the `Vmm` driven port: the capture-ready cut is
-/// abandoned without acknowledgement, so the production driver's spawn fails.
-// CONTRACT_SHAPE: bounded-change (an early observation failure still awaits every fixture owner).
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
-
-    use super::finish_after_authoritative_cleanup;
-
-    /// An observation that fails early, after the server, the capture and the deployed workload
-    /// exist, still awaits every cleanup owner before it reports: the workload is stopped first,
-    /// then the server listener is drained. The cleanup owners are scripted futures that each
-    /// yield before they finish, so a report that did not await them would observe neither flag.
-    /// CONTRACT_SHAPE: bounded-change (an early observation failure still awaits every fixture owner).
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn early_observation_failure_awaits_every_cleanup_owner_before_reporting() {
-        let peer_stopped = Arc::new(AtomicBool::new(false));
-        let peer_stopped_before_drain = Arc::new(AtomicBool::new(false));
-        let server_drained = Arc::new(AtomicBool::new(false));
-        let observation: Result<(), String> =
-            Err("injected failure after the real server, capture, and workload exist".to_owned());
-
-        let peer_stopped_seen = Arc::clone(&peer_stopped);
-        let peer_stopped_for_drain = Arc::clone(&peer_stopped);
-        let ordered = Arc::clone(&peer_stopped_before_drain);
-        let drained = Arc::clone(&server_drained);
-        let result: Result<(), String> = tokio::time::timeout(
-            Duration::from_secs(60),
-            finish_after_authoritative_cleanup(
-                observation,
-                async move {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    peer_stopped_seen.store(true, Ordering::SeqCst);
-                    Ok(())
-                },
-                async move {
-                    ordered.store(peer_stopped_for_drain.load(Ordering::SeqCst), Ordering::SeqCst);
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    drained.store(true, Ordering::SeqCst);
-                    Ok(())
-                },
-            ),
-        )
-        .await
-        .expect("the injected post-owner failure restores and joins within its own bound");
-
-        let reported = result.expect_err("the injected observation failure is still reported");
-        assert!(
-            reported
-                .contains("injected failure after the real server, capture, and workload exist")
-                && reported.contains("peer_cleanup=Ok(())")
-                && reported.contains("server_cleanup=Ok(())"),
-            "the failure is reported only with both cleanup owners complete: {reported}"
-        );
-        assert!(
-            peer_stopped.load(Ordering::SeqCst),
-            "the workload was stopped through the control plane before the server drained"
-        );
-        assert!(
-            peer_stopped_before_drain.load(Ordering::SeqCst),
-            "the workload was stopped before the server began to drain"
-        );
-        assert!(
-            server_drained.load(Ordering::SeqCst),
-            "the failure report awaited the server listener's drain"
-        );
-    }
 }

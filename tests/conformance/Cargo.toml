@@ -30,6 +30,10 @@ overdrive-core = { path = "../../crates/overdrive-core" }
 # The public-ingress gateway composition: `GatewayConfig` /
 # `ManualCertifiedKeyConfig` are the operator inputs of `ServerConfig.gateway`.
 overdrive-gateway = { path = "../../crates/overdrive-gateway" }
+# The typed link, address and route client the route-disjoint uplink fixture is built on
+# (`tests/conformance/CLAUDE.md`: no `ip` shell-outs); the same fixture rule applies to the
+# non-mesh endpoint of the guest-stack egress case.
+overdrive-netlink = { path = "../../crates/overdrive-netlink" }
 # Production host bindings the CLI's `serve` composes (real cgroupfs).
 overdrive-host = { path = "../../crates/overdrive-host" }
 overdrive-sim = { path = "../../crates/overdrive-sim" }
@@ -43,6 +47,9 @@ overdrive-worker = { path = "../../crates/overdrive-worker" }
 # crate is test-only, so the fixture crate is a regular dependency here.
 overdrive-testing.workspace = true
 # The test trust anchor and the Public Certified Key minted per composition.
+# The metric-carrying default route of the uplink fixture: `overdrive-netlink::Client` has no
+# route-priority operation, and an unmetered default would displace the host's own.
+rtnetlink.workspace = true
 rcgen.workspace = true
 reqwest.workspace = true
 rustls-pemfile.workspace = true

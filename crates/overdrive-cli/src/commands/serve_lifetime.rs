@@ -463,8 +463,9 @@ mod tests {
     /// An operator SIGINT on a healthy serve is the normal graceful shutdown: exit status 0 and no
     /// fail-stop outer bound armed. The lifetime is held pending through an interval first, so the
     /// test also covers the wait: no fail-stop request arrives, logical time passes well beyond the
-    /// outer bound, and during the wait nothing arms a timer and the owner does not end (D30,
-    /// the two CLI-owned verdicts of `a_repaired_shared_network_loss_never_ends_serve`).
+    /// outer bound, and during the wait nothing arms a timer and the owner does not end.
+    /// After a repaired shared-network loss the lifetime owner keeps serving and ends only on the
+    /// operator interrupt.
     /// CONTRACT_SHAPE: bounded-change.
     #[tokio::test]
     async fn an_operator_interrupt_stops_a_healthy_serve_with_status_zero() {

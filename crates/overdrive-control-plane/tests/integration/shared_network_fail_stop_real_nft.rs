@@ -131,8 +131,9 @@ impl Capture {
         self.snapshot().iter().filter(|event| event.name == name).count()
     }
 
-    fn first(&self, name: &str) -> Option<Captured> {
-        self.snapshot().into_iter().find(|event| event.name == name)
+    /// The first event named `name` emitted at or after `since`.
+    fn first_since(&self, name: &str, since: Duration) -> Option<Captured> {
+        self.snapshot().into_iter().find(|event| event.name == name && event.at >= since)
     }
 
     fn render(&self) -> String {
@@ -454,11 +455,14 @@ fn the_real_nft_loss_reaches_the_shutdown_request_within_the_deadline() {
             capture.render()
         );
 
-        if let Err(error) = handle.shutdown(DRAIN_BOUND).await {
-            eprintln!("shutdown after the fail-stop request returned: {error}");
-        }
+        // The server drains within the bound after the fail-stop request. The retargeted rule
+        // and the staging root are released before the verdict, so a failed drain still cleans up.
+        let drained = handle.shutdown(DRAIN_BOUND).await;
         drop(retarget);
         drop(root);
+        drained.unwrap_or_else(|error| {
+            panic!("the server drains within {DRAIN_BOUND:?} after the fail-stop request: {error}")
+        });
     });
 }
 
@@ -491,8 +495,8 @@ fn a_repaired_shared_network_loss_never_requests_shutdown() {
 
         tokio::time::sleep(REPAIR_OBSERVATION_WINDOW).await;
         let request = tokio::time::timeout(PENDING_POLL, handle.shutdown_requested()).await;
-        let unhealthy = capture.first(UNHEALTHY_EVENT);
-        let restored = capture.first(RESTORED_EVENT);
+        let unhealthy = capture.first_since(UNHEALTHY_EVENT, lost_at);
+        let restored = capture.first_since(RESTORED_EVENT, lost_at);
         let program_after_window = observe_shared_ipv4_program();
         let trace = capture.render();
 

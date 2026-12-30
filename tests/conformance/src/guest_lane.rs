@@ -33,7 +33,6 @@ use overdrive_testing::guest_app::{
     V6_TCP_PROBE_PORT,
 };
 use std::fmt::Write as _;
-use std::net::SocketAddrV4;
 
 /// Guest RAM of every lane VM (the kit's stock kernel boots in it).
 const LANE_VM_MEMORY: &str = "128MiB";
@@ -487,12 +486,6 @@ impl GuestLane {
     }
 }
 
-/// Formats an address for a guest application argument.
-#[must_use]
-pub fn arg(addr: SocketAddrV4) -> String {
-    addr.to_string()
-}
-
 /// The pid and argv of the live `cloud-hypervisor` process of `alloc`, or `None` when none runs.
 #[must_use]
 pub fn hypervisor_of(alloc: &AllocationId) -> Option<(u32, String)> {
@@ -507,7 +500,7 @@ pub fn hypervisor_of(alloc: &AllocationId) -> Option<(u32, String)> {
 /// # Errors
 ///
 /// The console text when `done` never held within `bound`.
-pub async fn wait_console(
+async fn wait_console(
     alloc: &AllocationId,
     bound: Duration,
     done: impl Fn(&str) -> bool,

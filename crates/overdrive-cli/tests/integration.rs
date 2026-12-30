@@ -113,18 +113,8 @@ mod integration {
     // plane. The VM journey itself runs in `tests/conformance`.
     mod vm_walking_skeleton;
 
-    // guest-stack-transparent-mtls-intercept (GH #222) — Tier-3 metal EGRESS
-    // ATs (S-GTI-01..08 + S-GTI-12 teardown lock). Gated behind `kvm-tests` (real Cloud Hypervisor
-    // boot; a netns cannot model "no host struct sock"). DISTILL RED
-    // scaffolds — DELIVER drives them through `serve` + `deploy` +
-    // `workload {describe,restart,stop}` and joins the module to
-    // `host-kernel-shared`. See the module doc + `distill/test-scenarios.md`.
-
-    // netns-density-295 vsock native-metal lanes through `overdrive serve` +
-    // `overdrive deploy`: the walking skeleton (P6-S13, 14-01), the native
-    // fault matrix (P6-S14, 14-02) and the density / fail-closed cells
-    // (P6-S15, 14-05). Each file carries its own
-    // `#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]`.
+    // The guest lane the operator-tunnel tests below run on. The vsock walking skeleton, fault
+    // matrix and density cells, and the guest-stack egress cases, run in `tests/conformance`.
     mod vsock_support;
 
     // operator-tcp-tunnel (US-OTT-1..4): `commands::tunnel::tunnel` with injected stdio against a

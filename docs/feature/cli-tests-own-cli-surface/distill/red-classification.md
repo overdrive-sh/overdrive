@@ -406,3 +406,18 @@ RED run `b0dbd526c98e97d850eafefb` (3 failed, 0 passed); the temporary edits wer
 Compile fix-up (no assertion changed): the `other` arm of the fail-stop `match` names `ServeExit::Stopped { .. }` for `clippy::match_wildcard_for_single_variants`.
 
 Gates: clippy `-D warnings` on overdrive-cli and xtask with `integration-tests,kvm-tests` (`946c5c8e48460bc49aa4d646`) and overdrive-cli with no features (`af6896453b83f6f94c06199b`); `placement-lint` (`c8da4698f291b403eeec1169`), `conformance-lint` (`1ae2a8d2d4a073ce6c15b8c8`), `dst-lint` (`3548cfafcfe681302b955e5b`) exit 0.
+
+## DELIVER: step 08-04 (slice 08 review fixes)
+
+Native Metal (`substrate=native`).
+
+| Changed assertion | Stimulus | RED | Class |
+|---|---|---|---|
+| repaired-loss test: the unhealthy and restored events are scoped to after `lost_at` (B-H3) | the scope moved an hour past the loss | run `8132bdd3ab7630f738178219`: `the repair is reported: guest_network.shared_owner_restored was never emitted` | MISSING_FUNCTIONALITY |
+| fail-stop test: the server drains within `DRAIN_BOUND` | the drain bound cut to 1 ms in the same run | stayed GREEN: the drain returns `Ok` well inside 1 ms, so the assertion is a strengthening that no bound-only mutation can turn RED; it fails only if `shutdown` returns an error | not demonstrable |
+| bench tag-set equality, positive interval, bounded deploy loop | none withheld | not run RED: each fails only on a production defect (a crossed attachment, a non-positive clock interval, a hung deploy); the first smoke run (`49397649ff1ae91aa91238d0`) failed on the new warm-up reading the VMM binary by a bare name, which was removed | n/a |
+
+The temporary edits were reverted (`3600` and `from_millis(1)` counts 0 in the test file). GREEN: the control-plane real-nft test (2) and the conformance guest binaries `vsock_walking_skeleton`, `guest_stack_mtls_egress`, `vsock_density`, `vsock_fault_matrix`: run `e612f6f7b00879ba1023f3be`, 12 of 13 (`a_guest_reset_ends_the_vmm_and_resets_every_far_end` observed `Eof` for `Reset` beside other guests; the pre-existing flake, see the DISTILL observations); `vsock_fault_matrix` alone `5e1f1353dbdbe588c3fe6e09`, 5 of 5; CLI `serve_lifetime` and the decoder tests `f2aa84bf626d6fa1fd7b5353`, 7 of 7; bench crate `ae0358d090e98e1c6e31c99d`, 11 of 11 (`vm_lifecycle` unchanged plus the `vsock_density` smoke); smoke alone `240b20b7cedfe91cb10d1487`, 40.2 s.
+
+Gates: compile `953babc23670478428ede0ef`; clippy `-D warnings` on conformance, bench families, control plane and CLI with `integration-tests,kvm-tests` `881aeea8dc4a9ec8998d25d3` (the first run `aec6cf12523499d8ff4f599c` failed `too_long_first_doc_paragraph` on two doc comments, fixed); `conformance-lint` `4a5947e8fe22bf0cc599ef0c`; `placement-lint` `d4f93654b038c48aba51bd98`; `dst-lint` `553d6ef085c08c03799ac976`.
+

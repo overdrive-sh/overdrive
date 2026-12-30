@@ -14,7 +14,7 @@ use overdrive_cli::commands::serve::ServeArgs;
 use overdrive_testing::guest_kit::{GuestImage, GuestImageSpec, GuestKit};
 use overdrive_testing::vm_fixture::default_staging_root;
 
-pub const POLL: Duration = Duration::from_millis(20);
+const POLL: Duration = Duration::from_millis(20);
 
 pub fn fail(message: &str) -> ReplicateFailure {
     ReplicateFailure::fixture(message)
@@ -69,7 +69,7 @@ impl Drop for UmaskGuard {
     }
 }
 
-pub fn open_to_the_vmm_identity(path: &Path) -> Result<(), ReplicateFailure> {
+fn open_to_the_vmm_identity(path: &Path) -> Result<(), ReplicateFailure> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
         .map_err(|error| fail(&format!("opening {}: {error}", path.display())))
 }
@@ -79,11 +79,11 @@ pub fn open_to_the_vmm_identity(path: &Path) -> Result<(), ReplicateFailure> {
 pub struct NodeBase {
     /// Held so the directory is removed when the replicate ends.
     pub directory: tempfile::TempDir,
-    pub data_dir: PathBuf,
-    pub config_dir: PathBuf,
+    data_dir: PathBuf,
+    config_dir: PathBuf,
     /// The node configuration file `serve` loads: kernel-assigned vsock ports, so no replicate
     /// collides with another `serve` on the host.
-    pub node_config: PathBuf,
+    node_config: PathBuf,
 }
 
 impl NodeBase {
@@ -126,6 +126,20 @@ impl NodeBase {
             gateway_private_key: None,
         }
     }
+}
+
+/// Reads the guest image and the guest kernel through, so a replicate that
+/// follows starts with them in the page cache (`benchmarks/methodology.md` "Cold and warm
+/// handling").
+pub fn warm_page_cache(fixture: &Fixture) -> Result<(), ReplicateFailure> {
+    for path in [&fixture.image.rootfs, &fixture.kit.kernel_path] {
+        let mut file = std::fs::File::open(path)
+            .map_err(|error| fail(&format!("opening {} failed: {error}", path.display())))?;
+        std::io::copy(&mut file, &mut std::io::sink()).map(drop).map_err(|error| {
+            fail(&format!("reading {} through failed: {error}", path.display()))
+        })?;
+    }
+    Ok(())
 }
 
 pub async fn wait_until(bound: Duration, mut done: impl FnMut() -> bool) {

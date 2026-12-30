@@ -44,3 +44,4 @@ The user approved the design on 2026-12-28 (`feature-delta.md` § "User approval
 - Slice 09 lands A1 (scripted upgrade route) and A2 (two CLI pump tests) before files 27 and 29 are deleted.
 - Slice 02/03: the `cluster_and_node_commands` CP part keeps the `noop-heartbeat` registry assertion (only `dispatched >= 1` is dropped); `walking_skeleton`'s `replicas_running == 0` is dropped (D29).
 - `.config/nextest.toml`: no package-wide `host-kernel-shared` entry for conformance; guest-placed binaries rely on the guest.
+- Slice 08 review (step 08-04): `tests/conformance` gains `overdrive-netlink` and `rtnetlink` for the route-disjoint uplink and the non-mesh endpoint (typed link, address, route; no `ip` shell-outs). The "no `overdrive-netlink`" wording above concerned the real-nft test, which lives in the control plane. The `vsock-density` metric is `first_deploy_to_last_round_trip_ns` (within A5); `early_observation_failure_...` is dropped as D34.

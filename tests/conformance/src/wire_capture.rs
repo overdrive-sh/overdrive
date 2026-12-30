@@ -2,10 +2,10 @@
 //! reassembles a peer wire from captured frames.
 //!
 //! It is test support with no production owner: every type here is defined in this file only.
-//! [`WireCapture`] opens an AF_PACKET socket on a named interface (bounded-change: a
-//! host socket whose thread is joined on drop); everything else is a pure function over captured
-//! frames. The `#[cfg(test)]` module holds the decoder's own tests, which run on the host
-//! (`overdrive_test_default!(host_pure)` in `lib.rs`).
+//! Everything is a pure function over captured frames; the live AF_PACKET capture that fed it
+//! has no consumer in the conformance suite and was not carried over. The `#[cfg(test)]` module
+//! holds the decoder's own tests, which run on the host (`overdrive_test_default!(host_pure)`
+//! in `lib.rs`).
 //!
 //! CONTRACT_SHAPE (decoder): pure-function.
 
@@ -24,11 +24,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
-
-use overdrive_testing::vm_fixture::{PACKET_SOCKET_SEAL_SETTLE, seal_packet_socket};
 
 pub const SERVICE_PORT: u16 = 18_951;
 pub const REQUEST: &[u8] =
@@ -41,10 +36,7 @@ pub const RESPONSE2: &[u8] =
     b"GTI_RESPONSE2_same_owner_returns_post_establishment_reply_byte_exact_0201";
 
 pub const IPV4_HEADER_LEN: usize = 20;
-pub const ETH_P_ALL: std::os::raw::c_int = 0x0003;
 pub const ETH_P_IP: u16 = 0x0800;
-pub const PACKET_AUXDATA: libc::c_int = 8;
-pub const PACKET_STATISTICS: libc::c_int = 6;
 pub const TP_STATUS_CSUMNOTREADY: u32 = 1 << 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,302 +108,12 @@ pub struct PacketStatistics {
     pub drops: u32,
 }
 
-pub struct WireCapture {
-    stop: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
-}
-
-pub fn interface_index(iface: &str) -> u32 {
-    let iface = std::ffi::CString::new(iface).expect("iface has no NUL");
-    // SAFETY: libc retains no pointer.
-    let ifindex = unsafe { libc::if_nametoindex(iface.as_ptr()) };
-    assert_ne!(ifindex, 0, "resolve AF_PACKET interface index for {iface:?}");
-    ifindex
-}
-
-impl WireCapture {
-    pub fn start(iface: &str) -> Self {
-        Self::start_bound(interface_index(iface))
-    }
-
-    pub fn start_bound(ifindex: u32) -> Self {
-        let fd = open_bound_packet_socket(ifindex).expect("open bound AF_PACKET capture");
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = Arc::clone(&stop);
-        let handle = std::thread::spawn(move || capture_fd(fd, ifindex, &stop_thread));
-        Self { stop, handle: Some(handle) }
-    }
-}
-
-impl Drop for WireCapture {
-    fn drop(&mut self) {
-        // Panic-safe fixture cleanup: a failed oracle must not detach a
-        // forever-running AF_PACKET thread and turn the useful assertion into
-        // nextest's later process timeout.
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
 pub fn capture_statistics_are_lossless(statistics: PacketStatistics) -> Result<(), String> {
     if statistics.drops == 0 {
         Ok(())
     } else {
         Err(format!("AF_PACKET reported {} dropped packets", statistics.drops))
     }
-}
-
-pub fn open_bound_packet_socket(ifindex: u32) -> std::io::Result<std::os::fd::RawFd> {
-    open_packet_socket(ifindex, libc::SOCK_DGRAM)
-}
-
-pub fn open_packet_socket(
-    ifindex: u32,
-    socket_type: libc::c_int,
-) -> std::io::Result<std::os::fd::RawFd> {
-    // SAFETY: create and bind one AF_PACKET socket. An ifindex of zero is the
-    // documented all-interface binding used by `start_all`. The socket is
-    // created with protocol 0, which hooks it into no receive path; the bind
-    // below names `ETH_P_ALL` and the interface together. A socket created
-    // with `ETH_P_ALL` is hooked on every interface until the bind, so an
-    // exact-ifindex capture could queue frames of other interfaces first.
-    let fd = unsafe { libc::socket(libc::AF_PACKET, socket_type, 0) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let configure = || -> std::io::Result<()> {
-        for (level, option) in
-            [(libc::SOL_SOCKET, libc::SO_TIMESTAMPNS), (libc::SOL_PACKET, PACKET_AUXDATA)]
-        {
-            let enabled: libc::c_int = 1;
-            // SAFETY: `fd` is live and the option points to one integer.
-            let result = unsafe {
-                libc::setsockopt(
-                    fd,
-                    level,
-                    option,
-                    std::ptr::from_ref(&enabled).cast(),
-                    libc::socklen_t::try_from(std::mem::size_of_val(&enabled))
-                        .expect("packet option length fits socklen_t"),
-                )
-            };
-            if result != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        let mut addr: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
-        addr.sll_family = libc::AF_PACKET as u16;
-        addr.sll_protocol = (ETH_P_ALL as u16).to_be();
-        addr.sll_ifindex = i32::try_from(ifindex).expect("AF_PACKET ifindex fits i32");
-        // SAFETY: the live sockaddr has the exact supplied size.
-        if unsafe {
-            libc::bind(
-                fd,
-                std::ptr::from_ref(&addr).cast(),
-                std::mem::size_of::<libc::sockaddr_ll>() as libc::socklen_t,
-            )
-        } != 0
-        {
-            return Err(std::io::Error::last_os_error());
-        }
-        // SAFETY: query and set flags on the live capture fd.
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL, 0) };
-        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    };
-    if let Err(error) = configure() {
-        // SAFETY: close the fd exactly once on configuration failure.
-        unsafe { libc::close(fd) };
-        return Err(error);
-    }
-    Ok(fd)
-}
-
-/// Read one AF_PACKET capture until the caller stops it.
-///
-/// `ENETDOWN` is a pending link-down report, never the end of the capture. A
-/// packet socket bound to a device that is down is not hooked into that
-/// device's receive path, and the kernel records the refusal as a pending
-/// socket error (`packet_do_bind` sets `sk_err = ENETDOWN`); the device going
-/// down later records the same error (`packet_notifier`, `NETDEV_DOWN`). The
-/// next `recvmsg` reports it once, before any queued frame, and clears it.
-/// When the device comes up the kernel hooks the socket to the same ifindex
-/// again (`NETDEV_UP`) and delivery resumes, and reading continues.
-///
-/// Consequence for callers: while its device is down an exact-ifindex capture
-/// is blind. A zero-frame count over a down interval is therefore no evidence
-/// on its own; the TAP counters and the link history witness that interval.
-///
-/// Only a genuine removal ends the reading early. When an exact-ifindex
-/// capture receives a report and its ifindex no longer resolves
-/// (`if_indextoname` → `ENXIO`), the kernel has unhooked the socket for good
-/// (`NETDEV_UNREGISTER` resets its ifindex) and nothing more can arrive. A
-/// device removed while already down produces no report; that capture reads
-/// nothing more and ends at the caller's stop. An all-interface capture
-/// (ifindex 0) is bound to no single device and receives no report.
-///
-/// At the end the socket is sealed ([`seal_packet_socket`]), settled, and drained,
-/// and `PACKET_STATISTICS` is read over that closed population.
-pub fn capture_fd(fd: std::os::fd::RawFd, bound_ifindex: u32, stop: &AtomicBool) {
-    let mut interface_removed = false;
-    let mut buf = vec![0_u8; 65_535];
-    while !stop.load(Ordering::SeqCst) && !interface_removed {
-        match receive_captured_frame(fd, &mut buf) {
-            Ok(Some(_)) => {}
-            Ok(None) => std::thread::sleep(Duration::from_micros(200)),
-            Err(error) if error.raw_os_error() == Some(libc::ENETDOWN) => {
-                interface_removed = bound_ifindex != 0
-                    && !ifindex_resolves(bound_ifindex).unwrap_or_else(|error| {
-                        panic!(
-                            "resolve capture ifindex {bound_ifindex} after a link-down report: \
-                             {error}"
-                        )
-                    });
-            }
-            Err(error) => panic!("AF_PACKET receive failed: {error}"),
-        }
-    }
-    seal_packet_socket(fd).unwrap_or_else(|error| {
-        panic!("seal the AF_PACKET capture before its final drain: {error}")
-    });
-    std::thread::sleep(PACKET_SOCKET_SEAL_SETTLE);
-    loop {
-        match receive_captured_frame(fd, &mut buf) {
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(error) if error.raw_os_error() == Some(libc::ENETDOWN) => {}
-            Err(error) => panic!("AF_PACKET final drain failed: {error}"),
-        }
-    }
-    packet_statistics(fd).expect("read PACKET_STATISTICS");
-    // SAFETY: close exactly the fd created for this capture.
-    unsafe { libc::close(fd) };
-}
-
-/// Whether `ifindex` names a live interface in this network namespace.
-/// `ENXIO` (glibc's mapping of the kernel's `ENODEV`) is the absent answer;
-/// any other failure is returned, never read as absence.
-pub fn ifindex_resolves(ifindex: u32) -> std::io::Result<bool> {
-    let mut name: [libc::c_char; libc::IF_NAMESIZE] = [0; libc::IF_NAMESIZE];
-    // SAFETY: `name` is writable storage of IF_NAMESIZE bytes, the size
-    // `if_indextoname` requires; libc retains no pointer after the call.
-    let resolved = unsafe { libc::if_indextoname(ifindex, name.as_mut_ptr()) };
-    if !resolved.is_null() {
-        return Ok(true);
-    }
-    let error = std::io::Error::last_os_error();
-    if matches!(error.raw_os_error(), Some(libc::ENXIO | libc::ENODEV)) {
-        Ok(false)
-    } else {
-        Err(error)
-    }
-}
-
-pub fn packet_statistics(fd: std::os::fd::RawFd) -> std::io::Result<PacketStatistics> {
-    let mut statistics = PacketStatistics { packets: 0, drops: 0 };
-    let mut len = libc::socklen_t::try_from(std::mem::size_of::<PacketStatistics>())
-        .expect("packet statistics size fits socklen_t");
-    // SAFETY: `statistics` and `len` are writable storage of the declared size.
-    let result = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_PACKET,
-            PACKET_STATISTICS,
-            std::ptr::from_mut(&mut statistics).cast(),
-            std::ptr::from_mut(&mut len),
-        )
-    };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if len as usize != std::mem::size_of::<PacketStatistics>() {
-        return Err(std::io::Error::other("partial PACKET_STATISTICS response"));
-    }
-    Ok(statistics)
-}
-
-pub fn receive_captured_frame(
-    fd: std::os::fd::RawFd,
-    buf: &mut [u8],
-) -> std::io::Result<Option<CapturedFrame>> {
-    let mut packet_addr: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
-    let mut iov = libc::iovec { iov_base: buf.as_mut_ptr().cast(), iov_len: buf.len() };
-    // Native cmsghdr storage supplies both capacity and alignment for one
-    // `SCM_TIMESTAMPNS` record.
-    let mut control: [libc::cmsghdr; 8] = unsafe { std::mem::zeroed() };
-    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
-    message.msg_name = std::ptr::from_mut(&mut packet_addr).cast();
-    message.msg_namelen = libc::socklen_t::try_from(std::mem::size_of_val(&packet_addr))
-        .expect("packet address length fits socklen_t");
-    message.msg_iov = std::ptr::from_mut(&mut iov);
-    message.msg_iovlen = 1;
-    message.msg_control = control.as_mut_ptr().cast();
-    message.msg_controllen = std::mem::size_of_val(&control);
-    // SAFETY: every pointer in `message` references live owned storage for the
-    // duration of this nonblocking receive.
-    let n = unsafe { libc::recvmsg(fd, &raw mut message, libc::MSG_TRUNC) };
-    if n < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() == std::io::ErrorKind::WouldBlock {
-            return Ok(None);
-        }
-        return Err(error);
-    }
-    if n == 0 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::UnexpectedEof,
-            "AF_PACKET returned EOF",
-        ));
-    }
-    let aux = if message.msg_flags & libc::MSG_CTRUNC == 0 {
-        // SAFETY: the message's ancillary chain remains live for this call.
-        unsafe { packet_auxdata_from_message(&message) }
-    } else {
-        None
-    };
-    let wire_len = usize::try_from(n).expect("recvmsg length is non-negative");
-    let copied = wire_len.min(buf.len());
-    Ok(Some(CapturedFrame {
-        ifindex: u32::try_from(packet_addr.sll_ifindex).expect("packet ifindex is non-negative"),
-        protocol: u16::from_be(packet_addr.sll_protocol),
-        packet_type: packet_addr.sll_pkttype,
-        wire_len,
-        truncated: wire_len > buf.len() || message.msg_flags & libc::MSG_TRUNC != 0,
-        control_truncated: message.msg_flags & libc::MSG_CTRUNC != 0,
-        aux,
-        bytes: buf[..copied].to_vec(),
-    }))
-}
-
-unsafe fn packet_auxdata_from_message(message: &libc::msghdr) -> Option<PacketAuxData> {
-    // SAFETY: the caller keeps the kernel-populated control buffer live.
-    let mut header = unsafe { libc::CMSG_FIRSTHDR(message) };
-    while !header.is_null() {
-        // SAFETY: yielded CMSG headers are valid within the live control chain.
-        let current = unsafe { &*header };
-        let expected_len = unsafe {
-            libc::CMSG_LEN(
-                u32::try_from(std::mem::size_of::<PacketAuxData>())
-                    .expect("auxdata control length fits u32"),
-            )
-        } as usize;
-        if current.cmsg_level == libc::SOL_PACKET
-            && current.cmsg_type == PACKET_AUXDATA
-            && current.cmsg_len >= expected_len
-        {
-            // SAFETY: the validated record contains one complete auxdata value.
-            return Some(unsafe {
-                std::ptr::read_unaligned(libc::CMSG_DATA(header).cast::<PacketAuxData>())
-            });
-        }
-        // SAFETY: advance within the same live control chain.
-        header = unsafe { libc::CMSG_NXTHDR(message, header) };
-    }
-    None
 }
 
 pub fn scan_frames(

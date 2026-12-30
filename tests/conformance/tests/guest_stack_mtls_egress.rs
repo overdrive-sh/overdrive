@@ -47,6 +47,7 @@ use overdrive_core::traits::vmm::{
 use overdrive_core::transition_reason::TerminalCondition;
 use overdrive_core::vm::config::VmConfig;
 use overdrive_core::{SpiffeId, TransitionReason, aggregate::WorkloadKind};
+use overdrive_netlink::{Client as NetlinkClient, block_on_host_netlink};
 use overdrive_store_local::LocalObservationStore;
 use overdrive_system_conformance::PublicApi;
 use overdrive_system_conformance::guest_stack::assert_exact_lifecycle_delta;
@@ -467,15 +468,22 @@ impl RemoteNonMeshEndpoint {
             .expect("lease a fixture CIDR for the non-mesh endpoint");
         let namespace = NetNs::create("gti-nonmesh").expect("create non-mesh endpoint netns");
         let host_link = "gtinm-h".to_owned();
-        let peer_link = "gtinm-p";
-        let _ = Command::new("ip").args(["link", "del", &host_link]).output();
-        run_ip(&["link", "add", &host_link, "type", "veth", "peer", "name", peer_link]);
-        run_ip(&["link", "set", peer_link, "netns", &namespace.name]);
+        let peer_link = "gtinm-p".to_owned();
         let prefix = lease.prefix_len();
-        run_ip(&["addr", "add", &format!("{}/{prefix}", lease.host_gateway()), "dev", &host_link]);
-        run_ip(&["link", "set", &host_link, "up"]);
+        let gateway = lease.host_gateway();
+        let (host, peer, ns_name) = (host_link.clone(), peer_link.clone(), namespace.name.clone());
+        block_on_host_netlink(|| async move {
+            let client = NetlinkClient::new()?;
+            // A veth end left by an aborted run would collide on the name.
+            client.del_link(&host).await?;
+            client.add_veth_pair(&host, &peer).await?;
+            client.move_link_to_netns(&peer, &ns_name).await?;
+            client.add_addr(&host, gateway, prefix).await?;
+            client.set_link_up(&host).await
+        })
+        .expect("build the non-mesh endpoint veth");
         namespace
-            .assign_ip_and_up(peer_link, &format!("{}/{prefix}", lease.workload_addr()))
+            .assign_ip_and_up(&peer_link, &format!("{}/{prefix}", lease.workload_addr()))
             .expect("address the non-mesh endpoint veth");
         Self { address: lease.workload_addr(), namespace, host_link, _lease: lease }
     }
@@ -502,17 +510,10 @@ impl RemoteNonMeshEndpoint {
 
 impl Drop for RemoteNonMeshEndpoint {
     fn drop(&mut self) {
-        let _ = Command::new("ip").args(["link", "del", &self.host_link]).output();
+        let host = self.host_link.clone();
+        let _ =
+            block_on_host_netlink(|| async move { NetlinkClient::new()?.del_link(&host).await });
     }
-}
-
-fn run_ip(args: &[&str]) {
-    let output = Command::new("ip").args(args).output().expect("spawn ip");
-    assert!(
-        output.status.success(),
-        "ip {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// S-GTI-04 — a destination outside the workload mesh block is classified
