@@ -3,13 +3,15 @@
  * DD-5 (ADR-0385), DD-6 (ADR-0386), DD-7 (ADR-0387); DD-3, DD-8 and DD-9 have no protocol rule in this model).
  * All decisions DD-1 to DD-7 modelled here were accepted by the user on 2026-12-06.
  *
- * ONE node, ONE workload id, `NA` allocation indices (each minted once, monotone), at most `NINC` incarnations (creates),
+ * ONE node, ONE workload id, `NA` allocation indices (an allocation's index is its row ordinal; ordinals are issued as
+ * `max(floor, 1 + greatest in-scope ordinal)`, ADR-0413/0414; an allocation's id is opaque random and never reused, which is
+ * outside this model, README), at most `NINC` incarnations (creates),
  * ONE volume. A workload spec is an int `sp`: bit 0 = declares a volume, bit 1 = Service kind (listeners, VIP, `F`, facts,
  * dataplane entry); 0 = Job without volume, 1 = Job with volume, 2 = Service, 3 = Service with volume.
  *
  * THE ACTIONS ARE THE PRODUCTION OWNERS' UNITS OF WORK (README.md, "Execution model"). In particular:
  *   - one reconciler evaluation of one target is ONE action (`EvaluateWorkload`, `EvaluateService`, `EvaluateHydrator`): it
- *     hydrates the current state, plans, persists the View (reserving a placement's allocation index) and applies the planner's
+ *     hydrates the current state, plans (a placement issues the ordinal `issueIdx`), persists the View and applies the planner's
  *     whole output; a dispatched action whose executor does not return at once (the placement dispatch, the volume reclaim
  *     call) leaves its evaluation IN FLIGHT, which holds the target until the executor returns (`place`, `rph`);
  *   - one action per executor completion (`WlPlaceWrite`, the reclaim call's steps, the launch lane's steps);
@@ -131,14 +133,13 @@ module workload_deletion {
     // creates: model-only, bounds the number of creates by NINC
     hp: int -> int,       // a handler's pending commit: the head version it read, -1 when none
     hpArg: int -> int,    // the handler's request: submit's spec, delete's --volumes (1/0)
-    place: int,           // the WorkloadLifecycle evaluation in flight in its StartAllocation dispatch before the Pending row is written (the index is reserved): 0 none, 1 in flight, 2 in flight and superseded. From the row write on, the evaluation stays in flight while the launch's row is Pending (`launching`, derived from `row`)
+    place: int,           // the WorkloadLifecycle evaluation in flight in its StartAllocation dispatch before the Pending row is written (the ordinal `issueIdx` is carried by the action; nothing persists it, so a crash that drops the dispatch leaves no trace): 0 none, 1 in flight, 2 in flight and superseded. From the row write on, the evaluation stays in flight while the launch's row is Pending (`launching`, derived from `row`)
     due: int,             // the broker holds a pending (workload-lifecycle, workload/<id>) entry: 0 none, 1 queued (a handler's wake, or boot's resync pass)
     sq: bool,             // the broker holds a pending (service-lifecycle, workload/<id>) entry (the router, the resync pass or the workload evaluation's EnqueueEvaluation submitted it)
     sOld: bool,           // both entries are pending and the service entry was first submitted before the workload entry: the broker admits the older first (`drain_pending`). Implies sq and due == 1
     supDue: bool,         // the delete handler committed and has not yet superseded the lane
     row: int -> int, lp: int -> int, alive: int -> bool,
-    nxt: int,             // the next index to mint
-    cbase: int,           // model-only ghost: the value of `nxt` at the most recent create commit
+    cbase: int,           // model-only ghost: the lowest index an allocation of the most recent create's incarnation may hold (one above the greatest row index at that create commit)
     vol: int, claim: int, dirty: bool, rph: int,
     vip: bool, fr: bool, facts: bool, backends: bool, prog: bool,
     brow: bool,           // model-only: a service_backends row exists for the Service (possibly with no backend; written rows are never deleted), so an unchanged row is told from a missing one: ServiceLifecycle writes the row unless it equals the projection
@@ -183,7 +184,7 @@ module workload_deletion {
       ph: H_NONE, hv: 0, creates: 0, floor: 1, body: false, stopF: false, spec: 0, dreq: false,
       hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), place: 0, due: 0, sq: false, sOld: false, supDue: false,
       row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false),
-      nxt: 1, cbase: 0, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
+      cbase: 0, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
       vip: false, fr: false, facts: false, backends: false, prog: false, brow: false, stab: AL.mapBy(a => false),
       down: false, faults: FB, leaked: false, stray: false, redeploy: false
     },
@@ -250,6 +251,13 @@ module workload_deletion {
   // production's completion floor (`AllocFloor::raised_above`): never lower than the head's, one above the greatest row index of the
   // workload. An index reserved by a dropped dispatch has no row and is not counted.
   def rowTop(s: S): int = AL.fold(0, (m, a) => if (s.row.get(a) != R_UNM and a > m) a else m)
+  // production's `issued_ordinal` (`workload_lifecycle.rs`, ADR-0413/0414): `max(floor, 1 + greatest in-scope ordinal)`, and the floor
+  // when no in-scope row is held. In scope = at or above the head's floor (`vis`). Nothing is reserved: an ordinal whose dispatch was
+  // dropped before its first row (a crash) is issued again by the next evaluation. While a placement is in flight (`place != 0`) no
+  // row and no floor can change (the evaluation holds the target, `busy`), so the value computed at the evaluation is the value at
+  // `WlPlaceWrite`.
+  def visTop(s: S): int = AL.fold(0, (m, a) => if (vis(s, a) and a > m) a else m)
+  def issueIdx(s: S): int = if (s.floor > visTop(s) + 1) s.floor else visTop(s) + 1
   def raisedFloor(s: S): int = if (rowTop(s) == 0) s.floor else if (s.floor > rowTop(s) + 1) s.floor else rowTop(s) + 1
 
   def abandon(s: S, a: int): S =
@@ -282,7 +290,7 @@ module workload_deletion {
   }
   action CreateCommit: bool = all {
     not(cur.down), cur.hp.get(K_CR) != -1, cur.creates < NINC, guardOk(cur, K_CR),
-    commit(subWl({ ...hpClear(cur, K_CR), ph: H_DECL, hv: cur.hv + 1, creates: cur.creates + 1, cbase: cur.nxt, body: true,
+    commit(subWl({ ...hpClear(cur, K_CR), ph: H_DECL, hv: cur.hv + 1, creates: cur.creates + 1, cbase: rowTop(cur) + 1, body: true,
              // the handler enqueues a WorkloadLifecycle evaluation right after the commit (`enqueue_workload_lifecycle_eval`)
              stopF: false, spec: cur.hpArg.get(K_CR), dreq: false,
              // DD-6: the submit handler acquires the Service's VIP and F before the guarded create and upserts the listener
@@ -367,7 +375,7 @@ module workload_deletion {
   // later create resets it). So there the marker is set iff `faults != FB`. The equivalence holds only in that instance.
   def emitVip(s: S): bool = s.vip and not(s.facts) and not(s.fr) and (not(OFF.contains("latch")) or s.faults == FB)
   def stopEmit(s: S): bool = (s.ph == H_DECL and s.stopF) or (s.ph == H_DELETING and not(endSat(s)))
-  def placeEmit(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s)) and s.nxt <= NA
+  def placeEmit(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s)) and issueIdx(s) <= NA
   def relFrEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and (s.facts or s.fr)
   def relVipEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and emitVip(s)
   // Hazard "reclaimNoGuard": no live-allocation gate and no kernel claim.
@@ -385,9 +393,9 @@ module workload_deletion {
         { ...acc, row: acc.row.set(a, R_END), lp: acc.lp.set(a, LP_NONE), alive: acc.alive.set(a, false) }
       else acc)
 
-  // One evaluation: hydrate, plan, persist the View (the placement's index is reserved here: `restart_counts`, persisted before the
-  // dispatch, so a crash that drops the dispatch before its row still consumes the index and the next mint skips it,
-  // `next_allocation_attempt`), then dispatch every action in turn. An executor that returns at once is finished by the time the
+  // One evaluation: hydrate, plan (a placement issues `issueIdx`, carried by its StartAllocation action), persist the View (the View
+  // holds no index the model reads: a crash that drops the dispatch before its row leaves nothing, and the next evaluation issues the
+  // same ordinal again with a fresh id), then dispatch every action in turn. An executor that returns at once is finished by the time the
   // action ends (a crash between two of them equals a crash before the evaluation: the dropped suffix is re-planned from observed
   // state); the placement dispatch, the launch it starts and the reclaim call return later (`WlPlaceWrite`, the launch's terminal step,
   // the reclaim steps) and hold the target until they do. `vipFail`: the allocator write of ReleaseServiceVip fails (typed error; the other actions of the evaluation
@@ -403,7 +411,7 @@ module workload_deletion {
       { ...s4, ph: H_DELETED, hv: s4.hv + 1, body: false, stopF: false,
         floor: if (OFF.contains("noFloor")) s4.floor else raisedFloor(s4), supDue: false }
     else s4
-    val s6 = if (placeEmit(cur)) { ...s5, nxt: s5.nxt + 1, place: 1 } else s5
+    val s6 = if (placeEmit(cur)) { ...s5, place: 1 } else s5
     // the entry is admitted (removed from the broker). The service entry a StopAllocation hands off (`EnqueueEvaluation`,
     // ADR-0101) and the one the router queues for the Ended rows are the same entry: `commitEval` queues it on any row change.
     // The evaluation that emitted a non-Noop action (`hasWork`) re-submits its own entry once its dispatch has returned
@@ -415,13 +423,13 @@ module workload_deletion {
       hasWork(cur) and not(placeEmit(cur) or reclaimEmit(cur)), false),
   }
 
-  // The StartAllocation dispatch writes the launch's Pending row at the reserved index and then awaits `driver.start` (the evaluation
+  // The StartAllocation dispatch writes the launch's Pending row at the issued ordinal and then awaits `driver.start` (the evaluation
   // stays in flight: `launching`). A supersession that raised the lane signal meanwhile (place 2) abandons the launch at its first
   // observation point (`vm_driver.rs:1492`): the row is Pending and Ended at once, as in supersedeAll
   action WlPlaceWrite: bool = all {
     not(cur.down), cur.place != 0,
-    commit({ ...cur, row: cur.row.set(cur.nxt - 1, if (cur.place == 2) R_END else R_PEND),
-             lp: cur.lp.set(cur.nxt - 1, if (cur.place == 2) LP_NONE else LP_LANE), place: 0 },
+    commit({ ...cur, row: cur.row.set(issueIdx(cur), if (cur.place == 2) R_END else R_PEND),
+             lp: cur.lp.set(issueIdx(cur), if (cur.place == 2) LP_NONE else LP_LANE), place: 0 },
            variant("WlPlaceWrite", ())),
   }
 
@@ -534,7 +542,7 @@ module workload_deletion {
   }
   // environment: the control plane dies. Handlers, lanes, the evaluation in flight and the reclaim call are lost (the queued
   // evaluation too); the reclaimer's claim closes with its fd; in-memory facts and F are lost; spawned VMMs keep running (strays),
-  // rows stay as they were until Boot, and a reserved allocation index stays reserved (the View is durable)
+  // rows stay as they were until Boot; an ordinal whose dispatch had no row yet is issued again by the next evaluation
   action CpCrash: bool = all {
     OPS.contains("crash"), not(cur.down), cur.faults > 0,
     commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), place: 0, due: 0, sq: false, sOld: false, supDue: false, rph: RP_IDLE,
@@ -629,12 +637,9 @@ module workload_deletion {
   }
   // DD-1 / G-2: no Declared revision is appended while the head is Deleting
   val I_REDEPLOY_REFUSED = not(st.redeploy)
-  // DD-4: the floor never exceeds the next minted index, and every row visible to the head was minted at or after the most
-  // recent create (`cbase`, model-only ghost)
-  val I_FRESH_INCARNATION = and {
-    st.floor <= st.nxt,
-    st.ph != H_NONE implies AL.forall(a => vis(st, a) implies a >= st.cbase),
-  }
+  // DD-4: every row visible to the head (at or above its floor) was issued at or after the most recent create (`cbase`, model-only
+  // ghost: one above the greatest row index at that create)
+  val I_FRESH_INCARNATION = st.ph != H_NONE implies AL.forall(a => vis(st, a) implies a >= st.cbase)
   // DD-2 / G-1: a stop or restart never commits on a head that is not Declared, and `/stop` exists only with a declaration
   val I_NO_STRAY_STOP = and {
     not(st.stray),
@@ -697,7 +702,7 @@ module workload_deletion {
     .then(VmmSpawn(1)).then(GuestReady(1))
     // the Pending write queued service-lifecycle's entry (the router queues it for every kind, a Job's included) and then the
     // workload's: the service entry is older, so its evaluation, a no-op for a Job, is admitted first
-    .expect(st.ph == H_DECL and st.row.get(1) == R_RUN and st.claim == 0 and st.nxt == 2 and st.due == 1 and st.sq and st.sOld
+    .expect(st.ph == H_DECL and st.row.get(1) == R_RUN and st.claim == 0 and issueIdx(st) == 2 and st.due == 1 and st.sq and st.sOld
             and canServiceEval(st) and not(canEvaluate(st)) and Safety)
     .then(DeleteRead(false)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and st.body and not(st.dreq) and st.supDue and not(canPlace(st)) and Safety)
@@ -710,7 +715,7 @@ module workload_deletion {
     .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and st.due == 1 and st.sq and st.sOld and canComplete(st)
             and not(canEvaluate(st)) and Safety)
     .then(EvaluateService).then(EvaluateWorkload(false))
-    .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and st.nxt == 2 and not(liveVis(st))
+    .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and issueIdx(st) == 2 and not(liveVis(st))
             and AL.forall(a => not(vis(st, a))) and Safety)
 
   // a Service with a volume: the ordered stages (end, purge, release, erase), completion last, nothing leaked
@@ -850,7 +855,7 @@ module workload_deletion {
     // the create's evaluation is queued and not yet admitted: a handler step or a crash may still come first
     .expect(st.due == 1 and canEvaluate(st) and canDeleteRead(st) and canCrash(st))
     .then(EvaluateWorkload(false)).then(WlPlaceWrite)
-    .expect(st.row.get(2) == R_PEND and vis(st, 2) and not(vis(st, 1)) and st.nxt == 3 and st.cbase == 2
+    .expect(st.row.get(2) == R_PEND and vis(st, 2) and not(vis(st, 1)) and issueIdx(st) == 3 and st.cbase == 2
             and not(st.redeploy) and Safety)
 
   // the allocator write fails: the stage stays, the VIP is read from the allocator and retried until it reports free, then the
