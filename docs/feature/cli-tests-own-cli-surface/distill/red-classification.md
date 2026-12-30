@@ -254,3 +254,27 @@ Native Metal runs. Each changed assertion was shown RED with a temporary edit, t
 | S-1, S-2: refactors with no assertion change | n/a | `2b127e6a8cc3d361cd439583` |
 
 Conformance `public_ingress_gateway` (unchanged): `e7b220b1dd0b31435314a029`, 3 passed. Clippy `-D warnings`, `overdrive-cli` and `overdrive-control-plane`, `--all-targets --features integration-tests,kvm-tests`: `552379b28abfd3aa95edc635` (an earlier run, `fcd161ac2d53d84d5d4649a3`, caught a `future_not_send` on the new `post_json`, fixed with a `Sync` bound). `placement-lint`: `8e0d5774182c43c3074f86ea`.
+
+### Slice 05, step 05-02: `vm_stop_restart_and_vmm_death` (file 14, 15 tests)
+
+Native Metal runs. Each moved test was shown RED with its stimulus withheld by a temporary edit, then restored and run GREEN.
+
+| Test | Destination | Stimulus withheld | RED | GREEN |
+|---|---|---|---|---|
+| `guest_exit_without_agent_report_is_unreported_crash_never_completed` | CONF | the workload submit is skipped (`workload status must succeed while polling: HTTP 404 ... workloads/vm-unreported`) | `1a1a9b5aef810afe3d6bfe82` | `e3092064de9570dd3e8f3244` |
+| `host_killed_hypervisor_is_a_crash_treated_like_a_crashed_process` | CONF | same | same | same |
+| `agent_reported_exit_zero_reaches_the_completed_terminal` | CONF | same | same | same |
+| `operator_stop_is_terminated_and_consumes_no_restart_budget` | CONF | same | same | same |
+| `stopping_a_vm_reaches_the_operator_stop_terminal_like_a_process` | CONF | same | same | same |
+| `unresponsive_guest_is_stopped_within_bounded_grace_never_a_crash` | CONF | same | same | same |
+| `restarted_vm_boots_from_a_clean_unmodified_rootfs_copy` | CONF | same | same | same |
+| `guest_supervisor_reaps_its_command_group_and_preserves_direct_child_status` | CONF | same | same | same |
+| `guest_control_stream_errors_keep_bounded_teardown_and_original_error` | CONF | same | same | same |
+| `hypervisor_runs_bounded_nonroot_and_landlock_confined` | HOST `vmm_launch_confinement.rs` | no launch through the `Vmm` port | `4374f550bcbbccb24cf4177b` | `18e3e12862c135fe7dd5deea`, `c2c72dfdb16a5d448f937162` |
+| `confinement_ruleset_follows_declared_rootfs_path_not_a_hardcoded_dir` | HOST | same | same | same |
+| `vm_landlock_rules_are_exactly_the_exclusive_run_dir_write` | HOST | same | same | same |
+| `confined_deploy_leaves_operator_kernel_and_rootfs_mode_and_bytes_unchanged` | HOST | same | same | same |
+| `host_that_cannot_confine_refuses_the_workload_and_never_starts_unconfined` | CP `vm_start_failure_classification.rs` | no `ConfinementUnavailable(Landlock)` injected | `4374f550bcbbccb24cf4177b` | `c2c72dfdb16a5d448f937162` |
+| `confinement_adds_no_new_operator_surface` | CLI-S `render_workload_describe.rs` (D25: the completion assertion is dropped) | forbidden word added to the rendered text | `4374f550bcbbccb24cf4177b` | `c2c72dfdb16a5d448f937162` |
+
+The host RED run `4374f550...` preceded a fix that waits for the hypervisor API socket before reading `/proc`; the final GREEN run `c2c72dfd...` covers the fixed bodies (6 passed). Conformance GREEN: 9 passed. Gates: clippy `-D warnings` on overdrive-cli, overdrive-control-plane, overdrive-host (`bd73e92cf4bb12e10cd9c01c`), overdrive-system-conformance with and without `integration-tests` (`b7d22cbcf4a1ef3af9f7f0f4`, `41d24630a59585b4d3f14cf5`), xtask (`0decb99fd80b9236131535ef`); placement-lint `e39bffbce99ce7f02ca9eda5`, conformance-lint `22a1f46a647f034eab9a8e92`, dst-lint `5038cbd36a500b7c6afa1365`, all exit 0. The CLI source, its mod line, its nextest `host-kernel-shared` filter and its allowlist entry are removed (allowlist 17 to 16). Tests lost: 0 (rows 71-85 resolve to CONF 9, HOST 4, CP 1, CLI-S 1).

@@ -152,7 +152,6 @@ mod integration {
     // budget). The classification chain (classify_vm_exit /
     // exit_observer::classify / WorkloadLifecycle restart-backoff) is REUSED
     // UNCHANGED; this file drives it end-to-end.
-    mod vm_stop_restart_and_vmm_death;
 
     // microvm-driver-cloud-hypervisor step 06-01 (AC-17, US-VM-5, ADR-0082
     // §D2, GH #42) — the Tier-3 guest-observed vCPU-sizing proof:

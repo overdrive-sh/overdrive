@@ -131,6 +131,8 @@ mod integration {
     // nested-virtualization-for-vm-workloads: US-NV-0 (the node configuration file's boot facts)
     // and US-NV-3 / G-1 (the nested admission gate).
     mod nested_virtualization_admission;
+    // A host that cannot confine refuses the VM workload (SimVmm-injected, no hypervisor).
+    mod vm_start_failure_classification;
     mod node_configuration;
     // cli-tests-own-cli-surface: the operator-tunnel refusals that need no guest, and the trust
     // triple a boot writes outliving the server's shutdown.

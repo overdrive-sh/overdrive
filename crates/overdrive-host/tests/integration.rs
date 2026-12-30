@@ -156,6 +156,10 @@ mod integration {
     // placement names its step. Real Cloud Hypervisor, so `kvm-tests`.
     #[cfg(feature = "kvm-tests")]
     mod vmm_launch_in_scope;
+    // cli-tests-own-cli-surface: the launch confinement (non-root, bounded, Landlock-scoped) and the
+    // operator's artifacts left untouched, driven through the `Vmm` port.
+    #[cfg(feature = "kvm-tests")]
+    mod vmm_launch_confinement;
     // netns-density-295 (CID-NOCLAIM, RESET-EXIT; DG-2) — the fork launch with
     // the VMM-opened `/dev/vhost-vsock` device: the VMM is the only holder,
     // the lease outlives the VMM, and a guest reset ends the VMM. `kvm-tests`:

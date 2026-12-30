@@ -171,7 +171,6 @@ const CLI_SERVER_BOOT_ALLOWLIST: &[&str] = &[
     // The files GH #428 lists.
     "crates/overdrive-cli/tests/integration/serve_fixture.rs",
     "crates/overdrive-cli/tests/integration/vm_reclamation_tier3.rs",
-    "crates/overdrive-cli/tests/integration/vm_stop_restart_and_vmm_death.rs",
     "crates/overdrive-cli/tests/integration/vm_walking_skeleton.rs",
     "crates/overdrive-cli/tests/integration/vsock_fault_matrix.rs",
     "crates/overdrive-cli/tests/integration/vsock_support.rs",

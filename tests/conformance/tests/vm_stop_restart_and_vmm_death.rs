@@ -128,20 +128,15 @@
 //!   already-wired mechanism end to end, not a build (no production file is
 //!   modified by this scenario either).
 //!
-//! # `#[serial(cgroup)]` + the `host-kernel-shared` nextest group
+//! # Where this runs
 //!
-//! Every test here boots a full production `run_server` against the REAL
-//! host cgroupfs and scans `/proc` for the allocation's `cloud-hypervisor`
-//! process. `#[serial(cgroup)]` serialises WITHIN this process; the
-//! module's `host-kernel-shared` entry in `.config/nextest.toml` (added
-//! for this file, mirroring `vm_walking_skeleton` / `vm_boot_failure_vocabulary`
-//! / `vm_reclamation_tier3`) serialises it ACROSS nextest's per-test
-//! processes, so its SIGKILL and `/proc` scans never contaminate a sibling
-//! Tier-3 VM test's own allocation-scoped process view — the exact
-//! cross-test contamination class `vm_walking_skeleton.rs`'s history
-//! documents (S-VM-05, fourth pass).
+//! Each test boots its own production server inside a disposable `cgroup-default`
+//! guest (`GuestWorld`) and drives it only through the public API; the guest is
+//! the isolation boundary, so no cross-test serialisation is declared. The
+//! guest-control doubles (`GuestControlVmm`, `GuestControlBeacon`) are injected
+//! through `NodeAdapters.vm.vmm` / `.beacon`.
 
-#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+#![cfg(feature = "integration-tests")]
 #![allow(
     clippy::missing_panics_doc,
     clippy::unwrap_used,
@@ -152,7 +147,6 @@
 )]
 
 use std::collections::BTreeSet;
-use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -160,16 +154,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use overdrive_cli::commands::deploy::{DeployArgs, StopArgs, deploy, stop};
-use overdrive_cli::commands::serve::ServeHandle;
-use overdrive_cli::commands::workload::{DescribeArgs, WorkloadDescribeOutput, describe};
-use overdrive_control_plane::api::AllocStateWire;
-
-use super::serve_fixture::VmPorts;
+use overdrive_control_plane::api::{AllocStateWire, AllocStatusResponse};
 use overdrive_core::TransitionReason;
 use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::id::AllocationId;
-use overdrive_core::traits::driver::ConfinementControl;
 use overdrive_core::traits::vmm::{
     Result as VmmResult, VmControl, VmProcess, VmTermination, Vmm, VmmProbeError,
 };
@@ -177,127 +165,170 @@ use overdrive_core::transition_reason::StoppedBy;
 use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo, BeaconSocket};
 use overdrive_core::vm::config::{VmConfig, VmRunDir};
 use overdrive_host::CloudHypervisorVmm;
-use overdrive_sim::SimVmm;
-use overdrive_sim::adapters::beacon_io::SimBeaconIo;
+use overdrive_system_conformance::PublicApi;
+use overdrive_system_conformance::guest_world::{AdapterAdjust, BootOptions, GuestWorld};
 use overdrive_testing::overdrive_test;
-use overdrive_testing::vm_fixture::{VmFixture, build_spin_binary, stage_rootfs_with_extra_binary};
-use overdrive_testing::vmm_process::{proc_cmdline_args, proc_limit, proc_status_ids};
-use serial_test::serial;
-use tempfile::TempDir;
+use overdrive_testing::vm_fixture::{
+    VmFixture, build_spin_binary, default_staging_root, stage_rootfs_with_extra_binary,
+};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::SubscriberExt as _;
 
-// ---------------------------------------------------------------------
-// Fixture staging — file-local copies of the shapes the sibling Tier-3 VM
-// test files settled on. Sibling test modules cannot see each other's
-// private items, and each Tier-3 VM file is self-contained by convention
-// (`vm_walking_skeleton.rs`, `vm_boot_failure_vocabulary.rs`).
-// ---------------------------------------------------------------------
-
-/// The shared staging root every Tier-3 VM test file provisions against
-/// (per `vm_fixture`'s AC5 concurrency contract — safe under concurrent
-/// nextest processes because each file stages per-test COPIES and never
-/// mutates the shared artifact).
-fn shared_staging_root() -> PathBuf {
-    overdrive_testing::vm_fixture::default_staging_root()
+/// The node beacon and hypervisor ports a case replaces; they travel together.
+struct VmPorts {
+    vmm: Arc<dyn Vmm>,
+    beacon: Arc<dyn BeaconIo>,
 }
 
-/// A server-side tempdir (holding `data/` + `conf/`) on the reflink-capable
-/// staging root, NOT the system tmpdir. Required because each per-launch rootfs
-/// clone is FICLONE'd into `clone_staging_dir(data_dir)`, and FICLONE is
-/// intra-filesystem (ADR-0082 2026-08-18 fourth amendment): with `data_dir` on
-/// tmpfs and the master on the xfs staging root, the clone would fail `EXDEV`
-/// and every VM boot would refuse. Co-locating `data_dir` with the masters
-/// respects the production invariant (one VM data partition holds both).
-fn server_tmp_on_staging_root() -> TempDir {
-    tempfile::Builder::new()
-        .prefix("vm-serve-")
-        .tempdir_in(shared_staging_root())
-        .expect("server tempdir on the reflink-capable staging root")
+/// The adjustment that replaces `vm.vmm` / `vm.beacon` at every boot of a world.
+fn replace_vm_ports(ports: VmPorts) -> AdapterAdjust {
+    Arc::new(move |mut adapters| {
+        adapters.vm.vmm = Arc::clone(&ports.vmm);
+        adapters.vm.beacon = Arc::clone(&ports.beacon);
+        adapters
+    })
 }
 
-/// A real in-process `overdrive serve` — production `run_server` wiring
-/// with only the dataplane and KEK external ports replaced by their
-/// established simulation adapters (the same composition
-/// `vm_walking_skeleton.rs`'s S-VM-01/02 use; these scenarios need a real
-/// CH and the real exit-classification chain, not the real `EbpfDataplane`).
-async fn spawn_vm_server() -> (ServeHandle, TempDir) {
-    // The server's `data_dir` MUST share the rootfs master's filesystem: each
-    // per-launch clone is FICLONE'd into `clone_staging_dir(data_dir)` and
-    // FICLONE is intra-filesystem (ADR-0082 2026-08-18 fourth amendment). The
-    // masters stage on the reflink-capable `shared_staging_root()` (xfs on the
-    // metal box); the system tmpdir is tmpfs and would fail FICLONE `EXDEV`, so
-    // the data_dir tempdir is created on the staging root too.
-    let tmp = server_tmp_on_staging_root();
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
-    let data_dir = tmp.path().join("data");
-    let config_dir = tmp.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
-    let handle = super::serve_fixture::serve(args, super::serve_fixture::DataplaneChoice::Sim)
+/// A submitted workload: the id the public API accepted it under.
+struct Submitted {
+    workload_id: String,
+}
+
+/// Submits one single-replica VM Job (`[job]`+`[vm]`+`[resources]`) through the
+/// public API; each allocation sources its own kernel and rootfs from its `vm` block.
+async fn deploy_vm_job(
+    api: &PublicApi,
+    id: &str,
+    command: &str,
+    kernel: &Path,
+    rootfs: &Path,
+) -> Submitted {
+    let body = serde_json::json!({ "spec": {
+        "kind": "job",
+        "id": id,
+        "replicas": 1,
+        "resources": { "cpu": "500m", "memory": "128MiB" },
+        "vm": { "command": command, "args": [], "kernel": kernel, "rootfs": rootfs },
+    }});
+    api.submit_workload(id, &body).await;
+    Submitted { workload_id: id.to_owned() }
+}
+
+// ---------------------------------------------------------------------
+// Polling — the row-selection rule and timeout message every scenario shares.
+// ---------------------------------------------------------------------
+
+async fn describe_once(api: &PublicApi, workload_id: &str) -> AllocStatusResponse {
+    api.try_alloc_status(workload_id)
         .await
-        .expect("serve must start");
-    (handle, tmp)
+        .unwrap_or_else(|cause| panic!("workload status must succeed while polling: {cause}"))
 }
 
-/// The same real in-process `serve` composition as [`spawn_vm_server`], with
-/// the `Vmm` port additionally bound to a caller-supplied adapter
-/// (the fixture's `VmPorts` in the `NodeAdapters` bundle, ADR-0219, `Required`; DG-4). S-VM-51 binds a
-/// [`SimVmm`] armed to fail `create` CLOSED with `VmmError::ConfinementUnavailable`
-/// — `.probe()` still runs unconditionally against it (a clean sim probe), so
-/// the node boots and registers the VM driver exactly as in production; only
-/// the port binding differs. Mirrors `vm_boot_failure_vocabulary.rs`'s helper
-/// of the same name (a file-local copy — sibling test modules cannot share
-/// private items).
-async fn spawn_vm_server_with_vmm(vm_ports: VmPorts) -> (ServeHandle, TempDir) {
-    // data_dir on the reflink staging root — see `server_tmp_on_staging_root`.
-    let tmp = server_tmp_on_staging_root();
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
-    let data_dir = tmp.path().join("data");
-    let config_dir = tmp.path().join("conf");
-    std::fs::create_dir_all(&data_dir).expect("create data dir");
-    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
-    let args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
-    let handle = super::serve_fixture::serve_with_vm(
-        args,
-        super::serve_fixture::DataplaneChoice::Sim,
-        vm_ports,
-    )
-    .await
-    .expect("serve with the fixture's VM ports");
-    (handle, tmp)
+struct StatePollOutcome {
+    reached: bool,
+    last: AllocStatusResponse,
 }
 
-fn config_path(tmp: &Path) -> PathBuf {
-    tmp.join("conf").join(".overdrive").join("config")
+async fn poll_until_state_outcome(
+    api: &PublicApi,
+    workload_id: &str,
+    wanted: AllocStateWire,
+    max_wait: Duration,
+) -> StatePollOutcome {
+    let deadline = tokio::time::Instant::now() + max_wait;
+    loop {
+        let out = describe_once(api, workload_id).await;
+        if out.rows.first().is_some_and(|row| row.state == wanted) {
+            return StatePollOutcome { reached: true, last: out };
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return StatePollOutcome { reached: false, last: out };
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
-/// A plain per-test COPY of the shared fixture's rootfs — no loopback mount,
-/// no injected guest binary. S-VM-51's `SimVmm` never boots the guest (it
-/// fails `create` closed on confinement), so the rootfs only has to exist as a
-/// real file for the deploy's `RootfsPlan` staging + `SimVmm`'s `std::fs::copy`
-/// clone. The shared fixture artifact is never mutated (AC5).
-fn stage_plain_rootfs_copy(tmp: &Path, fixture: &VmFixture) -> PathBuf {
-    let dest = tmp.join("rootfs.ext4");
-    std::fs::copy(&fixture.rootfs_path, &dest)
-        .expect("copy the shared fixture rootfs into a per-test working copy");
-    dest
+async fn poll_until_state(
+    api: &PublicApi,
+    workload_id: &str,
+    wanted: AllocStateWire,
+    max_wait: Duration,
+) -> AllocStatusResponse {
+    let outcome = poll_until_state_outcome(api, workload_id, wanted, max_wait).await;
+    assert!(
+        outcome.reached,
+        "workload {workload_id} did not reach {wanted:?} within {max_wait:?}; last row: {:?}",
+        outcome.last.rows.first(),
+    );
+    outcome.last
 }
 
-/// A `[job]`+`[vm]`+`[resources]` TOML — the shape a real operator writes,
-/// each allocation sourcing its own kernel and rootfs from its `[vm]` block
-/// (no node-level artifact seam; step 03-07 removed it).
-fn vm_job_toml(id: &str, command: &str, kernel: &Path, rootfs: &Path) -> String {
-    format!(
-        "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"{command}\"\nargs = []\n\
-         kernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\ncpu = '500m'\n\
-         memory = '128MiB'\n",
-        kernel.display(),
-        rootfs.display(),
-    )
+async fn poll_until_running(
+    api: &PublicApi,
+    workload_id: &str,
+    max_wait: Duration,
+) -> AllocStatusResponse {
+    poll_until_state(api, workload_id, AllocStateWire::Running, max_wait).await
+}
+
+async fn poll_until_terminated(
+    api: &PublicApi,
+    workload_id: &str,
+    max_wait: Duration,
+) -> AllocStatusResponse {
+    poll_until_state(api, workload_id, AllocStateWire::Terminated, max_wait).await
+}
+
+async fn poll_until_terminal(
+    api: &PublicApi,
+    workload_id: &str,
+    max_wait: Duration,
+) -> Option<AllocStatusResponse> {
+    let deadline = tokio::time::Instant::now() + max_wait;
+    loop {
+        let out = describe_once(api, workload_id).await;
+        if out.rows.first().is_some_and(|row| {
+            matches!(row.state, AllocStateWire::Terminated | AllocStateWire::Failed)
+                && row.terminal.is_some()
+        }) {
+            return Some(out);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Polls until the first allocation row is `Failed`, recording EVERY state
+/// observed along the way so a scenario can assert on the states the
+/// allocation passed THROUGH (e.g. "never Running") and not merely on where
+/// it landed.
+async fn poll_until_failed_recording_states(
+    api: &PublicApi,
+    workload_id: &str,
+    max_wait: Duration,
+) -> (AllocStatusResponse, Vec<AllocStateWire>) {
+    let deadline = tokio::time::Instant::now() + max_wait;
+    let mut observed = Vec::new();
+    loop {
+        let out = describe_once(api, workload_id).await;
+        if let Some(row) = out.rows.first() {
+            if observed.last() != Some(&row.state) {
+                observed.push(row.state);
+            }
+            if row.state == AllocStateWire::Failed {
+                return (out, observed);
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "workload {workload_id} did not reach Failed within {max_wait:?}; observed: {observed:?}",
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 fn write_guest_script(tmp: &Path, name: &str, body: &str) -> PathBuf {
@@ -310,17 +341,6 @@ fn write_guest_script(tmp: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
-fn write_toml(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, body).expect("write VM workload spec");
-    path
-}
-
-/// Cross-builds a tiny static-musl binary that does nothing but
-/// `std::process::exit(exit_code)` — S-VM-44's guest command. Mirrors the
-/// `vm_walking_skeleton.rs` helper of the same name (a file-local copy;
-/// sibling modules cannot share private items). `x86_64-unknown-linux-musl`
-/// is the only target this fixture's kernel staging supports.
 fn build_exit_code_binary(tmp: &Path, exit_code: u8) -> PathBuf {
     let src = tmp.join(format!("exit{exit_code}.rs"));
     std::fs::write(&src, format!("fn main() {{ std::process::exit({exit_code}); }}"))
@@ -504,127 +524,6 @@ fn install_guest_binary(host_bin: &Path, dest: &Path) {
 // settled on).
 // ---------------------------------------------------------------------
 
-async fn describe_once(cfg: &Path, workload_id: &str) -> WorkloadDescribeOutput {
-    describe(DescribeArgs { id: workload_id.to_owned(), config_path: cfg.to_owned() })
-        .await
-        .expect("workload describe must succeed while polling")
-}
-
-struct StatePollOutcome {
-    reached: bool,
-    last: WorkloadDescribeOutput,
-}
-
-async fn poll_until_state_outcome(
-    cfg: &Path,
-    workload_id: &str,
-    wanted: AllocStateWire,
-    max_wait: Duration,
-) -> StatePollOutcome {
-    let deadline = tokio::time::Instant::now() + max_wait;
-    loop {
-        let out = describe_once(cfg, workload_id).await;
-        if out.snapshot.rows.first().is_some_and(|row| row.state == wanted) {
-            return StatePollOutcome { reached: true, last: out };
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return StatePollOutcome { reached: false, last: out };
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-}
-
-async fn poll_until_state(
-    cfg: &Path,
-    workload_id: &str,
-    wanted: AllocStateWire,
-    max_wait: Duration,
-) -> WorkloadDescribeOutput {
-    let outcome = poll_until_state_outcome(cfg, workload_id, wanted, max_wait).await;
-    assert!(
-        outcome.reached,
-        "workload {workload_id} did not reach {wanted:?} within {max_wait:?}; last row: {:?}",
-        outcome.last.snapshot.rows.first(),
-    );
-    outcome.last
-}
-
-async fn poll_until_running(
-    cfg: &Path,
-    workload_id: &str,
-    max_wait: Duration,
-) -> WorkloadDescribeOutput {
-    poll_until_state(cfg, workload_id, AllocStateWire::Running, max_wait).await
-}
-
-async fn poll_until_terminated(
-    cfg: &Path,
-    workload_id: &str,
-    max_wait: Duration,
-) -> WorkloadDescribeOutput {
-    poll_until_state(cfg, workload_id, AllocStateWire::Terminated, max_wait).await
-}
-
-async fn poll_until_terminal(
-    cfg: &Path,
-    workload_id: &str,
-    max_wait: Duration,
-) -> Option<WorkloadDescribeOutput> {
-    let deadline = tokio::time::Instant::now() + max_wait;
-    loop {
-        let out = describe_once(cfg, workload_id).await;
-        if out.snapshot.rows.first().is_some_and(|row| {
-            matches!(row.state, AllocStateWire::Terminated | AllocStateWire::Failed)
-                && row.terminal.is_some()
-        }) {
-            return Some(out);
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return None;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-/// Polls until the first allocation row is `Failed`, recording EVERY state
-/// observed along the way so a scenario can assert on the states the
-/// allocation passed THROUGH (e.g. "never Running") and not merely on where
-/// it landed.
-async fn poll_until_failed_recording_states(
-    cfg: &Path,
-    workload_id: &str,
-    max_wait: Duration,
-) -> (WorkloadDescribeOutput, Vec<AllocStateWire>) {
-    let deadline = tokio::time::Instant::now() + max_wait;
-    let mut observed = Vec::new();
-    loop {
-        let out = describe_once(cfg, workload_id).await;
-        if let Some(row) = out.snapshot.rows.first() {
-            if observed.last() != Some(&row.state) {
-                observed.push(row.state);
-            }
-            if row.state == AllocStateWire::Failed {
-                return (out, observed);
-            }
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "workload {workload_id} did not reach Failed within {max_wait:?}; observed: {observed:?}",
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-}
-
-/// The pid of the live `cloud-hypervisor` process serving THIS allocation,
-/// located by matching the allocation's own `VmRunDir` path against each
-/// process's `argv` (never the `TASK_COMM_LEN`-truncated `/proc/<pid>/comm`,
-/// which caps at 15 chars and can never equal the 16-char `cloud-hypervisor`).
-///
-/// Allocation-scoped, not host-global: sibling Tier-3 scenarios spawn their
-/// own `cloud-hypervisor` processes, and (per the `host-kernel-shared`
-/// nextest group this file joins) never concurrently, but the scoped match
-/// is the same discipline `vm_boot_failure_vocabulary.rs` proved out and
-/// keeps the SIGKILL aimed at exactly this test's hypervisor.
 fn cloud_hypervisor_pid_for_alloc(alloc: &AllocationId) -> u32 {
     let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), alloc);
     let needle = run_dir.path().to_string_lossy().into_owned();
@@ -644,53 +543,33 @@ fn cloud_hypervisor_pid_for_alloc(alloc: &AllocationId) -> u32 {
     panic!("no live cloud-hypervisor process found whose argv references {needle}")
 }
 
-fn alloc_id_of(out: &WorkloadDescribeOutput) -> AllocationId {
-    let row = out.snapshot.rows.first().expect("one allocation row for the deployed workload");
+fn alloc_id_of(out: &AllocStatusResponse) -> AllocationId {
+    let row = out.rows.first().expect("one allocation row for the deployed workload");
     AllocationId::new(&row.alloc_id).expect("server allocation id is valid")
 }
 
 // ---------------------------------------------------------------------------
-// S-VM-48 helpers — the reclaim-then-fresh-start cycle needs two boots against
-// the SAME data_dir (unlike `spawn_vm_server`, which makes its own tempdir
-// per call), plus the marker guest, the restart poller, and the operator-
-// artifact fingerprint. These mirror `vm_reclamation_tier3.rs`'s shapes;
-// sibling test modules cannot see each other's private items.
+// S-VM-48 helpers — the marker guest, the restart poller and the
+// operator-artifact fingerprint of the reclaim-then-fresh-start cycle.
 // ---------------------------------------------------------------------------
 
-/// A real in-process `overdrive serve` bound to CALLER-CHOSEN `data_dir` /
-/// `config_dir`, so two boots can run against the SAME `data_dir` — the
-/// reclaim-then-fresh-start cycle (S-VM-28) needs boot #2 to read boot #1's
-/// durable state. Same composition as [`spawn_vm_server`] (`SimDataplane` +
-/// `SimKek`), only the directories differ.
-async fn spawn_vm_server_at(data_dir: &Path, config_dir: &Path) -> ServeHandle {
-    std::fs::create_dir_all(data_dir).expect("create data dir");
-    std::fs::create_dir_all(config_dir).expect("create operator config dir");
-    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
-    let args =
-        super::serve_fixture::serve_args(bind, data_dir.to_path_buf(), config_dir.to_path_buf());
-    super::serve_fixture::serve(args, super::serve_fixture::DataplaneChoice::Sim)
-        .await
-        .expect("serve must start")
-}
-
 async fn poll_exact_allocation_state(
-    cfg: &Path,
+    api: &PublicApi,
     workload: &str,
     alloc: &AllocationId,
     wanted: AllocStateWire,
     max_wait: Duration,
-) -> WorkloadDescribeOutput {
+) -> AllocStatusResponse {
     let deadline = tokio::time::Instant::now() + max_wait;
     loop {
-        let out = describe_once(cfg, workload).await;
-        if out.snapshot.rows.iter().any(|row| row.alloc_id == alloc.as_str() && row.state == wanted)
-        {
+        let out = describe_once(api, workload).await;
+        if out.rows.iter().any(|row| row.alloc_id == alloc.as_str() && row.state == wanted) {
             return out;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
             "allocation {alloc} did not reach {wanted:?}; rows={:?}",
-            out.snapshot.rows,
+            out.rows,
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -699,15 +578,15 @@ async fn poll_exact_allocation_state(
 /// Polls until Platform Reclamation retains the predecessor and a distinct VM
 /// allocation reaches Running with fresh-row history fields.
 async fn poll_until_fresh_vm_running(
-    cfg: &Path,
+    api: &PublicApi,
     workload_id: &str,
     predecessor_id: &str,
     max_wait: Duration,
-) -> WorkloadDescribeOutput {
+) -> AllocStatusResponse {
     let deadline = tokio::time::Instant::now() + max_wait;
     loop {
-        let out = describe_once(cfg, workload_id).await;
-        let predecessor_retained = out.snapshot.rows.iter().any(|row| {
+        let out = describe_once(api, workload_id).await;
+        let predecessor_retained = out.rows.iter().any(|row| {
             row.alloc_id == predecessor_id
                 && row.state == AllocStateWire::Terminated
                 && matches!(
@@ -715,7 +594,7 @@ async fn poll_until_fresh_vm_running(
                     Some(TransitionReason::Stopped { by: StoppedBy::PlatformReclaimed })
                 )
         });
-        let fresh_running = out.snapshot.rows.iter().any(|row| {
+        let fresh_running = out.rows.iter().any(|row| {
             row.alloc_id != predecessor_id
                 && row.state == AllocStateWire::Running
                 && row.restart_count == 0
@@ -728,7 +607,7 @@ async fn poll_until_fresh_vm_running(
             tokio::time::Instant::now() < deadline,
             "workload {workload_id} did not retain predecessor {predecessor_id} and publish a \
              fresh Running VM within {max_wait:?}; rows={:?}",
-            out.snapshot.rows,
+            out.rows,
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -835,38 +714,29 @@ fn build_marker_or_spin_binary(tmp: &Path) -> PathBuf {
 /// And the allocation is NOT Terminated with a completed condition
 /// ```
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn guest_exit_without_agent_report_is_unreported_crash_never_completed() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("vm-unreported-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
     let poweroff = build_poweroff_init_binary(tmp.path());
     let rootfs = stage_rootfs_replacing_init(tmp.path(), &fixture, &poweroff);
 
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-unreported.toml",
-        // The command never runs: the replaced init powers off before exec.
-        &vm_job_toml("vm-unreported", "/sbin/never", &fixture.kernel_path, &rootfs),
-    );
-
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the VM workload whose guest exits the VMM without reporting");
+    let world = GuestWorld::boot().await;
+    let api = world.public_api();
+    // The command never runs: the replaced init powers off before exec.
+    let submit =
+        deploy_vm_job(api, "vm-unreported", "/sbin/never", &fixture.kernel_path, &rootfs).await;
 
     // Comfortably exceeds VM_BOOT_DEADLINE (30s): a clean power-off resolves
     // start's boot race on its VMM-exit arm within seconds, so a 90s ceiling
     // proves the VMM EXITED (this arm) rather than the deadline elapsing.
     let (out, observed) =
-        poll_until_failed_recording_states(&cfg, &submit.workload_id, Duration::from_secs(90))
-            .await;
-    let row = out.snapshot.rows.first().expect("one failed allocation row");
+        poll_until_failed_recording_states(api, &submit.workload_id, Duration::from_secs(90)).await;
+    let row = out.rows.first().expect("one failed allocation row");
 
     // Never Running: the guest never beaconed READY.
     assert!(
@@ -911,7 +781,7 @@ async fn guest_exit_without_agent_report_is_unreported_crash_never_completed() {
         row.last_terminated,
     );
 
-    handle.shutdown().await.expect("clean shutdown");
+    world.tear_down().await.expect("clean shutdown");
 }
 
 // ---------------------------------------------------------------------------
@@ -946,30 +816,22 @@ async fn guest_exit_without_agent_report_is_unreported_crash_never_completed() {
 /// `WorkloadCrashedImmediately`, `restart_count == 0` — through the SAME
 /// classifier and reconciler, with no VM-specific exit path.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn host_killed_hypervisor_is_a_crash_treated_like_a_crashed_process() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("vm-hostkill-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
     let spin = build_spin_binary(tmp.path());
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &spin, "spin");
 
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-hostkill.toml",
-        &vm_job_toml("vm-hostkill", "/sbin/spin", &fixture.kernel_path, &rootfs),
-    );
-
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the long-lived VM workload");
-    let running = poll_until_running(&cfg, &submit.workload_id, Duration::from_secs(90)).await;
+    let world = GuestWorld::boot().await;
+    let api = world.public_api();
+    let submit =
+        deploy_vm_job(api, "vm-hostkill", "/sbin/spin", &fixture.kernel_path, &rootfs).await;
+    let running = poll_until_running(api, &submit.workload_id, Duration::from_secs(90)).await;
     let alloc = alloc_id_of(&running);
 
     // The host kills the hypervisor with SIGKILL — the signal a cgroup OOM
@@ -986,9 +848,8 @@ async fn host_killed_hypervisor_is_a_crash_treated_like_a_crashed_process() {
     // classifies it as a crash through the SAME exit_observer as a process
     // crash — Failed, not a clean exit and not an intentional stop.
     let (out, observed) =
-        poll_until_failed_recording_states(&cfg, &submit.workload_id, Duration::from_secs(90))
-            .await;
-    let row = out.snapshot.rows.first().expect("one failed allocation row");
+        poll_until_failed_recording_states(api, &submit.workload_id, Duration::from_secs(90)).await;
+    let row = out.rows.first().expect("one failed allocation row");
 
     assert_eq!(
         row.state,
@@ -1033,9 +894,9 @@ async fn host_killed_hypervisor_is_a_crash_treated_like_a_crashed_process() {
         row.restart_count,
     );
     assert!(
-        out.snapshot.restart_budget.as_ref().is_none_or(|b| b.used == 0),
+        out.restart_budget.as_ref().is_none_or(|b| b.used == 0),
         "a crashed VM Job consumes no restart budget: {:?}",
-        out.snapshot.restart_budget,
+        out.restart_budget,
     );
 
     // No live hypervisor remains: the SIGKILL'd process is dead and the Job
@@ -1044,7 +905,7 @@ async fn host_killed_hypervisor_is_a_crash_treated_like_a_crashed_process() {
     // boot pass (the same GC the sibling Tier-3 files rely on), not by this
     // test — mirroring production, where the crashed VMM's own watcher
     // performs no teardown.
-    handle.shutdown().await.expect("clean shutdown");
+    world.tear_down().await.expect("clean shutdown");
 }
 
 // ---------------------------------------------------------------------------
@@ -1072,31 +933,22 @@ async fn host_killed_hypervisor_is_a_crash_treated_like_a_crashed_process() {
 /// S-VM-42 (un-reported death is Failed) and S-VM-02 (a non-zero report is
 /// Failed) assert.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn agent_reported_exit_zero_reaches_the_completed_terminal() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("vm-exit0-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
     let exit0 = build_exit_code_binary(tmp.path(), 0);
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &exit0, "exit0");
 
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-exit0.toml",
-        &vm_job_toml("vm-exit0", "/sbin/exit0", &fixture.kernel_path, &rootfs),
-    );
-
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the VM workload whose guest exits 0 and reports it");
-    let out = poll_until_terminated(&cfg, &submit.workload_id, Duration::from_secs(60)).await;
-    let row = out.snapshot.rows.first().expect("one terminated allocation row");
+    let world = GuestWorld::boot().await;
+    let api = world.public_api();
+    let submit = deploy_vm_job(api, "vm-exit0", "/sbin/exit0", &fixture.kernel_path, &rootfs).await;
+    let out = poll_until_terminated(api, &submit.workload_id, Duration::from_secs(60)).await;
+    let row = out.rows.first().expect("one terminated allocation row");
 
     assert_eq!(
         row.state,
@@ -1116,7 +968,7 @@ async fn agent_reported_exit_zero_reaches_the_completed_terminal() {
         "only the guest's own EXIT 0 produces the completed terminal (Stopped by Process)",
     );
 
-    handle.shutdown().await.expect("clean shutdown");
+    world.tear_down().await.expect("clean shutdown");
 }
 
 // ---------------------------------------------------------------------------
@@ -1133,40 +985,29 @@ async fn agent_reported_exit_zero_reaches_the_completed_terminal() {
 /// And no restart budget is consumed
 /// ```
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn operator_stop_is_terminated_and_consumes_no_restart_budget() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("vm-opstop-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
     let spin = build_spin_binary(tmp.path());
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &spin, "spin");
 
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-opstop.toml",
-        &vm_job_toml("vm-opstop", "/sbin/spin", &fixture.kernel_path, &rootfs),
-    );
-
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the long-lived VM workload");
-    poll_until_running(&cfg, &submit.workload_id, Duration::from_secs(90)).await;
+    let world = GuestWorld::boot().await;
+    let api = world.public_api();
+    let submit = deploy_vm_job(api, "vm-opstop", "/sbin/spin", &fixture.kernel_path, &rootfs).await;
+    poll_until_running(api, &submit.workload_id, Duration::from_secs(90)).await;
 
     // The operator stop verb (`overdrive job stop`, per crates/overdrive-cli
     // CLAUDE.md the same `commands::deploy::stop` handler every workload
     // uses).
-    stop(StopArgs { id: submit.workload_id.clone(), config_path: cfg.clone() })
-        .await
-        .expect("stop the running VM workload with the operator stop verb");
+    api.stop_workload(&submit.workload_id).await;
 
-    let out = poll_until_terminated(&cfg, &submit.workload_id, Duration::from_secs(30)).await;
-    let row = out.snapshot.rows.first().expect("one terminated allocation row");
+    let out = poll_until_terminated(api, &submit.workload_id, Duration::from_secs(30)).await;
+    let row = out.rows.first().expect("one terminated allocation row");
 
     assert_eq!(
         row.state,
@@ -1199,12 +1040,12 @@ async fn operator_stop_is_terminated_and_consumes_no_restart_budget() {
         row.restart_count,
     );
     assert!(
-        out.snapshot.restart_budget.as_ref().is_none_or(|b| b.used == 0),
+        out.restart_budget.as_ref().is_none_or(|b| b.used == 0),
         "an operator stop must leave the restart budget unused: {:?}",
-        out.snapshot.restart_budget,
+        out.restart_budget,
     );
 
-    handle.shutdown().await.expect("clean shutdown");
+    world.tear_down().await.expect("clean shutdown");
 }
 
 // ---------------------------------------------------------------------------
@@ -1245,41 +1086,30 @@ async fn operator_stop_is_terminated_and_consumes_no_restart_budget() {
 /// And the allocation reaches Terminated as operator-stopped
 /// ```
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stopping_a_vm_reaches_the_operator_stop_terminal_like_a_process() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("vm-stop46-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
     let spin = build_spin_binary(tmp.path());
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &spin, "spin");
 
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-stop46.toml",
-        &vm_job_toml("vm-stop46", "/sbin/spin", &fixture.kernel_path, &rootfs),
-    );
-
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the long-lived VM workload");
-    poll_until_running(&cfg, &submit.workload_id, Duration::from_secs(90)).await;
+    let world = GuestWorld::boot().await;
+    let api = world.public_api();
+    let submit = deploy_vm_job(api, "vm-stop46", "/sbin/spin", &fixture.kernel_path, &rootfs).await;
+    poll_until_running(api, &submit.workload_id, Duration::from_secs(90)).await;
 
     // The operator stop verb drives VmDriver::stop's §D4 sequence: the
     // SHUTDOWN write on the beacon, then VM_SHUTDOWN_REQUEST_DEADLINE, then
     // Vmm::terminate. Same `commands::deploy::stop` handler every workload
     // uses (crates/overdrive-cli CLAUDE.md).
-    stop(StopArgs { id: submit.workload_id.clone(), config_path: cfg.clone() })
-        .await
-        .expect("stop the running VM workload with the operator stop verb");
+    api.stop_workload(&submit.workload_id).await;
 
-    let out = poll_until_terminated(&cfg, &submit.workload_id, Duration::from_secs(30)).await;
-    let row = out.snapshot.rows.first().expect("one terminated allocation row");
+    let out = poll_until_terminated(api, &submit.workload_id, Duration::from_secs(30)).await;
+    let row = out.rows.first().expect("one terminated allocation row");
 
     assert_eq!(
         row.state,
@@ -1314,12 +1144,12 @@ async fn stopping_a_vm_reaches_the_operator_stop_terminal_like_a_process() {
         row.restart_count,
     );
     assert!(
-        out.snapshot.restart_budget.as_ref().is_none_or(|b| b.used == 0),
+        out.restart_budget.as_ref().is_none_or(|b| b.used == 0),
         "an operator-stopped VM leaves the restart budget unused: {:?}",
-        out.snapshot.restart_budget,
+        out.restart_budget,
     );
 
-    handle.shutdown().await.expect("clean shutdown");
+    world.tear_down().await.expect("clean shutdown");
 }
 
 // ---------------------------------------------------------------------------
@@ -1355,30 +1185,21 @@ async fn stopping_a_vm_reaches_the_operator_stop_terminal_like_a_process() {
 /// And it is NOT classified as a crash
 /// ```
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unresponsive_guest_is_stopped_within_bounded_grace_never_a_crash() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("vm-stop47-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
     let spin = build_spin_binary(tmp.path());
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &spin, "spin");
 
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-stop47.toml",
-        &vm_job_toml("vm-stop47", "/sbin/spin", &fixture.kernel_path, &rootfs),
-    );
-
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the long-lived VM workload whose guest ignores shutdown");
-    poll_until_running(&cfg, &submit.workload_id, Duration::from_secs(90)).await;
+    let world = GuestWorld::boot().await;
+    let api = world.public_api();
+    let submit = deploy_vm_job(api, "vm-stop47", "/sbin/spin", &fixture.kernel_path, &rootfs).await;
+    poll_until_running(api, &submit.workload_id, Duration::from_secs(90)).await;
 
     // VM_SHUTDOWN_REQUEST_DEADLINE (2s) + VM_STOP_GRACE (10s) = 12s is the
     // driver-side escalation bound (both private consts in vm_driver.rs).
@@ -1391,12 +1212,10 @@ async fn unresponsive_guest_is_stopped_within_bounded_grace_never_a_crash() {
     let bounded_grace_ceiling = Duration::from_secs(30);
 
     let started = tokio::time::Instant::now();
-    stop(StopArgs { id: submit.workload_id.clone(), config_path: cfg.clone() })
-        .await
-        .expect("stop the VM workload whose guest ignores the shutdown request");
-    let out = poll_until_terminated(&cfg, &submit.workload_id, Duration::from_secs(60)).await;
+    api.stop_workload(&submit.workload_id).await;
+    let out = poll_until_terminated(api, &submit.workload_id, Duration::from_secs(60)).await;
     let elapsed = started.elapsed();
-    let row = out.snapshot.rows.first().expect("one terminated allocation row");
+    let row = out.rows.first().expect("one terminated allocation row");
 
     assert_eq!(
         row.state,
@@ -1439,12 +1258,12 @@ async fn unresponsive_guest_is_stopped_within_bounded_grace_never_a_crash() {
         row.restart_count,
     );
     assert!(
-        out.snapshot.restart_budget.as_ref().is_none_or(|b| b.used == 0),
+        out.restart_budget.as_ref().is_none_or(|b| b.used == 0),
         "an operator-stopped VM leaves the restart budget unused: {:?}",
-        out.snapshot.restart_budget,
+        out.restart_budget,
     );
 
-    handle.shutdown().await.expect("clean shutdown");
+    world.tear_down().await.expect("clean shutdown");
 }
 
 // ---------------------------------------------------------------------------
@@ -1493,18 +1312,17 @@ async fn unresponsive_guest_is_stopped_within_bounded_grace_never_a_crash() {
 /// ```
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[expect(
     clippy::doc_markdown,
     reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
 )]
 async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
+        VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture");
     let tmp = tempfile::Builder::new()
         .prefix("vm-clean-rootfs-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
     let marker = build_marker_or_spin_binary(tmp.path());
     // The operator's rootfs artifact = a per-test COPY of the fixture rootfs
@@ -1515,28 +1333,21 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     // The operator's artifact, fingerprinted BEFORE any launch.
     let fingerprint_before = rootfs_fingerprint(&rootfs);
 
-    // data_dir on the reflink staging root — the per-launch clone is FICLONE'd
-    // into `clone_staging_dir(data_dir)` and FICLONE is intra-filesystem
-    // (ADR-0082 2026-08-18 fourth amendment); tmpfs would fail `EXDEV`.
-    let server_tmp = server_tmp_on_staging_root();
-    let data_dir = server_tmp.path().join("data");
-    let config_dir = server_tmp.path().join("conf");
-    let cfg = config_path(server_tmp.path());
-
     // Boot #1 -- deploy the marker guest; it modifies its rootfs clone and
     // reaches Running. Reaching Running PROVES the modification landed (a
     // failed/dropped write exits 66/77/78 -> the alloc never reaches Running).
-    let handle = spawn_vm_server_at(&data_dir, &config_dir).await;
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-clean-rootfs.toml",
-        &vm_job_toml("vm-clean-rootfs", "/sbin/marker", &fixture.kernel_path, &rootfs),
-    );
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the VM workload whose guest modifies its rootfs then spins");
-    let baseline = poll_until_running(&cfg, &submit.workload_id, Duration::from_secs(90)).await;
-    let baseline_row = baseline.snapshot.rows.first().expect("one running row");
+    let mut world = GuestWorld::boot().await;
+    let submit = deploy_vm_job(
+        world.public_api(),
+        "vm-clean-rootfs",
+        "/sbin/marker",
+        &fixture.kernel_path,
+        &rootfs,
+    )
+    .await;
+    let baseline =
+        poll_until_running(world.public_api(), &submit.workload_id, Duration::from_secs(90)).await;
+    let baseline_row = baseline.rows.first().expect("one running row");
     let predecessor_id = baseline_row.alloc_id.clone();
     assert_eq!(baseline_row.restart_count, 0, "sanity: a first start is not a restart");
 
@@ -1545,25 +1356,24 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     // and the row stays non-terminal, so boot #2's boot-epoch VmReclamation
     // reclaims it and the SAME live serve session's WorkloadLifecycle
     // re-drives it under a fresh identity (S-VM-28's transitioned sequence).
-    handle.shutdown().await.expect("shutdown boot #1 without stopping the workload");
+    world.shutdown().await.expect("shutdown boot #1 without stopping the workload");
 
     // Boot #2 -- SAME data_dir. The boot-epoch reclaim discards the mutated
     // clone; the intent-still-stands re-drive starts a fresh allocation,
     // re-invoking create() -> a FRESH FICLONE of the read-only master.
-    let handle2 = spawn_vm_server_at(&data_dir, &config_dir).await;
+    world.reboot().await;
 
     // The replacement guest booted from a fresh clone: it found NO marker and
     // spun again -> Running under a fresh identity. Had it booted the mutated
     // clone, it would exit 66 (crash) and this poll would time out.
     let restarted = poll_until_fresh_vm_running(
-        &cfg,
+        world.public_api(),
         &submit.workload_id,
         &predecessor_id,
         Duration::from_secs(120),
     )
     .await;
     let predecessor_row = restarted
-        .snapshot
         .rows
         .iter()
         .find(|row| row.alloc_id == predecessor_id)
@@ -1573,7 +1383,6 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
         Some(TransitionReason::Stopped { by: StoppedBy::PlatformReclaimed })
     ));
     let restarted_row = restarted
-        .snapshot
         .rows
         .iter()
         .find(|row| row.alloc_id != predecessor_id && row.state == AllocStateWire::Running)
@@ -1611,11 +1420,9 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     // before shutdown: kill_on_drop(false) means nothing kills a still-Running
     // VM merely because this process exits (same leak class the sibling
     // long-lived-spin scenarios guard against).
-    stop(StopArgs { id: submit.workload_id.clone(), config_path: cfg.clone() })
-        .await
-        .expect("stop the restarted marker workload before shutdown to avoid leaking the VMM");
+    world.public_api().stop_workload(&submit.workload_id).await;
     poll_exact_allocation_state(
-        &cfg,
+        world.public_api(),
         &submit.workload_id,
         &replacement_id,
         AllocStateWire::Terminated,
@@ -1623,663 +1430,7 @@ async fn restarted_vm_boots_from_a_clean_unmodified_rootfs_copy() {
     )
     .await;
 
-    handle2.shutdown().await.expect("clean shutdown");
-}
-
-// ---------------------------------------------------------------------------
-// AC-13 (US-VM-7) — the hypervisor process is confined, or it does not run.
-// S-VM-49 / S-VM-50 / S-VM-53. These prove ADR-0082's confinement application
-// (the `prlimit … -- setpriv … --` launch wrapper + `--landlock` ruleset)
-// end-to-end through the production `overdrive serve` + `overdrive deploy`
-// path against a REAL Cloud Hypervisor VMM. No production file is modified by
-// the tests themselves; they read the confined process's own `/proc` surface.
-// ---------------------------------------------------------------------------
-
-/// Every value that immediately FOLLOWS a `--landlock-rules` token in `args`
-/// — the EXPLICIT Landlock grants the platform passed (CH's auto-derived
-/// kernel/disk/serial/api grants are internal and never appear here).
-fn explicit_landlock_rules(args: &[String]) -> Vec<String> {
-    args.windows(2).filter(|w| w[0] == "--landlock-rules").map(|w| w[1].clone()).collect()
-}
-
-/// Deploy a long-lived spin VM and return `(handle, server_tmp, cfg, workload,
-/// alloc, vmm_pid)` once it is Running — the shared setup S-VM-49/50/53 need to
-/// observe the confined hypervisor's live `/proc` surface. `rootfs_prefix`
-/// controls the per-test tempdir prefix so S-VM-50 can stage its rootfs at a
-/// distinctly-named (operator-declared) path.
-async fn deploy_running_spin_vm(
-    fixture: &VmFixture,
-    rootfs_prefix: &str,
-    workload_id: &str,
-) -> (ServeHandle, TempDir, PathBuf, AllocationId, u32, PathBuf, TempDir) {
-    let tmp = tempfile::Builder::new()
-        .prefix(rootfs_prefix)
-        .tempdir_in(shared_staging_root())
-        .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
-    let spin = build_spin_binary(tmp.path());
-    let rootfs = stage_rootfs_with_extra_binary(tmp.path(), fixture, &spin, "spin");
-
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        &format!("{workload_id}.toml"),
-        &vm_job_toml(workload_id, "/sbin/spin", &fixture.kernel_path, &rootfs),
-    );
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the long-lived VM workload");
-    let running = poll_until_running(&cfg, &submit.workload_id, Duration::from_secs(90)).await;
-    let alloc = alloc_id_of(&running);
-    let vmm_pid = cloud_hypervisor_pid_for_alloc(&alloc);
-    // M3: the rootfs-staging tempdir guard (`tmp`) is RETURNED, not
-    // `.keep()`-leaked — the caller holds it for the test's lifetime and it is
-    // RAII-cleaned on drop, so staged rootfs copies never accumulate on the
-    // shared metal box across runs.
-    (handle, server_tmp, cfg, alloc, vmm_pid, rootfs, tmp)
-}
-
-/// Reap the still-Running spin VM through the production stop path, then shut
-/// the server down — `kill_on_drop(false)` means nothing kills a Running VM
-/// merely because this process exits (the same leak class the sibling
-/// long-lived-spin scenarios guard against).
-async fn stop_and_shutdown(handle: ServeHandle, cfg: &Path, workload_id: &str) {
-    stop(StopArgs { id: workload_id.to_owned(), config_path: cfg.to_owned() })
-        .await
-        .expect("stop the running VM workload before shutdown to avoid leaking the VMM");
-    poll_until_terminated(cfg, workload_id, Duration::from_secs(30)).await;
-    handle.shutdown().await.expect("clean shutdown");
-}
-
-/// S-VM-49 / `@kpi:K7` — an untrusted VM workload runs with a bounded,
-/// non-root, Landlock-confined hypervisor. The confined process reports a
-/// non-zero real AND effective uid/gid, resource limits strictly below the
-/// NAMED `overdrive serve` process (by explicit numeric pid, never
-/// `/proc/self`), and exactly the run-directory read-write grant.
-///
-/// ```gherkin
-/// Given Ana has deployed a VM workload on a host that supports the required
-///   confinement
-/// When the allocation reaches Running
-/// Then /proc/<vmm-pid>/status reports a non-zero real AND effective Uid and Gid
-/// And /proc/<vmm-pid>/limits reports Max file size and Max open files strictly
-///   below the SAME fields on the overdrive serve process
-/// And the hypervisor was launched under a Landlock ruleset granting read-write
-///   access to that allocation's run directory, with no other explicit grant
-/// ```
-/// CONTRACT_SHAPE: bounded-change.
-#[allow(
-    clippy::doc_markdown,
-    reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
-)]
-#[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
-async fn hypervisor_runs_bounded_nonroot_and_landlock_confined() {
-    let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
-    let (handle, _server_tmp, cfg, alloc, vmm_pid, _rootfs, _rootfs_tmp) =
-        deploy_running_spin_vm(&fixture, "vm-confined-", "vm-confined").await;
-
-    // --- non-zero real AND effective uid/gid (never root) ---
-    let (real_uid, eff_uid, real_gid, eff_gid) = proc_status_ids(vmm_pid);
-    assert!(
-        real_uid != 0 && eff_uid != 0 && real_gid != 0 && eff_gid != 0,
-        "the confined hypervisor must run non-root real AND effective uid/gid; got \
-         ruid={real_uid} euid={eff_uid} rgid={real_gid} egid={eff_gid}",
-    );
-
-    // --- limits strictly below the NAMED serve process (never /proc/self) ---
-    // This in-process `overdrive serve` runs inside the test process, so the
-    // serve process IS `std::process::id()`; its limits are read by explicit
-    // numeric pid, never the `/proc/self` symlink (US-VM-7 AC note).
-    let serve_pid = std::process::id();
-    let (_, vmm_fsize_hard) = proc_limit(vmm_pid, "Max file size");
-    let (_, serve_fsize_hard) = proc_limit(serve_pid, "Max file size");
-    assert!(
-        vmm_fsize_hard < serve_fsize_hard,
-        "confined Max file size must be strictly below serve's; vmm={vmm_fsize_hard} \
-         serve={serve_fsize_hard}",
-    );
-    let (_, vmm_nofile_hard) = proc_limit(vmm_pid, "Max open files");
-    let (_, serve_nofile_hard) = proc_limit(serve_pid, "Max open files");
-    assert!(
-        vmm_nofile_hard < serve_nofile_hard,
-        "confined Max open files must be strictly below serve's; vmm={vmm_nofile_hard} \
-         serve={serve_nofile_hard}",
-    );
-
-    // --- Landlock: exactly the run-directory write grant ---
-    let args = proc_cmdline_args(vmm_pid);
-    assert!(
-        args.iter().any(|a| a == "--landlock"),
-        "the hypervisor must be launched with --landlock; argv={args:?}",
-    );
-    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), &alloc);
-    let expected_run_dir_rule = format!("path={},access=rw", run_dir.path().display());
-    assert_eq!(
-        explicit_landlock_rules(&args),
-        vec![expected_run_dir_rule],
-        "the explicit Landlock rules must be exactly the allocation run directory read-write; \
-         no sysfs path, glob, alternate path, or extra rule is allowed; argv={args:?}",
-    );
-
-    stop_and_shutdown(handle, &cfg, "vm-confined").await;
-}
-
-/// S-VM-50 — the confinement ruleset follows the operator's declared artifact
-/// paths, never a hardcoded directory. A rootfs declared OUTSIDE the default
-/// artifact location still boots under confinement: were the disk Landlock
-/// grant hardcoded to a default dir, the confined hypervisor could not reach
-/// THIS path and the boot would fail. CH auto-derives the `--disk` grant from
-/// the actual disk path, so a spec-declared path just works — the falsifiable
-/// half of "derived, not hardcoded".
-///
-/// ```gherkin
-/// Given Ana's rootfs lives outside the default artifact directory
-/// When the allocation starts
-/// Then the VM boots successfully
-/// And the hypervisor can reach the declared kernel and rootfs and nothing else
-/// ```
-#[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
-async fn confinement_ruleset_follows_declared_rootfs_path_not_a_hardcoded_dir() {
-    let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
-    // Staged under a distinctly-named ("outside the default artifact dir")
-    // subtree on the same reflink-capable filesystem (FICLONE is
-    // intra-filesystem). Reaching Running IS the assertion: the confined boot
-    // succeeded despite the non-default path.
-    let (handle, server_tmp, cfg, _alloc, vmm_pid, rootfs, _rootfs_tmp) =
-        deploy_running_spin_vm(&fixture, "vm-outside-artifact-dir-", "vm-outside").await;
-
-    // The boot is genuinely confined (not an unconfined root fall-through that
-    // would boot any path): --landlock is present, and the --disk clone lives in
-    // the PLATFORM-OWNED staging dir (derived from the node's data_dir), NEVER
-    // beside the operator's declared rootfs. That the VM booted (reached
-    // Running) from a rootfs declared OUTSIDE the default artifact dir proves
-    // the rootfs SOURCE is derived from the spec, not hardcoded; that the clone
-    // sits in the platform staging dir is the ADR-0082 fourth-amendment
-    // relocation (the confined identity never traverses the operator's dir).
-    let args = proc_cmdline_args(vmm_pid);
-    assert!(
-        args.iter().any(|a| a == "--landlock"),
-        "the boot must be confined (--landlock present), not an unconfined root boot; argv={args:?}",
-    );
-    let declared_dir = rootfs.parent().expect("declared rootfs has a parent directory");
-    let staging_dir =
-        overdrive_core::vm::config::clone_staging_dir(&server_tmp.path().join("data"));
-    let disk_arg = args
-        .windows(2)
-        .find(|w| w[0] == "--disk")
-        .map(|w| w[1].clone())
-        .expect("a --disk argument in the hypervisor argv");
-    assert!(
-        disk_arg.contains(&staging_dir.display().to_string()),
-        "the --disk clone must live in the platform-owned staging dir {staging_dir:?} (derived from \
-         the node data_dir), proving the ruleset follows the actual disk path; disk={disk_arg}",
-    );
-    assert!(
-        !disk_arg.contains(&declared_dir.display().to_string()),
-        "the --disk clone must NOT sit beside the operator's declared rootfs {declared_dir:?} -- the \
-         B1 fix stages it in a platform dir so the confined identity never traverses the operator's \
-         directory; disk={disk_arg}",
-    );
-
-    // The confined hypervisor is not root — the same bound S-VM-49 pins, here
-    // proving the non-default path did not silently disable confinement.
-    let (real_uid, eff_uid, ..) = proc_status_ids(vmm_pid);
-    assert!(
-        real_uid != 0 && eff_uid != 0,
-        "a non-default rootfs path must not disable confinement; ruid={real_uid} euid={eff_uid}",
-    );
-
-    stop_and_shutdown(handle, &cfg, "vm-outside").await;
-}
-
-/// S-VM-53 / `@correction:C-4` — a VM's explicit Landlock rules are exactly
-/// the run directory read-write grant. The run directory holds nothing but
-/// this VM's own sockets, logs, and its own kernel copy (ADR-0082
-/// 2026-08-18 fourth amendment (c-fix.1) copies the operator kernel into the
-/// run dir). The directory-exclusivity property (SD-2) keeps the writable
-/// grant bounded.
-///
-/// ```gherkin
-/// Given Ana has deployed a VM workload
-/// When the hypervisor is launched
-/// Then the run directory holds nothing but this VM's own sockets and logs
-/// And the Landlock ruleset grants read-write on that run directory, with no
-///   other rule
-/// ```
-/// CONTRACT_SHAPE: bounded-change.
-#[allow(
-    clippy::doc_markdown,
-    reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
-)]
-#[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
-async fn vm_landlock_rules_are_exactly_the_exclusive_run_dir_write() {
-    let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
-    let (handle, _server_tmp, cfg, alloc, vmm_pid, _rootfs, _rootfs_tmp) =
-        deploy_running_spin_vm(&fixture, "vm-vsock-grant-", "vm-vsock-grant").await;
-
-    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), &alloc);
-
-    // The run directory holds NOTHING but this VM's own sockets and logs.
-    let entries: Vec<String> = std::fs::read_dir(run_dir.path())
-        .expect("read the allocation's run directory")
-        .filter_map(std::result::Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert!(
-        !entries.is_empty(),
-        "the run directory must hold this VM's own sockets/logs, it is empty: {}",
-        run_dir.path().display(),
-    );
-    for name in &entries {
-        // This VM's own files: the API socket (`api`) and the API-socket lock
-        // CH writes beside it (`api.lock`), the serial capture
-        // (`console.log`), and THIS allocation's own `kernel` copy — ADR-0082
-        // 2026-08-18 fourth amendment (c-fix.1) refines SD-2's "holds nothing
-        // else" to "sockets, console log, and this allocation's own kernel
-        // copy". All belong to THIS allocation — nothing foreign shares the
-        // directory (SD-2).
-        let is_own = matches!(name.as_str(), "api" | "api.lock" | "console.log" | "kernel");
-        assert!(
-            is_own,
-            "the run directory must hold ONLY this VM's own sockets and logs; found a foreign \
-             entry {name:?} among {entries:?}",
-        );
-    }
-
-    // The complete explicit rule set is the read-write DIRECTORY grant on the
-    // run directory (C-4). Exact equality rejects sysfs paths, globs,
-    // alternate paths/aliases, and any extra rule.
-    let args = proc_cmdline_args(vmm_pid);
-    let expected_run_dir_rule = format!("path={},access=rw", run_dir.path().display());
-    let rules = explicit_landlock_rules(&args);
-    assert_eq!(
-        rules,
-        vec![expected_run_dir_rule],
-        "the rules must contain only the allocation run directory read-write; this forbids \
-         sysfs paths, globs, alternate paths, and a second rule; argv={args:?}",
-    );
-
-    stop_and_shutdown(handle, &cfg, "vm-vsock-grant").await;
-}
-
-// ---------------------------------------------------------------------------
-// B1 regression guard (ADR-0082 2026-08-18 fourth amendment) — a confined
-// deploy MUST NOT mutate the operator's OWN kernel/rootfs artifacts, in bytes
-// OR in permission mode. Closes the gap S-VM-48 left open: S-VM-48 fingerprints
-// the rootfs BYTES only, so the prior 04-04 impl's `o+r` on the operator kernel
-// and `o+x` on its directories (a world-widening DAC regression that leaked
-// across allocations and survived teardown) shipped green. This guard is RED
-// against that regression and GREEN once the kernel is COPIED into the run dir
-// and the rootfs clone is staged in a platform-owned directory.
-// ---------------------------------------------------------------------------
-
-/// `(mode_bits, len, content_hash)` of a file — the permission mode PLUS the
-/// [`rootfs_fingerprint`] byte identity, so a guard proves an operator artifact
-/// is unchanged in BOTH its permission bits and its bytes.
-fn artifact_mode_and_bytes(path: &Path) -> (u32, u64, u64) {
-    let mode =
-        std::fs::metadata(path).expect("stat operator artifact").permissions().mode() & 0o7777;
-    let (len, hash) = rootfs_fingerprint(path);
-    (mode, len, hash)
-}
-
-/// The permission mode bits of a path (file or directory).
-fn path_mode(path: &Path) -> u32 {
-    std::fs::metadata(path).expect("stat path for mode").permissions().mode() & 0o7777
-}
-
-/// B1 regression guard (`@security` / ADR-0082 fourth amendment) — a confined
-/// deploy cycle leaves the operator's OWN kernel and rootfs masters, AND their
-/// containing directories, byte-identical AND mode-identical. The prior 04-04
-/// impl reached the uid-dropped hypervisor's artifacts by adding `o+r` to the
-/// operator kernel FILE and `o+x` to the operator kernel/image DIRECTORIES — a
-/// world-widening DAC regression that leaked across allocations and survived
-/// teardown, exposing adjacent rootfs masters and secrets by name. The
-/// amendment forbids ALL operator-artifact mutation: the kernel is COPIED into
-/// the per-alloc run dir and `chown`'d there, and the rootfs clone is FICLONE'd
-/// into a platform-owned staging dir — so the operator's own files are only
-/// ever OPENED READ-ONLY by root. This guard is RED against the regression
-/// (the operator kernel's mode changes `0o600 → 0o604`) and GREEN after the
-/// fix. Per-test operator artifacts (not the shared fixture) at the common
-/// `0o600` posture keep the before/after capture clean and isolated.
-///
-/// ```gherkin
-/// Given Ana's kernel and rootfs are 0o600 operator-owned files
-/// When she deploys a VM workload that reaches Running under confinement
-/// Then her kernel and rootfs files, and their directories, are unchanged in
-///   both bytes and permission mode
-/// ```
-#[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
-async fn confined_deploy_leaves_operator_kernel_and_rootfs_mode_and_bytes_unchanged() {
-    let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
-    let tmp = tempfile::Builder::new()
-        .prefix("vm-operator-artifacts-")
-        .tempdir_in(shared_staging_root())
-        .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
-
-    // Per-test OPERATOR artifacts at the common `0o600` operator posture: a
-    // byte-for-byte kernel copy and a rootfs copy with the spin guest injected.
-    // These are the operator-owned masters the confined hypervisor must reach
-    // WITHOUT the platform touching their mode or bytes.
-    let kernel = tmp.path().join("operator-kernel");
-    std::fs::copy(&fixture.kernel_path, &kernel).expect("stage a per-test operator kernel copy");
-    std::fs::set_permissions(&kernel, std::fs::Permissions::from_mode(0o600))
-        .expect("set the operator kernel to the common 0o600 posture");
-    let spin = build_spin_binary(tmp.path());
-    let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &spin, "spin");
-    std::fs::set_permissions(&rootfs, std::fs::Permissions::from_mode(0o600))
-        .expect("set the operator rootfs to the common 0o600 posture");
-
-    let kernel_before = artifact_mode_and_bytes(&kernel);
-    let rootfs_before = artifact_mode_and_bytes(&rootfs);
-    let kernel_dir_before = path_mode(kernel.parent().expect("kernel has a parent dir"));
-    let rootfs_dir_before = path_mode(rootfs.parent().expect("rootfs has a parent dir"));
-
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-operator-artifacts.toml",
-        &vm_job_toml("vm-operator-artifacts", "/sbin/spin", &kernel, &rootfs),
-    );
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the confined VM workload sourcing per-test operator artifacts");
-    // Reaching Running proves the confined hypervisor DID reach its kernel and
-    // rootfs -- via platform-owned copies/clones, not by widening the operator's.
-    poll_until_running(&cfg, &submit.workload_id, Duration::from_secs(90)).await;
-
-    assert_eq!(
-        artifact_mode_and_bytes(&kernel),
-        kernel_before,
-        "the operator's KERNEL master must be byte- AND mode-unchanged across a confined deploy \
-         (the fourth amendment COPIES it into the run dir; the prior impl widened it o+r)",
-    );
-    assert_eq!(
-        artifact_mode_and_bytes(&rootfs),
-        rootfs_before,
-        "the operator's ROOTFS master must be byte- AND mode-unchanged across a confined deploy \
-         (FICLONE only READS it; the clone is staged in a platform dir, never beside it)",
-    );
-    assert_eq!(
-        path_mode(kernel.parent().expect("kernel dir")),
-        kernel_dir_before,
-        "the operator's KERNEL directory mode must be unchanged (the prior impl widened it o+x)",
-    );
-    assert_eq!(
-        path_mode(rootfs.parent().expect("rootfs dir")),
-        rootfs_dir_before,
-        "the operator's ROOTFS directory mode must be unchanged (the prior impl widened it o+x)",
-    );
-
-    stop_and_shutdown(handle, &cfg, "vm-operator-artifacts").await;
-}
-
-// ---------------------------------------------------------------------------
-// AC-13 (US-VM-7) fail-closed — a host that cannot confine REFUSES the
-// workload rather than starting it degraded, and confinement adds nothing to
-// the operator's deploy surface. S-VM-51 (SimVmm-driven fail-closed) +
-// S-VM-52 (real-boot no-new-operator-surface).
-// ---------------------------------------------------------------------------
-
-/// S-VM-51 / `@mandatory:mutation_target` — a host that cannot supply a
-/// required `ConfinementControl` (here: `--landlock` below the version floor)
-/// makes the allocation `Failed / VmConfinementUnavailable` NAMING that
-/// control, and the hypervisor is NEVER started unconfined.
-///
-/// # Injected at the `Vmm` port, not organic (system constraint 1)
-///
-/// The whole Lima/metal test envelope runs ONE kernel, so no genuinely
-/// Landlock-less host exists in it — a confinement capability is a
-/// fixed-kernel-shape property, not something a fixture can toggle. So the
-/// unavailable-control condition is injected at the `Vmm` port boundary via the
-/// SAME `VmAdapters` ports of the `NodeAdapters` bundle (ADR-0219): a
-/// [`SimVmm`] whose `create` fails CLOSED with
-/// `VmmError::ConfinementUnavailable { control: Landlock, .. }`. `.probe()`
-/// still runs unconditionally against it (a clean sim probe), so a REAL
-/// in-process `overdrive serve` boots, registers the VM driver, and drives the
-/// already-wired fail-closed producer path end to end —
-/// `VmDriver::start` → `classify_vmm_error`'s `ConfinementUnavailable` arm →
-/// `TransitionReason::VmConfinementUnavailable` → allocation `Failed`. No real
-/// KVM boot is needed (the `SimVmm` never launches a hypervisor), so this
-/// scenario runs under Lima; it inherits the file's `kvm-tests` gate only at
-/// file granularity.
-///
-/// # Why the assertion kills the warn-and-continue mutation
-///
-/// The `@mandatory:mutation_target` is that fail-closed must never degrade to
-/// warn-and-continue (start the hypervisor unconfined and proceed). This test
-/// fails on BOTH failure shapes of that mutation:
-///
-/// * **It started at all.** A `SimVmm` create that returned `Ok(VmProcess)`
-///   instead of the typed refusal — the shape a warn-and-continue mutation
-///   produces — would drive the allocation to `Running`. The recorded-states
-///   assertion (`never Running`) reddens on exactly that.
-/// * **It reached the wrong terminal / wrong cause.** The allocation must land
-///   `Failed` with `VmConfinementUnavailable` naming the *specific* control; a
-///   mutation collapsing the `ConfinementUnavailable` classification arm into
-///   the unclassified path (`DriverInternalError`) reddens on the reason
-///   equality.
-///
-/// ```gherkin
-/// Given Ana has deployed a VM workload on a host that cannot supply the
-///   required confinement (e.g. no --landlock support below the version floor)
-/// When the platform attempts to start the allocation
-/// Then the allocation is Failed with TransitionReason::VmConfinementUnavailable
-///   naming the unavailable ConfinementControl
-/// And the hypervisor is NEVER started unconfined
-/// ```
-#[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
-async fn host_that_cannot_confine_refuses_the_workload_and_never_starts_unconfined() {
-    let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
-    let tmp = tempfile::Builder::new()
-        .prefix("vm-confine-unavail-")
-        .tempdir_in(shared_staging_root())
-        .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
-    // SimVmm never boots the guest, so a plain rootfs copy (no injected guest
-    // binary, no loopback mount) is all the deploy's staging + the sim clone need.
-    let rootfs = stage_plain_rootfs_copy(tmp.path(), &fixture);
-
-    // The Vmm port, bound to a SimVmm that fails create CLOSED because the host
-    // cannot supply the Landlock control (the "no --landlock below the version
-    // floor" case). `.probe()` stays clean, so the node boots normally.
-    let vmm = SimVmm::new(std::sync::Arc::new(overdrive_sim::adapters::clock::SimClock::new()));
-    vmm.inject_persistent_confinement_unavailable(
-        ConfinementControl::Landlock,
-        "sim-injected: cloud-hypervisor below the --landlock version floor",
-    );
-    // A simulated VMM travels with the simulated beacon coupled to it (DG-4).
-    let beacon = std::sync::Arc::new(SimBeaconIo::new(vmm.clone()));
-    let (handle, server_tmp) =
-        spawn_vm_server_with_vmm(VmPorts { vmm: std::sync::Arc::new(vmm), beacon }).await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-confine-unavail.toml",
-        // The command never runs: create is refused before any guest launches.
-        &vm_job_toml("vm-confine-unavail", "/sbin/never", &fixture.kernel_path, &rootfs),
-    );
-
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the VM workload the confinement-less host will refuse");
-
-    let (out, observed) =
-        poll_until_failed_recording_states(&cfg, &submit.workload_id, Duration::from_secs(30))
-            .await;
-    let row = out.snapshot.rows.first().expect("one failed allocation row");
-
-    // The hypervisor was NEVER started unconfined: fail-closed, not
-    // warn-and-continue. A warn-and-continue mutation (create returns
-    // Ok(VmProcess)) would drive the allocation THROUGH Running — this reddens.
-    assert!(
-        !observed.contains(&AllocStateWire::Running),
-        "a host that cannot confine must NEVER start the hypervisor (fail-closed, not \
-         warn-and-continue); the allocation passed through Running: {observed:?}",
-    );
-
-    // Failed, not degraded.
-    assert_eq!(
-        row.state,
-        AllocStateWire::Failed,
-        "an unconfinable host must Fail the allocation, never start it degraded; observed \
-         {observed:?}, reason={:?}",
-        row.reason,
-    );
-
-    // The cause NAMES the unavailable control — not the unclassified fallback.
-    let reason = row.reason.clone().expect("a failed VM allocation must carry a structured reason");
-    assert!(
-        matches!(
-            reason,
-            TransitionReason::VmConfinementUnavailable {
-                control: ConfinementControl::Landlock,
-                ..
-            }
-        ),
-        "the refusal must be VmConfinementUnavailable naming the unavailable control (Landlock), \
-         never a generic/unclassified cause: {reason:?}",
-    );
-    // Explicit complement: never swallowed as the unclassified driver-internal
-    // cause a collapse of the ConfinementUnavailable classification arm produces.
-    assert!(
-        !matches!(reason, TransitionReason::DriverInternalError { .. }),
-        "an unavailable confinement control must be named, never demoted to the unclassified \
-         driver-internal cause: {reason:?}",
-    );
-
-    // The complement terminal is never reached: an unconfinable host does not
-    // produce a completed/terminated outcome.
-    assert_ne!(
-        row.state,
-        AllocStateWire::Terminated,
-        "an unconfinable host must never reach a Terminated/completed terminal",
-    );
-
-    handle.shutdown().await.expect("clean shutdown");
-}
-
-/// S-VM-52 / `@contract-shape:unbounded-preservation` — deploying a VM on a
-/// host that DOES support confinement requires no new flag, table or verb, and
-/// the terminal state + exit code the operator reads are UNCHANGED from
-/// Slice 01. Confinement (always active since step 04-04) is invisible to the
-/// operator surface.
-///
-/// This is the preservation half of US-VM-7: S-VM-51 proves the fail-closed
-/// refusal; this proves the success path grew no operator-facing surface. It
-/// runs a REAL confined boot on metal (`@requires-kvm`).
-///
-/// # What "no new surface" is proved by
-///
-/// * **No new flag / verb.** The deploy is the SAME `DeployArgs { spec,
-///   config_path }` every workload uses (there is no confinement
-///   parameter to pass — a compile-time fact), and the `[job]`+`[vm]` spec
-///   carries NO confinement stanza (`vm_job_toml` emits none).
-/// * **Terminal + exit code unchanged.** A guest that exits 0 and reports it
-///   reaches `Terminated` / `Stopped { by: Process }` → `Completed { exit_code:
-///   0 }` — byte-identical to the Slice-01 exit-classification terminal
-///   (S-VM-44), despite the hypervisor now running fully confined.
-/// * **No new table / render field.** The rendered `workload describe` the
-///   operator reads carries no confinement-specific field (no landlock /
-///   seccomp / confinement / uid-drop vocabulary leaked into the operator view).
-///
-/// ```gherkin
-/// Given Ana already deploys VM jobs with "overdrive deploy <spec>"
-/// When she deploys a workload on a host that supports the required confinement
-/// Then no new flag, table or verb is required
-/// And the terminal state and exit code she reads are unchanged
-/// ```
-#[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
-async fn confinement_adds_no_new_operator_surface() {
-    let fixture =
-        VmFixture::provision(&shared_staging_root()).expect("provision the shared VM fixture");
-    let tmp = tempfile::Builder::new()
-        .prefix("vm-nosurface-")
-        .tempdir_in(shared_staging_root())
-        .expect("tempdir on the reflink-capable staging root (never tmpfs -- cloud-hypervisor disk I/O needs O_DIRECT, which tmpfs cannot support)");
-    let exit0 = build_exit_code_binary(tmp.path(), 0);
-    let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &exit0, "exit0");
-
-    // The SAME real confined boot every other Slice-03 VM scenario uses — no
-    // confinement-specific composition, no operator-facing knob.
-    let (handle, server_tmp) = spawn_vm_server().await;
-    let cfg = config_path(server_tmp.path());
-    let spec_path = write_toml(
-        server_tmp.path(),
-        "vm-nosurface.toml",
-        // No confinement stanza — vm_job_toml emits only [job]/[vm]/[resources].
-        &vm_job_toml("vm-nosurface", "/sbin/exit0", &fixture.kernel_path, &rootfs),
-    );
-
-    // The SAME DeployArgs every workload uses — there is no confinement
-    // parameter to pass (a compile-time fact: no new flag/verb).
-    let submit = deploy(DeployArgs { spec: spec_path, config_path: cfg.clone() })
-        .await
-        .expect("deploy the confined VM workload with the unchanged operator verb");
-    let out = poll_until_terminated(&cfg, &submit.workload_id, Duration::from_secs(60)).await;
-    let row = out.snapshot.rows.first().expect("one terminated allocation row");
-
-    // Terminal + exit code UNCHANGED from Slice 01: a guest exit 0, reported,
-    // reaches the SAME completed terminal despite the hypervisor now running
-    // fully confined.
-    assert_eq!(
-        row.state,
-        AllocStateWire::Terminated,
-        "a confined guest's clean exit must reach the SAME Terminated the unconfined Slice-01 \
-         path did, got {:?} (reason={:?})",
-        row.state,
-        row.reason,
-    );
-    // The exit-0 terminal the operator reads is carried by
-    // `Stopped { by: Process }` — the guest-authoritative clean-exit
-    // classification `classify_natural_exit_terminal` maps to
-    // `Completed { exit_code: 0 }`. This is the SAME terminal + exit
-    // classification S-VM-44 pins for the Slice-01 path, unchanged now that the
-    // hypervisor runs fully confined (04-04). Asserting exactly the two fields
-    // S-VM-44 does keeps this a faithful preservation proof rather than
-    // over-reaching into the separate exit-code-rendering concern.
-    assert_eq!(
-        row.reason,
-        Some(TransitionReason::Stopped { by: StoppedBy::Process }),
-        "the completed exit-0 terminal (Stopped by Process) the operator reads must be unchanged \
-         by confinement",
-    );
-    // Never a crash: confinement did not turn a clean exit into a failure.
-    assert!(
-        !matches!(row.reason, Some(TransitionReason::WorkloadCrashedImmediately { .. })),
-        "a confined clean guest exit must not be read as a crash: {:?}",
-        row.reason,
-    );
-
-    // No new table / render field: the operator's rendered view carries no
-    // confinement vocabulary — confinement did not grow the surface she reads.
-    let rendered = overdrive_cli::render::workload_describe(&out).to_lowercase();
-    for leaked in ["landlock", "seccomp", "confinement", "uid-drop", "uid_drop"] {
-        assert!(
-            !rendered.contains(leaked),
-            "confinement must add no new operator-facing field; the rendered workload describe \
-             leaked {leaked:?}:\n{rendered}",
-        );
-    }
-
-    handle.shutdown().await.expect("clean shutdown");
+    world.tear_down().await.expect("clean shutdown");
 }
 
 // vm-lifecycle-latency native complements. The control-stream decorator below
@@ -2508,30 +1659,33 @@ async fn run_guest_control_case(
     script: GuestControlScript,
     command_body: &str,
     terminal_wait: Duration,
-) -> (WorkloadDescribeOutput, GuestControlEvidence) {
+) -> (AllocStatusResponse, GuestControlEvidence) {
     let fixture_tmp = tempfile::Builder::new()
         .prefix(&format!("vll-{label}-"))
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("guest-control fixture dir");
     let command = write_guest_script(fixture_tmp.path(), "control-case", command_body);
     let rootfs =
         stage_rootfs_with_guest_script(fixture_tmp.path(), fixture, &command, "vll-control-case");
     let (vm_ports, evidence) = guest_control_override(script);
-    let (server, server_tmp) = spawn_vm_server_with_vmm(vm_ports).await;
-    let cfg = config_path(server_tmp.path());
-    let spec = write_toml(
-        server_tmp.path(),
-        &format!("{label}.toml"),
-        &vm_job_toml(label, "/sbin/vll-control-case", &fixture.kernel_path, &rootfs),
-    );
-    let submitted = deploy(DeployArgs { spec, config_path: cfg.clone() })
-        .await
-        .expect("deploy guest-control case");
-    let terminal = poll_until_terminal(&cfg, &submitted.workload_id, terminal_wait).await;
+    let mut world = GuestWorld::boot_with(BootOptions {
+        node_file: None,
+        adapters: Some(replace_vm_ports(vm_ports)),
+    })
+    .await;
+    let submitted = deploy_vm_job(
+        world.public_api(),
+        label,
+        "/sbin/vll-control-case",
+        &fixture.kernel_path,
+        &rootfs,
+    )
+    .await;
+    let terminal =
+        poll_until_terminal(world.public_api(), &submitted.workload_id, terminal_wait).await;
     let Some(terminal) = terminal else {
-        let _ =
-            stop(StopArgs { id: submitted.workload_id.clone(), config_path: cfg.clone() }).await;
-        let _ = server.shutdown().await;
+        world.public_api().stop_workload(&submitted.workload_id).await;
+        let _ = world.shutdown().await;
         panic!("S-VLL-10b: {label} did not terminate after the controlled stream fault");
     };
     // Before EXEC, ADR-0103 deliberately starts no child and returns the
@@ -2549,13 +1703,13 @@ async fn run_guest_control_case(
     ) {
         let alloc = alloc_id_of(&terminal);
         if let Some(cleanup_error) =
-            wait_for_vm_artifact_absence(&alloc, &rootfs, &server_tmp.path().join("data")).await
+            wait_for_vm_artifact_absence(&alloc, &rootfs, world.data_dir()).await
         {
-            let _ = server.shutdown().await;
+            let _ = world.shutdown().await;
             panic!("S-VLL-10b: {label}: {cleanup_error}");
         }
     }
-    server.shutdown().await.expect("shutdown guest-control server");
+    world.tear_down().await.expect("shutdown guest-control server");
     (terminal, evidence)
 }
 
@@ -2718,18 +1872,17 @@ fn assert_normal_vmm_reap(events: &Arc<Mutex<Vec<CapturedLifecycleEvent>>>, allo
 /// once, normal/forced VMM exit and complete allocation artifact complement.
 #[allow(clippy::doc_markdown, reason = "exact per-test contract declaration")]
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_status() {
     let (events, _trace_enabled) = install_lifecycle_trace();
-    let fixture = VmFixture::provision(&shared_staging_root()).expect("provision VM fixture");
+    let fixture = VmFixture::provision(&default_staging_root()).expect("provision VM fixture");
 
     // Direct child exits first while a cooperative same-group descendant is
     // still alive.  The supervisor must retain 23, terminate/reap the
     // descendant, emit one EXIT, and power off without waiting for SHUTDOWN.
     let natural_tmp = tempfile::Builder::new()
         .prefix("vll-s10a-natural-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("natural-exit fixture dir");
     let natural_script = write_guest_script(
         natural_tmp.path(),
@@ -2743,37 +1896,31 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
         "vll-direct-first",
     );
     let (natural_override, natural_evidence) = guest_control_override(GuestControlScript::Pass);
-    let (natural_server, natural_server_tmp) = spawn_vm_server_with_vmm(natural_override).await;
-    let natural_cfg = config_path(natural_server_tmp.path());
-    let natural_spec = write_toml(
-        natural_server_tmp.path(),
-        "vll-s10a-natural.toml",
-        &vm_job_toml(
-            "vll-s10a-natural",
-            "/sbin/vll-direct-first",
-            &fixture.kernel_path,
-            &natural_rootfs,
-        ),
-    );
-    let natural_submit =
-        deploy(DeployArgs { spec: natural_spec, config_path: natural_cfg.clone() })
-            .await
-            .expect("deploy direct-child-first VM");
+    let mut natural_world = GuestWorld::boot_with(BootOptions {
+        node_file: None,
+        adapters: Some(replace_vm_ports(natural_override)),
+    })
+    .await;
+    let natural_api = natural_world.public_api();
+    let natural_submit = deploy_vm_job(
+        natural_api,
+        "vll-s10a-natural",
+        "/sbin/vll-direct-first",
+        &fixture.kernel_path,
+        &natural_rootfs,
+    )
+    .await;
     let Some(natural_terminal) =
-        poll_until_terminal(&natural_cfg, &natural_submit.workload_id, Duration::from_secs(15))
+        poll_until_terminal(natural_api, &natural_submit.workload_id, Duration::from_secs(15))
             .await
     else {
-        let _ = stop(StopArgs {
-            id: natural_submit.workload_id.clone(),
-            config_path: natural_cfg.clone(),
-        })
-        .await;
-        let _ = natural_server.shutdown().await;
+        natural_api.stop_workload(&natural_submit.workload_id).await;
+        let _ = natural_world.shutdown().await;
         panic!(
             "S-VLL-10a: production init waited for post-EXIT SHUTDOWN instead of powering off after group completion"
         );
     };
-    let natural_row = natural_terminal.snapshot.rows.first().expect("natural terminal row");
+    let natural_row = natural_terminal.rows.first().expect("natural terminal row");
     assert_eq!(
         natural_row.exit_code,
         Some(23),
@@ -2796,15 +1943,11 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
     let natural_alloc = alloc_id_of(&natural_terminal);
     assert_normal_vmm_reap(&events, &natural_alloc);
     assert_eq!(
-        wait_for_vm_artifact_absence(
-            &natural_alloc,
-            &natural_rootfs,
-            &natural_server_tmp.path().join("data")
-        )
-        .await,
+        wait_for_vm_artifact_absence(&natural_alloc, &natural_rootfs, natural_world.data_dir())
+            .await,
         None
     );
-    natural_server.shutdown().await.expect("shutdown natural-exit server");
+    natural_world.tear_down().await.expect("shutdown natural-exit server");
 
     // EXEC and SHUTDOWN arrive back to back while the direct child is
     // live.  Whether its natural timer or SIGTERM handling wins, the direct
@@ -2818,7 +1961,7 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
         Duration::from_secs(15),
     )
     .await;
-    let raced_row = raced_terminal.snapshot.rows.first().expect("raced terminal row");
+    let raced_row = raced_terminal.rows.first().expect("raced terminal row");
     assert_eq!(raced_row.exit_code, Some(29), "direct status survives the control race");
     assert_eq!(raced_evidence.guest_text().matches("EXIT 29\n").count(), 1);
     let raced_console = raced_evidence.console_text();
@@ -2832,7 +1975,7 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
     // inside the host's single ten-second grace.
     let forced_tmp = tempfile::Builder::new()
         .prefix("vll-s10a-forced-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("forced fixture dir");
     let forced_script = write_guest_script(
         forced_tmp.path(),
@@ -2847,28 +1990,25 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
     );
     let (forced_override, forced_evidence) =
         guest_control_override(GuestControlScript::RepeatShutdown);
-    let (forced_server, forced_server_tmp) = spawn_vm_server_with_vmm(forced_override).await;
-    let forced_cfg = config_path(forced_server_tmp.path());
-    let forced_spec = write_toml(
-        forced_server_tmp.path(),
-        "vll-s10a-forced.toml",
-        &vm_job_toml(
-            "vll-s10a-forced",
-            "/sbin/vll-ignore-term",
-            &fixture.kernel_path,
-            &forced_rootfs,
-        ),
-    );
-    let forced_submit = deploy(DeployArgs { spec: forced_spec, config_path: forced_cfg.clone() })
-        .await
-        .expect("deploy TERM-resistant group");
-    poll_until_running(&forced_cfg, &forced_submit.workload_id, Duration::from_secs(90)).await;
+    let forced_world = GuestWorld::boot_with(BootOptions {
+        node_file: None,
+        adapters: Some(replace_vm_ports(forced_override)),
+    })
+    .await;
+    let forced_api = forced_world.public_api();
+    let forced_submit = deploy_vm_job(
+        forced_api,
+        "vll-s10a-forced",
+        "/sbin/vll-ignore-term",
+        &fixture.kernel_path,
+        &forced_rootfs,
+    )
+    .await;
+    poll_until_running(forced_api, &forced_submit.workload_id, Duration::from_secs(90)).await;
     let stop_started = std::time::Instant::now();
-    stop(StopArgs { id: forced_submit.workload_id.clone(), config_path: forced_cfg.clone() })
-        .await
-        .expect("operator stop TERM-resistant group");
+    forced_api.stop_workload(&forced_submit.workload_id).await;
     let forced_terminal =
-        poll_until_terminated(&forced_cfg, &forced_submit.workload_id, Duration::from_secs(20))
+        poll_until_terminated(forced_api, &forced_submit.workload_id, Duration::from_secs(20))
             .await;
     let stop_elapsed = stop_started.elapsed();
     assert!(
@@ -2896,22 +2036,17 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
     let forced_alloc = alloc_id_of(&forced_terminal);
     assert_normal_vmm_reap(&events, &forced_alloc);
     assert_eq!(
-        wait_for_vm_artifact_absence(
-            &forced_alloc,
-            &forced_rootfs,
-            &forced_server_tmp.path().join("data")
-        )
-        .await,
+        wait_for_vm_artifact_absence(&forced_alloc, &forced_rootfs, forced_world.data_dir()).await,
         None
     );
-    forced_server.shutdown().await.expect("shutdown forced-group server");
+    forced_world.tear_down().await.expect("shutdown forced-group server");
 
     // A deliberately escaped descendant is not claimed as graceful-group
     // coverage.  It must not hold PID 1 indefinitely after the direct child
     // finishes; guest poweroff is the boundary that disposes it.
     let escape_tmp = tempfile::Builder::new()
         .prefix("vll-s10a-escape-")
-        .tempdir_in(shared_staging_root())
+        .tempdir_in(default_staging_root())
         .expect("escape fixture dir");
     let escape_script = write_guest_script(
         escape_tmp.path(),
@@ -2925,39 +2060,33 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
         "vll-group-escape",
     );
     let (escape_override, escape_evidence) = guest_control_override(GuestControlScript::Pass);
-    let (escape_server, escape_server_tmp) = spawn_vm_server_with_vmm(escape_override).await;
-    let escape_cfg = config_path(escape_server_tmp.path());
-    let escape_spec = write_toml(
-        escape_server_tmp.path(),
-        "vll-s10a-escape.toml",
-        &vm_job_toml(
-            "vll-s10a-escape",
-            "/sbin/vll-group-escape",
-            &fixture.kernel_path,
-            &escape_rootfs,
-        ),
-    );
-    let escape_submit = deploy(DeployArgs { spec: escape_spec, config_path: escape_cfg.clone() })
-        .await
-        .expect("deploy deliberate group escape");
+    let escape_world = GuestWorld::boot_with(BootOptions {
+        node_file: None,
+        adapters: Some(replace_vm_ports(escape_override)),
+    })
+    .await;
+    let escape_api = escape_world.public_api();
+    let escape_submit = deploy_vm_job(
+        escape_api,
+        "vll-s10a-escape",
+        "/sbin/vll-group-escape",
+        &fixture.kernel_path,
+        &escape_rootfs,
+    )
+    .await;
     let escape_terminal =
-        poll_until_terminal(&escape_cfg, &escape_submit.workload_id, Duration::from_secs(15))
+        poll_until_terminal(escape_api, &escape_submit.workload_id, Duration::from_secs(15))
             .await
             .expect("escaped descendant cannot hold guest poweroff indefinitely");
-    assert_eq!(escape_terminal.snapshot.rows.first().and_then(|row| row.exit_code), Some(7));
+    assert_eq!(escape_terminal.rows.first().and_then(|row| row.exit_code), Some(7));
     assert_eq!(escape_evidence.guest_text().matches("EXIT 7\n").count(), 1);
     let escape_alloc = alloc_id_of(&escape_terminal);
     assert_normal_vmm_reap(&events, &escape_alloc);
     assert_eq!(
-        wait_for_vm_artifact_absence(
-            &escape_alloc,
-            &escape_rootfs,
-            &escape_server_tmp.path().join("data")
-        )
-        .await,
+        wait_for_vm_artifact_absence(&escape_alloc, &escape_rootfs, escape_world.data_dir()).await,
         None
     );
-    escape_server.shutdown().await.expect("shutdown escape server");
+    escape_world.tear_down().await.expect("shutdown escape server");
 }
 
 /// CONTRACT_SHAPE: bounded-change.
@@ -2971,10 +2100,9 @@ async fn guest_supervisor_reaps_its_command_group_and_preserves_direct_child_sta
 /// second guest supervisor.
 #[allow(clippy::doc_markdown, reason = "exact per-test contract declaration")]
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
-#[tokio::test]
-#[serial(cgroup)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn guest_control_stream_errors_keep_bounded_teardown_and_original_error() {
-    let fixture = VmFixture::provision(&shared_staging_root()).expect("provision VM fixture");
+    let fixture = VmFixture::provision(&default_staging_root()).expect("provision VM fixture");
     let never_run = "exit 0";
 
     for (label, script) in [
@@ -2991,7 +2119,7 @@ async fn guest_control_stream_errors_keep_bounded_teardown_and_original_error() 
         // guest poweroff and the host has reaped the VMM.  The bounded poll
         // above and the wire transcript are the durable host observations;
         // serial console delivery is deliberately not part of this oracle.
-        let row = terminal.snapshot.rows.first().expect("one finalized pre-EXEC allocation row");
+        let row = terminal.rows.first().expect("one finalized pre-EXEC allocation row");
         assert_eq!(
             row.state,
             AllocStateWire::Failed,

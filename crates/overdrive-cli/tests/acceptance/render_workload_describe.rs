@@ -1537,3 +1537,34 @@ fn a_row_with_failed_issuances_renders_the_count_and_the_latest_cause() {
         }
     }
 }
+
+/// S-VM-52 / `@contract-shape:unbounded-preservation` — confinement adds no
+/// operator-facing field. The rendered `workload describe` of a Terminated VM
+/// Job allocation carries none of the confinement vocabulary (landlock,
+/// seccomp, confinement, uid-drop), so the hypervisor's confinement never
+/// grew the surface the operator reads.
+///
+/// ```gherkin
+/// Given Ana already deploys VM jobs with "overdrive deploy <spec>"
+/// When she describes a workload whose guest exited cleanly
+/// Then no new table or field names the confinement the hypervisor ran under
+/// ```
+/// CONTRACT_SHAPE: unbounded-preservation.
+#[test]
+fn confinement_adds_no_new_operator_surface() {
+    let mut row = row_with_state("alloc-vm-nosurface-0", AllocStateWire::Terminated, None, Some(0));
+    row.reason = Some(overdrive_core::transition_reason::TransitionReason::Stopped {
+        by: overdrive_core::transition_reason::StoppedBy::Process,
+    });
+    let out = wrap_live(job_snapshot("vm-nosurface", vec![row]));
+
+    let rendered = overdrive_cli::render::workload_describe(&out).to_lowercase();
+
+    for leaked in ["landlock", "seccomp", "confinement", "uid-drop", "uid_drop"] {
+        assert!(
+            !rendered.contains(leaked),
+            "confinement must add no new operator-facing field; the rendered workload describe \
+             leaked {leaked:?}:\n{rendered}",
+        );
+    }
+}
