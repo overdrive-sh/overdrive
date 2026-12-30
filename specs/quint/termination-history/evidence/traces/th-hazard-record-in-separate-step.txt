@@ -8,23 +8,23 @@ State 1
   alloc = {}
   intent = "Run"
   endReq = {}
-  histGone = FALSE
+  inc = 1
   rows = << >>
   down = FALSE
   crashes = 0
   hiIssued = 0
-  seen = {}
+  seen = << >>
   recs = {}
   dupRec = FALSE
-  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
+  rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
   ended = {}
   phase = "Declared"
-  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+  rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
   gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 
 State 2 [Evaluate]
   pend = {1}
   alloc = {1}
   rows = <<"Failed">>
-  seen = {1}
+  seen = <<1>>
   ended = {1}

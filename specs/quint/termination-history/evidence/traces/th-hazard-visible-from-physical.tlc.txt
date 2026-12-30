@@ -3,107 +3,115 @@ State 1: <Initial predicate>
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {}
 /\ th_bugVisibleFromPhysical_termination_history_phase = "Declared"
-/\ th_bugVisibleFromPhysical_termination_history_histGone = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_dupRec = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_stuck = {}
 /\ th_bugVisibleFromPhysical_termination_history_floor = 0
 /\ th_bugVisibleFromPhysical_termination_history_alloc = {}
+/\ th_bugVisibleFromPhysical_termination_history_inc = 1
 /\ th_bugVisibleFromPhysical_termination_history_rows = << >>
 /\ th_bugVisibleFromPhysical_termination_history_down = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_hiIssued = 0
 /\ th_bugVisibleFromPhysical_termination_history_intent = "Run"
-/\ th_bugVisibleFromPhysical_termination_history_seen = {}
-/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugVisibleFromPhysical_termination_history_seen = << >>
+/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugVisibleFromPhysical_termination_history_endReq = {}
 /\ th_bugVisibleFromPhysical_termination_history_recs = {}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
 /\ th_bugVisibleFromPhysical_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 
-State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1461, col 3 to line 1560, col 67 of module th_bugVisibleFromPhysical>
+State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1574, col 3 to line 1685, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {1}
 /\ th_bugVisibleFromPhysical_termination_history_phase = "Declared"
-/\ th_bugVisibleFromPhysical_termination_history_histGone = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_dupRec = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_stuck = {}
 /\ th_bugVisibleFromPhysical_termination_history_floor = 0
 /\ th_bugVisibleFromPhysical_termination_history_alloc = {1}
+/\ th_bugVisibleFromPhysical_termination_history_inc = 1
 /\ th_bugVisibleFromPhysical_termination_history_rows = <<"Failed">>
 /\ th_bugVisibleFromPhysical_termination_history_down = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_hiIssued = 0
 /\ th_bugVisibleFromPhysical_termination_history_intent = "Run"
-/\ th_bugVisibleFromPhysical_termination_history_seen = {1}
-/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugVisibleFromPhysical_termination_history_seen = <<1>>
+/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugVisibleFromPhysical_termination_history_endReq = {}
-/\ th_bugVisibleFromPhysical_termination_history_recs = {1}
+/\ th_bugVisibleFromPhysical_termination_history_recs = {[inc |-> 1, ord |-> 1]}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rec |-> {1}, hist |-> << >>, rtally |-> 0]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [rec |-> {[inc |-> 1, ord |-> 1]}, hist |-> << >>, rtally |-> 0]
 
-State 3: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1461, col 3 to line 1560, col 67 of module th_bugVisibleFromPhysical>
+State 3: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1574, col 3 to line 1685, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {1, 2}
 /\ th_bugVisibleFromPhysical_termination_history_phase = "Declared"
-/\ th_bugVisibleFromPhysical_termination_history_histGone = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_dupRec = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_stuck = {}
 /\ th_bugVisibleFromPhysical_termination_history_floor = 0
 /\ th_bugVisibleFromPhysical_termination_history_alloc = {1, 2}
+/\ th_bugVisibleFromPhysical_termination_history_inc = 1
 /\ th_bugVisibleFromPhysical_termination_history_rows = <<"Failed", "Failed">>
 /\ th_bugVisibleFromPhysical_termination_history_down = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_hiIssued = 0
 /\ th_bugVisibleFromPhysical_termination_history_intent = "Run"
-/\ th_bugVisibleFromPhysical_termination_history_seen = {1, 2}
-/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugVisibleFromPhysical_termination_history_seen = <<1, 1>>
+/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugVisibleFromPhysical_termination_history_endReq = {}
-/\ th_bugVisibleFromPhysical_termination_history_recs = {2}
+/\ th_bugVisibleFromPhysical_termination_history_recs = {[inc |-> 1, ord |-> 2]}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rec |-> {1, 2}, hist |-> << >>, rtally |-> 0]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [ rec |-> {[inc |-> 1, ord |-> 1], [inc |-> 1, ord |-> 2]},
+  hist |-> << >>,
+  rtally |-> 0 ]
 
-State 4: <th_bugVisibleFromPhysical_termination_history_step line 2240, col 9 to line 2243, col 115 of module th_bugVisibleFromPhysical>
+State 4: <th_bugVisibleFromPhysical_termination_history_step line 2392, col 9 to line 2398, col 61 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {1, 2}
 /\ th_bugVisibleFromPhysical_termination_history_phase = "Declared"
-/\ th_bugVisibleFromPhysical_termination_history_histGone = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_dupRec = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_stuck = {}
 /\ th_bugVisibleFromPhysical_termination_history_floor = 0
 /\ th_bugVisibleFromPhysical_termination_history_alloc = {1, 2}
+/\ th_bugVisibleFromPhysical_termination_history_inc = 1
 /\ th_bugVisibleFromPhysical_termination_history_rows = <<"Failed", "Failed">>
 /\ th_bugVisibleFromPhysical_termination_history_down = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_hiIssued = 0
 /\ th_bugVisibleFromPhysical_termination_history_intent = "Run"
-/\ th_bugVisibleFromPhysical_termination_history_seen = {1, 2}
-/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {1}]
+/\ th_bugVisibleFromPhysical_termination_history_seen = <<1, 1>>
+/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {[inc |-> 1, ord |-> 1]}]
 /\ th_bugVisibleFromPhysical_termination_history_endReq = {}
-/\ th_bugVisibleFromPhysical_termination_history_recs = {2}
+/\ th_bugVisibleFromPhysical_termination_history_recs = {[inc |-> 1, ord |-> 2]}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rec |-> {1, 2}, hist |-> << >>, rtally |-> 0]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [ rec |-> {[inc |-> 1, ord |-> 1], [inc |-> 1, ord |-> 2]},
+  hist |-> << >>,
+  rtally |-> 0 ]
 
-State 5: <th_bugVisibleFromPhysical_termination_history_step line 2240, col 9 to line 2243, col 115 of module th_bugVisibleFromPhysical>
+State 5: <th_bugVisibleFromPhysical_termination_history_step line 2392, col 9 to line 2398, col 61 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_ended = {1, 2}
 /\ th_bugVisibleFromPhysical_termination_history_phase = "Declared"
-/\ th_bugVisibleFromPhysical_termination_history_histGone = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_dupRec = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_stuck = {}
 /\ th_bugVisibleFromPhysical_termination_history_floor = 0
 /\ th_bugVisibleFromPhysical_termination_history_alloc = {1, 2}
+/\ th_bugVisibleFromPhysical_termination_history_inc = 1
 /\ th_bugVisibleFromPhysical_termination_history_rows = <<"Failed", "Failed">>
 /\ th_bugVisibleFromPhysical_termination_history_down = FALSE
 /\ th_bugVisibleFromPhysical_termination_history_hiIssued = 0
 /\ th_bugVisibleFromPhysical_termination_history_intent = "Run"
-/\ th_bugVisibleFromPhysical_termination_history_seen = {1, 2}
-/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugVisibleFromPhysical_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {1, 2}]
+/\ th_bugVisibleFromPhysical_termination_history_seen = <<1, 1>>
+/\ th_bugVisibleFromPhysical_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleFromPhysical_termination_history_rp = [ refs |-> {},
+  cells |-> << >>,
+  recs |-> {[inc |-> 1, ord |-> 1], [inc |-> 1, ord |-> 2]} ]
 /\ th_bugVisibleFromPhysical_termination_history_endReq = {}
-/\ th_bugVisibleFromPhysical_termination_history_recs = {2}
+/\ th_bugVisibleFromPhysical_termination_history_recs = {[inc |-> 1, ord |-> 2]}
 /\ th_bugVisibleFromPhysical_termination_history_crashes = 0
-/\ th_bugVisibleFromPhysical_termination_history_gh = [rec |-> {1, 2}, hist |-> << >>, rtally |-> 0]
+/\ th_bugVisibleFromPhysical_termination_history_gh = [ rec |-> {[inc |-> 1, ord |-> 1], [inc |-> 1, ord |-> 2]},
+  hist |-> << >>,
+  rtally |-> 0 ]

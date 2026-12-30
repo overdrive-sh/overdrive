@@ -1,9 +1,10 @@
-# Checks for specs/quint/termination-history/ (feature `restart-history-across-replacement`), PROPOSED design D1-D4, D6, D8-D10.
+# Checks for specs/quint/termination-history/ (feature `restart-history-across-replacement`), PROPOSED design D1-D4, D6, D8-D11.
 # Decisions: D1 ADR-0427 (record in the row's own mutation), D2 ADR-0428 (count from ordinals), D3 ADR-0430 (newest-N, bounded),
-# D4 ADR-0431 (history retired by deletion), D6 ADR-0436 (placement refusals), D8 ADR-0433 (outstanding launch ended before a
+# D4 ADR-0431 (completion deletes the history), D6 ADR-0436 (placement refusals), D8 ADR-0433 (outstanding launch ended before a
 # successor), D9 ADR-0434 (late write over a retired row is a no-op), D10 ADR-0435 (visibility is a function of the record set and
-# the floor). One hazard per decision (D1, D2, D3, D4, D6, D8, D9, D10); D5 and D7 have no protocol rule. th_conf_main hosts the
-# named runs of the writer's own actions, th_ret_conf_main those of the retirement actions (D9), th_main the exhaustive Safety.
+# the head's incarnation identity), D11 ADR-0437 (the incarnation identity). One hazard per decision (D1, D2, D3, D4, D6, D8, D9,
+# D10, D11); D5 and D7 have no protocol rule. th_conf_main hosts the named runs of the writer's own actions, th_ret_conf_main those
+# of the retirement actions (D9), th_main and th_gossip the exhaustive Safety (th_gossip folds the replica and its refusals in).
 
 [[check]]
 name = "th-safety"
@@ -56,16 +57,6 @@ ci = true
 timeout_secs = 900
 
 [[check]]
-name = "th-replica-refusals"
-spec = "termination_history.qnt"
-main = "th_replica_refs"
-invariant = "ReplicaRefusalsConverge"
-backend = "tlc"
-expect = "violation"
-ci = true
-timeout_secs = 900
-
-[[check]]
 name = "th-hazard-record-in-separate-step"
 spec = "hazard/termination_history_hazards.qnt"
 main = "th_bugRecordInSeparateStep"
@@ -96,9 +87,9 @@ ci = true
 timeout_secs = 900
 
 [[check]]
-name = "th-hazard-complete-before-retire"
+name = "th-hazard-completion-leaves-history"
 spec = "hazard/termination_history_hazards.qnt"
-main = "th_bugCompleteBeforeRetire"
+main = "th_bugCompletionLeavesHistory"
 invariant = "IncarnationScoped"
 backend = "tlc"
 expect = "violation"
@@ -140,6 +131,16 @@ name = "th-hazard-visible-from-physical"
 spec = "hazard/termination_history_hazards.qnt"
 main = "th_bugVisibleFromPhysical"
 invariant = "ReplicaVisibleEqualsWriter"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 900
+
+[[check]]
+name = "th-hazard-visible-by-ordinal"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugVisibleByOrdinal"
+invariant = "ReplicaNeverShowsOtherIncarnation"
 backend = "tlc"
 expect = "violation"
 ci = true
@@ -271,3 +272,11 @@ backend = "evaluator"
 expect = "holds"
 ci = true
 
+[[check]]
+name = "th-run-refusal-only-incarnation-redelivered-invisible"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "RefusalOnlyIncarnationRedeliveredInvisible"
+backend = "evaluator"
+expect = "holds"
+ci = true

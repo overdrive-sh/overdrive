@@ -1,0 +1,121 @@
+State 1: <Initial predicate>
+/\ th_bugVisibleByOrdinal_termination_history_intent = "Run"
+/\ th_bugVisibleByOrdinal_termination_history_inc = 1
+/\ th_bugVisibleByOrdinal_termination_history_pend = {}
+/\ th_bugVisibleByOrdinal_termination_history_endReq = {}
+/\ th_bugVisibleByOrdinal_termination_history_hiIssued = 0
+/\ th_bugVisibleByOrdinal_termination_history_crashes = 0
+/\ th_bugVisibleByOrdinal_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleByOrdinal_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
+/\ th_bugVisibleByOrdinal_termination_history_ended = {}
+/\ th_bugVisibleByOrdinal_termination_history_phase = "Declared"
+/\ th_bugVisibleByOrdinal_termination_history_rows = << >>
+/\ th_bugVisibleByOrdinal_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+/\ th_bugVisibleByOrdinal_termination_history_down = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_stuck = {}
+/\ th_bugVisibleByOrdinal_termination_history_floor = 0
+/\ th_bugVisibleByOrdinal_termination_history_alloc = {}
+/\ th_bugVisibleByOrdinal_termination_history_dupRec = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_seen = << >>
+/\ th_bugVisibleByOrdinal_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugVisibleByOrdinal_termination_history_recs = {}
+
+State 2: <th_bugVisibleByOrdinal_termination_history_Refuse line 1798, col 3 to line 1918, col 64 of module th_bugVisibleByOrdinal>
+/\ th_bugVisibleByOrdinal_termination_history_intent = "Run"
+/\ th_bugVisibleByOrdinal_termination_history_inc = 1
+/\ th_bugVisibleByOrdinal_termination_history_pend = {}
+/\ th_bugVisibleByOrdinal_termination_history_endReq = {}
+/\ th_bugVisibleByOrdinal_termination_history_hiIssued = 0
+/\ th_bugVisibleByOrdinal_termination_history_crashes = 0
+/\ th_bugVisibleByOrdinal_termination_history_rf = [ seq |-> 1,
+  refs |-> {[seq |-> 1, inc |-> 1]},
+  cells |-> <<[ver |-> 1, count |-> 1]>> ]
+/\ th_bugVisibleByOrdinal_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
+/\ th_bugVisibleByOrdinal_termination_history_ended = {}
+/\ th_bugVisibleByOrdinal_termination_history_phase = "Declared"
+/\ th_bugVisibleByOrdinal_termination_history_rows = << >>
+/\ th_bugVisibleByOrdinal_termination_history_gh = [ rec |-> {},
+  hist |-> <<[count |-> 1, seq |-> 1, inc |-> 1, ord |-> 1, first |-> 1]>>,
+  rtally |-> 1 ]
+/\ th_bugVisibleByOrdinal_termination_history_down = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_stuck = {}
+/\ th_bugVisibleByOrdinal_termination_history_floor = 0
+/\ th_bugVisibleByOrdinal_termination_history_alloc = {}
+/\ th_bugVisibleByOrdinal_termination_history_dupRec = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_seen = << >>
+/\ th_bugVisibleByOrdinal_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugVisibleByOrdinal_termination_history_recs = {}
+
+State 3: <th_bugVisibleByOrdinal_termination_history_DeleteBegin line 693, col 3 to line 737, col 64 of module th_bugVisibleByOrdinal>
+/\ th_bugVisibleByOrdinal_termination_history_intent = "Run"
+/\ th_bugVisibleByOrdinal_termination_history_inc = 1
+/\ th_bugVisibleByOrdinal_termination_history_pend = {}
+/\ th_bugVisibleByOrdinal_termination_history_endReq = {}
+/\ th_bugVisibleByOrdinal_termination_history_hiIssued = 0
+/\ th_bugVisibleByOrdinal_termination_history_crashes = 0
+/\ th_bugVisibleByOrdinal_termination_history_rf = [ seq |-> 1,
+  refs |-> {[seq |-> 1, inc |-> 1]},
+  cells |-> <<[ver |-> 1, count |-> 1]>> ]
+/\ th_bugVisibleByOrdinal_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
+/\ th_bugVisibleByOrdinal_termination_history_ended = {}
+/\ th_bugVisibleByOrdinal_termination_history_phase = "Deleting"
+/\ th_bugVisibleByOrdinal_termination_history_rows = << >>
+/\ th_bugVisibleByOrdinal_termination_history_gh = [ rec |-> {},
+  hist |-> <<[count |-> 1, seq |-> 1, inc |-> 1, ord |-> 1, first |-> 1]>>,
+  rtally |-> 1 ]
+/\ th_bugVisibleByOrdinal_termination_history_down = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_stuck = {}
+/\ th_bugVisibleByOrdinal_termination_history_floor = 0
+/\ th_bugVisibleByOrdinal_termination_history_alloc = {}
+/\ th_bugVisibleByOrdinal_termination_history_dupRec = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_seen = << >>
+/\ th_bugVisibleByOrdinal_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugVisibleByOrdinal_termination_history_recs = {}
+
+State 4: <th_bugVisibleByOrdinal_termination_history_DeleteComplete line 1210, col 3 to line 1263, col 64 of module th_bugVisibleByOrdinal>
+/\ th_bugVisibleByOrdinal_termination_history_intent = "Run"
+/\ th_bugVisibleByOrdinal_termination_history_inc = 2
+/\ th_bugVisibleByOrdinal_termination_history_pend = {}
+/\ th_bugVisibleByOrdinal_termination_history_endReq = {}
+/\ th_bugVisibleByOrdinal_termination_history_hiIssued = 0
+/\ th_bugVisibleByOrdinal_termination_history_crashes = 0
+/\ th_bugVisibleByOrdinal_termination_history_rf = [seq |-> 1, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleByOrdinal_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
+/\ th_bugVisibleByOrdinal_termination_history_ended = {}
+/\ th_bugVisibleByOrdinal_termination_history_phase = "Deleted"
+/\ th_bugVisibleByOrdinal_termination_history_rows = << >>
+/\ th_bugVisibleByOrdinal_termination_history_gh = [ rec |-> {},
+  hist |-> <<[count |-> 1, seq |-> 1, inc |-> 1, ord |-> 1, first |-> 1]>>,
+  rtally |-> 0 ]
+/\ th_bugVisibleByOrdinal_termination_history_down = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_stuck = {}
+/\ th_bugVisibleByOrdinal_termination_history_floor = 0
+/\ th_bugVisibleByOrdinal_termination_history_alloc = {}
+/\ th_bugVisibleByOrdinal_termination_history_dupRec = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_seen = << >>
+/\ th_bugVisibleByOrdinal_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugVisibleByOrdinal_termination_history_recs = {}
+
+State 5: <th_bugVisibleByOrdinal_termination_history_step line 2467, col 9 to line 2470, col 108 of module th_bugVisibleByOrdinal>
+/\ th_bugVisibleByOrdinal_termination_history_intent = "Run"
+/\ th_bugVisibleByOrdinal_termination_history_inc = 2
+/\ th_bugVisibleByOrdinal_termination_history_pend = {}
+/\ th_bugVisibleByOrdinal_termination_history_endReq = {}
+/\ th_bugVisibleByOrdinal_termination_history_hiIssued = 0
+/\ th_bugVisibleByOrdinal_termination_history_crashes = 0
+/\ th_bugVisibleByOrdinal_termination_history_rf = [seq |-> 1, refs |-> {}, cells |-> << >>]
+/\ th_bugVisibleByOrdinal_termination_history_rp = [refs |-> {[seq |-> 1, inc |-> 1]}, cells |-> << >>, recs |-> {}]
+/\ th_bugVisibleByOrdinal_termination_history_ended = {}
+/\ th_bugVisibleByOrdinal_termination_history_phase = "Deleted"
+/\ th_bugVisibleByOrdinal_termination_history_rows = << >>
+/\ th_bugVisibleByOrdinal_termination_history_gh = [ rec |-> {},
+  hist |-> <<[count |-> 1, seq |-> 1, inc |-> 1, ord |-> 1, first |-> 1]>>,
+  rtally |-> 0 ]
+/\ th_bugVisibleByOrdinal_termination_history_down = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_stuck = {}
+/\ th_bugVisibleByOrdinal_termination_history_floor = 0
+/\ th_bugVisibleByOrdinal_termination_history_alloc = {}
+/\ th_bugVisibleByOrdinal_termination_history_dupRec = FALSE
+/\ th_bugVisibleByOrdinal_termination_history_seen = << >>
+/\ th_bugVisibleByOrdinal_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugVisibleByOrdinal_termination_history_recs = {}

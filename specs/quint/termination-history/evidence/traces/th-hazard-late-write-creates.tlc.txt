@@ -1,15 +1,15 @@
 State 1: <Initial predicate>
-/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugLateWriteCreates_termination_history_rows = << >>
 /\ th_bugLateWriteCreates_termination_history_intent = "Run"
 /\ th_bugLateWriteCreates_termination_history_down = FALSE
 /\ th_bugLateWriteCreates_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugLateWriteCreates_termination_history_endReq = {}
-/\ th_bugLateWriteCreates_termination_history_histGone = FALSE
-/\ th_bugLateWriteCreates_termination_history_seen = {}
+/\ th_bugLateWriteCreates_termination_history_seen = << >>
 /\ th_bugLateWriteCreates_termination_history_recs = {}
 /\ th_bugLateWriteCreates_termination_history_crashes = 0
+/\ th_bugLateWriteCreates_termination_history_inc = 1
 /\ th_bugLateWriteCreates_termination_history_ended = {}
 /\ th_bugLateWriteCreates_termination_history_phase = "Declared"
 /\ th_bugLateWriteCreates_termination_history_hiIssued = 0
@@ -20,18 +20,18 @@ State 1: <Initial predicate>
 /\ th_bugLateWriteCreates_termination_history_alloc = {}
 /\ th_bugLateWriteCreates_termination_history_dupRec = FALSE
 
-State 2: <th_bugLateWriteCreates_termination_history_Evaluate line 1403, col 3 to line 1501, col 64 of module th_bugLateWriteCreates>
-/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+State 2: <th_bugLateWriteCreates_termination_history_Evaluate line 1508, col 3 to line 1617, col 64 of module th_bugLateWriteCreates>
+/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugLateWriteCreates_termination_history_rows = <<"Failed">>
 /\ th_bugLateWriteCreates_termination_history_intent = "Run"
 /\ th_bugLateWriteCreates_termination_history_down = FALSE
 /\ th_bugLateWriteCreates_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugLateWriteCreates_termination_history_endReq = {}
-/\ th_bugLateWriteCreates_termination_history_histGone = FALSE
-/\ th_bugLateWriteCreates_termination_history_seen = {1}
-/\ th_bugLateWriteCreates_termination_history_recs = {1}
+/\ th_bugLateWriteCreates_termination_history_seen = <<1>>
+/\ th_bugLateWriteCreates_termination_history_recs = {[inc |-> 1, ord |-> 1]}
 /\ th_bugLateWriteCreates_termination_history_crashes = 0
+/\ th_bugLateWriteCreates_termination_history_inc = 1
 /\ th_bugLateWriteCreates_termination_history_ended = {1}
 /\ th_bugLateWriteCreates_termination_history_phase = "Declared"
 /\ th_bugLateWriteCreates_termination_history_hiIssued = 0
@@ -42,18 +42,18 @@ State 2: <th_bugLateWriteCreates_termination_history_Evaluate line 1403, col 3 t
 /\ th_bugLateWriteCreates_termination_history_alloc = {1}
 /\ th_bugLateWriteCreates_termination_history_dupRec = FALSE
 
-State 3: <th_bugLateWriteCreates_termination_history_DeleteBegin line 603, col 3 to line 645, col 64 of module th_bugLateWriteCreates>
-/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+State 3: <th_bugLateWriteCreates_termination_history_DeleteBegin line 693, col 3 to line 737, col 64 of module th_bugLateWriteCreates>
+/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugLateWriteCreates_termination_history_rows = <<"Failed">>
 /\ th_bugLateWriteCreates_termination_history_intent = "Run"
 /\ th_bugLateWriteCreates_termination_history_down = FALSE
 /\ th_bugLateWriteCreates_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugLateWriteCreates_termination_history_endReq = {}
-/\ th_bugLateWriteCreates_termination_history_histGone = FALSE
-/\ th_bugLateWriteCreates_termination_history_seen = {1}
-/\ th_bugLateWriteCreates_termination_history_recs = {1}
+/\ th_bugLateWriteCreates_termination_history_seen = <<1>>
+/\ th_bugLateWriteCreates_termination_history_recs = {[inc |-> 1, ord |-> 1]}
 /\ th_bugLateWriteCreates_termination_history_crashes = 0
+/\ th_bugLateWriteCreates_termination_history_inc = 1
 /\ th_bugLateWriteCreates_termination_history_ended = {1}
 /\ th_bugLateWriteCreates_termination_history_phase = "Deleting"
 /\ th_bugLateWriteCreates_termination_history_hiIssued = 0
@@ -64,40 +64,18 @@ State 3: <th_bugLateWriteCreates_termination_history_DeleteBegin line 603, col 3
 /\ th_bugLateWriteCreates_termination_history_alloc = {1}
 /\ th_bugLateWriteCreates_termination_history_dupRec = FALSE
 
-State 4: <th_bugLateWriteCreates_termination_history_RetireHistory line 1055, col 3 to line 1102, col 64 of module th_bugLateWriteCreates>
-/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+State 4: <th_bugLateWriteCreates_termination_history_DeleteComplete line 1116, col 3 to line 1169, col 64 of module th_bugLateWriteCreates>
+/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugLateWriteCreates_termination_history_rows = <<"Failed">>
 /\ th_bugLateWriteCreates_termination_history_intent = "Run"
 /\ th_bugLateWriteCreates_termination_history_down = FALSE
 /\ th_bugLateWriteCreates_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugLateWriteCreates_termination_history_endReq = {}
-/\ th_bugLateWriteCreates_termination_history_histGone = TRUE
-/\ th_bugLateWriteCreates_termination_history_seen = {1}
+/\ th_bugLateWriteCreates_termination_history_seen = <<1>>
 /\ th_bugLateWriteCreates_termination_history_recs = {}
 /\ th_bugLateWriteCreates_termination_history_crashes = 0
-/\ th_bugLateWriteCreates_termination_history_ended = {1}
-/\ th_bugLateWriteCreates_termination_history_phase = "Deleting"
-/\ th_bugLateWriteCreates_termination_history_hiIssued = 0
-/\ th_bugLateWriteCreates_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugLateWriteCreates_termination_history_pend = {}
-/\ th_bugLateWriteCreates_termination_history_stuck = {}
-/\ th_bugLateWriteCreates_termination_history_floor = 0
-/\ th_bugLateWriteCreates_termination_history_alloc = {1}
-/\ th_bugLateWriteCreates_termination_history_dupRec = FALSE
-
-State 5: <th_bugLateWriteCreates_termination_history_DeleteComplete line 1115, col 3 to line 1164, col 64 of module th_bugLateWriteCreates>
-/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
-/\ th_bugLateWriteCreates_termination_history_rows = <<"Failed">>
-/\ th_bugLateWriteCreates_termination_history_intent = "Run"
-/\ th_bugLateWriteCreates_termination_history_down = FALSE
-/\ th_bugLateWriteCreates_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
-/\ th_bugLateWriteCreates_termination_history_endReq = {}
-/\ th_bugLateWriteCreates_termination_history_histGone = TRUE
-/\ th_bugLateWriteCreates_termination_history_seen = {1}
-/\ th_bugLateWriteCreates_termination_history_recs = {}
-/\ th_bugLateWriteCreates_termination_history_crashes = 0
+/\ th_bugLateWriteCreates_termination_history_inc = 2
 /\ th_bugLateWriteCreates_termination_history_ended = {}
 /\ th_bugLateWriteCreates_termination_history_phase = "Deleted"
 /\ th_bugLateWriteCreates_termination_history_hiIssued = 0
@@ -108,18 +86,18 @@ State 5: <th_bugLateWriteCreates_termination_history_DeleteComplete line 1115, c
 /\ th_bugLateWriteCreates_termination_history_alloc = {}
 /\ th_bugLateWriteCreates_termination_history_dupRec = FALSE
 
-State 6: <th_bugLateWriteCreates_termination_history_step line 2163, col 9 to line 2166, col 106 of module th_bugLateWriteCreates>
-/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+State 5: <th_bugLateWriteCreates_termination_history_step line 2303, col 9 to line 2306, col 106 of module th_bugLateWriteCreates>
+/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugLateWriteCreates_termination_history_rows = << >>
 /\ th_bugLateWriteCreates_termination_history_intent = "Run"
 /\ th_bugLateWriteCreates_termination_history_down = FALSE
 /\ th_bugLateWriteCreates_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugLateWriteCreates_termination_history_endReq = {}
-/\ th_bugLateWriteCreates_termination_history_histGone = TRUE
-/\ th_bugLateWriteCreates_termination_history_seen = {1}
+/\ th_bugLateWriteCreates_termination_history_seen = <<1>>
 /\ th_bugLateWriteCreates_termination_history_recs = {}
 /\ th_bugLateWriteCreates_termination_history_crashes = 0
+/\ th_bugLateWriteCreates_termination_history_inc = 2
 /\ th_bugLateWriteCreates_termination_history_ended = {}
 /\ th_bugLateWriteCreates_termination_history_phase = "Deleted"
 /\ th_bugLateWriteCreates_termination_history_hiIssued = 0
@@ -130,18 +108,18 @@ State 6: <th_bugLateWriteCreates_termination_history_step line 2163, col 9 to li
 /\ th_bugLateWriteCreates_termination_history_alloc = {}
 /\ th_bugLateWriteCreates_termination_history_dupRec = FALSE
 
-State 7: <th_bugLateWriteCreates_termination_history_step line 2159, col 9 to line 2162, col 113 of module th_bugLateWriteCreates>
-/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+State 6: <th_bugLateWriteCreates_termination_history_step line 2299, col 9 to line 2302, col 113 of module th_bugLateWriteCreates>
+/\ th_bugLateWriteCreates_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugLateWriteCreates_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugLateWriteCreates_termination_history_rows = <<"Terminated">>
 /\ th_bugLateWriteCreates_termination_history_intent = "Run"
 /\ th_bugLateWriteCreates_termination_history_down = FALSE
 /\ th_bugLateWriteCreates_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugLateWriteCreates_termination_history_endReq = {}
-/\ th_bugLateWriteCreates_termination_history_histGone = TRUE
-/\ th_bugLateWriteCreates_termination_history_seen = {1}
-/\ th_bugLateWriteCreates_termination_history_recs = {1}
+/\ th_bugLateWriteCreates_termination_history_seen = <<1>>
+/\ th_bugLateWriteCreates_termination_history_recs = {[inc |-> 1, ord |-> 1]}
 /\ th_bugLateWriteCreates_termination_history_crashes = 0
+/\ th_bugLateWriteCreates_termination_history_inc = 2
 /\ th_bugLateWriteCreates_termination_history_ended = {}
 /\ th_bugLateWriteCreates_termination_history_phase = "Deleted"
 /\ th_bugLateWriteCreates_termination_history_hiIssued = 0

@@ -2,17 +2,17 @@
 
 State 1
   alloc = {}
-  histGone = FALSE
   rows = << >>
   down = FALSE
   intent = "Run"
-  seen = {}
+  seen = << >>
   endReq = {}
+  inc = 1
   recs = {}
   hiIssued = 0
   crashes = 0
-  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+  rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+  rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
   pend = {}
   gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
   ended = {}
@@ -25,7 +25,7 @@ State 1
 State 2 [Evaluate]
   alloc = {1}
   rows = <<"Pending">>
-  seen = {1}
+  seen = <<1>>
 
 State 3 [DispatchReturnsErr]
   stuck = {1}
@@ -33,4 +33,4 @@ State 3 [DispatchReturnsErr]
 State 4 [Evaluate]
   alloc = {1, 2}
   rows = <<"Pending", "Pending">>
-  seen = {1, 2}
+  seen = <<1, 1>>

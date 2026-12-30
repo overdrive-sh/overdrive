@@ -1,6 +1,5 @@
 # ADR-0435: The visible history is a function of the record set and the head's incarnation identity; physical deletion is local reclamation
 
-
 ## Status
 
 **Proposed 2026-12-29, awaiting user approval** (decision D10 of `restart-history-across-replacement`). It states what it does not claim for a replicated store; the sequencing consequence is the user's to rule on.

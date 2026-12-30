@@ -1,0 +1,46 @@
+# th-hazard-completion-leaves-history: counterexample, 6 state(s) (from the TLC trace)
+
+State 1
+  hiIssued = 0
+  rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+  rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
+  dupRec = FALSE
+  gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
+  rows = << >>
+  down = FALSE
+  intent = "Run"
+  seen = << >>
+  recs = {}
+  endReq = {}
+  crashes = 0
+  ended = {}
+  phase = "Declared"
+  pend = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  stuck = {}
+  floor = 0
+  inc = 1
+  alloc = {}
+
+State 2 [Evaluate]
+  rows = <<"Pending">>
+  seen = <<1>>
+  alloc = {1}
+
+State 3 [SetIntent]
+  intent = "Stopped"
+
+State 4 [Launch]
+  rows = <<"Failed">>
+  recs = {[inc |-> 1, ord |-> 1]}
+  ended = {1}
+
+State 5 [DeleteBegin]
+  phase = "Deleting"
+
+State 6 [DeleteComplete]
+  ended = {}
+  phase = "Deleted"
+  floor = 2
+  inc = 2
+  alloc = {}

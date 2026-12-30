@@ -1,16 +1,16 @@
 State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_alloc = {}
-/\ th_bugMintOverPending_termination_history_histGone = FALSE
 /\ th_bugMintOverPending_termination_history_rows = << >>
 /\ th_bugMintOverPending_termination_history_down = FALSE
 /\ th_bugMintOverPending_termination_history_intent = "Run"
-/\ th_bugMintOverPending_termination_history_seen = {}
+/\ th_bugMintOverPending_termination_history_seen = << >>
 /\ th_bugMintOverPending_termination_history_endReq = {}
+/\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
-/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugMintOverPending_termination_history_pend = {}
 /\ th_bugMintOverPending_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
@@ -20,19 +20,19 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 2: <th_bugMintOverPending_termination_history_Evaluate line 1399, col 3 to line 1497, col 63 of module th_bugMintOverPending>
+State 2: <th_bugMintOverPending_termination_history_Evaluate line 1491, col 3 to line 1600, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
-/\ th_bugMintOverPending_termination_history_histGone = FALSE
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
 /\ th_bugMintOverPending_termination_history_intent = "Run"
-/\ th_bugMintOverPending_termination_history_seen = {1}
+/\ th_bugMintOverPending_termination_history_seen = <<1>>
 /\ th_bugMintOverPending_termination_history_endReq = {}
+/\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
-/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugMintOverPending_termination_history_pend = {}
 /\ th_bugMintOverPending_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
@@ -42,19 +42,19 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1399, col 3 to
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 433, col 3 to line 482, col 63 of module th_bugMintOverPending>
+State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 523, col 3 to line 572, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
-/\ th_bugMintOverPending_termination_history_histGone = FALSE
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
 /\ th_bugMintOverPending_termination_history_intent = "Run"
-/\ th_bugMintOverPending_termination_history_seen = {1}
+/\ th_bugMintOverPending_termination_history_seen = <<1>>
 /\ th_bugMintOverPending_termination_history_endReq = {}
+/\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
-/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugMintOverPending_termination_history_pend = {}
 /\ th_bugMintOverPending_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
@@ -64,19 +64,19 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 433,
 /\ th_bugMintOverPending_termination_history_stuck = {1}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 4: <th_bugMintOverPending_termination_history_Evaluate line 1399, col 3 to line 1497, col 63 of module th_bugMintOverPending>
+State 4: <th_bugMintOverPending_termination_history_Evaluate line 1491, col 3 to line 1600, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1, 2}
-/\ th_bugMintOverPending_termination_history_histGone = FALSE
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending", "Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
 /\ th_bugMintOverPending_termination_history_intent = "Run"
-/\ th_bugMintOverPending_termination_history_seen = {1, 2}
+/\ th_bugMintOverPending_termination_history_seen = <<1, 1>>
 /\ th_bugMintOverPending_termination_history_endReq = {}
+/\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
 /\ th_bugMintOverPending_termination_history_crashes = 0
-/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+/\ th_bugMintOverPending_termination_history_rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+/\ th_bugMintOverPending_termination_history_rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
 /\ th_bugMintOverPending_termination_history_pend = {}
 /\ th_bugMintOverPending_termination_history_gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}

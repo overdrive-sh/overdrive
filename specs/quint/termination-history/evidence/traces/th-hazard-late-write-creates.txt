@@ -1,17 +1,17 @@
-# th-hazard-late-write-creates: counterexample, 7 state(s) (from the TLC trace)
+# th-hazard-late-write-creates: counterexample, 6 state(s) (from the TLC trace)
 
 State 1
-  rf = [seq |-> 0, refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0]]
-  rp = [refs |-> {}, cell |-> [ver |-> 0, first |-> 0, count |-> 0], recs |-> {}]
+  rf = [seq |-> 0, refs |-> {}, cells |-> << >>]
+  rp = [refs |-> {}, cells |-> << >>, recs |-> {}]
   rows = << >>
   intent = "Run"
   down = FALSE
   gh = [rec |-> {}, hist |-> << >>, rtally |-> 0]
   endReq = {}
-  histGone = FALSE
-  seen = {}
+  seen = << >>
   recs = {}
   crashes = 0
+  inc = 1
   ended = {}
   phase = "Declared"
   hiIssued = 0
@@ -24,27 +24,25 @@ State 1
 
 State 2 [Evaluate]
   rows = <<"Failed">>
-  seen = {1}
-  recs = {1}
+  seen = <<1>>
+  recs = {[inc |-> 1, ord |-> 1]}
   ended = {1}
   alloc = {1}
 
 State 3 [DeleteBegin]
   phase = "Deleting"
 
-State 4 [RetireHistory]
-  histGone = TRUE
+State 4 [DeleteComplete]
   recs = {}
-
-State 5 [DeleteComplete]
+  inc = 2
   ended = {}
   phase = "Deleted"
   floor = 2
   alloc = {}
 
-State 6 [step]
+State 5 [step]
   rows = << >>
 
-State 7 [step]
+State 6 [step]
   rows = <<"Terminated">>
-  recs = {1}
+  recs = {[inc |-> 1, ord |-> 1]}
