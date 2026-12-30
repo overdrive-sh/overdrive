@@ -358,6 +358,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-30T21:37:43Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-30T21:42:38Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "GREEN",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: a_stored_row_at_the_last_ordinal_is_reported_exhausted fixture (Job natural exit) contradicts feature-delta 3.3; needs acceptance-designer or user ruling",
+      "t": "2026-12-30T21:49:06Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: a_stored_row_at_the_last_ordinal_is_reported_exhausted fixture (Job natural exit) contradicts feature-delta 3.3; needs acceptance-designer or user ruling",
+      "t": "2026-12-30T21:49:06Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-30T22:02:34Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-30T22:16:53Z"
     }
   ]
 }

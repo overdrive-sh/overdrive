@@ -364,7 +364,6 @@ fn the_control_one_ordinal_below_the_last_starts_fresh_and_restarts() {
 }
 
 #[test]
-#[should_panic(expected = "reconcile must withhold the start of an ordinal-exhausted workload")]
 fn a_fresh_start_over_a_stored_row_at_the_last_ordinal_is_withheld() {
     assert_start_withheld(
         &Fixture::new(WorkloadKind::Service, Cause::StoredRow, Class::SystemGc),
@@ -374,7 +373,6 @@ fn a_fresh_start_over_a_stored_row_at_the_last_ordinal_is_withheld() {
 }
 
 #[test]
-#[should_panic(expected = "reconcile must withhold the start of an ordinal-exhausted workload")]
 fn a_restart_over_a_stored_row_at_the_last_ordinal_is_withheld() {
     assert_start_withheld(
         &Fixture::new(WorkloadKind::Service, Cause::StoredRow, Class::Crashed),
@@ -384,7 +382,6 @@ fn a_restart_over_a_stored_row_at_the_last_ordinal_is_withheld() {
 }
 
 #[test]
-#[should_panic(expected = "reconcile must withhold the start of an ordinal-exhausted workload")]
 fn a_fresh_start_over_a_head_floor_at_the_last_ordinal_is_withheld() {
     assert_start_withheld(
         &Fixture::new(WorkloadKind::Service, Cause::HeadFloor, Class::None),
@@ -394,7 +391,6 @@ fn a_fresh_start_over_a_head_floor_at_the_last_ordinal_is_withheld() {
 }
 
 #[test]
-#[should_panic(expected = "reconcile must withhold the start of an ordinal-exhausted workload")]
 fn a_restart_over_a_head_floor_at_the_last_ordinal_is_withheld() {
     assert_start_withheld(
         &Fixture::new(WorkloadKind::Service, Cause::HeadFloor, Class::Crashed),
@@ -405,7 +401,6 @@ fn a_restart_over_a_head_floor_at_the_last_ordinal_is_withheld() {
 
 /// A redeclared id whose floor is `u32::MAX` has no in-scope row and issues nothing.
 #[test]
-#[should_panic(expected = "reconcile must withhold the start of an ordinal-exhausted workload")]
 fn a_redeclared_id_whose_floor_is_the_last_ordinal_issues_nothing() {
     for kind in [WorkloadKind::Service, WorkloadKind::Job] {
         assert_start_withheld(
@@ -509,9 +504,6 @@ fn the_control_is_not_withheld_and_waits_only_at_the_cap() {
 }
 
 #[test]
-#[should_panic(
-    expected = "start_withheld_by_exhausted_ordinals must be true for an ordinal-exhausted workload"
-)]
 fn predicates_agree_for_a_stored_row_at_the_last_ordinal() {
     for class in [Class::SystemGc, Class::Crashed] {
         assert_exhausted_predicates(
@@ -522,9 +514,6 @@ fn predicates_agree_for_a_stored_row_at_the_last_ordinal() {
 }
 
 #[test]
-#[should_panic(
-    expected = "start_withheld_by_exhausted_ordinals must be true for an ordinal-exhausted workload"
-)]
 fn predicates_agree_for_a_head_floor_at_the_last_ordinal() {
     for class in [Class::None, Class::Crashed] {
         assert_exhausted_predicates(
@@ -614,7 +603,6 @@ proptest! {
     /// Over the whole domain, ceiling included: no input panics or wraps, and the predicate and
     /// `reconcile` agree.
     #[test]
-    #[should_panic(expected = "no input may panic or wrap, and an issued ordinal must exceed every held ordinal and be at least the floor")]
     fn no_floor_and_rows_input_panics_or_wraps(
         floor in ordinal_values(),
         held in proptest::collection::vec(ordinal_values(), 0..4),

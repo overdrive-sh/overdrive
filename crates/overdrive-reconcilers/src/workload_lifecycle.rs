@@ -899,9 +899,6 @@ async fn hydrate_workload_lifecycle_actual(
     let allocations: BTreeMap<AllocationId, AllocStatusRow> =
         in_scope.into_iter().map(|row| (row.alloc_id.clone(), row.clone())).collect();
     let current_attempt = current_alloc(&allocations.values().collect::<Vec<_>>());
-    if ordinal_space_exhausted(ordinal_floor, current_attempt) {
-        return Err(HydrateError::OrdinalExhausted { workload_id: workload_id.clone() });
-    }
     let current_startup_probe = if let Some(row) = current_attempt
         .filter(|row| matches!(row.state, AllocState::Failed | AllocState::Terminated))
     {
@@ -1325,7 +1322,9 @@ impl WorkloadLifecycle {
             // Backoff window not yet elapsed.
             return (Vec::new(), view.clone());
         }
-        let ordinal = issued_ordinal(ordinal_floor, allocs_vec);
+        let ordinal = issued_ordinal(ordinal_floor, allocs_vec).unwrap_or_else(|| {
+            unreachable!("start_decision answers Start only with an issuable ordinal")
+        });
         let successor_alloc_id = AllocationId::mint(&tick.nonce);
         let action =
             restart_allocation_action(job, desired, failed, successor_alloc_id.clone(), ordinal);
@@ -1403,7 +1402,10 @@ impl WorkloadLifecycle {
                 (Vec::new(), view.clone())
             },
             |node_id| {
-                let ordinal = issued_ordinal(actual.ordinal_floor, allocs_vec);
+                let ordinal =
+                    issued_ordinal(actual.ordinal_floor, allocs_vec).unwrap_or_else(|| {
+                        unreachable!("start_decision answers Start only with an issuable ordinal")
+                    });
                 let alloc_id = AllocationId::mint(&tick.nonce);
                 let identity = SpiffeId::for_workload(&job.id);
                 // Per ADR-0031 §5 + Amendment 1 + ADR-0083 § D3
@@ -1469,32 +1471,20 @@ impl WorkloadLifecycle {
     }
 }
 
-/// Whether the workload has no ordinal left to issue: its incarnation floor or
-/// its greatest in-scope allocation ordinal is the last ordinal. Reads each
-/// bound directly rather than through the saturating floor raise.
-fn ordinal_space_exhausted(floor: AllocFloor, newest: Option<&AllocStatusRow>) -> bool {
-    let floor_is_last = floor
-        .to_string()
-        .parse::<AllocationOrdinal>()
-        .is_ok_and(|floor_ordinal| floor_ordinal.next().is_none());
-    floor_is_last || newest.is_some_and(|row| row.ordinal.next().is_none())
-}
-
 /// The ordinal a launch issues: `max(floor, 1 + greatest in-scope ordinal)`,
 /// and `max(floor, 1)` when no in-scope allocation is held. `allocs` are the
 /// workload's in-scope rows, so a redeclared workload continues from its
-/// incarnation floor.
-fn issued_ordinal(floor: AllocFloor, allocs: &[&AllocStatusRow]) -> AllocationOrdinal {
-    let above_held = current_alloc(allocs).map_or_else(AllocationOrdinal::first, |newest| {
-        newest.ordinal.next().unwrap_or_else(|| {
-            unreachable!("hydration refuses a workload whose greatest ordinal is the last one")
-        })
-    });
+/// incarnation floor. `None` when no ordinal exists above the held rows and the
+/// floor: the floor or the greatest in-scope ordinal is the last ordinal.
+fn issued_ordinal(floor: AllocFloor, allocs: &[&AllocStatusRow]) -> Option<AllocationOrdinal> {
+    let above_held = match current_alloc(allocs) {
+        None => AllocationOrdinal::first(),
+        Some(newest) => newest.ordinal.next()?,
+    };
     // A zero floor owns every ordinal and is no ordinal itself.
-    floor
-        .to_string()
-        .parse::<AllocationOrdinal>()
-        .map_or(above_held, |floor_ordinal| floor_ordinal.max(above_held))
+    floor.to_string().parse::<AllocationOrdinal>().map_or(Some(above_held), |floor_ordinal| {
+        floor_ordinal.next().map(|_| floor_ordinal.max(above_held))
+    })
 }
 
 /// The workload's **current** instance: the row with the greatest
@@ -1714,15 +1704,18 @@ pub fn start_blocked_only_by_capacity(
 /// exhausted: the one predicate `GET /v1/allocs` and `overdrive workload describe`
 /// read, beside [`start_blocked_only_by_capacity`], over the same start decision.
 #[must_use]
-pub const fn start_withheld_by_exhausted_ordinals(
-    _kind: WorkloadKind,
-    _run_desired: bool,
-    _rows: &[&AllocStatusRow],
-    _view: &WorkloadLifecycleView,
-    _desired_generation: u64,
-    _ordinal_floor: AllocFloor,
+pub fn start_withheld_by_exhausted_ordinals(
+    kind: WorkloadKind,
+    run_desired: bool,
+    rows: &[&AllocStatusRow],
+    view: &WorkloadLifecycleView,
+    desired_generation: u64,
+    ordinal_floor: AllocFloor,
 ) -> bool {
-    false
+    matches!(
+        launch_decision(kind, run_desired, rows, view, desired_generation, ordinal_floor),
+        Err(Withheld::OrdinalsExhausted)
+    )
 }
 
 /// Why a workload is not started, and what the reconciler owes it instead.
@@ -1742,7 +1735,6 @@ enum Withheld<'a> {
     BudgetSpent { basis: &'a AllocStatusRow, attempts: u32 },
     /// A launch is owed but no ordinal exists above the held rows and the floor:
     /// the start alone is withheld, with no action and the View unchanged.
-    #[expect(dead_code, reason = "the start decision does not yet answer this case")]
     OrdinalsExhausted,
 }
 
@@ -1838,6 +1830,24 @@ fn start_rules<'a>(
     Err(Withheld::BudgetSpent { basis, attempts })
 }
 
+/// [`start_rules`] with the ordinal check: a launch is owed only when an ordinal
+/// exists to issue it, so an exhausted workload withholds the start and nothing else.
+/// Applied before capacity, so a workload that can never start never waits for it.
+fn launch_decision<'a>(
+    kind: WorkloadKind,
+    run_desired: bool,
+    rows: &[&'a AllocStatusRow],
+    view: &WorkloadLifecycleView,
+    desired_generation: u64,
+    ordinal_floor: AllocFloor,
+) -> Result<Launch<'a>, Withheld<'a>> {
+    let launch = start_rules(kind, run_desired, rows, view, desired_generation)?;
+    match issued_ordinal(ordinal_floor, rows) {
+        Some(_) => Ok(launch),
+        None => Err(Withheld::OrdinalsExhausted),
+    }
+}
+
 /// The one pure start decision: [`start_rules`] with the node's guest-network
 /// capacity applied to a start. `WorkloadLifecycle::reconcile` maps the answer to
 /// actions and [`start_blocked_only_by_capacity`] is the answer
@@ -1848,13 +1858,14 @@ fn start_decision<'a>(
     rows: &[&'a AllocStatusRow],
     view: &WorkloadLifecycleView,
     desired_generation: u64,
-    _ordinal_floor: AllocFloor,
+    ordinal_floor: AllocFloor,
     observation: &GuestAttachmentObservation,
 ) -> StartDecision<'a> {
-    let launch = match start_rules(kind, run_desired, rows, view, desired_generation) {
-        Err(withheld) => return StartDecision::NoStart(withheld),
-        Ok(launch) => launch,
-    };
+    let launch =
+        match launch_decision(kind, run_desired, rows, view, desired_generation, ordinal_floor) {
+            Err(withheld) => return StartDecision::NoStart(withheld),
+            Ok(launch) => launch,
+        };
     if !observation.occupancy.at_cap() {
         return StartDecision::Start(launch);
     }

@@ -48,7 +48,6 @@ fn render(response: AllocStatusResponse) -> String {
 /// An exhausted workload shows the line verbatim, for a Service and for a Job.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the exhaustion line must be printed")]
 fn describe_shows_the_exhaustion_line_for_an_exhausted_service_and_job() {
     for kind in [WorkloadKind::Service, WorkloadKind::Job] {
         let text = render(response(kind, true));
@@ -62,7 +61,6 @@ fn describe_shows_the_exhaustion_line_for_an_exhausted_service_and_job() {
 /// The section adds exactly its own line: removing it leaves the output of the same response
 /// without the flag, byte for byte. CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the exhaustion section must add exactly its own line")]
 fn the_exhaustion_section_adds_exactly_one_line_and_changes_nothing_else() {
     let without = render(response(WorkloadKind::Service, false));
     let with = render(response(WorkloadKind::Service, true));

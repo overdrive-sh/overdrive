@@ -48,7 +48,7 @@ use overdrive_core::transition_reason::{ServiceFailureReason, TerminalCondition}
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
     AnyState, RESTART_BACKOFF_CEILING, WorkloadLifecycle, remaining_teardown_stages,
-    start_blocked_only_by_capacity,
+    start_blocked_only_by_capacity, start_withheld_by_exhausted_ordinals,
 };
 use serde::Deserialize;
 
@@ -2147,6 +2147,15 @@ pub async fn alloc_status(
         cap: overdrive_core::guest_network::MAX_GUEST_NETWORK_ATTACHMENTS,
     });
 
+    let ordinals_exhausted = start_withheld_by_exhausted_ordinals(
+        kind,
+        run_desired,
+        &row_refs,
+        &lifecycle_view,
+        generation,
+        ordinal_floor,
+    );
+
     let rows: Vec<api::AllocStatusRowBody> = workload_rows
         .into_iter()
         .map(|row| {
@@ -2188,7 +2197,7 @@ pub async fn alloc_status(
         probes,
         probe_results,
         capacity_wait,
-        ordinals_exhausted: false,
+        ordinals_exhausted,
         volume: declared_volume(&intent),
         lifecycle,
     }))

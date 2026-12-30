@@ -341,6 +341,7 @@ pub fn workload_describe(out: &WorkloadDescribeOutput) -> String {
     // ADR-0336: a workload waiting for node capacity says so right after the
     // body; absent wait renders byte-identically to before.
     render_capacity_wait_section(&mut s, out.snapshot.capacity_wait.as_ref());
+    render_ordinals_exhausted_section(&mut s, out.snapshot.ordinals_exhausted);
 
     // Declared memory figure (`[resources] memory`, the SSOT for VM
     // and process size alike). Read from the per-row `resources` the
@@ -738,6 +739,19 @@ fn render_capacity_wait_section(
         out,
         "Waiting  guest-network attachment capacity is full on this node ({} of {} attached); placement resumes when one frees.",
         wait.held, wait.cap
+    );
+}
+
+/// Append the operator-facing `Exhausted` line IFF the server reports that no
+/// new allocation will be issued because the workload's ordinals are exhausted.
+fn render_ordinals_exhausted_section(out: &mut String, exhausted: bool) {
+    use std::fmt::Write as _;
+    if !exhausted {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "Exhausted  no new allocation will be issued: this workload's allocation ordinals are exhausted."
     );
 }
 
