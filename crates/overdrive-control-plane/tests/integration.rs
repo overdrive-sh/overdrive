@@ -39,6 +39,9 @@ mod integration {
     // nested-virtualization-for-vm-workloads (US-NV-0): the node configuration file loader.
     mod node_config_loader;
 
+    // The end read over a real hypervisor with the exit gate closed.
+    mod guest_end_observed_real_vmm;
+
     // Declares a workload as the submit handler does, for fixtures that seed
     // allocation rows below it. The file is shared with the acceptance binary,
     // which uses `floor_zero_head` and `declare_service`; this binary uses

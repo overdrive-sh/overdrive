@@ -21,9 +21,6 @@
 mod scripted_control_plane;
 
 mod integration {
-    // The end read over a real hypervisor with the exit gate closed.
-    mod guest_end_observed_real_vmm;
-
     mod cluster_and_node_commands;
     mod cluster_init_removed;
     mod endpoint_from_config;

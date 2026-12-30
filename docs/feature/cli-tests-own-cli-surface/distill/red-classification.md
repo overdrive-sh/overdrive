@@ -458,3 +458,20 @@ Baseline mapping for rows 26, 27 and 29 (19 tests, 0 lost): every test resolves 
 Harness additions (one copy each): `GuestLane::deploy_service`, `restart`, `upgrade_client`; `GuestWorld::trust_config_path`; in `tunnel_client.rs`: byte readers on the session (`read_exactly`, `read_line`, `stays_quiet`, `read_until_end`), `Ending`, `within`, the bound constants, `deploy_peer`, `wait_listening`, `conn_lines`, and the `/proc/net/tcp` observers. `next_frame` now treats a connection reset or abort as the end of stream with no `END`, and panics when the stream ends inside a frame (a mid-frame abort is not a clean drop). The established-connection check identifies the tunnel session's own connection (its local port, read from the 101 response's `HttpInfo`) and waits for that connection, seen from either end, to be gone. It no longer compares a snapshot of the lane's connections to the server against a baseline (slice 09 review D1: the baseline included the lane's pooled `PublicApi` keep-alive connection, so a pool reconnect failed it falsely and a coincident close could mask a leak). RED for the check: the vanished-operator test with the session leaked (`std::mem::forget`) fails with "the vanished operator's connection is gone" (run `ae42b74a64227ef2e9289699`); GREEN with the drop restored (runs `a0a79e871d6fbb22595e721e`, `3c330cbf31efa949d4d051f9`, `28d1e95743c9581b18108901`).
 
 Gates: clippy `-D warnings`: overdrive-cli `integration-tests,kvm-tests` `6eec63a5636bb4e8db0f55ac`, conformance with `c9f1a4477238705cd3d83701` and without `5c8effdb66c75052d9ce19f1` the feature, xtask `27f16b11c36e145ea3ab6032`; `placement-lint` `c809b8c45cf5e81cf0d31c24` (no `cli-test-starts-server`, no `stale-cli-server-boot-allowlist`), `conformance-lint` `662dd1f89ee2f2ba2efc5a66`, `dst-lint` `097619f0f52f9c7a65d2d315`, all exit 0. `grep -rn 'overdrive_cli::commands' tests/conformance` returns nothing. The `placement_lint.rs` unit tests pass their own allowlists, so the empty const needed no change to them; the end shape stays step 10-02.
+
+
+## DELIVER: step 10-01 (workload_describe re-placed host_pure; guest_end_observed_real_vmm moves to the control plane)
+
+Native Metal (`substrate=native`). The 27 `workload_describe` tests changed from `guest = "cgroup-default"` to `host_pure` (bodies and names unchanged; the two in `capacity_wait_empty_state` edited individually). `guest_end_observed_real_vmm.rs` and `guest_end_observed_real_vmm/facts.rs` moved to `crates/overdrive-control-plane/tests/integration/`; the mod line moved with them. Placement unchanged (`guest = cgroup-default`, `profile = nested-launch`). No `.config/nextest.toml` entry names the file. Tests lost: 0. Tests added: 0.
+
+Stimulus withheld: the `kill -KILL <vmm pid>` of the moved test replaced by `kill -0` in one temporary edit, reverted (`grep -c stimulus-withheld facts.rs` is 0).
+
+| Test | RED | Class |
+|---|---|---|
+| `the_end_of_a_real_vmm_carries_the_kill_that_ended_it_while_the_exit_gate_is_still_closed` | the end read never resolves, so `the end read resolves while the exit gate is closed` times out (FAIL at 40 s) | MISSING_FUNCTIONALITY |
+
+The 27 `workload_describe` tests have unchanged bodies, so their RED is not applicable; they are shown GREEN as host_pure.
+
+RED run `5b203db4db00f38c4cf18b86`. GREEN: moved test `6a6c6b82b31d51a9df993fad` (1 of 1, control-plane binary); `workload_describe` `be8add14a7d2e862b9fde321` (27 of 27, host_pure).
+
+Gates: clippy `-D warnings` with `integration-tests,kvm-tests`: overdrive-cli `75498006822a5895a8fe3a73`, overdrive-control-plane `02fd63dc8602ea5d32174f1c`; `placement-lint` `29c163bdd04db75d95917db0`, `conformance-lint` `bf4d01a0c2063b267e1e6c2b`, `dst-lint` `f192c51277589a95a5668648`, all exit 0.
