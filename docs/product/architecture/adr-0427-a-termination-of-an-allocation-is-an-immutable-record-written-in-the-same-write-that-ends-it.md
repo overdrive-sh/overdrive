@@ -16,10 +16,10 @@ Requirements: every termination of an allocation is observable (crashes, probe k
 
 ## Decision
 
-**Each termination of an allocation is one immutable record, keyed by the workload and the allocation's ordinal, appended by the same store mutation that writes the allocation's first terminal row.**
+**Each termination of an allocation is one immutable record, keyed by the workload, the incarnation and the allocation's ordinal, appended by the same store mutation that writes the allocation's first terminal row.**
 
 1. `ObservationStore::write_alloc_lifecycle`, the sole authoring route for `AllocStatusRow`, appends one termination record in the same atomic mutation that installs the row and its occurrence, when and only when the write is the first terminal write of that allocation: the row's state is terminal and the row it supersedes is non-terminal or unreadable, or is absent on a write whose basis is `Create` (ADR-0434; a `Supersede` write that finds no row writes nothing). A terminal-to-terminal write (the reconciler's re-stamp with a terminal claim) appends nothing. A write that does not dominate the stored row changes nothing, including the record set.
-2. The record is keyed `(workload, ordinal)`. The ordinal is unique within an incarnation (random-allocation-identity), so one allocation yields at most one record; an existing record at the key is never replaced.
+2. The record is keyed `(workload, incarnation, ordinal)`; the incarnation is the allocation row's (ADR-0437), fixed when the allocation was issued. The ordinal is unique within an incarnation (random-allocation-identity), so one allocation yields at most one record; an existing record at the key is never replaced, and a record of another incarnation can never occupy the key.
 3. The record carries what a reader needs and nothing else: terminal state, typed reason, driver or OS text, terminal claim (the wire `exit_code` and stop cause derive from it), `stderr_tail`, the generation's `started_at`, and `ended_at`. It carries no `node_id`: no reader needs it and a single node writes each ordinal. Free text, including the typed reason's strings, is bounded by the record constructor (ADR-0430).
 4. **This ADR owns `ended_at`.** It is a field of the terminal row, supplied by every terminal writer from its injected clock and forwarded unchanged by a terminal-to-terminal write. A write that would append a record from a terminal row without it returns the record constructor's typed error (`MissingEndTime`, passed through) and writes nothing; there is no separate store error variant. The record's time is the row's.
 5. The record family is read through an accessor, not a subscription: it is not an `ObservationRow` variant, like the occurrence family. What a reader sees is decided by ADR-0435.
@@ -36,7 +36,7 @@ Each lists the requirements it violates.
 - **Immutable per-termination records written by a separate call after the terminal row.** Violates: every-termination-observable and crash safety (a crash between the two writes leaves a terminated allocation with no record, and the next write never revisits it). Build cost: one more call per writer.
 - **Re-key the occurrence table by workload and exempt terminal occurrences from retirement.** Violates: bounded history (the table holds every transition, so a window of N holds roughly N/3 terminations), time and `stderr_tail` (absent from the occurrence), and the retirement contract it would have to amend. Build cost: an amendment to a proposal.
 
-The chosen option violates none. Build cost, stated and not weighed: a new accessor-only row family with its envelope, two read/retire methods on a trait with about twenty implementers, one row field, a bounded eviction, and a conformance extension.
+The chosen option violates none. Build cost, stated and not weighed: a new accessor-only row family with its envelope, two read/retire methods on a trait with about twenty implementers, two row fields (`ended_at`, `incarnation`), a bounded eviction, and a conformance extension.
 
 ## Consequences
 
