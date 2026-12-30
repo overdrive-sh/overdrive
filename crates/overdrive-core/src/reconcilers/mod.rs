@@ -247,7 +247,7 @@ pub struct TickContext {
 /// feature `random-allocation-identity` § 3.1). Every 16-byte value, all-zero
 /// included, is a valid nonce; there is no `Default` and no zero constructor.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TickNonce([u8; 16]);
+pub struct TickNonce(pub(crate) [u8; 16]);
 
 impl TickNonce {
     /// Fill 16 bytes from `entropy`, exactly once.

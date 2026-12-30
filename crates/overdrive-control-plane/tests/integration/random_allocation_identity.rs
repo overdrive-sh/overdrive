@@ -107,7 +107,6 @@ fn is_opaque(id: &str) -> bool {
 ///      floor stands one above the twelve earlier allocations, so the new one continues after them.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "allocation id is not opaque")]
 async fn allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_and_redeploy() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

@@ -249,7 +249,6 @@ proptest! {
     /// distinct nonces mint two distinct ids (128 random bits are preserved,
     /// so a collision is a defect, not luck). All-zero is a valid nonce.
     #[test]
-    #[should_panic(expected = "distinct nonces must mint distinct ids")]
     fn a_minted_id_is_opaque_fixed_length_and_distinct_per_nonce(
         a in proptest::array::uniform16(any::<u8>()),
         b in proptest::array::uniform16(any::<u8>()),

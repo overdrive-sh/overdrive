@@ -1137,7 +1137,7 @@ impl WorkloadLifecycle {
                 actual.ordinal_floor,
             ),
             StartDecision::Start(Launch::Fresh { .. }) => {
-                Self::fresh_outcome(job, desired, actual, &allocs_vec, view)
+                Self::fresh_outcome(job, desired, actual, &allocs_vec, view, tick)
             }
         }
     }
@@ -1324,11 +1324,8 @@ impl WorkloadLifecycle {
             // Backoff window not yet elapsed.
             return (Vec::new(), view.clone());
         }
-        let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
-            return (Vec::new(), view.clone());
-        };
         let ordinal = issued_ordinal(ordinal_floor, allocs_vec);
-        let successor_alloc_id = mint_alloc_id(&job.id, attempt);
+        let successor_alloc_id = AllocationId::mint(&tick.nonce);
         let action =
             restart_allocation_action(job, desired, failed, successor_alloc_id.clone(), ordinal);
         let mut next_view = view.clone();
@@ -1372,6 +1369,7 @@ impl WorkloadLifecycle {
         actual: &WorkloadLifecycleState,
         allocs_vec: &[&AllocStatusRow],
         view: &WorkloadLifecycleView,
+        tick: &TickContext,
     ) -> (Vec<Action>, WorkloadLifecycleView) {
         // No Running, no failed-needs-restart → schedule a
         // fresh allocation via the SSOT scheduler (ADR-0074).
@@ -1404,11 +1402,8 @@ impl WorkloadLifecycle {
                 (Vec::new(), view.clone())
             },
             |node_id| {
-                let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
-                    return (Vec::new(), view.clone());
-                };
                 let ordinal = issued_ordinal(actual.ordinal_floor, allocs_vec);
-                let alloc_id = mint_alloc_id(&job.id, attempt);
+                let alloc_id = AllocationId::mint(&tick.nonce);
                 let identity = SpiffeId::for_workload(&job.id);
                 // Per ADR-0031 §5 + Amendment 1 + ADR-0083 § D3
                 // (GH #42, step 01-08): the Start action carries
@@ -1473,16 +1468,6 @@ impl WorkloadLifecycle {
     }
 }
 
-/// Mint a deterministic [`AllocationId`] for a workload and checked attempt
-/// suffix. The caller selects `attempt` above every parseable accepted-row and
-/// issued-View suffix; this helper only projects that selected number into the
-/// existing allocation-id grammar.
-fn mint_alloc_id(workload_id: &WorkloadId, attempt: u32) -> AllocationId {
-    let raw = format!("alloc-{}-{}", workload_id.as_str(), attempt);
-    #[allow(clippy::expect_used)]
-    AllocationId::new(&raw).expect("derived alloc id format is valid")
-}
-
 /// Whether the workload has no ordinal left to issue: its incarnation floor or
 /// its greatest in-scope allocation ordinal is the last ordinal. Reads each
 /// bound directly rather than through the saturating floor raise.
@@ -1494,7 +1479,7 @@ fn ordinal_space_exhausted(floor: AllocFloor, newest: Option<&AllocStatusRow>) -
     floor_is_last || newest.is_some_and(|row| row.ordinal.next().is_none())
 }
 
-/// The ordinal a launch issues:`max(floor, 1 + greatest in-scope ordinal)`,
+/// The ordinal a launch issues: `max(floor, 1 + greatest in-scope ordinal)`,
 /// and `max(floor, 1)` when no in-scope allocation is held. `allocs` are the
 /// workload's in-scope rows, so a redeclared workload continues from its
 /// incarnation floor.
@@ -1509,20 +1494,6 @@ fn issued_ordinal(floor: AllocFloor, allocs: &[&AllocStatusRow]) -> AllocationOr
         .to_string()
         .parse::<AllocationOrdinal>()
         .map_or(above_held, |floor_ordinal| floor_ordinal.max(above_held))
-}
-
-/// Select the checked successor attempt above every accepted allocation row
-/// and every durably reserved allocation key in the workload View.
-fn next_allocation_attempt(
-    allocs: &[&AllocStatusRow],
-    view: &WorkloadLifecycleView,
-) -> Option<u32> {
-    let greatest = allocs
-        .iter()
-        .filter_map(|row| row.alloc_id.attempt_index())
-        .chain(view.restart_counts.keys().filter_map(AllocationId::attempt_index))
-        .max();
-    greatest.map_or(Some(0), |attempt| attempt.checked_add(1))
 }
 
 /// The workload's **current** instance: the row with the greatest

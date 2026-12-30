@@ -213,16 +213,6 @@ define_label_newtype!(
     /// Identifier for a scheduled [`Allocation`](super).
     AllocationId, "AllocationId"
 );
-impl AllocationId {
-    /// The numeric attempt suffix `<N>` of a minted `alloc-<workload>-<N>` id.
-    ///
-    /// `None` when the text after the last `-` is not a base-10 `u32`.
-    #[must_use]
-    pub fn attempt_index(&self) -> Option<u32> {
-        self.as_str().rsplit_once('-').and_then(|(_, suffix)| suffix.parse::<u32>().ok())
-    }
-}
-
 define_label_newtype!(
     /// Identifier for a worker / control-plane [`Node`](super).
     NodeId, "NodeId"
@@ -850,11 +840,9 @@ impl AllocationId {
     /// The one producer of a minted allocation id: `alloc-` plus 32 lowercase
     /// hex characters of the tick nonce's 128 bits (ADR-0411, feature
     /// `random-allocation-identity` § 3.1). Never fails.
-    ///
-    /// SCAFFOLD: true. Inert: returns one constant id whatever the nonce.
     #[must_use]
-    pub fn mint(_nonce: &crate::reconcilers::TickNonce) -> Self {
-        Self::new("alloc-00000000000000000000000000000000")
+    pub fn mint(nonce: &crate::reconcilers::TickNonce) -> Self {
+        Self::new(&format!("alloc-{}", hex::encode(nonce.0)))
             .unwrap_or_else(|_| unreachable!("38-byte lowercase hex id is grammar-valid"))
     }
 }
