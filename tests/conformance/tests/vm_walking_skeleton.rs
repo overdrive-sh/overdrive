@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use overdrive_control_plane::api::{AllocStateWire, AllocStatusResponse};
+use overdrive_control_plane::api::AllocStateWire;
 use overdrive_core::TransitionReason;
 use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::id::AllocationId;
@@ -34,33 +34,15 @@ use overdrive_system_conformance::PublicApi;
 use overdrive_system_conformance::guest_world::GuestWorld;
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::{
-    VmFixture, build_spin_binary, build_static_binary, default_staging_root,
-    stage_rootfs_with_extra_binary,
+    VmFixture, build_exit_code_binary, build_spin_binary, build_static_binary,
+    default_staging_root, stage_rootfs_with_extra_binary,
 };
 use overdrive_testing::vmm_process::{
     find_cloud_hypervisor_pid, hypervisor_argv_for_alloc, no_cloud_hypervisor_process_running,
+    proc_cmdline_args, proc_status_ids,
 };
 
 const MEMORY_128_MIB: u64 = 134_217_728;
-
-/// Submits one single-replica VM Job (`[job]`+`[vm]`+`[resources]`) through the public API.
-async fn deploy_vm_job(
-    api: &PublicApi,
-    id: &str,
-    command: &str,
-    kernel: &Path,
-    rootfs: &Path,
-) -> String {
-    let body = serde_json::json!({ "spec": {
-        "kind": "job",
-        "id": id,
-        "replicas": 1,
-        "resources": { "cpu": "500m", "memory": "128MiB" },
-        "vm": { "command": command, "args": [], "kernel": kernel, "rootfs": rootfs },
-    }});
-    api.submit_workload(id, &body).await;
-    id.to_owned()
-}
 
 fn staging_tempdir(prefix: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -71,15 +53,6 @@ fn staging_tempdir(prefix: &str) -> tempfile::TempDir {
 
 fn fixture() -> VmFixture {
     VmFixture::provision(&default_staging_root()).expect("provision the shared VM fixture")
-}
-
-/// A static guest binary that exits with `exit_code`.
-fn exit_code_binary(tmp: &Path, exit_code: u8) -> PathBuf {
-    build_static_binary(
-        tmp,
-        &format!("exit{exit_code}"),
-        &format!("fn main() {{ std::process::exit({exit_code}); }}"),
-    )
 }
 
 /// An EMPTY, validly-formatted 64 MiB ext4 image with no staged content at all, no `/sbin/init`: the
@@ -101,80 +74,12 @@ fn empty_rootfs(tmp: &Path) -> PathBuf {
     path
 }
 
-async fn describe_once(api: &PublicApi, workload_id: &str) -> AllocStatusResponse {
-    api.try_alloc_status(workload_id)
-        .await
-        .unwrap_or_else(|cause| panic!("workload status must succeed while polling: {cause}"))
-}
-
-/// Polls until the first allocation row is in `wanted`, recording every state observed on the way.
-async fn poll_until_state(
-    api: &PublicApi,
-    workload_id: &str,
-    wanted: AllocStateWire,
-    max_wait: Duration,
-) -> (AllocStatusResponse, Vec<AllocStateWire>) {
-    let deadline = tokio::time::Instant::now() + max_wait;
-    let mut observed = Vec::new();
-    loop {
-        let out = describe_once(api, workload_id).await;
-        if let Some(row) = out.rows.first() {
-            if observed.last() != Some(&row.state) {
-                observed.push(row.state);
-            }
-            if row.state == wanted {
-                return (out, observed);
-            }
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "workload {workload_id} did not reach {wanted:?} within {max_wait:?}; observed: \
-             {observed:?}",
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-}
-
-async fn poll_until_running(
-    api: &PublicApi,
-    workload_id: &str,
-    max_wait: Duration,
-) -> AllocStatusResponse {
-    poll_until_state(api, workload_id, AllocStateWire::Running, max_wait).await.0
-}
-
-/// Polls until the first allocation row is terminal (`Terminated` or `Failed`, with its terminal
-/// condition recorded).
-async fn poll_until_terminal(
-    api: &PublicApi,
-    workload_id: &str,
-    max_wait: Duration,
-) -> AllocStatusResponse {
-    let deadline = tokio::time::Instant::now() + max_wait;
-    loop {
-        let out = describe_once(api, workload_id).await;
-        if out.rows.first().is_some_and(|row| {
-            matches!(row.state, AllocStateWire::Terminated | AllocStateWire::Failed)
-                && row.terminal.is_some()
-        }) {
-            return out;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "workload {workload_id} did not reach a terminal state within {max_wait:?}; last row: \
-             {:?}",
-            out.rows.first(),
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
 /// Drives a never-self-terminating guest through the operator stop verb and confirms it lands
 /// `Terminated`. Hygiene, not an acceptance claim: production spawns the VMM with `kill_on_drop(false)`,
 /// so a still-Running guest would outlive the server's shutdown.
 async fn stop_and_confirm_terminated(api: &PublicApi, workload_id: &str) {
     api.stop_workload(workload_id).await;
-    let stopped = poll_until_terminal(api, workload_id, Duration::from_secs(30)).await;
+    let stopped = api.poll_until_terminal(workload_id, Duration::from_secs(30)).await;
     assert_eq!(
         stopped.rows.first().expect("one allocation row for the stopped workload").state,
         AllocStateWire::Terminated,
@@ -195,14 +100,14 @@ async fn stop_and_confirm_terminated(api: &PublicApi, workload_id: &str) {
 async fn vm_workload_runs_to_completion_and_exit_code_reaches_operator() {
     let fixture = fixture();
     let tmp = staging_tempdir("vm-ws-");
-    let exit0 = exit_code_binary(tmp.path(), 0);
+    let exit0 = build_exit_code_binary(tmp.path(), 0);
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &exit0, "exit0");
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
-    let id = deploy_vm_job(api, "vm-exit0", "/sbin/exit0", &fixture.kernel_path, &rootfs).await;
+    let id = api.deploy_vm_job("vm-exit0", "/sbin/exit0", &fixture.kernel_path, &rootfs).await;
 
-    let out = poll_until_terminal(api, &id, Duration::from_secs(60)).await;
+    let out = api.poll_until_terminal(&id, Duration::from_secs(60)).await;
     let row = out.rows.first().expect("one allocation row for a freshly-deployed job");
     assert_eq!(
         row.state,
@@ -229,14 +134,14 @@ async fn vm_workload_runs_to_completion_and_exit_code_reaches_operator() {
 async fn vm_non_zero_guest_exit_code_is_reported_not_the_hypervisors() {
     let fixture = fixture();
     let tmp = staging_tempdir("vm-ws-");
-    let exit7 = exit_code_binary(tmp.path(), 7);
+    let exit7 = build_exit_code_binary(tmp.path(), 7);
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &exit7, "exit7");
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
-    let id = deploy_vm_job(api, "vm-exit7", "/sbin/exit7", &fixture.kernel_path, &rootfs).await;
+    let id = api.deploy_vm_job("vm-exit7", "/sbin/exit7", &fixture.kernel_path, &rootfs).await;
 
-    let out = poll_until_terminal(api, &id, Duration::from_secs(60)).await;
+    let out = api.poll_until_terminal(&id, Duration::from_secs(60)).await;
     let row = out.rows.first().expect("one allocation row for a freshly-deployed job");
     assert_eq!(
         row.state,
@@ -280,18 +185,12 @@ async fn vm_guest_that_never_starts_is_never_reported_running() {
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
-    let id = deploy_vm_job(
-        api,
-        "vm-broken-init",
-        "/sbin/anything",
-        &fixture.kernel_path,
-        &broken_rootfs,
-    )
-    .await;
+    let id = api
+        .deploy_vm_job("vm-broken-init", "/sbin/anything", &fixture.kernel_path, &broken_rootfs)
+        .await;
 
     // Poll continuously, comfortably past the 30s boot deadline.
-    let (_, observed) =
-        poll_until_state(api, &id, AllocStateWire::Failed, Duration::from_secs(90)).await;
+    let (_, observed) = api.poll_until_failed_recording_states(&id, Duration::from_secs(90)).await;
     assert!(
         !observed.contains(&AllocStateWire::Running),
         "a guest with no working init must NEVER be reported Running (K2 guardrail); observed: \
@@ -320,16 +219,40 @@ async fn vm_platform_contains_the_hypervisor_it_started() {
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
-    let id = deploy_vm_job(api, "vm-contained", "/sbin/spin", &fixture.kernel_path, &rootfs).await;
-    poll_until_running(api, &id, Duration::from_secs(60)).await;
+    let id = api.deploy_vm_job("vm-contained", "/sbin/spin", &fixture.kernel_path, &rootfs).await;
+    let running = api.poll_until_running(&id, Duration::from_secs(60)).await;
+    let alloc = AllocationId::new(&running.rows.first().expect("the Running row").alloc_id)
+        .expect("server-echoed alloc_id parses as AllocationId");
 
     let vmm_pid = find_cloud_hypervisor_pid();
     let cgroup_contents = std::fs::read_to_string(format!("/proc/{vmm_pid}/cgroup"))
         .expect("read /proc/<pid>/cgroup");
+    let expected_scope = format!("/{}", CgroupPath::for_alloc(&alloc));
     assert!(
-        cgroup_contents.contains(id.as_str()) || cgroup_contents.contains("vm-contained"),
-        "the cloud-hypervisor process's cgroup must resolve to the allocation's own workload \
-         scope, got: {cgroup_contents}"
+        cgroup_contents.lines().any(|line| line.ends_with(&expected_scope)),
+        "the cloud-hypervisor process's cgroup must resolve to the allocation's own scope \
+         {expected_scope}, got: {cgroup_contents}"
+    );
+
+    // The production composition's confinement (S-VM-49's production half): the hypervisor
+    // `serve` launched runs as a non-root identity, under Landlock, with its run directory under
+    // the production run root.
+    let (real_uid, eff_uid, ..) = proc_status_ids(vmm_pid);
+    assert!(
+        real_uid != 0 && eff_uid != 0,
+        "the production-launched hypervisor must run non-root; ruid={real_uid} euid={eff_uid}",
+    );
+    let args = proc_cmdline_args(vmm_pid);
+    assert!(
+        args.iter().any(|arg| arg == "--landlock"),
+        "the production-launched hypervisor must carry --landlock; argv={args:?}",
+    );
+    let run_dir = VmRunDir::for_alloc(Path::new("/run/overdrive/vm"), &alloc);
+    let run_dir_grant = format!("path={},access=rw", run_dir.path().display());
+    assert!(
+        args.contains(&run_dir_grant),
+        "the production-launched hypervisor's run directory must sit under /run/overdrive/vm \
+         ({run_dir_grant}); argv={args:?}",
     );
 
     stop_and_confirm_terminated(api, &id).await;
@@ -357,11 +280,11 @@ async fn vm_deadline_arm_leaks_nothing() {
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
-    let id =
-        deploy_vm_job(api, "vm-deadline", "/sbin/anything", &fixture.kernel_path, &broken_rootfs)
-            .await;
+    let id = api
+        .deploy_vm_job("vm-deadline", "/sbin/anything", &fixture.kernel_path, &broken_rootfs)
+        .await;
 
-    let out = poll_until_terminal(api, &id, Duration::from_secs(90)).await;
+    let out = api.poll_until_terminal(&id, Duration::from_secs(90)).await;
     let row = out.rows.first().expect("one allocation row for a freshly-deployed job");
     assert_eq!(
         row.state,
@@ -425,21 +348,16 @@ async fn vm_deadline_arm_leaks_nothing() {
 async fn vm_guest_exit_report_is_never_overwritten_by_vmm_teardown_exit() {
     let fixture = fixture();
     let tmp = staging_tempdir("vm-ws-");
-    let exit7 = exit_code_binary(tmp.path(), 7);
+    let exit7 = build_exit_code_binary(tmp.path(), 7);
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &exit7, "exitreport");
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
-    let id = deploy_vm_job(
-        api,
-        "vm-exit-report-priority",
-        "/sbin/exitreport",
-        &fixture.kernel_path,
-        &rootfs,
-    )
-    .await;
+    let id = api
+        .deploy_vm_job("vm-exit-report-priority", "/sbin/exitreport", &fixture.kernel_path, &rootfs)
+        .await;
 
-    let out = poll_until_terminal(api, &id, Duration::from_secs(60)).await;
+    let out = api.poll_until_terminal(&id, Duration::from_secs(60)).await;
     let row = out.rows.first().expect("one allocation row for a freshly-deployed job");
     assert_eq!(
         row.state,
@@ -480,13 +398,13 @@ async fn vm_guest_exit_report_is_never_overwritten_by_vmm_teardown_exit() {
 async fn vm_registry_reports_vm_supported_when_cloud_hypervisor_present_and_healthy() {
     let fixture = fixture();
     let tmp = staging_tempdir("vm-ws-");
-    let exit0 = exit_code_binary(tmp.path(), 0);
+    let exit0 = build_exit_code_binary(tmp.path(), 0);
     let rootfs = stage_rootfs_with_extra_binary(tmp.path(), &fixture, &exit0, "exit0vm11");
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
     // `submit_workload` asserts a 200 and the `inserted` outcome.
-    deploy_vm_job(api, "vm-registry-supported", "/sbin/exit0vm11", &fixture.kernel_path, &rootfs)
+    api.deploy_vm_job("vm-registry-supported", "/sbin/exit0vm11", &fixture.kernel_path, &rootfs)
         .await;
 
     world.tear_down().await.expect("clean shutdown");
@@ -538,10 +456,10 @@ async fn vm_that_exceeds_declared_memory_is_diagnosed_as_oom_not_bare_signal_9()
 
     let world = GuestWorld::boot().await;
     let api = world.public_api();
-    let id = deploy_vm_job(api, "vm-oom", "/sbin/memhog", &fixture.kernel_path, &rootfs).await;
+    let id = api.deploy_vm_job("vm-oom", "/sbin/memhog", &fixture.kernel_path, &rootfs).await;
 
     // Running first: the cgroup scope must exist before its real memory.max can be tightened.
-    let running = poll_until_running(api, &id, Duration::from_secs(60)).await;
+    let running = api.poll_until_running(&id, Duration::from_secs(60)).await;
     let alloc = AllocationId::new(&running.rows.first().expect("the Running row").alloc_id)
         .expect("server-echoed alloc_id parses as AllocationId");
 
@@ -557,7 +475,7 @@ async fn vm_that_exceeds_declared_memory_is_diagnosed_as_oom_not_bare_signal_9()
         },
     );
 
-    let out = poll_until_terminal(api, &id, Duration::from_secs(60)).await;
+    let out = api.poll_until_terminal(&id, Duration::from_secs(60)).await;
     let row = out.rows.first().expect("one allocation row for a freshly-deployed job");
     assert_eq!(
         row.state,
@@ -620,13 +538,13 @@ async fn two_vm_jobs_on_one_serve_each_boot_from_the_rootfs_their_own_spec_named
     let world = GuestWorld::boot().await;
     let api = world.public_api();
     let id_one =
-        deploy_vm_job(api, "vm-s54-one", "/sbin/spinone", &fixture.kernel_path, &rootfs_one).await;
+        api.deploy_vm_job("vm-s54-one", "/sbin/spinone", &fixture.kernel_path, &rootfs_one).await;
     let id_two =
-        deploy_vm_job(api, "vm-s54-two", "/sbin/spintwo", &fixture.kernel_path, &rootfs_two).await;
+        api.deploy_vm_job("vm-s54-two", "/sbin/spintwo", &fixture.kernel_path, &rootfs_two).await;
 
     // 90s: comfortably above the 30s boot deadline for two concurrent real guest boots.
-    let running_one = poll_until_running(api, &id_one, Duration::from_secs(90)).await;
-    let running_two = poll_until_running(api, &id_two, Duration::from_secs(90)).await;
+    let running_one = api.poll_until_running(&id_one, Duration::from_secs(90)).await;
+    let running_two = api.poll_until_running(&id_two, Duration::from_secs(90)).await;
     let row_one = running_one.rows.first().expect("one allocation row for the first job");
     let row_two = running_two.rows.first().expect("one allocation row for the second job");
     for row in [row_one, row_two] {

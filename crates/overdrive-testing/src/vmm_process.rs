@@ -66,8 +66,8 @@ pub fn hypervisor_argv_for_alloc(alloc: &AllocationId) -> String {
 
 /// Finds the single running `cloud-hypervisor` process's pid by scanning
 /// `/proc` for a matching `argv[0]` basename. Assumes exactly one VM is
-/// booted at the time of the call (true for every scenario in this file
-/// — each test uses its own server + its own single allocation).
+/// booted at the time of the call (true of a test that runs in a guest of its own with
+/// one allocation).
 ///
 /// Matches on `argv[0]` (the first NUL-delimited field of
 /// `/proc/<pid>/cmdline`), NOT `/proc/<pid>/comm`: the kernel's
@@ -140,20 +140,16 @@ pub fn thread_names(vmm_pid: u32) -> std::collections::BTreeMap<String, String> 
 }
 
 /// `true` iff no `cloud-hypervisor` process is running anywhere on the
-/// host. Mirrors [`find_cloud_hypervisor_pid`]'s `/proc` scan, inverted
-/// -- this file's own established single-VM-at-a-time assumption (see
-/// that function's doc comment) makes "no CH process found anywhere" an
-/// honest "this allocation's VMM is gone" signal under
-/// `#[serial(cgroup)]`'s exclusivity.
+/// host. Mirrors [`find_cloud_hypervisor_pid`]'s `/proc` scan, inverted.
+/// A test runs in a disposable guest of its own, so "no CH process found
+/// anywhere" is an honest "this allocation's VMM is gone" signal; a caller
+/// that shares its host with other VMs must use an allocation-scoped locator
+/// instead.
 ///
-/// Matches on `argv[0]` via `/proc/<pid>/cmdline`, NOT `/proc/<pid>/comm`
-/// -- the SAME `TASK_COMM_LEN`=16 truncation bug [`find_cloud_hypervisor_pid`]
-/// above was fixed to avoid. `comm` caps at 15 visible characters and
-/// `"cloud-hypervisor"` is exactly 16, so a `comm`-based match against
-/// the real binary can NEVER succeed: this helper was vacuously always
-/// `true` regardless of whether a real VMM process remained, silently
-/// masking the deadline-arm cleanup leak this file's own module doc
-/// documents (01-08 review remediation).
+/// Matches on `argv[0]` via `/proc/<pid>/cmdline`, NOT `/proc/<pid>/comm`:
+/// `comm` caps at 15 visible characters and `"cloud-hypervisor"` is exactly
+/// 16, so a `comm`-based match can never succeed and the helper would be
+/// vacuously `true` whatever process remained.
 pub fn no_cloud_hypervisor_process_running() -> bool {
     let entries = std::fs::read_dir("/proc").expect("read /proc");
     for entry_result in entries {

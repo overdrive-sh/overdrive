@@ -31,3 +31,19 @@ passed alone and in the next full run.
 | nextest run time | 544.072 s | 555.530 s (Metal run `66f8ba62debe82a5e50ed8ca`) |
 
 Growth is +11.5 s over the before figure (+9.4 s over the post-01-01 figure of 546.145 s) for seven added tests, each in its own guest. The seven moved tests alone run in 19.0 s wall (run `98b2bd9203d5bf138164144c`), so the growth is the boot-count arithmetic (seven extra guest boots, mostly overlapped by the parallel scheduler) and nothing beyond it. Nothing to flag for the user.
+
+## O-wall after slice 05 (VM run, stop, restart and crash tests moved)
+
+| Field | O-wall before slice 01 | O-wall after slice 05 |
+|---|---|---|
+| Command | `cargo xtask metal run -- cargo nextest run -p overdrive-system-conformance --features integration-tests` | same |
+| Host | native x86_64/KVM, guest kernel 7.0.0-48-generic | same |
+| Tests | 43 run, 43 passed | 71 run |
+| nextest run time | 544.072 s | 558.5 s |
+
+Growth is +14.4 s for 28 added tests. Guest-placed tests run in parallel guests, each its own fresh guest, so the wall time grows with the boot-count arithmetic and the longest single test, not with the sum of the added tests. Nothing to flag for the user.
+
+### `VmFixture::provision` lock scope
+
+`provision` takes an `flock` on `<staging_root>/.provision-lock`. In a guest-placed test the staging root is `/srv/vm/metal/<run-id>` (or `/srv/vm/overdrive-testing`) on the XFS image the guest mounts at `/srv/vm` itself (`prepare_nested_attempt`, `crates/overdrive-testing/src/guest_suite.rs`), so the lock file is on the guest's own filesystem. The lock is therefore per guest: it serialises only provisioning calls inside one guest, and guests running in parallel on the host never contend on it.
+

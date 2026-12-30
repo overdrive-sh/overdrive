@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use overdrive_control_plane::api::{
-    AllocStatusResponse, SubmitWorkloadRequest, SubmitWorkloadResponse,
+    AllocStatusResponse, IdempotencyOutcome, SubmitWorkloadRequest, SubmitWorkloadResponse,
 };
 use overdrive_control_plane::{ServerHandle, ServerShutdownError, load_node_config, run_server};
 use overdrive_core::aggregate::JobSpecInput;
@@ -285,7 +285,7 @@ pub fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> JobSpecInput {
     }
 }
 
-/// `POST /v1/workloads` of the Job; the submit must be accepted.
+/// `POST /v1/workloads` of the Job; the submit must be accepted as a fresh insert.
 pub async fn deploy_job(node: &Node, id: &str, spec: JobSpecInput, expectation: &str) {
     let response = node.submit(SubmitSpecInput::Job(spec)).await;
     let status = response.status();
@@ -297,4 +297,9 @@ pub async fn deploy_job(node: &Node, id: &str, spec: JobSpecInput, expectation: 
     let accepted: SubmitWorkloadResponse =
         response.json().await.expect("decode the acknowledgement");
     assert_eq!(accepted.workload_id, id, "{expectation}");
+    assert_eq!(
+        accepted.outcome,
+        IdempotencyOutcome::Inserted,
+        "{expectation} ({id}): the deploy must be accepted as a fresh insert"
+    );
 }

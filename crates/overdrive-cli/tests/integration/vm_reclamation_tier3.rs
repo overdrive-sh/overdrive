@@ -255,9 +255,10 @@ async fn spawn_vm_server_mtls_composed(
 }
 
 /// Every directory in `PATH` EXCEPT the one containing `cloud-hypervisor`
-/// — mirrors `vm_walking_skeleton.rs::path_without_cloud_hypervisor` (same
-/// technique, duplicated here since sibling test modules cannot see each
-/// other's private items).
+/// — mirrors `path_without_cloud_hypervisor` in
+/// `crates/overdrive-control-plane/tests/integration/vm_driver_composition_refusals.rs` (same technique,
+/// duplicated here since sibling test modules cannot see each other's private
+/// items).
 fn path_without_cloud_hypervisor() -> String {
     let ch_dir = Command::new("which")
         .arg("cloud-hypervisor")

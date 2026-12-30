@@ -34,6 +34,7 @@ pub mod gateway;
 pub mod guest_lane;
 pub mod guest_world;
 pub mod route_reference;
+pub mod vm_job;
 pub mod vm_lifecycle;
 
 use std::collections::{BTreeMap, BTreeSet};

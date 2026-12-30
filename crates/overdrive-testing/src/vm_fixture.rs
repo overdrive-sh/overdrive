@@ -1605,21 +1605,6 @@ impl VmFixtureError {
     }
 }
 
-// ---------------------------------------------------------------------
-// Pure-helper unit tests (review remediation 01-04). Real (trivial)
-// filesystem I/O against unique per-test scratch paths -- gated behind
-// `integration-tests` per `.claude/rules/testing.md` § "Integration vs
-// unit gating" ("Real filesystem I/O ... MUST be gated"), even though
-// each write is a handful of bytes under `/tmp`. No `tempfile` dev-dep:
-// out of this step's file boundary (only `vm_fixture.rs` +
-// `overdrive-init/Cargo.toml`), so uniqueness comes from a per-process,
-// per-call atomic counter instead, mirroring what `tempfile::TempDir`
-// would give per `.claude/rules/testing.md` § "Shared filesystem paths".
-//
-// There is no runtime acceptance test at this boundary -- the roadmap's
-// first real exercise of this fixture is step 01-06 -- so these cover
-// only the two genuinely pure-logic helpers the review flagged.
-// ---------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Per-test rootfs staging and guest-binary builders shared by the CLI's Tier-3
 // VM tests.
@@ -1647,65 +1632,154 @@ pub fn stage_rootfs_with_extra_binary(
     host_bin: &Path,
     guest_name: &str,
 ) -> PathBuf {
-    stage_rootfs_with_extra_binaries(tmp, fixture, &[(host_bin, guest_name)])
+    with_mounted_rootfs_copy(tmp, fixture, |mount| {
+        install_guest_binary(host_bin, &mount.join("sbin").join(guest_name));
+    })
 }
 
-/// Stage a per-test rootfs copy with multiple static guest binaries injected
-/// at `/sbin/<guest_name>`. A VM-to-VM scenario may need both a long-lived
-/// Service peer and a Job caller in the same image; keeping this composition
-/// in one mount/copy/unmount operation prevents the second binary from being
-/// accidentally omitted or from mutating the shared fixture image.
+/// A loop device attached to a rootfs image and mounted at `mount_point`.
+/// Dropping it unmounts and detaches, so a panic between the mount and the
+/// end of the edit leaves neither a mount nor a loop device behind.
+struct LoopMount {
+    loop_dev: String,
+    mount_point: PathBuf,
+    mounted: bool,
+}
+
+impl LoopMount {
+    /// Attach `image` to a free loop device and mount it at `mount_point`.
+    #[allow(
+        clippy::expect_used,
+        clippy::missing_panics_doc,
+        reason = "test-support staging: a failed host command fails the test loudly"
+    )]
+    fn attach(image: &Path, mount_point: &Path) -> Self {
+        let losetup_out = Command::new("losetup")
+            .arg("--find")
+            .arg("--show")
+            .arg(image)
+            .output()
+            .expect("spawn losetup --find --show");
+        assert!(
+            losetup_out.status.success(),
+            "losetup --find --show failed: {}",
+            String::from_utf8_lossy(&losetup_out.stderr)
+        );
+        let loop_dev = String::from_utf8_lossy(&losetup_out.stdout).trim().to_owned();
+        // From here the guard owns the device: a failed mount detaches it on drop.
+        let mut guard = Self { loop_dev, mount_point: mount_point.to_path_buf(), mounted: false };
+        let mount_status = Command::new("mount")
+            .arg(&guard.loop_dev)
+            .arg(mount_point)
+            .status()
+            .expect("spawn mount");
+        assert!(
+            mount_status.success(),
+            "mount {} {} failed",
+            guard.loop_dev,
+            mount_point.display()
+        );
+        guard.mounted = true;
+        guard
+    }
+
+    /// Unmount and detach, reporting the first failure. Idempotent.
+    fn release(&mut self) -> Result<(), String> {
+        if self.mounted {
+            let status = Command::new("umount")
+                .arg(&self.mount_point)
+                .status()
+                .map_err(|error| format!("spawn umount: {error}"))?;
+            if !status.success() {
+                return Err(format!("umount {} failed: {status}", self.mount_point.display()));
+            }
+            self.mounted = false;
+        }
+        if !self.loop_dev.is_empty() {
+            let status = Command::new("losetup")
+                .arg("-d")
+                .arg(&self.loop_dev)
+                .status()
+                .map_err(|error| format!("spawn losetup -d: {error}"))?;
+            if !status.success() {
+                return Err(format!("losetup -d {} failed: {status}", self.loop_dev));
+            }
+            self.loop_dev.clear();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for LoopMount {
+    fn drop(&mut self) {
+        // The normal path released already. Reaching here with work left means the edit
+        // unwound; release what is left, and never turn that unwind into an abort.
+        let Err(error) = self.release() else { return };
+        // A leaked mount or loop device fails the case, unless the case already panicked.
+        assert!(
+            std::thread::panicking(),
+            "release the staged rootfs loop mount after an unwound edit: {error}"
+        );
+        #[allow(clippy::print_stderr, reason = "a Drop during an unwind has no other channel")]
+        {
+            eprintln!("loop mount cleanup after an unwind failed: {error}");
+        }
+    }
+}
+
+/// Run `edit` against a loopback mount of a per-test copy of the fixture's rootfs.
+///
+/// Copies the shared fixture's rootfs, mounts the copy, runs `edit` against the mount point,
+/// unmounts, detaches, and returns the copy. The one `losetup`/`mount`/`umount` plumbing every
+/// rootfs stager shares; the shared fixture's own image is never mutated.
 #[allow(
     clippy::expect_used,
     clippy::missing_panics_doc,
-    clippy::too_long_first_doc_paragraph,
     reason = "test-support staging: a failed host command fails the test loudly"
 )]
-pub fn stage_rootfs_with_extra_binaries(
+pub fn with_mounted_rootfs_copy(
     tmp: &Path,
     fixture: &VmFixture,
-    binaries: &[(&Path, &str)],
+    edit: impl FnOnce(&Path),
 ) -> PathBuf {
     let rootfs_copy = tmp.join("rootfs.ext4");
     std::fs::copy(&fixture.rootfs_path, &rootfs_copy)
         .expect("copy the shared fixture rootfs into a per-test working copy");
+    let mount_point = tmp.join("rootfs-mnt");
+    std::fs::create_dir_all(&mount_point).expect("create loopback mount point");
 
-    let mnt = tmp.join("rootfs-mnt");
-    std::fs::create_dir_all(&mnt).expect("create loopback mount point");
-
-    let losetup_out = Command::new("losetup")
-        .arg("--find")
-        .arg("--show")
-        .arg(&rootfs_copy)
-        .output()
-        .expect("spawn losetup --find --show");
-    assert!(
-        losetup_out.status.success(),
-        "losetup --find --show failed: {}",
-        String::from_utf8_lossy(&losetup_out.stderr)
-    );
-    let loop_dev = String::from_utf8_lossy(&losetup_out.stdout).trim().to_owned();
-
-    let mount_status =
-        Command::new("mount").arg(&loop_dev).arg(&mnt).status().expect("spawn mount");
-    assert!(mount_status.success(), "mount {loop_dev} {} failed", mnt.display());
-
-    for (host_bin, guest_name) in binaries {
-        let dest = mnt.join("sbin").join(guest_name);
-        std::fs::copy(host_bin, &dest).expect("copy the extra binary into the mounted rootfs");
-        let mut perms =
-            std::fs::metadata(&dest).expect("stat the copied guest binary").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&dest, perms).expect("chmod the copied guest binary executable");
+    let mut mount = LoopMount::attach(&rootfs_copy, &mount_point);
+    edit(&mount_point);
+    if let Err(error) = mount.release() {
+        panic!("release the staged rootfs loop mount: {error}");
     }
-
-    let umount_status = Command::new("umount").arg(&mnt).status().expect("spawn umount");
-    assert!(umount_status.success(), "umount {} failed", mnt.display());
-    // Best-effort loop-device detach — a leaked loop device does not
-    // affect correctness of THIS test's assertions, only host hygiene.
-    let _ = Command::new("losetup").arg("-d").arg(&loop_dev).status();
-
     rootfs_copy
+}
+
+/// Copy `host_bin` to `dest` (creating its parent directories) and make it
+/// executable — the per-file installation every rootfs stager shares.
+#[allow(
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    reason = "test-support staging: a failed host command fails the test loudly"
+)]
+pub fn install_guest_binary(host_bin: &Path, dest: &Path) {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).expect("create the guest binary's parent directory");
+    }
+    std::fs::copy(host_bin, dest).expect("copy the static binary into the mounted rootfs");
+    let mut perms = std::fs::metadata(dest).expect("stat the copied guest binary").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(dest, perms).expect("chmod the copied guest binary executable");
+}
+
+/// A static-musl guest binary that exits with `exit_code`, named `exit<code>`.
+pub fn build_exit_code_binary(tmp: &Path, exit_code: u8) -> PathBuf {
+    build_static_binary(
+        tmp,
+        &format!("exit{exit_code}"),
+        &format!("fn main() {{ std::process::exit({exit_code}); }}"),
+    )
 }
 
 /// Cross-builds a static-musl binary named `name` from `source` via a direct
@@ -1757,17 +1831,12 @@ pub fn build_spin_binary(tmp: &Path) -> PathBuf {
     )
 }
 
-/// How long a sealed capture waits before its final drain. A delivery that
-/// passed the socket's filter before the seal completes inside the receive
-/// path's RCU read section; the settle lets such a frame land in the queue so
-/// the final drain reads it. A frame that still lands later is counted but
+/// How long a sealed capture waits before its final drain.
+///
+/// A delivery that passed the socket's filter before the seal completes inside the receive
+/// path's RCU read section; the settle lets such a frame land in the queue so the final drain
+/// reads it. A frame that still lands later is counted but
 /// unread, and the reconciliation fails it closed; it never passes.
-#[allow(
-    clippy::expect_used,
-    clippy::missing_panics_doc,
-    clippy::too_long_first_doc_paragraph,
-    reason = "test-support staging: a failed host command fails the test loudly"
-)]
 pub const PACKET_SOCKET_SEAL_SETTLE: Duration = Duration::from_millis(50);
 
 /// Seals an `AF_PACKET` socket before its final drain: attach a
@@ -1779,7 +1848,7 @@ pub const PACKET_SOCKET_SEAL_SETTLE: Duration = Duration::from_millis(50);
     clippy::expect_used,
     clippy::missing_panics_doc,
     clippy::too_long_first_doc_paragraph,
-    reason = "test-support staging: a failed host command fails the test loudly"
+    reason = "the expects are on compile-time constants that fit their target types"
 )]
 pub fn seal_packet_socket(fd: RawFd) -> std::io::Result<()> {
     let mut reject_all = [libc::sock_filter {

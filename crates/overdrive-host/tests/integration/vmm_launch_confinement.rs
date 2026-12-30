@@ -13,6 +13,11 @@
 //! # Tier and placement
 //!
 //! Tier 3, `nested-launch` guest, `kvm-tests`. Example-only (Mandate 9).
+//!
+//! Two cases (S-VM-50 and the B1 guard) launch a guest-kit guest that dials a host control channel
+//! once it is up, and wait for that dial before asserting. Cloud Hypervisor creates its API socket
+//! before it opens the disk, so the socket proves only that the confined process exists; the guest's
+//! dial proves the confined hypervisor reached its kernel and rootfs.
 
 #![allow(clippy::doc_markdown, reason = "contract-shape tags in the scenario docs")]
 // real_uid/eff_uid/real_gid/eff_gid mirror /proc/<pid>/status's own real/effective columns.
@@ -32,9 +37,12 @@ use overdrive_core::vm::config::{
     VmConfinement, VmRunDir,
 };
 use overdrive_host::CloudHypervisorVmm;
+use overdrive_testing::guest_kit::{GuestImageSpec, GuestKit, SCRIPTED_BOOT_BOUND, WorkDir};
+use overdrive_testing::guest_peer::{CONTROL_PORT_PARAM, GuestPeer, GuestPeerControl};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::{VmFixture, default_staging_root};
 use overdrive_testing::vmm_process::{proc_cmdline_args, proc_limit, proc_status_ids};
+use overdrive_testing::vsock::VMADDR_PORT_ANY;
 use serial_test::serial;
 use tempfile::TempDir;
 
@@ -70,10 +78,16 @@ struct Layout {
     run_root: PathBuf,
 }
 
-fn config(layout: &Layout, name: &str) -> VmConfig {
+fn config(layout: &Layout, name: &str, control_port: Option<u32>) -> VmConfig {
     let alloc = AllocationId::new(name).expect("valid alloc id");
     let index_dir = layout.run_root.join("clone-index");
     let master_bytes = std::fs::metadata(&layout.rootfs).expect("stat the rootfs").len();
+    let mut cmdline = KernelCmdline::platform_default(HostArch::X86_64);
+    if let Some(port) = control_port {
+        // The guest-kit image dials this host control port once it is up.
+        let token = format!("{CONTROL_PORT_PARAM}{port}");
+        assert!(cmdline.append_platform_token(&token), "control port parameter appends");
+    }
     VmConfig {
         nested_virtualization: false,
         volume: None,
@@ -86,7 +100,7 @@ fn config(layout: &Layout, name: &str) -> VmConfig {
             &layout.clone_staging,
             &index_dir,
         ),
-        cmdline: KernelCmdline::platform_default(HostArch::X86_64),
+        cmdline,
         memory: MemoryPlan::derive(GUEST_BYTES),
         vcpus: NonZeroU8::new(1).expect("1 is nonzero"),
         run_dir: VmRunDir::for_alloc(&layout.run_root.join("run"), &alloc),
@@ -145,6 +159,46 @@ async fn launch(
     (vmm, process, scope)
 }
 
+/// A guest-kit image whose guest dials a host control channel once it is running.
+struct UpGuest {
+    /// Keeps the image's work directory alive for the test's duration.
+    _work: WorkDir,
+    /// The image's rootfs.
+    rootfs: PathBuf,
+    control: GuestPeerControl,
+}
+
+impl UpGuest {
+    fn stage(staging: &Path, label: &str) -> Self {
+        let kit = GuestKit::provision(staging).expect("the prepared guest kit provisions");
+        let work = WorkDir::create(staging, label).expect("work dir");
+        let mut image_spec = GuestImageSpec::scripted();
+        image_spec.forwarder_module = false;
+        let image = kit
+            .image(work.path(), "confinement-peer", &image_spec)
+            .expect("the scripted image needs no future forwarder behavior");
+        let control = GuestPeerControl::bind(VMADDR_PORT_ANY).expect("bind a kernel-assigned port");
+        Self { rootfs: image.rootfs, _work: work, control }
+    }
+}
+
+/// [`launch`], then wait for the guest to dial the control channel: the confined hypervisor
+/// reached its kernel and rootfs and the guest booted. Holding the returned peer keeps the channel
+/// open for the rest of the case.
+async fn launch_until_guest_up(
+    layout: &Layout,
+    config: &VmConfig,
+    guest: &UpGuest,
+    offset: u32,
+) -> (CloudHypervisorVmm, VmProcess, VmScope, GuestPeer) {
+    let (vmm, process, scope) = launch(layout, config, offset).await;
+    let peer = guest
+        .control
+        .accept_peer(cid(offset).get(), SCRIPTED_BOOT_BOUND)
+        .expect("the guest dials the host control channel once the confined hypervisor runs it");
+    (vmm, process, scope, peer)
+}
+
 /// Every value that immediately FOLLOWS a `--landlock-rules` token in `args` — the EXPLICIT
 /// Landlock grants the platform passed (CH's auto-derived kernel/disk/serial/api grants are
 /// internal and never appear here).
@@ -174,7 +228,7 @@ async fn hypervisor_runs_bounded_nonroot_and_landlock_confined() {
     let fixture = VmFixture::provision(&default_staging_root()).expect("provision the fixture");
     let tmp = staging_tempdir("vm-confined-");
     let layout = fixture_layout(&fixture, tmp.path());
-    let config = config(&layout, "vm-confined");
+    let config = config(&layout, "vm-confined", None);
     let (vmm, process, _scope) = launch(&layout, &config, 0x0340).await;
     let vmm_pid = process.control.pid;
 
@@ -229,26 +283,28 @@ async fn hypervisor_runs_bounded_nonroot_and_landlock_confined() {
 /// ```gherkin
 /// Given Ana's rootfs lives outside the default artifact directory
 /// When the allocation starts
-/// Then the VM boots successfully
+/// Then the VM boots successfully (the guest dials the host control channel)
 /// And the hypervisor can reach the declared kernel and rootfs and nothing else
 /// ```
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial(cgroup)]
 async fn confinement_ruleset_follows_declared_rootfs_path_not_a_hardcoded_dir() {
     let fixture = VmFixture::provision(&default_staging_root()).expect("provision the fixture");
+    let guest = UpGuest::stage(&default_staging_root(), "confinement-outside-dir");
     let tmp = staging_tempdir("vm-outside-artifact-dir-");
     // Staged under a distinctly-named subtree on the same reflink-capable filesystem (FICLONE is
-    // intra-filesystem). Launching IS part of the assertion: the confined boot succeeded despite
-    // the non-default path.
+    // intra-filesystem). The guest dialling the control channel IS part of the assertion: the
+    // confined hypervisor reached the declared rootfs and booted it despite the non-default path.
     let declared_dir = tmp.path().join("outside-artifact-dir");
     std::fs::create_dir_all(&declared_dir).expect("create the declared artifact dir");
     let declared_rootfs = declared_dir.join("rootfs.ext4");
-    std::fs::copy(&fixture.rootfs_path, &declared_rootfs).expect("stage the declared rootfs");
+    std::fs::copy(&guest.rootfs, &declared_rootfs).expect("stage the declared rootfs");
     let mut layout = fixture_layout(&fixture, tmp.path());
     layout.rootfs = declared_rootfs;
-    let config = config(&layout, "vm-outside");
-    let (vmm, process, _scope) = launch(&layout, &config, 0x0341).await;
+    let config = config(&layout, "vm-outside", Some(guest.control.port()));
+    let (vmm, process, _scope, _peer) =
+        launch_until_guest_up(&layout, &config, &guest, 0x0341).await;
     let vmm_pid = process.control.pid;
 
     // The boot is genuinely confined (not an unconfined root fall-through that would boot any
@@ -309,7 +365,7 @@ async fn vm_landlock_rules_are_exactly_the_exclusive_run_dir_write() {
     let fixture = VmFixture::provision(&default_staging_root()).expect("provision the fixture");
     let tmp = staging_tempdir("vm-vsock-grant-");
     let layout = fixture_layout(&fixture, tmp.path());
-    let config = config(&layout, "vm-vsock-grant");
+    let config = config(&layout, "vm-vsock-grant", None);
     let (vmm, process, _scope) = launch(&layout, &config, 0x0342).await;
     let run_dir = &config.run_dir;
 
@@ -397,15 +453,16 @@ fn path_mode(path: &Path) -> u32 {
 ///
 /// ```gherkin
 /// Given Ana's kernel and rootfs are 0o600 operator-owned files
-/// When she deploys a VM workload that reaches Running under confinement
+/// When she deploys a VM workload whose guest boots under confinement
 /// Then her kernel and rootfs files, and their directories, are unchanged in
 ///   both bytes and permission mode
 /// ```
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial(cgroup)]
 async fn confined_deploy_leaves_operator_kernel_and_rootfs_mode_and_bytes_unchanged() {
     let fixture = VmFixture::provision(&default_staging_root()).expect("provision the fixture");
+    let guest = UpGuest::stage(&default_staging_root(), "confinement-operator-artifacts");
     let tmp = staging_tempdir("vm-operator-artifacts-");
 
     // Per-test OPERATOR artifacts at the common `0o600` operator posture: byte-for-byte copies of
@@ -418,7 +475,7 @@ async fn confined_deploy_leaves_operator_kernel_and_rootfs_mode_and_bytes_unchan
     std::fs::set_permissions(&kernel, std::fs::Permissions::from_mode(0o600))
         .expect("set the operator kernel to the common 0o600 posture");
     let rootfs = operator_dir.join("rootfs.ext4");
-    std::fs::copy(&fixture.rootfs_path, &rootfs).expect("stage a per-test operator rootfs copy");
+    std::fs::copy(&guest.rootfs, &rootfs).expect("stage a per-test operator rootfs copy");
     std::fs::set_permissions(&rootfs, std::fs::Permissions::from_mode(0o600))
         .expect("set the operator rootfs to the common 0o600 posture");
 
@@ -430,10 +487,12 @@ async fn confined_deploy_leaves_operator_kernel_and_rootfs_mode_and_bytes_unchan
     let mut layout = fixture_layout(&fixture, tmp.path());
     layout.kernel = kernel.clone();
     layout.rootfs = rootfs.clone();
-    let config = config(&layout, "vm-operator-artifacts");
-    // Launching succeeding proves the confined hypervisor DID reach its kernel and rootfs -- via
-    // platform-owned copies/clones, not by widening the operator's.
-    let (vmm, process, _scope) = launch(&layout, &config, 0x0343).await;
+    let config = config(&layout, "vm-operator-artifacts", Some(guest.control.port()));
+    // The guest dialling the control channel proves the confined hypervisor DID reach its kernel
+    // and rootfs -- via platform-owned copies/clones, not by widening the operator's. The API
+    // socket alone would not: Cloud Hypervisor creates it before it opens the disk.
+    let (vmm, process, _scope, _peer) =
+        launch_until_guest_up(&layout, &config, &guest, 0x0343).await;
 
     assert_eq!(
         artifact_mode_and_bytes(&kernel),

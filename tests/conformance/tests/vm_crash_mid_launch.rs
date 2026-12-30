@@ -39,6 +39,7 @@ use overdrive_host::{CloudHypervisorVmm, VsockBeaconIo};
 use overdrive_system_conformance::guest_world::{BootOptions, GuestWorld};
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
+use overdrive_testing::vmm_process::process_alive;
 
 const STANDIN_SOURCE: &str = include_str!("fixtures/standin_hypervisor.rs");
 const RUN_DIR_ROOT: &str = "/run/overdrive/vm";
@@ -126,10 +127,6 @@ async fn wait_for_record_other_than(known: &[String], bound: Duration) -> Record
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-}
-
-fn process_alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
 }
 
 /// Boot options that give the production server the stand-in hypervisor. The adjustment is

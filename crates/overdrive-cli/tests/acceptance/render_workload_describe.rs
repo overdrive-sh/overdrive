@@ -1541,30 +1541,74 @@ fn a_row_with_failed_issuances_renders_the_count_and_the_latest_cause() {
 /// S-VM-52 / `@contract-shape:unbounded-preservation` — confinement adds no
 /// operator-facing field. The rendered `workload describe` of a Terminated VM
 /// Job allocation carries none of the confinement vocabulary (landlock,
-/// seccomp, confinement, uid-drop), so the hypervisor's confinement never
-/// grew the surface the operator reads.
+/// seccomp, confinement, uid-drop), and a Failed allocation that does carry
+/// confinement data (a refused control) names it only on the one existing
+/// cause line the operator already reads — never in a new table, column or
+/// field.
 ///
 /// ```gherkin
 /// Given Ana already deploys VM jobs with "overdrive deploy <spec>"
 /// When she describes a workload whose guest exited cleanly
 /// Then no new table or field names the confinement the hypervisor ran under
+/// When she describes a workload whose host refused a confinement control
+/// Then only the failure's cause line names that control
 /// ```
 /// CONTRACT_SHAPE: unbounded-preservation.
 #[test]
 fn confinement_adds_no_new_operator_surface() {
-    let mut row = row_with_state("alloc-vm-nosurface-0", AllocStateWire::Terminated, None, Some(0));
-    row.reason = Some(overdrive_core::transition_reason::TransitionReason::Stopped {
-        by: overdrive_core::transition_reason::StoppedBy::Process,
-    });
-    let out = wrap_live(job_snapshot("vm-nosurface", vec![row]));
+    use overdrive_core::traits::driver::ConfinementControl;
+    use overdrive_core::transition_reason::{StoppedBy, TransitionReason};
 
-    let rendered = overdrive_cli::render::workload_describe(&out).to_lowercase();
+    const VOCABULARY: [&str; 5] = ["landlock", "seccomp", "confinement", "uid-drop", "uid_drop"];
+    let mentions = |rendered: &str| -> Vec<String> {
+        rendered
+            .lines()
+            .filter(|line| VOCABULARY.iter().any(|word| line.contains(word)))
+            .map(str::to_owned)
+            .collect()
+    };
 
-    for leaked in ["landlock", "seccomp", "confinement", "uid-drop", "uid_drop"] {
+    let mut clean =
+        row_with_state("alloc-vm-nosurface-0", AllocStateWire::Terminated, None, Some(0));
+    clean.reason = Some(TransitionReason::Stopped { by: StoppedBy::Process });
+    let rendered = overdrive_cli::render::workload_describe(&wrap_live(job_snapshot(
+        "vm-nosurface",
+        vec![clean],
+    )))
+    .to_lowercase();
+    assert!(
+        mentions(&rendered).is_empty(),
+        "a cleanly-exited VM allocation must render no confinement vocabulary:\n{rendered}",
+    );
+
+    for control in [
+        ConfinementControl::Landlock,
+        ConfinementControl::Seccomp,
+        ConfinementControl::UidDrop,
+        ConfinementControl::RlimitFsize,
+        ConfinementControl::RlimitNofile,
+    ] {
+        let mut refused = row_with_state("alloc-vm-refused-0", AllocStateWire::Failed, None, None);
+        refused.reason = Some(TransitionReason::VmConfinementUnavailable {
+            control,
+            detail: "the host cannot supply it".to_owned(),
+        });
+        let rendered = overdrive_cli::render::workload_describe(&wrap_live(job_snapshot(
+            "vm-refused",
+            vec![refused],
+        )))
+        .to_lowercase();
+        let naming = mentions(&rendered);
         assert!(
-            !rendered.contains(leaked),
-            "confinement must add no new operator-facing field; the rendered workload describe \
-             leaked {leaked:?}:\n{rendered}",
+            !naming.is_empty(),
+            "the refused {control} control must be named on the cause line:\n{rendered}",
         );
+        for line in &naming {
+            assert!(
+                line.contains("confinement control"),
+                "the refused {control} control may be named only on the failure's cause line, not \
+                 in a new field; offending line {line:?} in:\n{rendered}",
+            );
+        }
     }
 }

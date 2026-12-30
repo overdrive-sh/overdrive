@@ -2010,9 +2010,9 @@ fn scheduled_vm_workload_reaches_running_when_its_first_firing_becomes_due() {
 /// **The mechanism is a real host fact: hide `cloud-hypervisor` from `PATH`.**
 /// Discovery then finds no hypervisor, composition takes the
 /// `VmComposeError::NotAvailable` soft-skip arm, and the node boots with no
-/// `Vm` entry. `vm_walking_skeleton.rs`'s S-VM-12 already proves this exact
+/// `Vm` entry. S-VM-12 in `crates/overdrive-control-plane/tests/integration/vm_driver_composition_refusals.rs` already proves this exact
 /// technique works end to end (`path_without_cloud_hypervisor`, plus
-/// `#[serial(cgroup, env)]` and an `unsafe` set/restore of `PATH` around the
+/// `#[serial(env)]` and an `unsafe` set/restore of `PATH` around the
 /// `spawn_*` call — the composition root's discover/probe runs synchronously
 /// inside that `.await`, so `PATH` can be restored the instant it returns and
 /// the later `deploy` never reads it). It is a genuine `exec`-resolution fact
@@ -2057,7 +2057,7 @@ fn scheduled_vm_workload_reaches_running_when_its_first_firing_becomes_due() {
 /// would mean the registry miss did not fire.
 ///
 /// **Still to build**: a file-local copy of `path_without_cloud_hypervisor()`.
-/// The walking skeleton's is private to that module and sibling test modules
+/// The control-plane test's is private to that module and sibling test modules
 /// cannot see each other's private items — the same reason
 /// [`build_spin_binary`], [`build_rootfs_with_init`] and [`spawn_vm_server`] are
 /// already file-local copies here.
@@ -2111,8 +2111,8 @@ fn scheduled_vm_workload_reaches_running_when_its_first_firing_becomes_due() {
 /// substrings of the label itself, or the containment checks would pass for
 /// free and prove nothing.
 /// Every directory in `PATH` EXCEPT the one containing `cloud-hypervisor`
-/// — a file-local copy of `vm_walking_skeleton.rs`'s helper of the same
-/// name (sibling test modules cannot see each other's private items, the
+/// — a file-local copy of the helper of the same name in
+/// `crates/overdrive-control-plane/tests/integration/vm_driver_composition_refusals.rs` (sibling test modules cannot see each other's private items, the
 /// same reason [`spawn_vm_server`], [`build_spin_binary`] and
 /// [`build_rootfs_with_init`] are already file-local copies). Hiding the
 /// binary is a REAL `exec`-resolution fact — `cloud-hypervisor` genuinely

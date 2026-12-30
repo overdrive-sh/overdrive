@@ -1698,6 +1698,32 @@ pub fn console_of(alloc: &AllocationId) -> String;   // live console, or what th
 ```
 The run-directory root `VM_RUN_ROOT` is one `pub(crate)` const in `guest_world.rs`; `guest_lane.rs` and `vm_lifecycle.rs` import it.
 
+**`tests/conformance/src/vm_job.rs` (slice 05).** The VM job submit and the first-row pollers every VM scenario file shares, as `impl PublicApi`. One poller, thin wrappers; a scenario file carries no poller of its own.
+
+```rust
+pub struct RowPoll { pub reached: bool, pub last: AllocStatusResponse, pub observed: Vec<AllocStateWire> }
+impl PublicApi {
+    /// Submits one single-replica VM Job through the public API (asserts `inserted`); returns the id.
+    pub async fn deploy_vm_job(&self, id: &str, command: &str, kernel: &Path, rootfs: &Path) -> String;
+    /// One read of the rows; a failed read panics naming the cause (`try_alloc_status` underneath).
+    pub async fn describe_once(&self, workload_id: &str) -> AllocStatusResponse;
+    /// The one poller: the first row until `wanted` accepts it or `max_wait` expires. Never panics on a timeout.
+    pub async fn poll_first_row(&self, workload_id: &str, max_wait: Duration, interval: Duration,
+                                wanted: impl Fn(&AllocStatusRowBody) -> bool + Send) -> RowPoll;
+    /// Asserting wrapper (500 ms interval). Fails at once when `wanted` is not terminal and the first row
+    /// is: an allocation never leaves `Terminated`/`Failed`, so waiting out `max_wait` only delays the verdict.
+    pub async fn poll_until_state(&self, workload_id: &str, wanted: AllocStateWire, max_wait: Duration) -> RowPoll;
+    pub async fn poll_until_running(..) -> AllocStatusResponse;      // poll_until_state(Running)
+    pub async fn poll_until_terminated(..) -> AllocStatusResponse;   // poll_until_state(Terminated), state alone
+    pub async fn poll_until_failed_recording_states(..) -> (AllocStatusResponse, Vec<AllocStateWire>);
+    /// Terminal state AND `terminal.is_some()` (100 ms interval); `None` on a timeout.
+    pub async fn try_poll_until_terminal(..) -> Option<AllocStatusResponse>;
+    pub async fn poll_until_terminal(..) -> AllocStatusResponse;     // the same, panicking on a timeout
+}
+```
+
+**`crates/overdrive-testing` (slice 05).** `vm_fixture` adds `with_mounted_rootfs_copy(tmp, fixture, edit) -> PathBuf` (the one loopback-mount plumbing; the mount is released by a drop guard, so a panic inside `edit` leaves neither a mount nor a loop device), `install_guest_binary(host_bin, dest)` and `build_exit_code_binary(tmp, code)`. `stage_rootfs_with_extra_binary` is `with_mounted_rootfs_copy` plus `install_guest_binary` (the plural stager had no caller and is gone). `vmm_process` keeps its readers; `find_cloud_hypervisor_pid` is the pid locator for a test that runs in a guest of its own with one VM.
+
 **Teardown decision (accepted under the user's approval of everything, 2026-12-29).** `TeardownBound`'s hang bound is not promoted and has no conformance equivalent. A body that panics or hangs is bounded by `GuestWorld::Drop` (a graceful `ServerHandle::shutdown` with a 5 s deadline, run on a helper thread), by the disposable guest (its scopes and processes die with it), and, when the shutdown itself hangs, by nextest's terminate-after (10 x 60 s) as the backstop. Verified on Metal: with the crash test forced to panic right after `submit_workload`, the unwind returned in 3.5 s inside the guest.
 
 **Crash test composition (M4).** `a_serve_crash_just_after_the_vmm_is_spawned_leaves_nothing_outside_a_scope_boot_reclaims` now boots over the production host dataplane (`NodeAdapters::host`), where the CLI source used `DataplaneChoice::Sim`. That is more production-faithful; it passed GREEN on Metal.
