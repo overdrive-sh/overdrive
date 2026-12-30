@@ -15,6 +15,8 @@ producer's numbering and streak and the consumer's threshold rule) and
 § *[REF] Observation row — ProbeResultRow V2 and the probe run sequence
 (PROBE-RUN-COUNT)* (the row and the merge).
 
+**Superseded in part 2026-12-30 by ADR-0438** (user ruling 12 of `restart-history-across-replacement`): decision 5 and D-1's "act once per crossing" and "a failed stop is retried on the next newer crossed row" no longer hold for the two stop emissions. `ServiceLifecycle` plans a liveness or startup stop for every evaluation in which the allocation is observed owed it, and paces its re-emission on the teardown backoff schedule from a retry memory in its View; `liveness_last_acted_run` and `startup_last_acted_run` are deleted. The producer's numbering and streak, the threshold applied at read, and the merge by run sequence are unchanged.
+
 Related decisions, each its own ADR: the probe runner subsystem and the probe
 row (ADR-0054), the per-role probe key and supervisor (ADR-0080), the single
 restart authority that acts on a liveness terminate (ADR-0087), the
