@@ -153,7 +153,7 @@ async fn allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_
     let redeployed: Vec<String> =
         after_redeploy_total.iter().filter(|id| !created.contains(id)).cloned().collect();
 
-    // (1) Every id is opaque. This is the first assertion, so a pending marker names it.
+    // (1) Every id is opaque.
     for id in created.iter().chain(&redeployed) {
         assert!(
             is_opaque(id),

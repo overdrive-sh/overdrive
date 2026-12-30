@@ -238,9 +238,9 @@ struct Scenario {
     kind: WorkloadKind,
     run_desired: bool,
     rows: Vec<AllocStatusRow>,
-    /// `view.restart_counts` per allocation suffix.
+    /// `view.restart_counts` per allocation slot.
     attempts: Vec<(u32, u32)>,
-    /// Allocation suffixes holding a guest-network lease.
+    /// Allocation slots holding a guest-network lease.
     leases: Vec<(u32, GuestAttachmentLease)>,
 }
 
@@ -860,7 +860,7 @@ impl Generated {
         view
     }
 
-    /// The current row's spec: the highest suffix (`current_alloc`).
+    /// The current row's spec: the highest slot, whose ordinal is the greatest (`current_alloc`).
     fn current_spec(&self) -> Option<&RowSpec> {
         self.rows.values().next_back()
     }

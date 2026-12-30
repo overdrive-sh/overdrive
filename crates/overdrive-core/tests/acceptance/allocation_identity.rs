@@ -6,10 +6,7 @@
 //! Every test enters through the public API of `overdrive_core` (the newtype
 //! and its `Display` / `FromStr` / serde / rkyv forms; `TickNonce::draw` over
 //! the `Entropy` port; `AllocationId::mint`). The type shapes are the exact
-//! shapes the design pins; DISTILL ships inert scaffolds of them, so each
-//! test that exercises behaviour the scaffold does not yet have is pending as
-//! `#[should_panic(expected = ..)]`, naming the assertion that fails today.
-//! The crafter removes only the pending marker.
+//! shapes the design pins.
 //!
 //! Contract shape (feature-delta section 5): the ordinal rules and `mint` are
 //! pure functions (proptest); `TickNonce::draw` is bounded-change over the

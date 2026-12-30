@@ -1156,8 +1156,8 @@ fn nd295_stable_terminal() -> overdrive_core::transition_reason::TerminalConditi
     }
 }
 
-/// A row `alloc-<workload>-<index>` of `workload` in `state`, with the given
-/// verbatim detail and exit code, not cleanup-pending.
+/// A row of `workload` in `state` whose literal fixture id is built from `index`, with the
+/// given verbatim detail and exit code, not cleanup-pending.
 fn nd295_row(
     workload: &str,
     index: usize,
@@ -1789,8 +1789,7 @@ fn workload_describe_renders_the_ratified_parts_of_each_boot_failure_cause() {
         ),
     ];
     for (name, reason) in &multi_line {
-        let rendered =
-            overdrive_cli::render::workload_describe(&failed_vm_describe(reason, tail));
+        let rendered = overdrive_cli::render::workload_describe(&failed_vm_describe(reason, tail));
         if matches!(reason, TransitionReason::VmBootDeadlineExceeded { .. }) {
             assert!(
                 rendered.contains("30000"),

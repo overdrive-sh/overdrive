@@ -7,10 +7,6 @@
 //! here drives the PURE `reconcile()` (the `Reconciler` driving port) over
 //! a constructed `(desired, actual, view, tick)` and asserts ONLY on the
 //! returned `(Vec<Action>, NextView)` tuple — never a private View field.
-//! The lone exception is S-BIR-CURRENT-ALLOC, an explicitly-sanctioned
-//! `@property` proptest on the pure `current_alloc` helper (the roadmap
-//! pins it as the pure-fn complement to the reconciler-boundary
-//! S-BIR-REGRESSION-NUMERIC).
 //!
 //! The load-bearing contract (ADR-0073 § 5, item 5):
 //!
@@ -49,7 +45,6 @@ use overdrive_core::transition_reason::{
 use overdrive_reconcilers::{
     RESTART_BACKOFF_CEILING, WorkloadLifecycle, WorkloadLifecycleState, WorkloadLifecycleView,
 };
-use proptest::prelude::*;
 
 // -------------------------------------------------------------------
 // Fixtures (mirror workload_lifecycle_natural_exit.rs / _terminal_decision.rs)
@@ -118,21 +113,14 @@ fn fresh_tick(now: Instant, now_unix: UnixInstant) -> TickContext {
     }
 }
 
-/// The ordinal a row of `alloc_id` (`alloc-<workload>-<attempt>`) carries: one above its
-/// attempt, so ordinal order is attempt order and the row of the greatest attempt is the
-/// workload's newest allocation, whatever the id text sorts to.
-fn ordinal_of_id(alloc_id: &str) -> overdrive_core::id::AllocationOrdinal {
-    alloc_id
-        .rsplit('-')
-        .next()
-        .and_then(|suffix| suffix.parse::<u32>().ok())
-        .and_then(|attempt| attempt.checked_add(1))
-        .and_then(|ordinal| ordinal.to_string().parse().ok())
-        .unwrap_or_else(overdrive_core::id::AllocationOrdinal::first)
+/// The ordinal a fixture row carries: `n` is the row's position in the workload's
+/// allocation history (1 is the first allocation), and ordinal order is history order.
+fn ord(n: u32) -> overdrive_core::id::AllocationOrdinal {
+    n.to_string().parse().expect("a valid ordinal")
 }
 
 /// A Running alloc row.
-fn alloc_running(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatusRow {
+fn alloc_running(alloc_id: &str, ordinal: u32, workload_id: &str, node_id: &str) -> AllocStatusRow {
     AllocStatusRow {
         alloc_id: aid(alloc_id),
         workload_id: jid(workload_id),
@@ -149,13 +137,18 @@ fn alloc_running(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatu
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: ordinal_of_id(alloc_id),
+        ordinal: ord(ordinal),
     }
 }
 
 /// A Terminated-by-Operator alloc row (the operator-stop terminal the
 /// action shim writes per ADR-0037 §4: `terminal: Stopped { by: Operator }`).
-fn alloc_operator_stopped(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatusRow {
+fn alloc_operator_stopped(
+    alloc_id: &str,
+    ordinal: u32,
+    workload_id: &str,
+    node_id: &str,
+) -> AllocStatusRow {
     AllocStatusRow {
         alloc_id: aid(alloc_id),
         workload_id: jid(workload_id),
@@ -172,12 +165,17 @@ fn alloc_operator_stopped(alloc_id: &str, workload_id: &str, node_id: &str) -> A
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: ordinal_of_id(alloc_id),
+        ordinal: ord(ordinal),
     }
 }
 
 /// A Draining alloc row (a stop emitted but not yet Terminated — R5).
-fn alloc_draining(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatusRow {
+fn alloc_draining(
+    alloc_id: &str,
+    ordinal: u32,
+    workload_id: &str,
+    node_id: &str,
+) -> AllocStatusRow {
     AllocStatusRow {
         alloc_id: aid(alloc_id),
         workload_id: jid(workload_id),
@@ -194,14 +192,14 @@ fn alloc_draining(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStat
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: ordinal_of_id(alloc_id),
+        ordinal: ord(ordinal),
     }
 }
 
 /// A crashed alloc row — `Failed` with a crash reason (NOT
 /// `Stopped { by: Operator }`). This is the fresh instance that reached
 /// Running then crashed (R1-crash).
-fn alloc_crashed(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatusRow {
+fn alloc_crashed(alloc_id: &str, ordinal: u32, workload_id: &str, node_id: &str) -> AllocStatusRow {
     AllocStatusRow {
         alloc_id: aid(alloc_id),
         workload_id: jid(workload_id),
@@ -222,7 +220,7 @@ fn alloc_crashed(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatu
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: ordinal_of_id(alloc_id),
+        ordinal: ord(ordinal),
     }
 }
 
@@ -232,7 +230,12 @@ fn alloc_crashed(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatu
 /// Reconciler }` hardcoded by the shim, cause travelling on `terminal`
 /// per ADR-0087 D3). `WorkloadLifecycle` sees this as restartable and
 /// restarts it under its single budget.
-fn alloc_liveness_terminated(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatusRow {
+fn alloc_liveness_terminated(
+    alloc_id: &str,
+    ordinal: u32,
+    workload_id: &str,
+    node_id: &str,
+) -> AllocStatusRow {
     AllocStatusRow {
         alloc_id: aid(alloc_id),
         workload_id: jid(workload_id),
@@ -249,7 +252,7 @@ fn alloc_liveness_terminated(alloc_id: &str, workload_id: &str, node_id: &str) -
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: ordinal_of_id(alloc_id),
+        ordinal: ord(ordinal),
     }
 }
 
@@ -257,7 +260,12 @@ fn alloc_liveness_terminated(alloc_id: &str, workload_id: &str, node_id: &str) -
 /// { by: PlatformReclaimed }` and no `terminal` (the reclamation
 /// executor's write shape, brief §105a.5). `is_platform_reclaimed` reads
 /// `true` for it, exempting the ceiling CHECK.
-fn alloc_platform_reclaimed(alloc_id: &str, workload_id: &str, node_id: &str) -> AllocStatusRow {
+fn alloc_platform_reclaimed(
+    alloc_id: &str,
+    ordinal: u32,
+    workload_id: &str,
+    node_id: &str,
+) -> AllocStatusRow {
     AllocStatusRow {
         alloc_id: aid(alloc_id),
         workload_id: jid(workload_id),
@@ -274,7 +282,7 @@ fn alloc_platform_reclaimed(alloc_id: &str, workload_id: &str, node_id: &str) ->
         workload_addr: None,
         last_terminated: None,
         restart_count: 0,
-        ordinal: ordinal_of_id(alloc_id),
+        ordinal: ord(ordinal),
     }
 }
 
@@ -411,7 +419,7 @@ fn s_bir_restart_stopped_places_fresh_instance_and_stamps() {
     let (desired, actual) = states(
         "payments",
         1,
-        vec![alloc_operator_stopped("alloc-payments-0", "payments", "local")],
+        vec![alloc_operator_stopped("alloc-payments-0", 1, "payments", "local")],
     );
     let view = WorkloadLifecycleView::default();
 
@@ -466,7 +474,7 @@ fn s_bir_restart_stopped_places_fresh_instance_and_stamps() {
 #[test]
 fn s_bir_restart_running_stop_emits_one_stop_no_stamp() {
     let (desired, actual) =
-        states("coinflip", 1, vec![alloc_running("alloc-coinflip-0", "coinflip", "local")]);
+        states("coinflip", 1, vec![alloc_running("alloc-coinflip-0", 1, "coinflip", "local")]);
     let view = WorkloadLifecycleView::default();
 
     let (actions, next) = run(&desired, &actual, &view);
@@ -515,7 +523,7 @@ fn s_bir_restart_running_place_places_fresh_and_stamps() {
     let (desired, actual) = states(
         "coinflip",
         1,
-        vec![alloc_operator_stopped("alloc-coinflip-0", "coinflip", "local")],
+        vec![alloc_operator_stopped("alloc-coinflip-0", 1, "coinflip", "local")],
     );
     let view = WorkloadLifecycleView::default();
 
@@ -542,7 +550,7 @@ fn s_bir_stop_once_no_duplicate_stop_while_draining() {
     // Given: coinflip-0 already draining (R2 stop emitted on a prior tick),
     // still restart_pending (observed 0 < desired 1).
     let (desired, actual) =
-        states("coinflip", 1, vec![alloc_draining("alloc-coinflip-0", "coinflip", "local")]);
+        states("coinflip", 1, vec![alloc_draining("alloc-coinflip-0", 1, "coinflip", "local")]);
     let view = WorkloadLifecycleView::default();
 
     let (actions, next) = run(&desired, &actual, &view);
@@ -572,7 +580,7 @@ fn s_bir_coalesce_place_one_instance_stamps_to_latest_generation() {
     let (desired, actual) = states(
         "payments",
         2,
-        vec![alloc_operator_stopped("alloc-payments-0", "payments", "local")],
+        vec![alloc_operator_stopped("alloc-payments-0", 1, "payments", "local")],
     );
     let view = WorkloadLifecycleView::default();
 
@@ -600,7 +608,7 @@ fn s_bir_coalesce_no_replay_after_stamp() {
     // Given: coalesced placement already stamped observed == desired (=2),
     // payments-1 placed (Running).
     let (desired, actual) =
-        states("payments", 2, vec![alloc_running("alloc-payments-1", "payments", "local")]);
+        states("payments", 2, vec![alloc_running("alloc-payments-1", 2, "payments", "local")]);
     let view = view_issued("alloc-payments-1", 2);
 
     let (actions, next) = run(&desired, &actual, &view);
@@ -630,7 +638,7 @@ fn s_bir_sequential_restart_reenters_cycle() {
     // Given: prior restart placed payments-1 (Running) and stamped
     // observed=1; a second restart advanced desired to 2 (observed 1 < 2).
     let (desired, actual) =
-        states("payments", 2, vec![alloc_running("alloc-payments-1", "payments", "local")]);
+        states("payments", 2, vec![alloc_running("alloc-payments-1", 2, "payments", "local")]);
     let view = view_issued("alloc-payments-1", 1);
 
     let (actions, next) = run(&desired, &actual, &view);
@@ -673,8 +681,8 @@ fn s_bir_regression_stopped_crash_restarts_not_wedged() {
         "payments",
         1,
         vec![
-            alloc_operator_stopped("alloc-payments-0", "payments", "local"),
-            alloc_crashed("alloc-payments-1", "payments", "local"),
+            alloc_operator_stopped("alloc-payments-0", 1, "payments", "local"),
+            alloc_crashed("alloc-payments-1", 2, "payments", "local"),
         ],
     );
     let view = view_with_restart_counts(1, "alloc-payments-1", 2);
@@ -713,61 +721,6 @@ fn s_bir_regression_stopped_crash_restarts_not_wedged() {
 }
 
 // ===================================================================
-// S-BIR-REGRESSION-NUMERIC (DDD-13, HIGH-3) — the numeric-vs-lexical
-// 'current instance' invariant proven AT THE DRIVING PORT (reconcile()),
-// double-digit alloc history.
-// ===================================================================
-
-#[test]
-fn s_bir_regression_numeric_crash_restarts_numeric_max_not_lexical() {
-    // Given: crashed CURRENT payments-10 (numeric max) alongside a
-    // lexically-later-but-numerically-earlier superseded payments-2
-    // Terminated{Operator}, payments-10 issued for the committed generation
-    // (restart_pending false) with two restarts charged to it.
-    //
-    // LEXICALLY, "alloc-payments-2" > "alloc-payments-10" (BTreeMap order),
-    // so a lexical-max current_alloc would pick payments-2/Operator, fire
-    // the veto, and wedge the crashed payments-10. The numeric-max helper
-    // picks payments-10 (the genuine current instance) and crash-restarts it.
-    let (desired, actual) = states(
-        "payments",
-        1,
-        vec![
-            alloc_operator_stopped("alloc-payments-2", "payments", "local"),
-            alloc_crashed("alloc-payments-10", "payments", "local"),
-        ],
-    );
-    let view = view_with_restart_counts(1, "alloc-payments-10", 2);
-
-    let (actions, next) = run(&desired, &actual, &view);
-
-    let restarts: Vec<&Action> =
-        actions.iter().filter(|a| matches!(a, Action::RestartAllocation { .. })).collect();
-    assert_eq!(
-        restarts.len(),
-        1,
-        "the numeric-max current instance (payments-10) must be crash-restarted, NOT wedged by \
-         the lexically-later payments-2/Operator row; got {actions:?}",
-    );
-    let successor = match restarts[0] {
-        Action::RestartAllocation { alloc_id, spec, .. } => {
-            assert_eq!(
-                alloc_id.as_str(),
-                "alloc-payments-10",
-                "current_alloc selects the NUMERIC max suffix (10), not the lexical max (2)",
-            );
-            spec.alloc.clone()
-        }
-        other => panic!("expected RestartAllocation for payments-10, got {other:?}"),
-    };
-    assert_eq!(
-        next.restart_counts.get(&successor),
-        Some(&3),
-        "the crash-restart branch charges the successor attempts + 1 (2 -> 3)",
-    );
-}
-
-// ===================================================================
 // S-BIR-REGRESSION-RUNNING (R1-crash, DDD-13) — running-origin variant
 // of the crash-restart-not-wedged regression.
 // ===================================================================
@@ -782,8 +735,8 @@ fn s_bir_regression_running_crash_restarts_not_wedged() {
         "coinflip",
         1,
         vec![
-            alloc_operator_stopped("alloc-coinflip-0", "coinflip", "local"),
-            alloc_crashed("alloc-coinflip-1", "coinflip", "local"),
+            alloc_operator_stopped("alloc-coinflip-0", 1, "coinflip", "local"),
+            alloc_crashed("alloc-coinflip-1", 2, "coinflip", "local"),
         ],
     );
     let view = view_with_restart_counts(1, "alloc-coinflip-1", 2);
@@ -828,7 +781,7 @@ fn s_bir_bug3_preserved_same_spec_deploy_does_not_resurrect() {
     let (desired, actual) = states(
         "payments",
         0,
-        vec![alloc_operator_stopped("alloc-payments-0", "payments", "local")],
+        vec![alloc_operator_stopped("alloc-payments-0", 1, "payments", "local")],
     );
     let view = WorkloadLifecycleView::default();
 
@@ -848,19 +801,6 @@ fn s_bir_bug3_preserved_same_spec_deploy_does_not_resurrect() {
 }
 
 // ===================================================================
-// S-BIR-CURRENT-ALLOC (DDD-13, @property) — the pure current_alloc helper
-// picks the numerically-highest suffix, not the lexical max.
-//
-// `current_alloc` is private to the reconciler module; its observable
-// behavior at the driving port is proven by S-BIR-REGRESSION-NUMERIC
-// (reconcile() picks payments-10 over the lexical payments-2). This
-// proptest is the pure-fn complement the roadmap sanctions — it drives
-// the SAME numeric-vs-lexical selection through reconcile()'s observable
-// outcome over a generated alloc history, since the helper itself is not
-// a public port.
-// ===================================================================
-
-// ===================================================================
 // ADR-0087 single restart authority — WorkloadLifecycle owns crash AND
 // liveness restart under one budget. CONTRACT_SHAPE: bounded-change
 // (emit-only reconcile decisions observed at the driving port).
@@ -878,7 +818,7 @@ fn s_roh_a_02_liveness_terminated_restarts_under_single_budget() {
     let (desired, actual) = states(
         "payments",
         1,
-        vec![alloc_liveness_terminated("alloc-payments-0", "payments", "local")],
+        vec![alloc_liveness_terminated("alloc-payments-0", 1, "payments", "local")],
     );
     // Two prior restarts already consumed; observed == desired so the
     // crash-restart branch (not the generation-replace path) is reached.
@@ -924,7 +864,7 @@ fn s_roh_a_03_ceiling_terminal_is_cause_aware_liveness_vs_crash() {
     let (desired_l, actual_l) = states(
         "payments",
         1,
-        vec![alloc_liveness_terminated("alloc-payments-0", "payments", "local")],
+        vec![alloc_liveness_terminated("alloc-payments-0", 1, "payments", "local")],
     );
     let view_l = view_with_restart_counts(1, "alloc-payments-0", RESTART_BACKOFF_CEILING);
     let (actions_l, _n) = run(&desired_l, &actual_l, &view_l);
@@ -957,7 +897,7 @@ fn s_roh_a_03_ceiling_terminal_is_cause_aware_liveness_vs_crash() {
 
     // Crash loop at ceiling — identical alloc shape, non-liveness terminal.
     let (desired_c, actual_c) =
-        states("payments", 1, vec![alloc_crashed("alloc-payments-0", "payments", "local")]);
+        states("payments", 1, vec![alloc_crashed("alloc-payments-0", 1, "payments", "local")]);
     let view_c = view_with_restart_counts(1, "alloc-payments-0", RESTART_BACKOFF_CEILING);
     let (actions_c, _n) = run(&desired_c, &actual_c, &view_c);
 
@@ -980,7 +920,7 @@ fn s_roh_a_07_liveness_terminal_attempts_is_restart_budget_consumed() {
     let (desired, actual) = states(
         "payments",
         1,
-        vec![alloc_liveness_terminated("alloc-payments-0", "payments", "local")],
+        vec![alloc_liveness_terminated("alloc-payments-0", 1, "payments", "local")],
     );
     let view = view_with_restart_counts(1, "alloc-payments-0", RESTART_BACKOFF_CEILING);
     let (actions, _n) = run(&desired, &actual, &view);
@@ -1009,7 +949,7 @@ fn s_roh_a_07_liveness_terminal_attempts_is_restart_budget_consumed() {
 /// guard).
 #[test]
 fn s_roh_a_10_exhaustion_idempotent_across_both_terminal_kinds() {
-    let mut row = alloc_liveness_terminated("alloc-payments-0", "payments", "local");
+    let mut row = alloc_liveness_terminated("alloc-payments-0", 1, "payments", "local");
     row.terminal = Some(TerminalCondition::ServiceFailed {
         reason: ServiceFailureReason::LivenessProbeFailed {
             probe_idx: 0,
@@ -1038,7 +978,7 @@ fn s_roh_a_04_liveness_consumes_budget_platform_reclaim_is_exempt() {
     let (liveness_desired, liveness_actual) = states(
         "payments",
         1,
-        vec![alloc_liveness_terminated("alloc-payments-0", "payments", "local")],
+        vec![alloc_liveness_terminated("alloc-payments-0", 1, "payments", "local")],
     );
     let view = view_with_restart_counts(1, "alloc-payments-0", RESTART_BACKOFF_CEILING);
     let (liveness_out, _n) = run(&liveness_desired, &liveness_actual, &view);
@@ -1055,7 +995,7 @@ fn s_roh_a_04_liveness_consumes_budget_platform_reclaim_is_exempt() {
     let (reclaim_desired, reclaim_actual) = states(
         "payments",
         1,
-        vec![alloc_platform_reclaimed("alloc-payments-0", "payments", "local")],
+        vec![alloc_platform_reclaimed("alloc-payments-0", 1, "payments", "local")],
     );
     let (reclaim_out, _n) = run(&reclaim_desired, &reclaim_actual, &view);
     assert!(
@@ -1081,7 +1021,7 @@ fn s_roh_a_05_intentional_stop_discriminator_unchanged() {
     let (operator_desired, operator_actual) = states(
         "payments",
         0,
-        vec![alloc_operator_stopped("alloc-payments-0", "payments", "local")],
+        vec![alloc_operator_stopped("alloc-payments-0", 1, "payments", "local")],
     );
     let (operator_out, _n) = run(&operator_desired, &operator_actual, &view);
     assert!(
@@ -1093,7 +1033,7 @@ fn s_roh_a_05_intentional_stop_discriminator_unchanged() {
     let (killed_desired, killed_actual) = states(
         "payments",
         0,
-        vec![alloc_liveness_terminated("alloc-payments-0", "payments", "local")],
+        vec![alloc_liveness_terminated("alloc-payments-0", 1, "payments", "local")],
     );
     let (killed_out, _n) = run(&killed_desired, &killed_actual, &view);
     assert!(
@@ -1111,7 +1051,7 @@ fn s_roh_a_05_intentional_stop_discriminator_unchanged() {
 fn s_roh_a_08_crash_and_liveness_share_one_budget() {
     // Crash replacement carries counts=2 → successor counts=3.
     let (crash_desired, crash_actual) =
-        states("payments", 1, vec![alloc_crashed("alloc-payments-0", "payments", "local")]);
+        states("payments", 1, vec![alloc_crashed("alloc-payments-0", 1, "payments", "local")]);
     let view = view_with_restart_counts(1, "alloc-payments-0", 2);
     let (crash_out, after_crash) = run(&crash_desired, &crash_actual, &view);
     let crash_restarts = restart_allocations(&crash_out);
@@ -1132,7 +1072,7 @@ fn s_roh_a_08_crash_and_liveness_share_one_budget() {
     let (liveness_desired, liveness_actual) = states(
         "payments",
         1,
-        vec![alloc_liveness_terminated(crash_successor.as_str(), "payments", "local")],
+        vec![alloc_liveness_terminated(crash_successor.as_str(), 2, "payments", "local")],
     );
     // A later evaluation draws its own nonce, as the runtime draws one per evaluation.
     let mut later_tick =
@@ -1159,63 +1099,4 @@ fn s_roh_a_08_crash_and_liveness_share_one_budget() {
     );
     assert_eq!(after_liveness.restart_counts.get(&aid("alloc-payments-0")), Some(&2));
     assert_eq!(after_liveness.restart_counts.get(&crash_successor), Some(&3));
-}
-
-proptest! {
-    /// Over an alloc history whose attempt indices span single- and
-    /// double-digit suffixes with the CURRENT (numeric-max) instance
-    /// crashed and an arbitrary superseded operator-stopped row, the
-    /// reconciler crash-restarts the numeric-max instance — never the
-    /// lexical max. This is the @property form of the numeric-current
-    /// invariant, observed through the reconcile() driving port (the
-    /// `current_alloc` helper is module-private).
-    #[test]
-    fn s_bir_current_alloc_numeric_max_is_crash_restarted(
-        // The numeric-max (current) suffix — always >= 10 so it is
-        // lexically SMALLER than a single-digit superseded suffix,
-        // making the numeric-vs-lexical distinction falsifiable.
-        current_suffix in 10_u32..=99,
-        // A superseded operator-stopped suffix, single-digit (so it
-        // sorts lexically AFTER the double-digit current suffix).
-        superseded_suffix in 0_u32..=9,
-        // Restarts already charged to the current instance, below the ceiling.
-        attempts in 0_u32..RESTART_BACKOFF_CEILING,
-    ) {
-        let current = format!("alloc-payments-{current_suffix}");
-        let superseded = format!("alloc-payments-{superseded_suffix}");
-        let (desired, actual) = states(
-            "payments",
-            1,
-            vec![
-                alloc_operator_stopped(&superseded, "payments", "local"),
-                alloc_crashed(&current, "payments", "local"),
-            ],
-        );
-        let view = view_with_restart_counts(1, &current, attempts);
-
-        let (actions, next) = run(&desired, &actual, &view);
-
-        let restarts: Vec<&Action> =
-            actions.iter().filter(|a| matches!(a, Action::RestartAllocation { .. })).collect();
-        prop_assert_eq!(
-            restarts.len(),
-            1,
-            "the numeric-max current instance must be crash-restarted (not wedged by the \
-             lexically-later superseded operator-stop); actions={:?}",
-            actions
-        );
-        let Action::RestartAllocation { alloc_id, spec, .. } = restarts[0] else {
-            unreachable!("filtered to RestartAllocation")
-        };
-        prop_assert_eq!(
-            alloc_id.as_str(),
-            current.as_str(),
-            "current_alloc selects the NUMERIC max suffix, not the lexical max",
-        );
-        prop_assert_eq!(
-            next.restart_counts.get(&spec.alloc).copied(),
-            Some(attempts + 1),
-            "the crash-restart branch charges the successor attempts + 1",
-        );
-    }
 }

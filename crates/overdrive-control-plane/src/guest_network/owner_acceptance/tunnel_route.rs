@@ -308,8 +308,9 @@ fn refusal_of(result: Opened) -> TunnelRefusal {
     }
 }
 
-/// An allocation id as production mints it: `alloc-<workload>-<attempt>`. The
-/// attempt index is what an incarnation's allocation floor owns rows by.
+/// A fixture allocation id built from a workload name and a distinguishing number. It is
+/// an ordinary literal id: production mints opaque ids, and nothing reads this text for
+/// order or ownership.
 pub(crate) fn minted(workload: &str, attempt: u32) -> String {
     format!("alloc-{workload}-{attempt}")
 }

@@ -343,11 +343,10 @@ proptest! {
     /// earlier incarnation held.
     ///
     /// The earlier incarnation's rows are out of scope (`actual.allocations` is empty) and the
-    /// floor is raised, so the rows say nothing. What keeps the id fresh is the View: its
-    /// `restart_counts` keys are the chain of every id an earlier incarnation issued, and they
-    /// are not scoped by the floor. While ids are minted from an attempt suffix the mint steps
-    /// above the greatest suffix in that chain; once ids are random it holds by the nonce
-    /// differing from every earlier nonce. GREEN on arrival and kept GREEN by every later step.
+    /// floor is raised, so the rows say nothing. The id is minted from the tick nonce, so it is
+    /// fresh because that nonce differs from every earlier one, and the View's `restart_counts`
+    /// keys (every id an earlier incarnation issued, not scoped by the floor) never collide with
+    /// it.
     #[test]
     fn a_redeclared_workload_never_mints_an_id_an_earlier_incarnation_held(
         earlier_attempts in proptest::collection::btree_set(0u32..40, 1..=6),

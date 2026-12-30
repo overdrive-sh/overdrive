@@ -609,10 +609,10 @@ fn last_ran_is_none_when_no_row_ran() {
     assert!(last_ran_alloc(&refs(&rows)).is_none(), "every row abandoned: no basis");
 }
 
-/// an abandoned row is skipped, a failed or reclaimed one is not, and the numeric
-/// attempt suffix (not the lexical id order) picks the newest.
+/// an abandoned row is skipped, a failed or reclaimed one is not, and the greatest
+/// ordinal (not the id text order) picks the newest.
 #[test]
-fn last_ran_orders_by_numeric_attempt_suffix() {
+fn last_ran_orders_by_ordinal() {
     let rows = [
         ran(2, WorkloadKind::Service, Class::Crashed),
         ran(10, WorkloadKind::Service, Class::PlatformReclaimed),
@@ -621,7 +621,7 @@ fn last_ran_orders_by_numeric_attempt_suffix() {
     assert_eq!(
         last_ran_alloc(&refs(&rows)).map(|row| row.alloc_id.clone()),
         Some(aid(10)),
-        "alloc-payments-10 is newer than alloc-payments-2 although it sorts before it"
+        "the row of the greater ordinal is newer than the lesser although its id sorts before it"
     );
 }
 

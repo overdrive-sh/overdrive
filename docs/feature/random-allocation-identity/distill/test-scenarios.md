@@ -87,43 +87,10 @@ Mandate-12 (SSOT) note: no `.feature` files and no step layer exist in this repo
 
 ## Pending-test activation list (machine-greppable)
 
-One line per pending-RED test (`#[should_panic(expected = ...)]`), `PENDING | file | test | the ONE activating step`. The activating crafter step reads its own lines (`grep '| 02-01$'`) and removes only the markers. Every `expected` string is the measured RED of the test on metal. Tests the earlier test-authoring steps left pending are listed with the step their activation table or scenario row names (S5, S6 to 04-01; S7 to 03-02; S8, S9 to 02-02; S10 to the step that mints opaque ids, 04-03; S13 and S16 per the table above); the tests rewritten by the existing-test rewrite step follow.
+All pending-RED tests of this feature are activated and GREEN. The list below was the activation record and is now closed.
 
 ```
-PENDING | crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs | a_floor_scopes_exactly_the_rows_whose_ordinal_is_at_or_above_it | 02-01
-PENDING | crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs | in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns | 02-01
-PENDING | crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs | completion_puts_the_floor_one_above_the_greatest_ordinal_without_lowering_it | 02-01
-PENDING | crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs | a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor | 02-01
-PENDING | crates/overdrive-reconcilers/tests/acceptance/vm_recreation_allocation_identity.rs | an_id_without_an_attempt_suffix_is_an_ordinary_row_current_by_ordinal | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_delete_volume_less_job | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_delete_service_with_volume | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_delete_during_launch_supersedes | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_crash_at_each_stage_resumes | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_redeploy_refused_then_fresh | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_release_failure_retried_until_free | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_stop_racing_delete_conflicts | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_present_inactive_volume_reclaimed | 02-01
-PENDING | crates/overdrive-control-plane/src/quint_workload_deletion.rs | quint_wd_volume_held_by_draining_vmm_waits | 02-01
-PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | current_alloc_picks_the_greatest_ordinal | 02-01
-PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_highest_ordinal_running_allocation_decides | 02-01
-PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_highest_ordinal_natural_exit_decides | 02-01
-PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_tunnel_dials_the_greatest_ordinal_when_timestamps_tie | 02-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_snapshot_terminal_comes_from_the_newest_allocation | 02-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_best_effort_attempt_count_is_the_newest_allocations | 02-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/allocation_selection_by_ordinal.rs | the_restart_budget_comes_from_the_newest_allocation_holding_a_claim | 02-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs | opaque_allocation_ids_are_listed_in_creation_order | 02-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs | rows_are_listed_in_creation_order_not_in_id_text_order | 02-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/alloc_status_creation_order.rs | the_newest_allocations_give_up_decides_the_restart_budget | 02-02
-PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_issued_ordinal_is_one_above_the_greatest_held_ordinal_or_the_floor | 03-01
-PENDING | crates/overdrive-reconcilers/tests/acceptance/workload_lifecycle_ordinal_rule.rs | the_first_ordinal_of_an_empty_scope_is_the_floor_or_one | 03-01
-PENDING | crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs | hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ordinal | 03-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_ordinal_exhaustion.rs | hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal | 03-02
-PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_over_a_readable_row_escalates_under_the_rows_workload | 04-01
-PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_over_an_absent_row_escalates_under_the_unknown_job_sentinel | 04-01
-PENDING | crates/overdrive-control-plane/tests/acceptance/exit_observer_escalation_workload.rs | a_refused_exit_write_and_a_failing_row_read_escalate_under_the_unknown_job_sentinel | 04-01
-PENDING | crates/overdrive-control-plane/tests/integration/random_allocation_identity.rs | allocation_ids_stay_opaque_and_ordered_through_crashes_restarts_delete_and_redeploy | 04-03
-PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_crash_after_view_write_before_row_reissues | 03-01
-PENDING | crates/overdrive-control-plane/src/quint_random_allocation_identity.rs | quint_raid_randomized | 03-01
+(empty: every pending marker of this feature has been removed; no `should_panic` pending test remains)
 ```
 
 `quint_raid_redeclare_continues_above_floor` went GREEN at step 02-01 (the floor-by-ordinal step): measured on metal after 02-01, the `RedeclareContinuesAboveFloor` run replays with no divergence, so its pending marker is removed and it has no 03-01 activator. The other `quint_raid_` pending pins were re-measured on the same run and hold.

@@ -27,8 +27,8 @@ use crate::wall_clock::UnixInstant;
 /// tunable).
 pub const WORKLOAD_REVISION_RETENTION: usize = 12;
 
-/// The lowest allocation attempt index a workload incarnation owns; rows below
-/// it belong to an earlier incarnation.
+/// The lowest allocation ordinal a workload incarnation owns; rows below it
+/// belong to an earlier incarnation.
 #[derive(
     Debug,
     Clone,
@@ -103,9 +103,8 @@ impl From<AllocFloor> for String {
 
 /// The `alloc_status` rows of `workload` that belong to the incarnation `head`
 /// scopes: exactly the input rows whose `workload_id` equals `workload` and
-/// whose allocation id `head.alloc_floor` owns, in input order. Pure; never
-/// adds, clones or reorders a row; idempotent. A row whose allocation id has no
-/// parseable attempt index is not owned, so it is out of scope. A workload id
+/// whose ordinal `head.alloc_floor` owns, in input order. Pure; never adds,
+/// clones or reorders a row; idempotent. A workload id
 /// with no head has no incarnation and no in-scope rows: the caller decides what
 /// an absent head means and never passes a made-up head.
 #[must_use]

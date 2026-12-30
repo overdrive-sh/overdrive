@@ -6,7 +6,7 @@
 //! no longer tied to a particular adapter: one stable `WorkloadId` owns
 //! policy while every physical execution receives a fresh `AllocationId`.
 //! Accepted allocation rows define the
-//! numeric-current predecessor; `WorkloadLifecycleView::restart_counts` keys
+//! greatest-ordinal predecessor; `WorkloadLifecycleView::restart_counts` keys
 //! are the driver-neutral durable issued-ID ledger. Tests observe only Actions,
 //! the returned View, and immutable input rows. No private helper or new
 //! production seam is exposed for testing.
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use overdrive_core::aggregate::{Job, Node, Vm, WorkloadDriver, WorkloadKind};
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
-use overdrive_core::id::{AllocationId, NodeId, Region, WorkloadId};
+use overdrive_core::id::{AllocationId, AllocationOrdinal, NodeId, Region, WorkloadId};
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext};
 use overdrive_core::traits::GuestAttachmentObservation;
 use overdrive_core::traits::driver::{AllocationSpec, DriverPayload, Resources};
@@ -138,11 +138,11 @@ fn row(workload: &str, suffix: u32, state: AllocState) -> AllocStatusRow {
 /// order. A row at the id-space limit (the exhaustion fixtures hold one such row each) carries
 /// the first ordinal: those tests exercise the id space, and an ordinal at the limit is
 /// refused at hydration, not issued from.
-fn ordinal_of_suffix(suffix: u32) -> overdrive_core::id::AllocationOrdinal {
+fn ordinal_of_suffix(suffix: u32) -> AllocationOrdinal {
     if suffix < 1_000 {
         (suffix + 1).to_string().parse().expect("a non-zero ordinal")
     } else {
-        overdrive_core::id::AllocationOrdinal::first()
+        AllocationOrdinal::first()
     }
 }
 
@@ -279,6 +279,21 @@ fn only_start(actions: &[Action]) -> (&AllocationId, &AllocationSpec) {
     }
 }
 
+/// The ordinal the single restart action in `actions` carries.
+fn restart_ordinal(actions: &[Action]) -> AllocationOrdinal {
+    let allocations = allocation_actions(actions);
+    assert_eq!(allocations.len(), 1, "exactly one allocation action; got {actions:?}");
+    match allocations[0] {
+        Action::RestartAllocation { ordinal, .. } => *ordinal,
+        other => panic!("MISSING_CORRECTED_BEHAVIOR: expected RestartAllocation, got {other:?}"),
+    }
+}
+
+/// The ordinal one above the row of attempt `suffix`: what a restart of that row must carry.
+fn ordinal_above_suffix(suffix: u32) -> AllocationOrdinal {
+    ordinal_of_suffix(suffix).next().expect("a successor ordinal")
+}
+
 /// Assert `actions` is one restart of `predecessor` into a distinct successor for `driver`, and
 /// return the successor's id as the action carries it: a test never spells a minted id.
 fn assert_restart_allocation(
@@ -391,12 +406,12 @@ fn desired_generation_replacement_carries_policy_without_failure_charge() {
     }
 }
 
-/// S-284-PURE-05 — only the accepted numeric-current `Failed|Terminated`
+/// S-284-PURE-05 — only the accepted greatest-ordinal `Failed|Terminated`
 /// predecessor is eligible; `Draining` and historical terminal rows cannot
 /// hand off replacement ownership.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-fn only_numeric_current_failed_or_terminated_predecessor_is_eligible() {
+fn only_greatest_ordinal_failed_or_terminated_predecessor_is_eligible() {
     for driver in ComposedDriver::ALL {
         let prefix = "vm-handoff";
         let draining = draining_row(prefix, 0);
@@ -439,16 +454,15 @@ fn initial_placement_reserves_zero_and_system_gc_resubmit_stays_fresh_placement(
     assert_eq!(&spec.alloc, fresh);
 }
 
-/// S-284-PURE-07 — an accepted failed successor becomes numeric-current; a
-/// higher View-only reservation consumes identity but never becomes the
-/// predecessor or policy candidate.
+/// S-284-PURE-07 — the accepted failed row with the greatest ordinal is current; a
+/// View-only reservation never becomes the predecessor or policy candidate, and does
+/// not advance the issued ordinal.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
 fn accepted_failed_successor_is_current_while_view_only_reservation_is_not() {
     for driver in ComposedDriver::ALL {
         let workload = "vm-current";
-        // Lexical iteration yields suffix 1 before suffix 10; numeric-current
-        // must nevertheless choose 10 for both drivers.
+        // The row of suffix 10 carries the greater ordinal and is current.
         let historical = failed_row(workload, 1);
         let current = failed_row(workload, 10);
         let current_id = current.alloc_id.clone();
@@ -466,7 +480,11 @@ fn accepted_failed_successor_is_current_while_view_only_reservation_is_not() {
         let (actions, next) = reconcile(&desired, &actual, &view, 20);
 
         let successor = assert_restart_allocation(driver, &current_id, &actions);
-        assert_ne!(successor, reservation, "a View-only reservation is never reissued");
+        assert_eq!(
+            restart_ordinal(&actions),
+            ordinal_above_suffix(10),
+            "the successor is numbered one above the current accepted row; a View-only reservation does not advance it"
+        );
         assert!(!actual.allocations.contains_key(&reservation));
         assert_eq!(next.restart_counts.get(&historical.alloc_id), Some(&4));
         assert_eq!(next.restart_counts.get(&current_id), Some(&1));
@@ -476,14 +494,13 @@ fn accepted_failed_successor_is_current_while_view_only_reservation_is_not() {
     }
 }
 
-/// S-284-PURE-08 — retry/backoff reads only the numeric-current accepted
+/// S-284-PURE-08 — retry/backoff reads only the greatest-ordinal accepted
 /// candidate, independent of driver and unrelated historical/View-only values.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-fn retry_deadline_is_derived_only_from_numeric_current_accepted_candidate() {
+fn retry_deadline_is_derived_only_from_greatest_ordinal_accepted_candidate() {
     let workload = "vm-deadline";
-    // Lexical iteration yields suffix 1 before suffix 10; numeric-current
-    // must nevertheless choose 10.
+    // The row of suffix 10 carries the greater ordinal and is current.
     let historical = failed_row(workload, 1);
     let current = failed_row(workload, 10);
     let historical_id = historical.alloc_id.clone();
@@ -505,7 +522,7 @@ fn retry_deadline_is_derived_only_from_numeric_current_accepted_candidate() {
 }
 
 /// S-284-PURE-09 — an allocation whose id carries no attempt suffix is an ordinary accepted
-/// row: the numeric allocator does not read ids, so the row is the current allocation by
+/// row: the allocator does not read ids, so the row is the current allocation by
 /// ordinal and its failure is restarted rather than replaced by a fresh placement. (A
 /// reservation key with no attempt suffix likewise holds no meaning.)
 /// CONTRACT_SHAPE: pure-function.
@@ -585,35 +602,27 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// S-284-PROP-01 — for arbitrary accepted rows and issued reservations, the
-    /// composed VM driver issues an id neither holds and retains the accepted row
-    /// as predecessor.
+    /// S-284-PROP-01 — for an arbitrary accepted row, the composed VM driver restarts that
+    /// row into a successor numbered one above its ordinal.
     /// CONTRACT_SHAPE: pure-function.
     #[test]
-    fn identity_advances_above_rows_and_reservations_for_every_driver(
+    fn the_issued_ordinal_advances_above_the_accepted_row_for_every_driver(
         accepted_suffix in 0_u32..100_000,
-        reservation_gap in 0_u32..100_000,
     ) {
-        let reserved_suffix = accepted_suffix.saturating_add(reservation_gap);
         for driver in ComposedDriver::ALL {
             let workload = "vm-property";
             let predecessor = failed_row(workload, accepted_suffix);
             let predecessor_id = predecessor.alloc_id.clone();
             let (desired, actual) = states(ComposedDriver::job(workload), [predecessor]);
-            let reserved = aid(&format!("alloc-{workload}-{reserved_suffix}"));
             let mut view = WorkloadLifecycleView::default();
             view.restart_counts.insert(predecessor_id.clone(), 0);
-            view.restart_counts.insert(reserved.clone(), 0);
 
             let (actions, _) = reconcile(&desired, &actual, &view, 20);
             let (action_predecessor, spec) = only_restart(&actions);
 
             prop_assert_eq!(action_predecessor, &predecessor_id);
-            prop_assert!(
-                spec.alloc != predecessor_id && spec.alloc != reserved,
-                "the successor is an id no accepted row or issued reservation holds: {}",
-                spec.alloc
-            );
+            prop_assert!(spec.alloc != predecessor_id, "the successor is a new allocation id");
+            prop_assert_eq!(restart_ordinal(&actions), ordinal_above_suffix(accepted_suffix));
             prop_assert!(driver.matches_payload(&spec.driver));
         }
     }
