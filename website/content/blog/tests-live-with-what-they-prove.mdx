@@ -1,0 +1,114 @@
+---
+title: Tests live with the behavior they prove
+description: "Thirty-six test files in our CLI crate started a whole server to prove server behavior. We moved each test to its owner, scripted the server for the rest, and made the lint reject the pattern."
+date: 2026-12-30
+author: The Overdrive team
+summary: CLI tests that boot a server in process taught every new test to do the same. We weighed moving everything to one system suite, moving each test to its owner, and exempting the old files. We chose placement by owner, a scripted control plane for the CLI's own surface, and a benchmark for a 64-VM cohort. This post covers what it cost, what the accounting shows, and which mistakes we made along the way.
+---
+
+Overdrive has two entry points. `overdrive serve` starts a node: the control plane, the workload drivers and the dataplane. `overdrive deploy <spec>` submits a workload spec to a running node. The `overdrive-cli` crate holds the command-line code behind both, and its test suite is meant to prove the CLI: argument parsing, output rendering, and how the CLI turns a control-plane answer into an error.
+
+For a long time that suite did more. Thirty-six test files in `crates/overdrive-cli/tests/` started a real server in process, then called CLI handlers against it. They covered reclamation after a crash (on restart, the server removes the cgroup scopes and run directories of VMs a crashed server left behind, which have no server owning them), vsock fault handling, VM stop and restart classification, and the operator tunnel. Those are behaviors of the worker, the host adapters and the control plane. A failure in any of them reported itself as a failure in `overdrive-cli`, and a developer had to work out which owner had broken.
+
+A placement lint (`cargo xtask placement-lint`) checks where each test declares it runs. One of its rules, `cli-test-starts-server`, rejects a CLI test file that starts a server. It shipped with an allowlist, a list of thirty-six files the rule exempted. The rule is a token scan, so it also missed two files outside the list. `guest_activation_bound.rs` and `nested_virtualization_admission.rs` reached the server through a helper in a sibling file, and the scan does not follow a call into another module. Both are counted below with the other server-booting tests.
+
+The files were also a precedent. Our contributors, human or automated, copy whatever the tree shows. A suite where "boot the server from a CLI test" appears thirty-six times teaches the thirty-seventh test to do it.
+
+We moved all of it. This post covers why we placed each test with its owner instead of one place, what we built so the CLI tests no longer need a server, what the move cost, and what it proves.
+
+## What a test proves decides where it lives
+
+A test belongs with the behavior it proves, not with the entry point it starts. Starting `serve` in process does not make a test part of the CLI. The question to ask is which production owners the asserted contract spans and where the contract is observed.
+
+We sorted the tests by that question into four homes.
+
+| The contract a test asserts | Where it lives |
+|---|---|
+| The CLI's parsing, rendering, or mapping of a control-plane answer to an error | `overdrive-cli`, against a scripted control plane |
+| One owner, observed through that owner's API (a handler, a boot refusal, admission, persisted intent) | The owner's crate, such as `overdrive-control-plane` or `overdrive-host` |
+| Two or more owners, observed through the server's exported handler | `tests/conformance`, the system conformance package |
+| Test-support code with no production owner, such as a packet decoder | `overdrive-testing` |
+
+`tests/conformance` is a separate Cargo package that starts the server in process and drives it only through its public API. It takes a test only when the contract crosses two or more production crates. Otherwise the crate that owns the behavior would be pretending to own another component's outcome. 82 of the 174 tests we moved (counted below) went there whole, most of them VM lifecycle tests, because one assertion often needs the reconciler (the control-plane loop that keeps a workload's actual state converging on what was declared), the worker, the host launcher and a real guest at once.
+
+## Alternatives we weighed
+
+**Move every test to conformance.** This is the tidy answer: one package for everything that boots a server. It fails on ownership. A seccomp filter test or a Landlock confinement test has one owner, `overdrive-host`, and a conformance test would hide that owner behind a full server and a guest. It also fails for the CLI's own contracts. Conformance does not depend on `overdrive-cli`, and it should not drive CLI handlers. We did not measure what the wall time would have been. We chose against it on ownership alone.
+
+**Move every test to its owner and nothing to conformance.** This fails on the opposite side. A reclamation test needs the reconciler, the worker, the host and the store to agree about a VM that survived a server crash. No single crate owns that outcome. Putting it in one of them makes that crate test the others.
+
+**Keep the 64-VM test in conformance.** The density test could have moved as it was. We rejected it because conformance tests run a small fixed case set. A 64-VM cohort boots 64 guests per run, which makes it a measurement of capacity more than a check of a contract. Three VMs distinguish unique addresses from a pair, so the extra 61 add cost and no new path.
+
+**Keep the tests and exempt them.** This is the state we started in. The allowlist exempted thirty-six files. An exemption list does not shrink unless someone shrinks it, and each file on it still taught a new test the pattern. We deleted the allowlist.
+
+## The CLI tests run against a scripted control plane
+
+The CLI half of a contract does not need a server. It needs an HTTPS endpoint that answers the way a server answers. Of the 174 tests, 29 became scripted CLI tests whole, and 18 more split into parts, some of them scripted CLI tests. We call that endpoint a scripted control plane: a small test server that returns the answers a test scripts and nothing else. We wrote one helper, `tests/common/scripted_control_plane.rs`, that mints a certificate authority, builds the server TLS configuration with the production `load_server_tls_config`, and serves scripted answers from an axum route. It scripts JSON status answers, NDJSON event streams, a trust triple minted from a second authority for the TLS-mismatch case, and an HTTP/1 upgrade answer for the operator tunnel.
+
+Before the helper, five tests carried copies of the same recipe. Now each test states the answer it scripts and the CLI behavior it expects. The CLI test for a `400` states the body it scripts and asserts the error the CLI prints. The server's half of the same contract, that the server returns that body, lives in the control-plane suite.
+
+Scripted bodies are built by serializing the response types the client decodes. Nobody writes the JSON by hand.
+
+## `serve`'s own lifetime logic got a private seam
+
+`overdrive serve` has CLI-owned logic after the server starts. The `ServeLifetime` owner decides what ends a serve (an operator interrupt, a fail-stop request from the server), applies a 10-second outer bound to a stuck shutdown, and picks the exit code. A test of that logic needs a server handle, and the only way to build a handle was to start a server.
+
+We did not leave the logic untested, and we did not keep the tests as an exception. `ServeLifetime::run` now delegates to a private `run_with` that takes the handle plus its two operations as parameters: the borrowing `shutdown_requested` and the consuming `shutdown`. Tests pass scripted operations, a driven signal source and a recording clock. Three lifetime tests run in the default test lane with no server. The change adds no public API and no operator-visible behavior.
+
+The same change deleted a test-only path: `ServeSignal::Kill`, `ServeExit::Killed` and `ServeHandle::kill_for_test` in the CLI. Their only caller was a test that needed to crash a server. The conformance package now crashes a real one with `ServerHandle::kill_for_test` and starts the exported handler again over the retained data directory.
+
+The two refusals `serve` makes before it starts anything, a failed cgroup probe and a bad node file, are unit tests inside `serve.rs`. They call `run_with_adapters` with a simulated cgroup filesystem and start nothing.
+
+## A 64-VM cohort became a benchmark
+
+Each VM reaches the host over vsock, a socket family for host-guest traffic. `vsock_density` booted 64 microVMs, each opening a vsock attachment, and checked that every VM got a unique address, a unique CID (the vsock address the host assigns each VM) and its own round trip. It carried 600-second bounds. That is a cohort, and a cohort belongs in a benchmark.
+
+We split it. Conformance keeps two tests at three VMs, the smallest count that tells "unique" from "a pair": unique per-VM addresses and CIDs, each flow served once, a refused dial while `serve` is down, and every VM reclaimed after a reboot. The 64-VM point is now the `vsock-density` benchmark family. It has one profile, 12 replicates, and one metric: wall time from the first deploy to the remote peer's last observed round trip. A replicate whose peer did not serve exactly the 64 expected tags over both TCP and UDP is recorded as a failure, never as a zero sample.
+
+## What it costs
+
+**Wall time.** The conformance package ran 43 tests in 544 seconds before the move. After it, the package runs 138 tests in 605 seconds. That is 11 percent longer for 3.2 times the tests. Each conformance test boots its own guest VM, and the scheduler overlaps them, so time follows the longest tests and not the count. Both numbers are single runs on a shared test machine (a physical x86_64 server with KVM) under load. One test failed in the 605-second run, and its 59-second attempt is part of the figure. This is not a controlled measurement.
+
+**The 64-VM correctness check.** Nothing asserts address uniqueness at 64 VMs anymore. The three-VM test asserts it. The benchmark also fails a replicate that serves the wrong tag set, but it runs only when someone starts it. We chose that trade deliberately. A 64-VM correctness test in the default test run would break the rule that a conformance test is a small fixed case.
+
+**No test joins the CLI to a real server.** The CLI half and the server half of each contract are now proven separately. The conformance tunnel client sends an explicit `HALF_CLOSE`, so only scripted CLI tests cover the CLI's translation of end of stdin into that frame. If a scripted answer is something the server never sends, the CLI test passes against a world that does not exist. The first lesson below is about exactly this.
+
+**Duplicates dropped.** Moving a test sometimes meant choosing between keeping an assertion that a server-side test already made and dropping it. We planned 34 drops and reversed 5 of them, because the assertion turned out to be the CLI's own. The CLI mapping a scripted `Inserted` answer is a CLI behavior. Two more drops were narrowed to keep that assertion. That leaves 29 drops. Of those, 26 are single assertions. Each is either a duplicate of a named test that asserts the same observable, or an assertion that could not fail.
+
+Three drops are whole tests. `node_list_against_in_process_server_returns_ok` repeated what the boot tests already assert. The other two, the synthetic capture-accounting test and a cleanup-ordering test, proved only their own scripted inputs. The first summed a hard-coded array and asserted the sum. The second tested a helper that no code called. No change to production code could have failed either one.
+
+## What the move proves
+
+We pinned a baseline of 174 tests by reading the source before moving anything. It covers the 36 listed files and the two files the lint could not see. Every row has one destination or one named drop. A separate group of 28 tests came from two more files that never started a server. 27 tests in `workload_describe.rs` and one in `guest_end_observed_real_vmm` carried guest placements, which run a test inside a guest VM. We re-declared the 27 as host-only tests, because they only render output, and moved the one real-VMM test to the control-plane crate.
+
+At the end we compared each of the 174 rows against `cargo nextest list` output for its destination package: 138 tests in conformance, 257 in the CLI, 1,912 in the control plane and 123 in the host crate. The result:
+
+- 171 rows resolve to a destination test named by the row.
+- 3 rows are the whole-test drops above.
+- 0 rows are unmapped and 0 tests are lost.
+
+The 28 placement-only tests resolve the same way: 27 listed as host-only in the CLI crate and one listed in the control-plane crate.
+
+That check lists tests. It does not run them. Each moved test passed at its destination. We also ran the moved and new tests once with their stimulus withheld (the scripted answer, the input, or the action under test) and confirmed each failed on the assertion it exists for. Three kinds of test have no such run: the 27 `workload_describe` tests, whose bodies did not change, one pure table test, and assertions that fail only on a production defect, such as a crossed attachment or a hung deploy.
+
+The lint now holds every CLI test to the rule with no exceptions. `cargo xtask placement-lint` reports `cli-test-starts-server` for any file under `crates/overdrive-cli/tests/` that names `run_server` or `run_with_adapters`, calls `serve::run`, imports `run` from `serve` (including `serve::{ServeArgs, run}` and `serve as s` followed by `s::run`), or uses a support module that does. A workspace test asserts the findings are empty. The allowlist went from 36 entries to none, and no CLI test file carries a guest placement or a `kvm-tests` gate. We kept `kvm-tests = []` on `overdrive-cli` as an empty feature, because the documented test-machine command and the lint list tests with `-p overdrive-cli --features integration-tests,kvm-tests`, and removing the feature would break both.
+
+## Three mistakes we made while moving tests
+
+The mechanical part of the move went as planned. The mistakes came from the seams, and these three are worth keeping.
+
+**A scripted answer must be something production can produce.** Our first scripted tests were written from what the CLI expects, not from what the server sends. A scripted `400` carried a field name that the server's route-submit refusal never sets, and a scripted Route answer used one status for declared, replaced and unchanged outcomes, where the server sends `201` for declared and `200` for the others. A CLI test against an answer the server cannot send checks a world that does not exist. The CLI's mapping did not depend on the status among the successes, so no assertion turned on it, but the script has to be faithful anyway. We rewrote those answers to match what the server's handlers produce, and we build every body from the production response type so the shape cannot drift without a compile error. A status code or field presence is not a type, so those remain a discipline we check by reading the handler, not by a compiler.
+
+**Moving a test can silently drop a production default.** The VM volume tests deployed their Services with an explicit empty startup-probe list, which opts out of the startup gate. A real `overdrive deploy` of a spec with no probes gets the default probes the parser adds. The tests could therefore pass on a path the product does not take. We changed them to send the probes the parser produces.
+
+**Do not find a workload's processes by its name inside an allocation id.** Our volume tests located a workload's hypervisor processes by matching `alloc-<workload id>-` in the command line. Once allocation ids become random, the workload name no longer appears in them, so each check would pass vacuously. The moved volume tests run in a disposable guest that holds one workload, and they assert on the full set of hypervisor processes instead.
+
+## What stays unmeasured
+
+- **The benchmark has not run.** One smoke replicate of `vsock-density` ran once in a nested guest, a guest VM that launches VMs of its own, and finished in 40 seconds. The full benchmark, 12 replicates under exclusive access to the test machine, has not run, so we have no density number to publish.
+- **The lint is a token scan.** It does not see a `#[path]` include of a file outside `crates/overdrive-cli/tests`, or a server started behind a differently named helper in another crate. A determined test can get around it. An agent copying a neighbor will not, which is the case it exists for.
+- **Flaky tests remain.** The final full run of the conformance package had one failure: a moved reclamation test snapshotted a status row before the server wrote the VM's terminal state. It passed alone in 18 seconds. We changed the test to snapshot only the settled row, a fix that postdates the timing run. Earlier, a gateway shutdown test failed once with a 2-second drain timeout and passed on the next full run. We did not find a cause for the second.
+- **A vsock reset test flakes under parallel guests.** `a_guest_reset_ends_the_vmm_and_resets_every_far_end` sometimes reads EOF where it expects a reset when other guests run beside it. In one parallel run it was the one failure among 13 tests, and alone it passed in 5 of 5 runs. It flaked in the CLI suite before this work. It may be a race in the host relay. No one has investigated it yet.
+- **Single runs.** Each timing and each pass reported here is one run on one host. They show that the suite passes and finishes in about ten minutes. They do not show how often it fails.
+
+The rule the move enforces is short. A CLI test proves the CLI, a server test proves the server, and a test about several owners lives where several owners are visible. The lint keeps it that way without anyone watching for it.
