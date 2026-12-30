@@ -133,7 +133,10 @@ mod integration {
     mod nested_virtualization_admission;
     // A host that cannot confine refuses the VM workload (SimVmm-injected, no hypervisor).
     mod vm_start_failure_classification;
+    // The VM driver's composition at boot: absent capability, a failing probe, a non-reflink staging
+    // directory.
     mod node_configuration;
+    mod vm_driver_composition_refusals;
     // cli-tests-own-cli-surface: the operator-tunnel refusals that need no guest, and the trust
     // triple a boot writes outliving the server's shutdown.
     mod operator_tunnel_refusals;

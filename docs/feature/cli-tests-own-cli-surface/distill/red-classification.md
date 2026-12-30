@@ -278,3 +278,26 @@ Native Metal runs. Each moved test was shown RED with its stimulus withheld by a
 | `confinement_adds_no_new_operator_surface` | CLI-S `render_workload_describe.rs` (D25: the completion assertion is dropped) | forbidden word added to the rendered text | `4374f550bcbbccb24cf4177b` | `c2c72dfdb16a5d448f937162` |
 
 The host RED run `4374f550...` preceded a fix that waits for the hypervisor API socket before reading `/proc`; the final GREEN run `c2c72dfd...` covers the fixed bodies (6 passed). Conformance GREEN: 9 passed. Gates: clippy `-D warnings` on overdrive-cli, overdrive-control-plane, overdrive-host (`bd73e92cf4bb12e10cd9c01c`), overdrive-system-conformance with and without `integration-tests` (`b7d22cbcf4a1ef3af9f7f0f4`, `41d24630a59585b4d3f14cf5`), xtask (`0decb99fd80b9236131535ef`); placement-lint `e39bffbce99ce7f02ca9eda5`, conformance-lint `22a1f46a647f034eab9a8e92`, dst-lint `5038cbd36a500b7c6afa1365`, all exit 0. The CLI source, its mod line, its nextest `host-kernel-shared` filter and its allowlist entry are removed (allowlist 17 to 16). Tests lost: 0 (rows 71-85 resolve to CONF 9, HOST 4, CP 1, CLI-S 1).
+
+### Slice 05, step 05-03: `vm_walking_skeleton` (file 15, 14 tests)
+
+Native Metal runs. Each moved test was shown RED with its stimulus withheld by a temporary edit, then restored and run GREEN (`5e27c1633d3b4abf2d49890a`, 14 passed: conformance 9, host 1, control plane 3, CLI-S 1, `integration-tests,kvm-tests`).
+
+| Test | Destination | Stimulus withheld | RED | GREEN |
+|---|---|---|---|---|
+| `vm_workload_runs_to_completion_and_exit_code_reaches_operator` | CONF | the workload submit is skipped (`workload status must succeed while polling`, HTTP 404) | `b532584ef9a4c9ddbaf54588` | `5e27c1633d3b4abf2d49890a` |
+| `vm_non_zero_guest_exit_code_is_reported_not_the_hypervisors` | CONF | same | same | same |
+| `vm_guest_that_never_starts_is_never_reported_running` | CONF | same | same | same |
+| `vm_platform_contains_the_hypervisor_it_started` | CONF | same | same | same |
+| `vm_deadline_arm_leaks_nothing` | CONF | same | same | same |
+| `vm_guest_exit_report_is_never_overwritten_by_vmm_teardown_exit` | CONF | same | same | same |
+| `vm_that_exceeds_declared_memory_is_diagnosed_as_oom_not_bare_signal_9` | CONF | same | same | same |
+| `two_vm_jobs_on_one_serve_each_boot_from_the_rootfs_their_own_spec_named` | CONF | same | same | same |
+| `vm_registry_reports_vm_supported_when_cloud_hypervisor_present_and_healthy` | CONF | the same id is submitted twice, so the answer is not `inserted` (the claim is the deploy acceptance itself, asserted inside `submit_workload`) | same | same |
+| `every_cloud_hypervisor_thread_carries_the_launch_filter_under_its_own_filters` | HOST `vmm_launch_seccomp.rs` | the expected filter count is lowered by one for every thread, as if the launch filter were absent (`Seccomp_filters` observed 2 where 1 expected, on a live VMM reached through its control channel) | `fbc62ccbfbcad707381bbac5` | `5e27c1633d3b4abf2d49890a` |
+| `vm_absent_boots_node_with_no_vm_entry_and_classifies_deploy_naming_capability` | CP `vm_driver_composition_refusals.rs` | `PATH` keeps `cloud-hypervisor` (the VM driver is composed, the deploy fails with `VmKernelNotFound`, not the absent-capability wording) | same | same |
+| `vm_capability_flag_probe_failure_injected_via_vmm_override_refuses_boot` | CP | no probe fault injected (`the boot must be REFUSED, but the node came up`) | same | same |
+| `vm_non_reflink_staging_directory_refuses_boot_via_executed_ficlone` | CP | the image directory is on the reflink-capable staging root (the node came up) | same | same |
+| `vm_workload_deploys_through_the_same_verb_as_a_process_workload` | CLI-S `integration/vm_walking_skeleton.rs` (D27: `Inserted` and `workload_id` dropped, the scripted plane echoes them; the request's Job and VM driver arm are asserted) | the deploy call is skipped (`exactly one request reaches the control plane: []`) | `7e07fb00f7618aa77c0ad582` | same |
+
+V8: the Sim-dataplane variants run on the guest world's real dataplane and are green. V9: the composition wording is asserted on the typed `ControlPlaneError` `Display`; the CLI wrapper adds none, so no CLI-S assertion carries it. The CLI `vm_walking_skeleton.rs` holds only the scripted deploy test; grep for `run_server|run_with_adapters|serve::run|serve_fixture` is empty. No `serve_fixture.rs` item lost its last caller (`serve`, `serve_with_vm`, `VmPorts`, `DataplaneChoice` still have importers), so none is deleted. Gates: clippy `-D warnings` on overdrive-cli, overdrive-control-plane, overdrive-host and overdrive-system-conformance with `integration-tests,kvm-tests` (`1baed5eb957d80d8043544a3`), conformance without features (`fa69aed68bfccad81c931407`), xtask (`fb7b533878bad8161ae08a45`); placement-lint `8b51ac8ac0cd17846937da27`, conformance-lint `0f2cf528de11385974d1353c`, dst-lint `32bdf5d49095bb0e42560fed`, all exit 0. The CLI source's server-booting content, its nextest `host-kernel-shared` filter and its allowlist entry are removed (allowlist 16 to 15). Tests lost: 0 (rows 86-99 resolve to CONF 9, HOST 1, CP 3, CLI-S 1 with D27).

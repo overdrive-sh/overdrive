@@ -160,6 +160,10 @@ mod integration {
     // operator's artifacts left untouched, driven through the `Vmm` port.
     #[cfg(feature = "kvm-tests")]
     mod vmm_launch_confinement;
+    // cli-tests-own-cli-surface: every Cloud Hypervisor thread carries the launch seccomp filter
+    // under its own filters, driven through the `Vmm` port.
+    #[cfg(feature = "kvm-tests")]
+    mod vmm_launch_seccomp;
     // netns-density-295 (CID-NOCLAIM, RESET-EXIT; DG-2) — the fork launch with
     // the VMM-opened `/dev/vhost-vsock` device: the VMM is the only holder,
     // the lease outlives the VMM, and a guest reset ends the VMM. `kvm-tests`:
