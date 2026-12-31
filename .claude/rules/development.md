@@ -1848,6 +1848,15 @@ back on the workspace branch. After every step:
    the conflicting files affect on metal (`cargo xtask metal run --
    cargo nextest run …`) before pushing. A resolved conflict is unverified
    code until those tests pass.
+4. If the worktree holds uncommitted changes that are not yours, the
+   rebase refuses to start. Do not stash them, commit them or revert them.
+   Push through a temporary worktree instead:
+
+   ```bash
+   git worktree add /tmp/<name> origin/main && cd /tmp/<name> \
+     && git cherry-pick <your-commits> && git push --no-verify origin HEAD:main \
+     && cd - && git worktree remove /tmp/<name>
+   ```
 
 `--no-verify` skips the pre-push suite because the step already ran its
 own gates (`testing.md` § "DELIVER test cadence"). It does not skip the
