@@ -3,22 +3,25 @@
 State 1
   refSeq = 0
   hiIssued = 0
+  ev = {}
+  alongside = << >>
   conf_step = [init |-> [tag |-> "UNIT"]]
-  endIntent = << >>
   rows = << >>
   down = FALSE
   claim = {}
   gh = [rtally |-> 0, lastRef |-> 0]
-  rec = {}
   held = FALSE
+  stopIntent = << >>
   dupRec = FALSE
   seen = << >>
+  unrecDestroy = {}
   inc = 1
   crashes = 0
   recs = {}
   ended = {}
   phase = "Declared"
   cells = << >>
+  exitKind = << >>
   endCause = << >>
   intent = "Run"
   stuck = {}

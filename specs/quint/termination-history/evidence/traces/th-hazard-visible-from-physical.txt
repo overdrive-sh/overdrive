@@ -2,15 +2,16 @@
 
 State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
-  endIntent = << >>
   pend = {}
+  alongside = << >>
   gone = {}
+  stopIntent = << >>
   endCause = << >>
   ended = {}
   phase = "Declared"
   cleanReq = {}
+  exitKind = << >>
   cells = << >>
-  rec = {}
   dupRec = FALSE
   stuck = {}
   floor = 0
@@ -21,8 +22,10 @@ State 1
   hiIssued = 0
   held = FALSE
   intent = "Run"
+  unrecDestroy = {}
   booted = FALSE
   seen = << >>
+  ev = {}
   recs = {}
   crashes = 0
   gh = [rtally |-> 0, lastRef |-> 0]

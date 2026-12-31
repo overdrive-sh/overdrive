@@ -5,9 +5,10 @@ Written by `cargo xtask quint check --subsystem probe-count --record`; do not ed
 | | |
 |---|---|
 | Result | 22 of 22 check(s) matched `expect` |
-| Run | `2733365-1798671773.438`, 2026-12-30T23:02:53.43758208Z → 2026-12-30T23:03:05.59235712Z |
-| Jobs | 64 |
-| Git | `37770a178c59717dbf0c0f3fdea06ae4462d2a99` (dirty worktree) |
+| Run | `114594-1798687018.242`, 2026-12-31T03:16:58.242490112Z → 2026-12-31T03:16:58.65277824Z |
+| Jobs | 1 |
+| Carried over | 22 check(s) were not re-run by this run: their inputs are unchanged since the run named in their `run_id` in summary.json |
+| Git | `c0180c8010feccdd5e654943cb8708d3674e2829` (dirty worktree) |
 | Quint | 0.32.0 |
 | Apalache | 0.56.1 \| build: 70cdaf4 |
 | Java | openjdk version "21.0.12.1" 2026-08-18 LTS |

@@ -1,10 +1,10 @@
-# Checks for specs/quint/termination-history/ (feature `restart-history-across-replacement`), ACCEPTED design D1-D4, D6, D8, D10, D11.
+# Checks for specs/quint/termination-history/ (feature `restart-history-across-replacement`), ACCEPTED design D1-D4, D6, D8, D10, D11, with the stop path D13-D17 (ADRs 0439-0443).
 # Decisions: D1 ADR-0427 (record in the row's own mutation), D2 ADR-0428 (count from ordinals), D3 ADR-0430 (newest-N, bounded),
 # D4 ADR-0431 (the head transaction advances the incarnation, then the history is reclaimed; boot reclaims), D6 ADR-0436 (the
 # placement-refusal tally cell), D8 ADR-0433 (outstanding launch ended before a successor; its re-emission paced), D10 ADR-0435
 # (visibility is a function of the record set and the head's incarnation identity), D11 ADR-0437 (the incarnation identity).
-# One hazard per decision (D1, D2, D3, D4, D6, D8 outstanding launch, D8 pacing, D10, D11); D5 and D7 have no protocol rule; D9
-# (the write basis) moved to terminal-alloc-retirement and the replica model is deferred (GH #337). th_conf_main hosts the 14 named
+# One hazard per decision (D1, D2, D3, D4, D6, D8 outstanding launch, D10 and D11 sharing one, D13, D14, D15, D16, D17; D8's pacing is a clause of D8); D5 and D7 have no protocol rule; D9
+# (the write basis) moved to terminal-alloc-retirement and the replica model is deferred (GH #337). th_conf_main hosts the 21 named
 # runs the base conformance driver pins; th_main is the exhaustive Safety; th_live the two liveness checks. Ceiling (user,
 # 2026-12-30): 120 s per check, 1,000,000 distinct states per main, 12 minutes in series.
 
@@ -123,16 +123,6 @@ name = "th-hazard-no-lost-execution-end"
 spec = "hazard/termination_history_hazards.qnt"
 main = "th_bugNoLostExecutionEnd"
 temporal = "L_LOST_ENDED"
-backend = "tlc"
-expect = "violation"
-ci = true
-timeout_secs = 120
-
-[[check]]
-name = "th-hazard-reclaim-ignores-recorded-end"
-spec = "hazard/termination_history_hazards.qnt"
-main = "th_bugReclaimIgnoresRecordedEnd"
-invariant = "RecordedEndIsTheStoppers"
 backend = "tlc"
 expect = "violation"
 ci = true
@@ -283,19 +273,96 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "th-run-reclaim-before-retry-keeps-cause"
+name = "th-run-intent-write-fails-before-arm-destroys"
 spec = "termination_history.qnt"
 main = "th_conf_main"
-run = "ReclaimBeforeRetryKeepsCause"
+run = "IntentWriteFailsBeforeArmDestroys"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
 [[check]]
-name = "th-run-record-write-fails-before-arm-stop"
+name = "th-live-stop-completes"
+spec = "termination_history.qnt"
+main = "th_live"
+temporal = "L_STOP_COMPLETES"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 120
+
+[[check]]
+name = "th-hazard-observer-skips-stop-exit"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugObserverSkipsStopExit"
+invariant = "ExitRecordedAsObserved"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 120
+
+[[check]]
+name = "th-hazard-destroy-before-intent"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugDestroyBeforeIntent"
+invariant = "IntentBeforeDestruction"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 120
+
+[[check]]
+name = "th-hazard-exit-under-intent-is-the-stop"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugExitUnderIntentIsTheStop"
+invariant = "CrashStaysVisible"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 120
+
+[[check]]
+name = "th-hazard-no-owed-completion"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugNoOwedCompletion"
+temporal = "L_STOP_COMPLETES"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 120
+
+[[check]]
+name = "th-run-crash-during-stop-stays-visible"
 spec = "termination_history.qnt"
 main = "th_conf_main"
-run = "RecordWriteFailsBeforeArmStop"
+run = "CrashDuringStopStaysVisible"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-run-observer-write-exhausted-ends-lost"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "ObserverWriteExhaustedEndsLost"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-run-standing-intent-completes-under-run-intent"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "StandingIntentCompletesUnderRunIntent"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-run-platform-reclaim-records-intent-first"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "PlatformReclaimRecordsIntentFirst"
 backend = "evaluator"
 expect = "holds"
 ci = true

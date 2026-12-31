@@ -1,0 +1,51 @@
+# th-hazard-destroy-before-intent: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  alloc = {}
+  held = FALSE
+  intent = "Run"
+  seen = << >>
+  booted = FALSE
+  stopIntent = << >>
+  recs = {}
+  inc = 1
+  refSeq = 0
+  ev = {}
+  crashes = 0
+  pend = {}
+  cleanReq = {}
+  alongside = << >>
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  claim = {}
+  unrecDestroy = {}
+  exitKind = << >>
+  gh = [rtally |-> 0, lastRef |-> 0]
+  gone = {}
+  endCause = << >>
+  dupRec = FALSE
+  ended = {}
+  phase = "Declared"
+  cells = << >>
+  rows = << >>
+  down = FALSE
+  hiIssued = 0
+  stuck = {}
+  floor = 0
+
+State 2 [Evaluate]
+  alloc = {1}
+  seen = <<1>>
+  rows = <<"Pending">>
+
+State 3 [Launch]
+  rows = <<"Running">>
+
+State 4 [Evaluate]
+  cleanReq = {1}
+
+State 5 [DestroyRunning]
+  ev = {1}
+  cleanReq = {}
+  claim = {1}
+  unrecDestroy = {1}
+  gone = {1}

@@ -69,12 +69,11 @@
  *   RA-4  A dead guest cannot produce a startup Pass (V18, Q3): the model writes startup rows only while the supervisor is
  *         present and the row is Running. Discharged by: V18, S-30.
  *   RA-5  A failed stop that stays owed is re-emitted on the teardown backoff (1, 2, 5, 10, 30 s, then every 60 s) whatever the
- *         probe period, from ServiceLifecycle's retry memory while the row is Running (the recording write failed) and from
- *         WorkloadLifecycle's cleanup_emissions once it is Draining (D15, ADR-0441: a stopper records its end on the row before
- *         it destroys the execution, so a failed stop after the recording leaves a Draining row, which this model's row class
- *         `running` stands for: "stop owed" is emitter-agnostic). The model abstracts the emitter and the schedule as "any time
- *         later". Discharged by: the G-4 and G-6 emission-schedule cases (reconcile with injected tick.now_unix) and the seeded
- *         persistent-failure case.
+ *         probe period, from ServiceLifecycle's retry memory while no stop intent stands (the record failed) and from
+ *         WorkloadLifecycle's cleanup_emissions once one stands (D14, D17: the destroyer records the stop intent before it
+ *         destroys; a failed stop after the record leaves a Running row with a standing intent, which this model's row class
+ *         `running` stands for: "stop owed" is emitter-agnostic); the model abstracts the emitter and the schedule as "any time
+ *         later". Discharged by: the G-4 and G-6 emission-schedule cases and the seeded persistent-failure case.
  *   RA-6  A re-emission held back on its backoff is re-evaluated at its deadline (next_evaluation_at returns the earliest held
  *         deadline), an Overdrive timer, so weak fairness on the stop action is justified. Discharged by: the G-4 case
  *         "held-back tick is re-evaluated at the deadline" and the seeded persistent-failure case.

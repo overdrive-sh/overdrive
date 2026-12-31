@@ -1,19 +1,24 @@
 State 1: <Initial predicate>
+/\ th_bugNoEviction_termination_history_alongside = << >>
 /\ th_bugNoEviction_termination_history_inc = 1
 /\ th_bugNoEviction_termination_history_refSeq = 0
 /\ th_bugNoEviction_termination_history_rows = << >>
+/\ th_bugNoEviction_termination_history_unrecDestroy = {}
 /\ th_bugNoEviction_termination_history_down = FALSE
 /\ th_bugNoEviction_termination_history_crashes = 0
 /\ th_bugNoEviction_termination_history_claim = {}
 /\ th_bugNoEviction_termination_history_held = FALSE
 /\ th_bugNoEviction_termination_history_seen = << >>
+/\ th_bugNoEviction_termination_history_stopIntent = << >>
 /\ th_bugNoEviction_termination_history_cleanReq = {}
 /\ th_bugNoEviction_termination_history_recs = {}
+/\ th_bugNoEviction_termination_history_exitKind = << >>
 /\ th_bugNoEviction_termination_history_endCause = << >>
 /\ th_bugNoEviction_termination_history_dupRec = FALSE
 /\ th_bugNoEviction_termination_history_ended = {}
 /\ th_bugNoEviction_termination_history_phase = "Declared"
 /\ th_bugNoEviction_termination_history_cells = << >>
+/\ th_bugNoEviction_termination_history_ev = {}
 /\ th_bugNoEviction_termination_history_stuck = {}
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {}
@@ -22,27 +27,30 @@ State 1: <Initial predicate>
 /\ th_bugNoEviction_termination_history_gone = {}
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
-/\ th_bugNoEviction_termination_history_rec = {}
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugNoEviction_termination_history_endIntent = << >>
 /\ th_bugNoEviction_termination_history_hiIssued = 0
 
-State 2: <th_bugNoEviction_termination_history_Evaluate line 1362, col 3 to line 1489, col 58 of module th_bugNoEviction>
+State 2: <th_bugNoEviction_termination_history_Evaluate line 1530, col 3 to line 1668, col 58 of module th_bugNoEviction>
+/\ th_bugNoEviction_termination_history_alongside = << >>
 /\ th_bugNoEviction_termination_history_inc = 1
 /\ th_bugNoEviction_termination_history_refSeq = 0
 /\ th_bugNoEviction_termination_history_rows = <<"Failed">>
+/\ th_bugNoEviction_termination_history_unrecDestroy = {}
 /\ th_bugNoEviction_termination_history_down = FALSE
 /\ th_bugNoEviction_termination_history_crashes = 0
 /\ th_bugNoEviction_termination_history_claim = {}
 /\ th_bugNoEviction_termination_history_held = FALSE
 /\ th_bugNoEviction_termination_history_seen = <<1>>
+/\ th_bugNoEviction_termination_history_stopIntent = << >>
 /\ th_bugNoEviction_termination_history_cleanReq = {}
 /\ th_bugNoEviction_termination_history_recs = {[ord |-> 1, inc |-> 1]}
+/\ th_bugNoEviction_termination_history_exitKind = << >>
 /\ th_bugNoEviction_termination_history_endCause = << >>
 /\ th_bugNoEviction_termination_history_dupRec = FALSE
 /\ th_bugNoEviction_termination_history_ended = {1}
 /\ th_bugNoEviction_termination_history_phase = "Declared"
 /\ th_bugNoEviction_termination_history_cells = << >>
+/\ th_bugNoEviction_termination_history_ev = {}
 /\ th_bugNoEviction_termination_history_stuck = {}
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {1}
@@ -51,27 +59,30 @@ State 2: <th_bugNoEviction_termination_history_Evaluate line 1362, col 3 to line
 /\ th_bugNoEviction_termination_history_gone = {}
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
-/\ th_bugNoEviction_termination_history_rec = {}
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugNoEviction_termination_history_endIntent = << >>
 /\ th_bugNoEviction_termination_history_hiIssued = 0
 
-State 3: <th_bugNoEviction_termination_history_Evaluate line 1362, col 3 to line 1489, col 58 of module th_bugNoEviction>
+State 3: <th_bugNoEviction_termination_history_Evaluate line 1530, col 3 to line 1668, col 58 of module th_bugNoEviction>
+/\ th_bugNoEviction_termination_history_alongside = << >>
 /\ th_bugNoEviction_termination_history_inc = 1
 /\ th_bugNoEviction_termination_history_refSeq = 0
 /\ th_bugNoEviction_termination_history_rows = <<"Failed", "Failed">>
+/\ th_bugNoEviction_termination_history_unrecDestroy = {}
 /\ th_bugNoEviction_termination_history_down = FALSE
 /\ th_bugNoEviction_termination_history_crashes = 0
 /\ th_bugNoEviction_termination_history_claim = {}
 /\ th_bugNoEviction_termination_history_held = FALSE
 /\ th_bugNoEviction_termination_history_seen = <<1, 1>>
+/\ th_bugNoEviction_termination_history_stopIntent = << >>
 /\ th_bugNoEviction_termination_history_cleanReq = {}
 /\ th_bugNoEviction_termination_history_recs = {[ord |-> 1, inc |-> 1], [ord |-> 2, inc |-> 1]}
+/\ th_bugNoEviction_termination_history_exitKind = << >>
 /\ th_bugNoEviction_termination_history_endCause = << >>
 /\ th_bugNoEviction_termination_history_dupRec = FALSE
 /\ th_bugNoEviction_termination_history_ended = {1, 2}
 /\ th_bugNoEviction_termination_history_phase = "Declared"
 /\ th_bugNoEviction_termination_history_cells = << >>
+/\ th_bugNoEviction_termination_history_ev = {}
 /\ th_bugNoEviction_termination_history_stuck = {}
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {1, 2}
@@ -80,27 +91,30 @@ State 3: <th_bugNoEviction_termination_history_Evaluate line 1362, col 3 to line
 /\ th_bugNoEviction_termination_history_gone = {}
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
-/\ th_bugNoEviction_termination_history_rec = {}
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugNoEviction_termination_history_endIntent = << >>
 /\ th_bugNoEviction_termination_history_hiIssued = 0
 
-State 4: <th_bugNoEviction_termination_history_Evaluate line 1362, col 3 to line 1489, col 58 of module th_bugNoEviction>
+State 4: <th_bugNoEviction_termination_history_Evaluate line 1530, col 3 to line 1668, col 58 of module th_bugNoEviction>
+/\ th_bugNoEviction_termination_history_alongside = << >>
 /\ th_bugNoEviction_termination_history_inc = 1
 /\ th_bugNoEviction_termination_history_refSeq = 0
 /\ th_bugNoEviction_termination_history_rows = <<"Failed", "Failed", "Failed">>
+/\ th_bugNoEviction_termination_history_unrecDestroy = {}
 /\ th_bugNoEviction_termination_history_down = FALSE
 /\ th_bugNoEviction_termination_history_crashes = 0
 /\ th_bugNoEviction_termination_history_claim = {}
 /\ th_bugNoEviction_termination_history_held = FALSE
 /\ th_bugNoEviction_termination_history_seen = <<1, 1, 1>>
+/\ th_bugNoEviction_termination_history_stopIntent = << >>
 /\ th_bugNoEviction_termination_history_cleanReq = {}
 /\ th_bugNoEviction_termination_history_recs = {[ord |-> 1, inc |-> 1], [ord |-> 2, inc |-> 1], [ord |-> 3, inc |-> 1]}
+/\ th_bugNoEviction_termination_history_exitKind = << >>
 /\ th_bugNoEviction_termination_history_endCause = << >>
 /\ th_bugNoEviction_termination_history_dupRec = FALSE
 /\ th_bugNoEviction_termination_history_ended = {1, 2, 3}
 /\ th_bugNoEviction_termination_history_phase = "Declared"
 /\ th_bugNoEviction_termination_history_cells = << >>
+/\ th_bugNoEviction_termination_history_ev = {}
 /\ th_bugNoEviction_termination_history_stuck = {}
 /\ th_bugNoEviction_termination_history_floor = 0
 /\ th_bugNoEviction_termination_history_alloc = {1, 2, 3}
@@ -109,7 +123,5 @@ State 4: <th_bugNoEviction_termination_history_Evaluate line 1362, col 3 to line
 /\ th_bugNoEviction_termination_history_gone = {}
 /\ th_bugNoEviction_termination_history_intent = "Run"
 /\ th_bugNoEviction_termination_history_booted = FALSE
-/\ th_bugNoEviction_termination_history_rec = {}
 /\ th_bugNoEviction_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ th_bugNoEviction_termination_history_endIntent = << >>
 /\ th_bugNoEviction_termination_history_hiIssued = 0

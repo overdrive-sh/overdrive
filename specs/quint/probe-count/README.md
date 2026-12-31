@@ -137,7 +137,7 @@ allocation is no longer owed, `next_evaluation_at` at the held deadline, `last_a
 **Liveness side of D12.** The kill staying owed while the allocation is `Running` is covered by the positive run
 `ReReadOfCrossedRowWhileRunningStaysOwed` and by the G-4 cases. The one D12 hazard, `ra_bugGateStopOnAnnounced` in
 `specs/quint/service-allocation-readiness-and-ending/`, gates the startup stop only, and the liveness stop has no hazard of its
-own, because D12 is one decision and carries one hazard. The run `FailedStopRetriedOnNextRow` is deleted: after the marker
+own, because D12 is one decision and carries one hazard. A kill whose stop intent is recorded is no longer the consumer's (restart-history-across-replacement D14, D17: the destroyer records the stop intent before it destroys, and `WorkloadLifecycle` completes it): the owed rule of production gains `no standing intent` (feature delta § 3.4b), a fact outside this model, which models the consumer before any record. The run `FailedStopRetriedOnNextRow` is deleted: after the marker
 deletion its body is `ReReadOfCrossedRowWhileRunningStaysOwed` with one more row, a row carries no gate in the owed rule, and its
 tail (`not(running)` after further looks and rows) asserts a value no action of the model can change, so it reaches no state or
 expectation the other run does not.

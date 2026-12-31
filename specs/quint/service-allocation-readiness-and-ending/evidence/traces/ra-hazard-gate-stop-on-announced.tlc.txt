@@ -259,7 +259,7 @@ State 7: <ra_bugGateStopOnAnnounced_restart_authority_SLStartupStop line 980, co
         stable |-> FALSE,
         ann |-> TRUE,
         stopped |-> "failed",
-        vm |-> FALSE,
+        vm |-> TRUE,
         claim |-> "",
         author |-> "",
         crashed |-> FALSE ] )

@@ -4,10 +4,11 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 
 | | |
 |---|---|
-| Result | 82 of 82 check(s) matched `expect` |
-| Run | `2764867-1798672350.235`, 2026-12-30T23:12:30.235186944Z → 2026-12-30T23:13:23.70932224Z |
+| Result | 84 of 84 check(s) matched `expect` |
+| Run | `118138-1798687180.473`, 2026-12-31T03:19:40.473477376Z → 2026-12-31T03:20:23.722283776Z |
 | Jobs | 64 |
-| Git | `37770a178c59717dbf0c0f3fdea06ae4462d2a99` (dirty worktree) |
+| Carried over | 41 check(s) were not re-run by this run: their inputs are unchanged since the run named in their `run_id` in summary.json |
+| Git | `c0180c8010feccdd5e654943cb8708d3674e2829` (dirty worktree) |
 | Quint | 0.32.0 |
 | Apalache | 0.56.1 \| build: 70cdaf4 |
 | Java | openjdk version "21.0.12.1" 2026-08-18 LTS |
@@ -15,42 +16,44 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 
 | Check | Spec | Main | Property | Backend | Bound | Expect | Outcome | Result | Attempts | Seconds | Retry s | Wall s | Evidence |
 |---|---|---|---|---|---|---|---|---|---:|---:|---:|---:|---|
-| hooks-no-register-after-end | hook_ownership.qnt | hooks_ok | invariant `NoRegisterAfterEnd` | tlc | exhaustive | holds | holds | PASS | 1 | 12.3 | 0.0 | 12.3 |  |
-| hooks-ended-implies-eventually-unsupervised | hook_ownership.qnt | hooks_ok | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | holds | holds | PASS | 1 | 12.8 | 0.0 | 12.8 |  |
-| hooks-hazard-hook-gated-on-row-write | hazard/hook_ownership_hazards.qnt | hooks_bugHookGatedOnRowWrite | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | violation | violation | PASS | 1 | 14.6 | 0.0 | 14.6 | [traces/hooks-hazard-hook-gated-on-row-write.txt](traces/hooks-hazard-hook-gated-on-row-write.txt) [traces/hooks-hazard-hook-gated-on-row-write.tlc.txt](traces/hooks-hazard-hook-gated-on-row-write.tlc.txt) |
-| hooks-hazard-gate-before-registration | hazard/hook_ownership_hazards.qnt | hooks_bugGateBeforeRegistration | invariant `NoRegisterAfterEnd` | tlc | exhaustive | violation | violation | PASS | 1 | 12.8 | 0.0 | 12.8 | [traces/hooks-hazard-gate-before-registration.txt](traces/hooks-hazard-gate-before-registration.txt) [traces/hooks-hazard-gate-before-registration.tlc.txt](traces/hooks-hazard-gate-before-registration.tlc.txt) |
-| hooks-run-crash-without-restart | hook_ownership.qnt | hooks_conf | run `crash_without_restart` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
-| hooks-run-crash-then-fresh-id-restart | hook_ownership.qnt | hooks_conf | run `crash_then_fresh_id_restart` | evaluator | run | holds | holds | PASS | 1 | 3.1 | 0.0 | 3.1 |  |
-| hooks-run-write-exhaustion-still-stops-probes | hook_ownership.qnt | hooks_conf | run `write_exhaustion_still_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 3.1 | 0.0 | 3.1 |  |
-| hooks-run-operator-or-liveness-stop-emits-no-exit-event | hook_ownership.qnt | hooks_conf | run `operator_or_liveness_stop_emits_no_exit_event` | evaluator | run | holds | holds | PASS | 1 | 2.8 | 0.0 | 2.8 |  |
-| hooks-run-finalize-on-live-vm-stops-probes | hook_ownership.qnt | hooks_conf | run `finalize_on_live_vm_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 2.9 | 0.0 | 2.9 |  |
-| hooks-run-double-fire-is-idempotent | hook_ownership.qnt | hooks_conf | run `double_fire_is_idempotent` | evaluator | run | holds | holds | PASS | 1 | 3.1 | 0.0 | 3.1 |  |
-| hooks-run-lost-execution-end-releases-the-supervisor | hook_ownership.qnt | hooks_conf | run `lost_execution_end_releases_the_supervisor` | evaluator | run | holds | holds | PASS | 1 | 2.8 | 0.0 | 2.8 |  |
-| ra-no-startup-verdict-over-crash | restart_authority.qnt | ra_ok | invariant `NoStartupVerdictOverCrash` | tlc | exhaustive | holds | holds | PASS | 1 | 40.1 | 0.0 | 40.1 |  |
-| ra-one-author-per-ending | restart_authority.qnt | ra_ok | invariant `OneAuthorPerEnding` | tlc | exhaustive | holds | holds | PASS | 1 | 43.3 | 0.0 | 43.3 |  |
-| ra-startup-failure-named-only-at-give-up | restart_authority.qnt | ra_ok | invariant `StartupFailureNamedOnlyAtGiveUp` | tlc | exhaustive | holds | holds | PASS | 1 | 40.7 | 0.0 | 40.7 |  |
-| ra-no-stable-over-pending-stop | restart_authority.qnt | ra_ok | invariant `NoStableOverPendingStop` | tlc | exhaustive | holds | holds | PASS | 1 | 41.2 | 0.0 | 41.2 |  |
-| ra-crashed-alloc-eventually-decided-by-restart-authority | restart_authority.qnt | ra_ok | temporal `CrashedAllocEventuallyDecidedByRestartAuthority` | tlc | exhaustive | holds | holds | PASS | 1 | 53.0 | 0.0 | 53.0 |  |
-| ra-failed-startup-stop-is-retried | restart_authority.qnt | ra_ok | temporal `FailedStartupStopIsRetried` | tlc | exhaustive | holds | holds | PASS | 1 | 46.7 | 0.0 | 46.7 |  |
-| ra-late-pass-unstrands-the-instance | restart_authority.qnt | ra_ok | temporal `LatePassUnstrandsTheInstance` | tlc | exhaustive | holds | holds | PASS | 1 | 44.9 | 0.0 | 44.9 |  |
+| hooks-no-register-after-end | hook_ownership.qnt | hooks_ok | invariant `NoRegisterAfterEnd` | tlc | exhaustive | holds | holds | PASS | 1 | 13.3 | 0.0 | 13.3 |  |
+| hooks-claim-held-until-row | hook_ownership.qnt | hooks_ok | invariant `ClaimHeldUntilRow` | tlc | exhaustive | holds | holds | PASS | 1 | 9.4 | 0.0 | 9.4 |  |
+| hooks-hazard-observer-drops-stop-event | hazard/hook_ownership_hazards.qnt | hooks_bugObserverDropsStopEvent | invariant `ClaimHeldUntilRow` | tlc | exhaustive | violation | violation | PASS | 1 | 9.9 | 0.0 | 9.9 | [traces/hooks-hazard-observer-drops-stop-event.txt](traces/hooks-hazard-observer-drops-stop-event.txt) [traces/hooks-hazard-observer-drops-stop-event.tlc.txt](traces/hooks-hazard-observer-drops-stop-event.tlc.txt) |
+| hooks-ended-implies-eventually-unsupervised | hook_ownership.qnt | hooks_ok | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | holds | holds | PASS | 1 | 12.0 | 0.0 | 12.0 |  |
+| hooks-hazard-hook-gated-on-row-write | hazard/hook_ownership_hazards.qnt | hooks_bugHookGatedOnRowWrite | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | violation | violation | PASS | 1 | 10.2 | 0.0 | 10.2 | [traces/hooks-hazard-hook-gated-on-row-write.txt](traces/hooks-hazard-hook-gated-on-row-write.txt) [traces/hooks-hazard-hook-gated-on-row-write.tlc.txt](traces/hooks-hazard-hook-gated-on-row-write.tlc.txt) |
+| hooks-hazard-gate-before-registration | hazard/hook_ownership_hazards.qnt | hooks_bugGateBeforeRegistration | invariant `NoRegisterAfterEnd` | tlc | exhaustive | violation | violation | PASS | 1 | 9.7 | 0.0 | 9.7 | [traces/hooks-hazard-gate-before-registration.txt](traces/hooks-hazard-gate-before-registration.txt) [traces/hooks-hazard-gate-before-registration.tlc.txt](traces/hooks-hazard-gate-before-registration.tlc.txt) |
+| hooks-run-crash-without-restart | hook_ownership.qnt | hooks_conf | run `crash_without_restart` | evaluator | run | holds | holds | PASS | 1 | 3.1 | 0.0 | 3.1 |  |
+| hooks-run-crash-then-fresh-id-restart | hook_ownership.qnt | hooks_conf | run `crash_then_fresh_id_restart` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
+| hooks-run-write-exhaustion-still-stops-probes | hook_ownership.qnt | hooks_conf | run `write_exhaustion_still_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
+| hooks-run-operator-or-liveness-stop-is-consumed-like-any-exit | hook_ownership.qnt | hooks_conf | run `operator_or_liveness_stop_is_consumed_like_any_exit` | evaluator | run | holds | holds | PASS | 1 | 2.4 | 0.0 | 2.4 |  |
+| hooks-run-finalize-on-live-vm-stops-probes | hook_ownership.qnt | hooks_conf | run `finalize_on_live_vm_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
+| hooks-run-double-fire-is-idempotent | hook_ownership.qnt | hooks_conf | run `double_fire_is_idempotent` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
+| hooks-run-lost-execution-end-releases-the-supervisor | hook_ownership.qnt | hooks_conf | run `lost_execution_end_releases_the_supervisor` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
+| ra-no-startup-verdict-over-crash | restart_authority.qnt | ra_ok | invariant `NoStartupVerdictOverCrash` | tlc | exhaustive | holds | holds | PASS | 1 | 33.4 | 0.0 | 33.4 |  |
+| ra-one-author-per-ending | restart_authority.qnt | ra_ok | invariant `OneAuthorPerEnding` | tlc | exhaustive | holds | holds | PASS | 1 | 33.1 | 0.0 | 33.1 |  |
+| ra-startup-failure-named-only-at-give-up | restart_authority.qnt | ra_ok | invariant `StartupFailureNamedOnlyAtGiveUp` | tlc | exhaustive | holds | holds | PASS | 1 | 31.5 | 0.0 | 31.5 |  |
+| ra-no-stable-over-pending-stop | restart_authority.qnt | ra_ok | invariant `NoStableOverPendingStop` | tlc | exhaustive | holds | holds | PASS | 1 | 32.6 | 0.0 | 32.6 |  |
+| ra-crashed-alloc-eventually-decided-by-restart-authority | restart_authority.qnt | ra_ok | temporal `CrashedAllocEventuallyDecidedByRestartAuthority` | tlc | exhaustive | holds | holds | PASS | 1 | 42.7 | 0.0 | 42.7 |  |
+| ra-failed-startup-stop-is-retried | restart_authority.qnt | ra_ok | temporal `FailedStartupStopIsRetried` | tlc | exhaustive | holds | holds | PASS | 1 | 37.8 | 0.0 | 37.8 |  |
+| ra-late-pass-unstrands-the-instance | restart_authority.qnt | ra_ok | temporal `LatePassUnstrandsTheInstance` | tlc | exhaustive | holds | holds | PASS | 1 | 37.0 | 0.0 | 37.0 |  |
 | ra-hazard-guard-accepts-failed | hazard/restart_authority_hazards.qnt | ra_bugGuardAcceptsFailed | invariant `NoStartupVerdictOverCrash` | tlc | exhaustive | violation | violation | PASS | 1 | 17.5 | 0.0 | 17.5 | [traces/ra-hazard-guard-accepts-failed.txt](traces/ra-hazard-guard-accepts-failed.txt) [traces/ra-hazard-guard-accepts-failed.tlc.txt](traces/ra-hazard-guard-accepts-failed.tlc.txt) |
-| ra-hazard-sl-finalises-crash | hazard/restart_authority_hazards.qnt | ra_bugSlFinalisesCrash | invariant `OneAuthorPerEnding` | tlc | exhaustive | violation | violation | PASS | 1 | 15.9 | 0.0 | 15.9 | [traces/ra-hazard-sl-finalises-crash.txt](traces/ra-hazard-sl-finalises-crash.txt) [traces/ra-hazard-sl-finalises-crash.tlc.txt](traces/ra-hazard-sl-finalises-crash.tlc.txt) |
-| ra-hazard-sl-finalises-startup | hazard/restart_authority_hazards.qnt | ra_bugSlFinalisesStartup | invariant `StartupFailureNamedOnlyAtGiveUp` | tlc | exhaustive | violation | violation | PASS | 1 | 17.8 | 0.0 | 17.8 | [traces/ra-hazard-sl-finalises-startup.txt](traces/ra-hazard-sl-finalises-startup.txt) [traces/ra-hazard-sl-finalises-startup.tlc.txt](traces/ra-hazard-sl-finalises-startup.tlc.txt) |
+| ra-hazard-sl-finalises-crash | hazard/restart_authority_hazards.qnt | ra_bugSlFinalisesCrash | invariant `OneAuthorPerEnding` | tlc | exhaustive | violation | violation | PASS | 1 | 17.2 | 0.0 | 17.2 | [traces/ra-hazard-sl-finalises-crash.txt](traces/ra-hazard-sl-finalises-crash.txt) [traces/ra-hazard-sl-finalises-crash.tlc.txt](traces/ra-hazard-sl-finalises-crash.tlc.txt) |
+| ra-hazard-sl-finalises-startup | hazard/restart_authority_hazards.qnt | ra_bugSlFinalisesStartup | invariant `StartupFailureNamedOnlyAtGiveUp` | tlc | exhaustive | violation | violation | PASS | 1 | 17.2 | 0.0 | 17.2 | [traces/ra-hazard-sl-finalises-startup.txt](traces/ra-hazard-sl-finalises-startup.txt) [traces/ra-hazard-sl-finalises-startup.tlc.txt](traces/ra-hazard-sl-finalises-startup.tlc.txt) |
 | ra-hazard-gate-stop-on-announced | hazard/restart_authority_hazards.qnt | ra_bugGateStopOnAnnounced | temporal `FailedStartupStopIsRetried` | tlc | exhaustive | violation | violation | PASS | 1 | 19.9 | 0.0 | 19.9 | [traces/ra-hazard-gate-stop-on-announced.txt](traces/ra-hazard-gate-stop-on-announced.txt) [traces/ra-hazard-gate-stop-on-announced.tlc.txt](traces/ra-hazard-gate-stop-on-announced.tlc.txt) |
-| ra-run-crash-after-attempts-exhausted-then-deadline-passes | restart_authority.qnt | ra_conf | run `crash_after_attempts_exhausted_then_deadline_passes` | evaluator | run | holds | holds | PASS | 1 | 4.5 | 0.0 | 4.5 |  |
-| ra-run-running-alloc-with-exhausted-probes-past-deadline-is-stopped | restart_authority.qnt | ra_conf | run `running_alloc_with_exhausted_probes_past_deadline_is_stopped` | evaluator | run | holds | holds | PASS | 1 | 4.9 | 0.0 | 4.9 |  |
-| ra-run-pre-startup-crash-loop-gives-up-early-exit | restart_authority.qnt | ra_conf | run `pre_startup_crash_loop_gives_up_early_exit` | evaluator | run | holds | holds | PASS | 1 | 4.9 | 0.0 | 4.9 |  |
-| ra-run-pre-startup-crash-then-successor-passes | restart_authority.qnt | ra_conf | run `pre_startup_crash_then_successor_passes` | evaluator | run | holds | holds | PASS | 1 | 4.6 | 0.0 | 4.6 |  |
-| ra-run-crash-after-startup-pass-gives-up-backoff-exhausted | restart_authority.qnt | ra_conf | run `crash_after_startup_pass_gives_up_backoff_exhausted` | evaluator | run | holds | holds | PASS | 1 | 4.7 | 0.0 | 4.7 |  |
-| ra-run-opt-out-service-crash-loop-gives-up-backoff-exhausted | restart_authority.qnt | ra_conf | run `opt_out_service_crash_loop_gives_up_backoff_exhausted` | evaluator | run | holds | holds | PASS | 1 | 4.5 | 0.0 | 4.5 |  |
-| ra-run-non-crash-failed-row-gives-up-backoff-exhausted | restart_authority.qnt | ra_conf | run `non_crash_failed_row_gives_up_backoff_exhausted` | evaluator | run | holds | holds | PASS | 1 | 4.4 | 0.0 | 4.4 |  |
-| ra-run-liveness-kill-loop-gives-up-liveness-probe-failed | restart_authority.qnt | ra_conf | run `liveness_kill_loop_gives_up_liveness_probe_failed` | evaluator | run | holds | holds | PASS | 1 | 4.7 | 0.0 | 4.7 |  |
-| ra-run-startup-never-passes-loop-gives-up-startup-probe-failed | restart_authority.qnt | ra_conf | run `startup_never_passes_loop_gives_up_startup_probe_failed` | evaluator | run | holds | holds | PASS | 1 | 5.0 | 0.0 | 5.0 |  |
-| ra-run-startup-stop-then-successor-passes-is-stable | restart_authority.qnt | ra_conf | run `startup_stop_then_successor_passes_is_stable` | evaluator | run | holds | holds | PASS | 1 | 4.2 | 0.0 | 4.2 |  |
-| ra-run-startup-stop-then-crash-names-last-cause | restart_authority.qnt | ra_conf | run `startup_stop_then_crash_names_last_cause` | evaluator | run | holds | holds | PASS | 1 | 5.4 | 0.0 | 5.4 |  |
-| ra-run-crash-then-startup-stop-names-last-cause | restart_authority.qnt | ra_conf | run `crash_then_startup_stop_names_last_cause` | evaluator | run | holds | holds | PASS | 1 | 4.9 | 0.0 | 4.9 |  |
-| ra-run-startup-stop-is-not-intentional-stop | restart_authority.qnt | ra_conf | run `startup_stop_is_not_intentional_stop` | evaluator | run | holds | holds | PASS | 1 | 4.0 | 0.0 | 4.0 |  |
-| ra-run-late-pass-after-failed-stop-reaches-stable | restart_authority.qnt | ra_conf | run `late_pass_after_failed_stop_reaches_stable` | evaluator | run | holds | holds | PASS | 1 | 5.0 | 0.0 | 5.0 |  |
+| ra-run-crash-after-attempts-exhausted-then-deadline-passes | restart_authority.qnt | ra_conf | run `crash_after_attempts_exhausted_then_deadline_passes` | evaluator | run | holds | holds | PASS | 1 | 5.5 | 0.0 | 5.5 |  |
+| ra-run-running-alloc-with-exhausted-probes-past-deadline-is-stopped | restart_authority.qnt | ra_conf | run `running_alloc_with_exhausted_probes_past_deadline_is_stopped` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| ra-run-pre-startup-crash-loop-gives-up-early-exit | restart_authority.qnt | ra_conf | run `pre_startup_crash_loop_gives_up_early_exit` | evaluator | run | holds | holds | PASS | 1 | 3.7 | 0.0 | 3.7 |  |
+| ra-run-pre-startup-crash-then-successor-passes | restart_authority.qnt | ra_conf | run `pre_startup_crash_then_successor_passes` | evaluator | run | holds | holds | PASS | 1 | 5.8 | 0.0 | 5.8 |  |
+| ra-run-crash-after-startup-pass-gives-up-backoff-exhausted | restart_authority.qnt | ra_conf | run `crash_after_startup_pass_gives_up_backoff_exhausted` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| ra-run-opt-out-service-crash-loop-gives-up-backoff-exhausted | restart_authority.qnt | ra_conf | run `opt_out_service_crash_loop_gives_up_backoff_exhausted` | evaluator | run | holds | holds | PASS | 1 | 5.5 | 0.0 | 5.5 |  |
+| ra-run-non-crash-failed-row-gives-up-backoff-exhausted | restart_authority.qnt | ra_conf | run `non_crash_failed_row_gives_up_backoff_exhausted` | evaluator | run | holds | holds | PASS | 1 | 5.8 | 0.0 | 5.8 |  |
+| ra-run-liveness-kill-loop-gives-up-liveness-probe-failed | restart_authority.qnt | ra_conf | run `liveness_kill_loop_gives_up_liveness_probe_failed` | evaluator | run | holds | holds | PASS | 1 | 4.4 | 0.0 | 4.4 |  |
+| ra-run-startup-never-passes-loop-gives-up-startup-probe-failed | restart_authority.qnt | ra_conf | run `startup_never_passes_loop_gives_up_startup_probe_failed` | evaluator | run | holds | holds | PASS | 1 | 3.6 | 0.0 | 3.6 |  |
+| ra-run-startup-stop-then-successor-passes-is-stable | restart_authority.qnt | ra_conf | run `startup_stop_then_successor_passes_is_stable` | evaluator | run | holds | holds | PASS | 1 | 5.5 | 0.0 | 5.5 |  |
+| ra-run-startup-stop-then-crash-names-last-cause | restart_authority.qnt | ra_conf | run `startup_stop_then_crash_names_last_cause` | evaluator | run | holds | holds | PASS | 1 | 3.6 | 0.0 | 3.6 |  |
+| ra-run-crash-then-startup-stop-names-last-cause | restart_authority.qnt | ra_conf | run `crash_then_startup_stop_names_last_cause` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| ra-run-startup-stop-is-not-intentional-stop | restart_authority.qnt | ra_conf | run `startup_stop_is_not_intentional_stop` | evaluator | run | holds | holds | PASS | 1 | 5.2 | 0.0 | 5.2 |  |
+| ra-run-late-pass-after-failed-stop-reaches-stable | restart_authority.qnt | ra_conf | run `late_pass_after_failed_stop_reaches_stable` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
 | lg-liveness-only-after-stable | liveness_gate.qnt | lg_ok | invariant `LivenessOnlyAfterStable` | tlc | exhaustive | holds | holds | PASS | 1 | 8.8 | 0.0 | 8.8 |  |
 | lg-no-liveness-stop-before-stable | liveness_gate.qnt | lg_ok | invariant `NoLivenessStopBeforeStable` | tlc | exhaustive | holds | holds | PASS | 1 | 8.3 | 0.0 | 8.3 |  |
 | lg-no-liveness-for-ended-id | liveness_gate.qnt | lg_ok | invariant `NoLivenessForEndedId` | tlc | exhaustive | holds | holds | PASS | 1 | 11.0 | 0.0 | 11.0 |  |
@@ -77,11 +80,11 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 | ss-run-superseded-attempt-terminal-is-not-reported | stream_snapshot.qnt | ss_conf | run `superseded_attempt_terminal_is_not_reported` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
 | ss-run-lagged-relist-recovers-terminal | stream_snapshot.qnt | ss_conf | run `lagged_relist_recovers_terminal` | evaluator | run | holds | holds | PASS | 1 | 2.6 | 0.0 | 2.6 |  |
 | ss-run-failed-read-ends-with-error | stream_snapshot.qnt | ss_conf | run `failed_read_ends_with_error` | evaluator | run | holds | holds | PASS | 1 | 2.6 | 0.0 | 2.6 |  |
-| ra-run-pass-then-fails-before-stable-is-stopped | restart_authority.qnt | ra_conf | run `pass_then_fails_before_stable_is_stopped` | evaluator | run | holds | holds | PASS | 1 | 5.7 | 0.0 | 5.7 |  |
+| ra-run-pass-then-fails-before-stable-is-stopped | restart_authority.qnt | ra_conf | run `pass_then_fails_before_stable_is_stopped` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
 | lg-stable-eventually-committed | liveness_gate.qnt | lg_ok | temporal `StableEventuallyCommitted` | tlc | exhaustive | holds | holds | PASS | 1 | 8.1 | 0.0 | 8.1 |  |
 | lg-hazard-stamp-at-emission | hazard/liveness_gate_hazards.qnt | lg_bugStampAtEmission | temporal `StableEventuallyCommitted` | tlc | exhaustive | violation | violation | PASS | 1 | 8.6 | 0.0 | 8.6 | [traces/lg-hazard-stamp-at-emission.txt](traces/lg-hazard-stamp-at-emission.txt) [traces/lg-hazard-stamp-at-emission.tlc.txt](traces/lg-hazard-stamp-at-emission.tlc.txt) |
 | lg-run-lost-stable-write-is-reannounced | liveness_gate.qnt | lg_conf | run `lost_stable_write_is_reannounced` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
-| ra-run-stop-row-write-failure-is-retried | restart_authority.qnt | ra_conf | run `stop_row_write_failure_is_retried` | evaluator | run | holds | holds | PASS | 1 | 4.7 | 0.0 | 4.7 |  |
+| ra-run-stop-row-write-failure-is-retried | restart_authority.qnt | ra_conf | run `stop_row_write_failure_is_retried` | evaluator | run | holds | holds | PASS | 1 | 4.2 | 0.0 | 4.2 |  |
 | gr-listen-before-exit | guest_report.qnt | gr_ok | invariant `ListenBeforeExit` | tlc | exhaustive | holds | holds | PASS | 1 | 14.1 | 0.0 | 14.1 |  |
 | gr-delivered-before-exit | guest_report.qnt | gr_ok | invariant `DeliveredBeforeExit` | tlc | exhaustive | holds | holds | PASS | 1 | 10.2 | 0.0 | 10.2 |  |
 | gr-exit-eventually-reported | guest_report.qnt | gr_ok | temporal `ExitEventuallyReported` | tlc | exhaustive | holds | holds | PASS | 1 | 11.7 | 0.0 | 11.7 |  |
@@ -94,22 +97,22 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 | gr-run-host-beacon-closes-with-partial-set | guest_report.qnt | gr_host_conf | run `host_beacon_closes_with_partial_set` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
 | gr-run-host-listen-after-exit-is-ignored | guest_report.qnt | gr_host_conf | run `host_listen_after_exit_is_ignored` | evaluator | run | holds | holds | PASS | 1 | 3.6 | 0.0 | 3.6 |  |
 | ra-run-first-fail-at-deadline-with-no-earlier-row-stops | restart_authority.qnt | ra_conf | run `first_fail_at_deadline_with_no_earlier_row_stops` | evaluator | run | holds | holds | PASS | 1 | 4.7 | 0.0 | 4.7 |  |
-| ra-run-explicit-probe-fail-after-deadline-keeps-counted-streak | restart_authority.qnt | ra_conf | run `explicit_probe_fail_after_deadline_keeps_counted_streak` | evaluator | run | holds | holds | PASS | 1 | 4.0 | 0.0 | 4.0 |  |
-| ra-run-crashed-and-rejected-allocs-join-terminal-announced | restart_authority.qnt | ra_conf | run `crashed_and_rejected_allocs_join_terminal_announced` | evaluator | run | holds | holds | PASS | 1 | 4.2 | 0.0 | 4.2 |  |
+| ra-run-explicit-probe-fail-after-deadline-keeps-counted-streak | restart_authority.qnt | ra_conf | run `explicit_probe_fail_after_deadline_keeps_counted_streak` | evaluator | run | holds | holds | PASS | 1 | 5.2 | 0.0 | 5.2 |  |
+| ra-run-crashed-and-rejected-allocs-join-terminal-announced | restart_authority.qnt | ra_conf | run `crashed_and_rejected_allocs_join_terminal_announced` | evaluator | run | holds | holds | PASS | 1 | 5.5 | 0.0 | 5.5 |  |
 | ss-run-publish-after-relist-reaches-channel | stream_snapshot.qnt | ss_conf | run `publish_after_relist_reaches_channel` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
 
 ## Inputs (sha256)
 
-- `checks.toml` `682ebd30f26fc593b847b5d72d92dcf9ef49a4cdf5d8b184fe788e5dcef26a38`
+- `checks.toml` `3357481d54557198b7dad5a7e0ffbefa6efd06d4d45510fa7b522edea60c03b2`
 - `guest_report.qnt` `afaf73c297cb353c85db115260dfa3a9c4e000c6e42b3eb7b20843a9ec540170`
 - `hazard/guest_report_hazards.qnt` `c84c6c8b77c5f2b05730e60bac9c5d560e0c4e6a105d1a57ed0339564a76faec`
-- `hazard/hook_ownership_hazards.qnt` `6e900656e0a281938f43a30fa844dcc44cba66c4aa0fadd48647eff49f6de7e7`
+- `hazard/hook_ownership_hazards.qnt` `ca7ca8cc813b416650e9904c35763db72be902d30c9b8cf0e410b6062516a5f2`
 - `hazard/liveness_gate_hazards.qnt` `13dcd004b9d8914aafce4dfde0cdb2ca121d6569f24d923a44b9f775324956bd`
 - `hazard/progress_deadline_hazards.qnt` `a17f31289bec7c2e39c0a5b55973c9892a6a7e2192b10e8e3f242a1908857889`
 - `hazard/restart_authority_hazards.qnt` `702098be4fbd0db58759670c277e4a17cf809d7331edb313d8ee5af7ff6e5a12`
 - `hazard/stream_snapshot_hazards.qnt` `f65b2af7b3899703ec222008d7a59f1011aa3bafb8ece35256bf2330c82d85e8`
-- `hook_ownership.qnt` `e0f24bff96e1f8b1febbaf34d7b4dafda02cc1e053a2dc8e1cdfa5d35e5e121f`
+- `hook_ownership.qnt` `b3609c3b89be8853c5caba5fb76c60506e34be9dbb02a30084162f9a3488b941`
 - `liveness_gate.qnt` `71153bbea521b18a681bcc6798cad5b4367be27f0ac7ded6a6e3e3508ab374d8`
 - `progress_deadline.qnt` `051add9635ecd632a1b68bba01b6131958a36b8b8408956977177e37867f859a`
-- `restart_authority.qnt` `1b1db615ae125fe288efbd5827e8596ab5a2978f1fc4823c5af53cf092ea7053`
+- `restart_authority.qnt` `10403aa67b22d687e16b8b9135e9deeb451a4561e1b8f64fc5c2a5548a6bf66b`
 - `stream_snapshot.qnt` `221f32fb71d5b87ddca703316c269f24bfa0c02fd652723bc3952ce3508f41d6`

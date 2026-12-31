@@ -17,6 +17,24 @@ expect = "holds"
 ci = true
 
 [[check]]
+name = "hooks-claim-held-until-row"
+spec = "hook_ownership.qnt"
+main = "hooks_ok"
+invariant = "ClaimHeldUntilRow"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "hooks-hazard-observer-drops-stop-event"
+spec = "hazard/hook_ownership_hazards.qnt"
+main = "hooks_bugObserverDropsStopEvent"
+invariant = "ClaimHeldUntilRow"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
 name = "hooks-ended-implies-eventually-unsupervised"
 spec = "hook_ownership.qnt"
 main = "hooks_ok"
@@ -71,10 +89,10 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "hooks-run-operator-or-liveness-stop-emits-no-exit-event"
+name = "hooks-run-operator-or-liveness-stop-is-consumed-like-any-exit"
 spec = "hook_ownership.qnt"
 main = "hooks_conf"
-run = "operator_or_liveness_stop_emits_no_exit_event"
+run = "operator_or_liveness_stop_is_consumed_like_any_exit"
 backend = "evaluator"
 expect = "holds"
 ci = true

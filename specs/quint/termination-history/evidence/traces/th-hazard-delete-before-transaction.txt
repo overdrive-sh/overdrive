@@ -2,8 +2,9 @@
 
 State 1
   crashes = 0
-  rec = {}
+  unrecDestroy = {}
   held = FALSE
+  ev = {}
   ended = {}
   phase = "Declared"
   seen = << >>
@@ -16,13 +17,15 @@ State 1
   stuck = {}
   floor = 0
   alloc = {}
+  stopIntent = << >>
   pend = {}
   gone = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
-  endIntent = << >>
   intent = "Run"
   booted = FALSE
+  alongside = << >>
   cleanReq = {}
+  exitKind = << >>
   endCause = << >>
   claim = {}
   rows = << >>

@@ -1,0 +1,52 @@
+# th-hazard-exit-under-intent-is-the-stop: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  claim = {}
+  dupRec = FALSE
+  pend = {}
+  gone = {}
+  ev = {}
+  ended = {}
+  phase = "Declared"
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  intent = "Run"
+  cells = << >>
+  gh = [rtally |-> 0, lastRef |-> 0]
+  alongside = << >>
+  booted = FALSE
+  cleanReq = {}
+  stopIntent = << >>
+  exitKind = << >>
+  endCause = << >>
+  stuck = {}
+  floor = 0
+  alloc = {}
+  rows = << >>
+  down = FALSE
+  refSeq = 0
+  crashes = 0
+  held = FALSE
+  inc = 1
+  seen = << >>
+  hiIssued = 0
+  recs = {}
+  unrecDestroy = {}
+
+State 2 [Evaluate]
+  alloc = {1}
+  rows = <<"Pending">>
+  seen = <<1>>
+
+State 3 [Launch]
+  rows = <<"Running">>
+
+State 4 [RecordIntent]
+  stopIntent = <<"failclosed">>
+
+State 5 [ObserverWrite]
+  ended = {1}
+  alongside = <<"failclosed">>
+  exitKind = <<"crash">>
+  endCause = <<"failclosed">>
+  rows = <<"Failed">>
+  recs = {[ord |-> 1, inc |-> 1]}

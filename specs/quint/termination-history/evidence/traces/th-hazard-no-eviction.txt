@@ -1,21 +1,26 @@
 # th-hazard-no-eviction: counterexample, 4 state(s) (from the TLC trace)
 
 State 1
+  alongside = << >>
   inc = 1
   refSeq = 0
   rows = << >>
+  unrecDestroy = {}
   down = FALSE
   crashes = 0
   claim = {}
   held = FALSE
   seen = << >>
+  stopIntent = << >>
   cleanReq = {}
   recs = {}
+  exitKind = << >>
   endCause = << >>
   dupRec = FALSE
   ended = {}
   phase = "Declared"
   cells = << >>
+  ev = {}
   stuck = {}
   floor = 0
   alloc = {}
@@ -24,9 +29,7 @@ State 1
   gone = {}
   intent = "Run"
   booted = FALSE
-  rec = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
-  endIntent = << >>
   hiIssued = 0
 
 State 2 [Evaluate]

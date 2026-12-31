@@ -9,13 +9,15 @@ State 1
   intent = "Run"
   claim = {}
   booted = FALSE
+  unrecDestroy = {}
   seen = << >>
   cleanReq = {}
-  rec = {}
+  exitKind = << >>
   endCause = << >>
   recs = {}
+  ev = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
-  endIntent = << >>
+  alongside = << >>
   inc = 1
   gh = [rtally |-> 0, lastRef |-> 0]
   refSeq = 0
@@ -28,6 +30,7 @@ State 1
   floor = 0
   alloc = {}
   hiIssued = 0
+  stopIntent = << >>
 
 State 2 [Evaluate]
   crashes = 1

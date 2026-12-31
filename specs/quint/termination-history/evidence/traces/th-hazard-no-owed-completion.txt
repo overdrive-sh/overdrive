@@ -1,0 +1,56 @@
+# th-hazard-no-owed-completion: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  stopIntent = << >>
+  refSeq = 0
+  crashes = 0
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  inc = 1
+  ended = {}
+  phase = "Declared"
+  alongside = << >>
+  cells = << >>
+  rows = << >>
+  down = FALSE
+  stuck = {}
+  floor = 0
+  ev = {}
+  alloc = {}
+  exitKind = << >>
+  endCause = << >>
+  dupRec = FALSE
+  held = FALSE
+  gh = [rtally |-> 0, lastRef |-> 0]
+  cleanReq = {}
+  seen = << >>
+  recs = {}
+  unrecDestroy = {}
+  intent = "Run"
+  booted = FALSE
+  hiIssued = 0
+  claim = {}
+  pend = {}
+  gone = {}
+
+State 2 [DeleteBegin]
+  phase = "Deleting"
+
+State 3 [DeleteComplete]
+  inc = 2
+  phase = "Deleted"
+
+State 4 [Redeclare]
+  phase = "Declared"
+
+State 5 [Evaluate]
+  rows = <<"Pending">>
+  alloc = {1}
+  seen = <<2>>
+
+State 6 [Launch]
+  rows = <<"Running">>
+
+State 7 [RecordIntent]
+  stopIntent = <<"failclosed">>
+
+-> stutters forever in State 7

@@ -12,9 +12,18 @@
 //   D10/D11 (visibleFromPhysical):     a reader decides visibility from the physical record set (no incarnation identity, no
 //                                      newest-N cut): after the head transaction, before the reclaim, the finished incarnation's
 //                                      history shows. D10 and D11 share this one hazard.
-//   D14 (noLostExecutionEnd):          nothing ends a Running row whose execution no longer exists: ReclaimLost is disabled, so a
-//                                      fail-closed helper's failed end write leaves the row Running for good (liveness).
-//   D15 (reclaimIgnoresRecordedEnd):   the reclamation of a lost execution writes the platform cause whatever the stopper recorded.
+//   D13 (observerSkipsStopExit):      the observer consumes the exit of a destroyed ordinal with a standing intent and writes
+//                                      nothing (the exit is suppressed because a stop was requested): the row stays Running and
+//                                      only the lost-execution rule ends it, as "lost".
+//   D14 (destroyBeforeIntent):         the destroying effects run with no stop intent standing (the destroy precedes the record):
+//                                      a destroyed execution has no intent, and a crash before the record leaves a cause-less end.
+//   D15 (exitUnderIntentIsTheStop):    the join classes every exit under a standing intent as the intent: a crash during a stop is
+//                                      recorded as the stop.
+//   D16 (noLostExecutionEnd):          nothing ends a Running row whose execution no longer exists: ReclaimLost is disabled, so a
+//                                      failed observer write or an unrecorded fail-closed destruction leaves the row Running for good
+//                                      (liveness).
+//   D17 (noOwedCompletion):            a standing intent is not owed its completion under workload intent Run: after a crash that
+//                                      loses the emitted stop, nothing re-plans it (liveness).
 module th_bugRecordInSeparateStep {
   import termination_history(OFF = Set("recordInSeparateStep"), REC = false, RET = 2, MAXORD = 4, MAXC = 2, MAXREF = 0, MAXREC = 4, MAXINC = 2).* from "../termination_history"
 }
@@ -36,9 +45,18 @@ module th_bugMintOverPending {
 module th_bugVisibleFromPhysical {
   import termination_history(OFF = Set("visibleFromPhysical"), REC = false, RET = 1, MAXORD = 2, MAXC = 0, MAXREF = 0, MAXREC = 4, MAXINC = 2).* from "../termination_history"
 }
-module th_bugNoLostExecutionEnd {
-  import termination_history(OFF = Set("noLostExecutionEnd"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 4, MAXINC = 2).* from "../termination_history"
+module th_bugObserverSkipsStopExit {
+  import termination_history(OFF = Set("observerSkipsStopExit"), REC = false, RET = 1, MAXORD = 2, MAXC = 0, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
 }
-module th_bugReclaimIgnoresRecordedEnd {
-  import termination_history(OFF = Set("reclaimIgnoresRecordedEnd"), REC = false, RET = 2, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 4, MAXINC = 2).* from "../termination_history"
+module th_bugDestroyBeforeIntent {
+  import termination_history(OFF = Set("destroyBeforeIntent"), REC = false, RET = 1, MAXORD = 2, MAXC = 0, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
+}
+module th_bugExitUnderIntentIsTheStop {
+  import termination_history(OFF = Set("exitUnderIntentIsTheStop"), REC = false, RET = 1, MAXORD = 2, MAXC = 0, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
+}
+module th_bugNoLostExecutionEnd {
+  import termination_history(OFF = Set("noLostExecutionEnd"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
+}
+module th_bugNoOwedCompletion {
+  import termination_history(OFF = Set("noOwedCompletion"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
 }
