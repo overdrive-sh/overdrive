@@ -1,4 +1,4 @@
-# th-hazard-no-lost-execution-end: counterexample, 7 state(s) (from the TLC trace)
+# th-hazard-no-lost-execution-end: counterexample, 15 state(s) (from the TLC trace)
 
 State 1
   cleanReq = {}
@@ -32,26 +32,58 @@ State 1
   claim = {}
   endCause = << >>
 
-State 2 [DeleteBegin]
-  phase = "Deleting"
-
-State 3 [DeleteComplete]
-  phase = "Deleted"
-  inc = 2
-
-State 4 [Redeclare]
-  phase = "Declared"
-
-State 5 [Evaluate]
-  rows = <<"Pending">>
+State 2 [Evaluate]
+  ended = {1}
+  rows = <<"Failed">>
   alloc = {1}
-  seen = <<2>>
+  seen = <<1>>
+  recs = {[ord |-> 1, inc |-> 1]}
 
-State 6 [Launch]
-  rows = <<"Running">>
+State 3 [Restamp]
+  rows = <<"Terminated">>
 
-State 7 [ObserverWrite]
+State 4 [Evaluate]
+  rows = <<"Terminated", "Pending">>
+  alloc = {1, 2}
+  seen = <<1, 1>>
+
+State 5 [Launch]
+  rows = <<"Terminated", "Running">>
+
+State 6 [FailClosedStop]
+  ev = {2}
+  gone = {2}
+  stopIntent = (2 :> "failclosed")
+  claim = {2}
+
+State 7 [Evaluate]
+  cleanReq = {2}
+
+State 8 [ObserverWrite]
+  ev = {}
   crashes = 1
-  gone = {1}
+  claim = {}
 
--> stutters forever in State 7
+State 9 [SetIntent]
+  intent = "Withdrawn"
+
+State 10 [SetIntent]
+  intent = "Stopped"
+
+State 11 [SetIntent]
+  intent = "Withdrawn"
+
+State 12 [SetIntent]
+  intent = "Run"
+
+State 13 [DestroyRunning]
+  cleanReq = {}
+  held = TRUE
+
+State 14 [BackoffElapses]
+  held = FALSE
+
+State 15 [SetIntent]
+  intent = "Withdrawn"
+
+-> loops back to State 9

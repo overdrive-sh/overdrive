@@ -1,4 +1,4 @@
-# th-hazard-no-owed-completion: counterexample, 7 state(s) (from the TLC trace)
+# th-hazard-no-owed-completion: counterexample, 8 state(s) (from the TLC trace)
 
 State 1
   stopIntent = << >>
@@ -32,25 +32,35 @@ State 1
   pend = {}
   gone = {}
 
-State 2 [DeleteBegin]
-  phase = "Deleting"
-
-State 3 [DeleteComplete]
-  inc = 2
-  phase = "Deleted"
-
-State 4 [Redeclare]
-  phase = "Declared"
-
-State 5 [Evaluate]
+State 2 [Evaluate]
   rows = <<"Pending">>
   alloc = {1}
-  seen = <<2>>
+  seen = <<1>>
+
+State 3 [Crash]
+  crashes = 1
+  down = TRUE
+
+State 4 [Boot]
+  ended = {1}
+  rows = <<"Terminated">>
+  down = FALSE
+  recs = {[ord |-> 1, inc |-> 1]}
+  booted = TRUE
+
+State 5 [Evaluate]
+  rows = <<"Terminated", "Pending">>
+  alloc = {1, 2}
+  seen = <<1, 1>>
+  booted = FALSE
 
 State 6 [Launch]
-  rows = <<"Running">>
+  rows = <<"Terminated", "Running">>
 
 State 7 [RecordIntent]
-  stopIntent = <<"failclosed">>
+  stopIntent = (2 :> "failclosed")
 
--> stutters forever in State 7
+State 8 [SetIntent]
+  intent = "Stopped"
+
+-> loops back to State 7

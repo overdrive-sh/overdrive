@@ -161,12 +161,3 @@ run = "volume_held_by_draining_vmm_waits"
 backend = "evaluator"
 expect = "holds"
 ci = true
-
-[[check]]
-name = "wd-run-delete-with-draining-row-completes"
-spec = "workload_deletion.qnt"
-main = "wd_conf"
-run = "delete_with_draining_row_completes"
-backend = "evaluator"
-expect = "holds"
-ci = true

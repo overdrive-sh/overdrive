@@ -5,10 +5,10 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 | | |
 |---|---|
 | Result | 84 of 84 check(s) matched `expect` |
-| Run | `118138-1798687180.473`, 2026-12-31T03:19:40.473477376Z → 2026-12-31T03:20:23.722283776Z |
+| Run | `129414-1798689838.602`, 2026-12-31T04:03:58.602418432Z → 2026-12-31T04:04:08.9806656Z |
 | Jobs | 64 |
-| Carried over | 41 check(s) were not re-run by this run: their inputs are unchanged since the run named in their `run_id` in summary.json |
-| Git | `c0180c8010feccdd5e654943cb8708d3674e2829` (dirty worktree) |
+| Carried over | 71 check(s) were not re-run by this run: their inputs are unchanged since the run named in their `run_id` in summary.json |
+| Git | `ffec2775f800c156c1820fb108ef877978c82366` (dirty worktree) |
 | Quint | 0.32.0 |
 | Apalache | 0.56.1 \| build: 70cdaf4 |
 | Java | openjdk version "21.0.12.1" 2026-08-18 LTS |
@@ -16,19 +16,19 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 
 | Check | Spec | Main | Property | Backend | Bound | Expect | Outcome | Result | Attempts | Seconds | Retry s | Wall s | Evidence |
 |---|---|---|---|---|---|---|---|---|---:|---:|---:|---:|---|
-| hooks-no-register-after-end | hook_ownership.qnt | hooks_ok | invariant `NoRegisterAfterEnd` | tlc | exhaustive | holds | holds | PASS | 1 | 13.3 | 0.0 | 13.3 |  |
-| hooks-claim-held-until-row | hook_ownership.qnt | hooks_ok | invariant `ClaimHeldUntilRow` | tlc | exhaustive | holds | holds | PASS | 1 | 9.4 | 0.0 | 9.4 |  |
-| hooks-hazard-observer-drops-stop-event | hazard/hook_ownership_hazards.qnt | hooks_bugObserverDropsStopEvent | invariant `ClaimHeldUntilRow` | tlc | exhaustive | violation | violation | PASS | 1 | 9.9 | 0.0 | 9.9 | [traces/hooks-hazard-observer-drops-stop-event.txt](traces/hooks-hazard-observer-drops-stop-event.txt) [traces/hooks-hazard-observer-drops-stop-event.tlc.txt](traces/hooks-hazard-observer-drops-stop-event.tlc.txt) |
-| hooks-ended-implies-eventually-unsupervised | hook_ownership.qnt | hooks_ok | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | holds | holds | PASS | 1 | 12.0 | 0.0 | 12.0 |  |
-| hooks-hazard-hook-gated-on-row-write | hazard/hook_ownership_hazards.qnt | hooks_bugHookGatedOnRowWrite | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | violation | violation | PASS | 1 | 10.2 | 0.0 | 10.2 | [traces/hooks-hazard-hook-gated-on-row-write.txt](traces/hooks-hazard-hook-gated-on-row-write.txt) [traces/hooks-hazard-hook-gated-on-row-write.tlc.txt](traces/hooks-hazard-hook-gated-on-row-write.tlc.txt) |
-| hooks-hazard-gate-before-registration | hazard/hook_ownership_hazards.qnt | hooks_bugGateBeforeRegistration | invariant `NoRegisterAfterEnd` | tlc | exhaustive | violation | violation | PASS | 1 | 9.7 | 0.0 | 9.7 | [traces/hooks-hazard-gate-before-registration.txt](traces/hooks-hazard-gate-before-registration.txt) [traces/hooks-hazard-gate-before-registration.tlc.txt](traces/hooks-hazard-gate-before-registration.tlc.txt) |
-| hooks-run-crash-without-restart | hook_ownership.qnt | hooks_conf | run `crash_without_restart` | evaluator | run | holds | holds | PASS | 1 | 3.1 | 0.0 | 3.1 |  |
-| hooks-run-crash-then-fresh-id-restart | hook_ownership.qnt | hooks_conf | run `crash_then_fresh_id_restart` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
-| hooks-run-write-exhaustion-still-stops-probes | hook_ownership.qnt | hooks_conf | run `write_exhaustion_still_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
-| hooks-run-operator-or-liveness-stop-is-consumed-like-any-exit | hook_ownership.qnt | hooks_conf | run `operator_or_liveness_stop_is_consumed_like_any_exit` | evaluator | run | holds | holds | PASS | 1 | 2.4 | 0.0 | 2.4 |  |
-| hooks-run-finalize-on-live-vm-stops-probes | hook_ownership.qnt | hooks_conf | run `finalize_on_live_vm_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
-| hooks-run-double-fire-is-idempotent | hook_ownership.qnt | hooks_conf | run `double_fire_is_idempotent` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
-| hooks-run-lost-execution-end-releases-the-supervisor | hook_ownership.qnt | hooks_conf | run `lost_execution_end_releases_the_supervisor` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
+| hooks-no-register-after-end | hook_ownership.qnt | hooks_ok | invariant `NoRegisterAfterEnd` | tlc | exhaustive | holds | holds | PASS | 1 | 8.8 | 0.0 | 8.8 |  |
+| hooks-claim-held-until-row | hook_ownership.qnt | hooks_ok | invariant `ClaimHeldUntilRow` | tlc | exhaustive | holds | holds | PASS | 1 | 9.8 | 0.0 | 9.8 |  |
+| hooks-hazard-observer-drops-stop-event | hazard/hook_ownership_hazards.qnt | hooks_bugObserverDropsStopEvent | invariant `ClaimHeldUntilRow` | tlc | exhaustive | violation | violation | PASS | 1 | 9.1 | 0.0 | 9.1 | [traces/hooks-hazard-observer-drops-stop-event.txt](traces/hooks-hazard-observer-drops-stop-event.txt) [traces/hooks-hazard-observer-drops-stop-event.tlc.txt](traces/hooks-hazard-observer-drops-stop-event.tlc.txt) |
+| hooks-ended-implies-eventually-unsupervised | hook_ownership.qnt | hooks_ok | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | holds | holds | PASS | 1 | 8.8 | 0.0 | 8.8 |  |
+| hooks-hazard-hook-gated-on-row-write | hazard/hook_ownership_hazards.qnt | hooks_bugHookGatedOnRowWrite | temporal `EndedImpliesEventuallyUnsupervised` | tlc | exhaustive | violation | violation | PASS | 1 | 9.3 | 0.0 | 9.3 | [traces/hooks-hazard-hook-gated-on-row-write.txt](traces/hooks-hazard-hook-gated-on-row-write.txt) [traces/hooks-hazard-hook-gated-on-row-write.tlc.txt](traces/hooks-hazard-hook-gated-on-row-write.tlc.txt) |
+| hooks-hazard-gate-before-registration | hazard/hook_ownership_hazards.qnt | hooks_bugGateBeforeRegistration | invariant `NoRegisterAfterEnd` | tlc | exhaustive | violation | violation | PASS | 1 | 9.3 | 0.0 | 9.3 | [traces/hooks-hazard-gate-before-registration.txt](traces/hooks-hazard-gate-before-registration.txt) [traces/hooks-hazard-gate-before-registration.tlc.txt](traces/hooks-hazard-gate-before-registration.tlc.txt) |
+| hooks-run-crash-without-restart | hook_ownership.qnt | hooks_conf | run `crash_without_restart` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
+| hooks-run-crash-then-fresh-id-restart | hook_ownership.qnt | hooks_conf | run `crash_then_fresh_id_restart` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
+| hooks-run-write-exhaustion-still-stops-probes | hook_ownership.qnt | hooks_conf | run `write_exhaustion_still_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
+| hooks-run-operator-or-liveness-stop-is-consumed-like-any-exit | hook_ownership.qnt | hooks_conf | run `operator_or_liveness_stop_is_consumed_like_any_exit` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
+| hooks-run-finalize-on-live-vm-stops-probes | hook_ownership.qnt | hooks_conf | run `finalize_on_live_vm_stops_probes` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
+| hooks-run-double-fire-is-idempotent | hook_ownership.qnt | hooks_conf | run `double_fire_is_idempotent` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
+| hooks-run-exhausted-observer-write-is-ended-by-reclamation | hook_ownership.qnt | hooks_conf | run `exhausted_observer_write_is_ended_by_reclamation` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
 | ra-no-startup-verdict-over-crash | restart_authority.qnt | ra_ok | invariant `NoStartupVerdictOverCrash` | tlc | exhaustive | holds | holds | PASS | 1 | 33.4 | 0.0 | 33.4 |  |
 | ra-one-author-per-ending | restart_authority.qnt | ra_ok | invariant `OneAuthorPerEnding` | tlc | exhaustive | holds | holds | PASS | 1 | 33.1 | 0.0 | 33.1 |  |
 | ra-startup-failure-named-only-at-give-up | restart_authority.qnt | ra_ok | invariant `StartupFailureNamedOnlyAtGiveUp` | tlc | exhaustive | holds | holds | PASS | 1 | 31.5 | 0.0 | 31.5 |  |
@@ -103,7 +103,7 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 
 ## Inputs (sha256)
 
-- `checks.toml` `3357481d54557198b7dad5a7e0ffbefa6efd06d4d45510fa7b522edea60c03b2`
+- `checks.toml` `622a59eeb847d6467e88e8f3258e2f63ae1b531e14fd10b40e3d5dba3d30e44d`
 - `guest_report.qnt` `afaf73c297cb353c85db115260dfa3a9c4e000c6e42b3eb7b20843a9ec540170`
 - `hazard/guest_report_hazards.qnt` `c84c6c8b77c5f2b05730e60bac9c5d560e0c4e6a105d1a57ed0339564a76faec`
 - `hazard/hook_ownership_hazards.qnt` `ca7ca8cc813b416650e9904c35763db72be902d30c9b8cf0e410b6062516a5f2`
@@ -111,7 +111,7 @@ Written by `cargo xtask quint check --subsystem service-allocation-readiness-and
 - `hazard/progress_deadline_hazards.qnt` `a17f31289bec7c2e39c0a5b55973c9892a6a7e2192b10e8e3f242a1908857889`
 - `hazard/restart_authority_hazards.qnt` `702098be4fbd0db58759670c277e4a17cf809d7331edb313d8ee5af7ff6e5a12`
 - `hazard/stream_snapshot_hazards.qnt` `f65b2af7b3899703ec222008d7a59f1011aa3bafb8ece35256bf2330c82d85e8`
-- `hook_ownership.qnt` `b3609c3b89be8853c5caba5fb76c60506e34be9dbb02a30084162f9a3488b941`
+- `hook_ownership.qnt` `41a464dfe6df3bf0c7a61958e84dde5a33702d6a7404038f2341c2045144393e`
 - `liveness_gate.qnt` `71153bbea521b18a681bcc6798cad5b4367be27f0ac7ded6a6e3e3508ab374d8`
 - `progress_deadline.qnt` `051add9635ecd632a1b68bba01b6131958a36b8b8408956977177e37867f859a`
 - `restart_authority.qnt` `10403aa67b22d687e16b8b9135e9deeb451a4561e1b8f64fc5c2a5548a6bf66b`

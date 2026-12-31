@@ -30,7 +30,7 @@ State 1: <Initial predicate>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 2: <th_bugExitUnderIntentIsTheStop_termination_history_Evaluate line 1573, col 3 to line 1717, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 2: <th_bugExitUnderIntentIsTheStop_termination_history_Evaluate line 1574, col 3 to line 1718, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
@@ -62,7 +62,7 @@ State 2: <th_bugExitUnderIntentIsTheStop_termination_history_Evaluate line 1573,
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 3: <th_bugExitUnderIntentIsTheStop_termination_history_Launch line 1968, col 3 to line 2062, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 3: <th_bugExitUnderIntentIsTheStop_termination_history_Launch line 1969, col 3 to line 2063, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
@@ -94,7 +94,7 @@ State 3: <th_bugExitUnderIntentIsTheStop_termination_history_Launch line 1968, c
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 4: <th_bugExitUnderIntentIsTheStop_termination_history_RecordIntent line 2192, col 3 to line 2305, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 4: <th_bugExitUnderIntentIsTheStop_termination_history_RecordIntent line 2260, col 3 to line 2373, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
@@ -126,7 +126,7 @@ State 4: <th_bugExitUnderIntentIsTheStop_termination_history_RecordIntent line 2
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 5: <th_bugExitUnderIntentIsTheStop_termination_history_ObserverWrite line 2514, col 3 to line 2674, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 5: <th_bugExitUnderIntentIsTheStop_termination_history_ObserverWrite line 2582, col 3 to line 2742, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}

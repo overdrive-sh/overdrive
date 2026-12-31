@@ -4,7 +4,7 @@
 # placement-refusal tally cell), D8 ADR-0433 (outstanding launch ended before a successor; its re-emission paced), D10 ADR-0435
 # (visibility is a function of the record set and the head's incarnation identity), D11 ADR-0437 (the incarnation identity).
 # One hazard per decision (D1, D2, D3, D4, D6, D8 outstanding launch, D10 and D11 sharing one, D13, D14, D15, D16, D17; D8's pacing is a clause of D8); D5 and D7 have no protocol rule; D9
-# (the write basis) moved to terminal-alloc-retirement and the replica model is deferred (GH #337). th_conf_main hosts the 21 named
+# (the write basis) moved to terminal-alloc-retirement and the replica model is deferred (GH #337). th_conf_main hosts the 22 named
 # runs the base conformance driver pins; th_main is the exhaustive Safety; th_live the two liveness checks. Ceiling (user,
 # 2026-12-30): 120 s per check, 1,000,000 distinct states per main, 12 minutes in series.
 
@@ -363,6 +363,15 @@ name = "th-run-platform-reclaim-records-intent-first"
 spec = "termination_history.qnt"
 main = "th_conf_main"
 run = "PlatformReclaimRecordsIntentFirst"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-run-launch-ended-after-crash-carries-intent"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "LaunchEndedAfterCrashCarriesIntent"
 backend = "evaluator"
 expect = "holds"
 ci = true

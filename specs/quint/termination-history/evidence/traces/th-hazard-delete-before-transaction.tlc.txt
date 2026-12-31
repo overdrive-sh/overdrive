@@ -30,7 +30,7 @@ State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1605, col 3 to line 1748, col 71 of module th_bugDeleteBeforeTransaction>
+State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1606, col 3 to line 1749, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_unrecDestroy = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
@@ -62,7 +62,7 @@ State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1605, 
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 931, col 3 to line 994, col 71 of module th_bugDeleteBeforeTransaction>
+State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 932, col 3 to line 995, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_unrecDestroy = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
@@ -94,7 +94,7 @@ State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 931
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 3430, col 9 to line 3431, col 70 of module th_bugDeleteBeforeTransaction>
+State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 3562, col 9 to line 3563, col 70 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_unrecDestroy = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE

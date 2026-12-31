@@ -116,10 +116,10 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "hooks-run-lost-execution-end-releases-the-supervisor"
+name = "hooks-run-exhausted-observer-write-is-ended-by-reclamation"
 spec = "hook_ownership.qnt"
 main = "hooks_conf"
-run = "lost_execution_end_releases_the_supervisor"
+run = "exhausted_observer_write_is_ended_by_reclamation"
 backend = "evaluator"
 expect = "holds"
 ci = true
