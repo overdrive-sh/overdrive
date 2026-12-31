@@ -26,6 +26,16 @@ stop path stop owns the outcome and the watcher's claim returns `None`. The
 overall stop bound is unchanged. See the host decision and the Changed
 Assumptions table below.
 
+**Superseded in part, 2026-12-31 (PROPOSED, ADR-0439, awaiting the user's ruling):
+the exit event of a stop.** The clauses that the watcher "emits no `ExitEvent`"
+when `VmDriver::stop` has claimed the entry (the `VmDriver::stop` row of the
+ownership table) and that the stop path leaves "the operator terminal authorship
+unchanged" are replaced: the VM driver reports the exit of a stop as exactly one
+`ExitEvent` carrying the observed facts, emitted when the exit is observed (after
+`stop`'s own `cleanup_driver_artifacts` when `stop` reaped the VMM, by the watcher
+when the reap is late). The `Live` to `EndingInFlight` claim, the unique `LiveVm`
+owner, the single cleanup invocation and the stop bound are unchanged.
+
 Amends only the request/grace ordering and PID 1 duties in ADR-0082 D4/D7,
 plus the private accepted-session natural/post-EXEC exit-watcher ownership and
 driver-artifact cleanup ordering specified below.
