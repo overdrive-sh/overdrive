@@ -2,7 +2,7 @@
 
 ## Status
 
-**Accepted (2026-12-30)** (decision D13 of `restart-history-across-replacement`, user ruling option (a)), with the corrections of the revision under review (the observer's full effect set, the stop arm's rule over a terminal row, the process-death projection) **Proposed** until the user rules on them. The interface contract, failure projection and dependents are in the feature delta (§ 3.4c). It refines the first-terminal-write rule of ADR-0427 for allocations that a stopper ends.
+**Proposed** (decision D13 of `restart-history-across-replacement`). The user's ruling of 2026-12-30 (option (a)) covers the stopper owning the end and the observer writing no row for an intentional stop; items 1 (no effect at all), 3 (the stop arm over a standing terminal row) and 5 (the process-death projection) of the current text await the user's ruling. The interface contract, failure projection and dependents are in the feature delta (§ 3.4c). It refines the first-terminal-write rule of ADR-0427 for allocations that a stopper ends.
 
 ## Context
 
@@ -20,7 +20,7 @@ A second defect sits in the stop arm: when a natural exit lands first (row `Fail
 2. A natural exit (`intentional_stop: false`) is unchanged. A natural exit that lands before the stopper's write is the allocation's first end and its one record.
 3. The stop arm leaves a terminal row it finds standing: it runs its cleanup and its hook and release calls, and writes no row over a terminal prior. The row and the record then name the same end.
 4. `ExitEvent.intentional_stop` keeps its name, type and ordering rule; no public API is added. The documented meaning becomes "this exit is the end of a stop the stopper owns".
-5. An allocation whose stopper stopped it and did not write its end carries the end the stopper recorded on the row before it stopped (ADR-0441). The stopper's re-emission and `VmReclamation` (ADR-0440) both write that recorded end, so the cause is the stopper's whichever of them lands first, after a row write failure and after a process death. The stopper holds the allocation's supervision claim from `Driver::stop` until its own end write has landed or the row is found terminal, so the stopper's cleanup is never preempted in process.
+5. An allocation whose stopper stopped it and did not write its end carries the end the stopper recorded on the row before it stopped (ADR-0441). The stopper's re-emission writes that recorded end after a row write failure and after a process death (first evaluation after boot), and the host-surface reclamation writes the same recorded end while a surface names the allocation, so the cause is the stopper's whichever lands first. The stopper holds the allocation's supervision claim from `Driver::stop` until its own end write has landed or the row is found terminal, so the stopper's cleanup is never preempted in process.
 6. Exposure, stated: a real crash whose event the driver reads after `Driver::stop` set the flag is classified as the stop. The operating system cannot tell a crash from the signal it just received, so the allocation's one end carries the stopper's cause. It is bounded by one stop's duration per stopped allocation and is the behaviour of HEAD.
 
 ## Alternatives considered
@@ -32,7 +32,7 @@ Each lists the requirements it violates; the requirement is that the record and 
 - **The observer defers to the stop arm only for `StopAllocation`.** Violates: every other stopper keeps the defect.
 - **The observer writes no row for an intentional stop but still fires the hook and the release.** Violates: the hook order of ADR-0266 and the supervision claim that gates reclamation, both before the stopper's cleanup has converged.
 - **Write the record from the stop arm only.** Violates: ADR-0427's rule that every terminal write passes through the one route.
-- **Remove `intentional_stop` from the event and have the driver emit nothing for a stop.** Evaluated in the feature delta as a separate decision request (the field's single reader, the one producer that emits it).
+- **Remove `intentional_stop` from the event and have the driver emit nothing for a stop.** The field's single reader is the observer's early return and its one producer that emits it is `SimDriver`; whether to keep the field is decision Q2 of the feature delta (§ Approvals), awaiting the user's ruling.
 - **The stop arm writes its claim over a standing natural-exit row.** Violates: the row and the record agree on the allocation's end, and the crash stays visible on the row.
 
 The chosen option violates none. Build cost, stated and not weighed: deleting one classification arm and its tests, moving two calls under a guard, narrowing one write condition, rewriting the contract text.

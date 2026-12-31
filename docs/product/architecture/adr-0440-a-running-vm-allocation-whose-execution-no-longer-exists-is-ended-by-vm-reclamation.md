@@ -18,11 +18,11 @@ Who ends the row and which cause it carries are two questions. The ender can be 
 
 ## Decision
 
-**An active (`Running` or `Draining`, not `Pending`) VM allocation row with no host surface and no live supervision claim is ended by `VmReclamation` with the existing `ReclaimAllocation` action.**
+**A `Running` VM allocation row with no host surface and no live supervision claim is ended by `VmReclamation` with the existing `ReclaimAllocation` action.** A `Draining` row without a surface is not in the case: its end belongs to `WorkloadLifecycle`'s stop arm (ADR-0441 item 4), which owes it in every intent and phase and runs the full cleanup, so one owner ends it and no precedence between two enders is needed.
 
-1. The planner adds the case to the diff: an allocation that `desired` holds active, that no host surface names, and whose supervision claim is absent (the existing `reclamation_authorised` predicate; an unavailable supervision enumeration authorises nothing).
+1. The planner adds the case to the diff: an allocation that `desired` holds `Running`, that no host surface names, and whose supervision claim is absent (the existing `reclamation_authorised` predicate; an unavailable supervision enumeration authorises nothing).
 2. The executor is unchanged in its guards (the supervision slot is taken before any effect, a terminal or absent row is a total no-op; the row re-read behind that no-op is load-bearing, because a stale desired read can plan a reclaim of a row already ended). Its host steps are idempotent over the absent surfaces. After its row write it calls `Driver::on_alloc_terminal` for the allocation, so a probe supervisor still registered for it is released in ADR-0266's order (effects, row, hook), and it broadcasts the end on the lifecycle bus, so an open deploy stream receives a verdict that is already durable.
-3. **The row it writes carries the allocation's recorded end.** In order: the end a `Draining` row records (ADR-0441); else the end the shim's intended-end index holds for the allocation (a fail-closed helper whose recording write failed); else `Stopped { by: PlatformReclaimed }` with `detail` stating that no execution was found. The same precedence applies to every reclamation of a `Draining` row, whether or not a host surface names it.
+3. **The row it writes carries the allocation's recorded end.** In order: the end a `Draining` row records (ADR-0441); else the end the shim's intended-end index holds for the allocation (a fail-closed helper whose recording write failed); else `Stopped { by: PlatformReclaimed }` with `detail` stating that no execution was found. The same precedence applies to the host-surface reclamation of a `Draining` row, which a surface names while the execution may still exist.
 4. `Pending` rows are not in the case: a launch in flight holds its claim, and a launch whose dispatch returned is ended by `EndLaunch` (ADR-0433). One owner per ending.
 
 ## Alternatives considered
@@ -39,7 +39,7 @@ The chosen option violates none on the single-node store. Build cost, stated and
 
 ## Consequences
 
-Positive: every non-terminal VM row whose execution is gone ends once; the cause is the stopper's own whichever of the stopper's retry and reclamation lands first, in process and after a process death; the stopper's own end, when it lands first, stands; a boot after a death inside the stop window ends the row with the recorded cause.
+Positive: every non-terminal VM row whose execution is gone ends once; the cause is the stopper's own whichever of the stopper's retry and reclamation lands first, in process and after a process death; the stopper's own end, when it lands first, stands; a boot after a death inside the stop window ends the row with the recorded cause, by the boot drive when a surface remains and by the first evaluation after boot otherwise.
 
 Negative: a row ends under `PlatformReclaimed` only when no end was recorded: an execution that vanished with no stopper, or a fail-closed helper whose recording write failed and whose process then died before the store recovered (ADR-0441 § Consequences). The restart authority restarts a platform-reclaimed row whatever the attempt count (`restart_decision`'s reclaimed input). The end lands within one resync period (30 s) of the claim being released.
 
