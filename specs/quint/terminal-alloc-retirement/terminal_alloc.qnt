@@ -14,7 +14,7 @@
  *   D7 ADR-0419  teardown stage RetiringAllocations: under a Deleting head, once no row is non-terminal the plan retires
  *                every held row with no lease; CompleteWorkloadDeletion only when no row remains
  *   D12 (O3)     SVID-issue failure conservation: RetireAllocations is ONE atomic store mutation that removes the row families and folds the
- *                allocation's SVID-issue failure count into the per-workload tally; the tally is deleted before Deleted is written
+ *                allocation's SVID-issue failure count into the per-workload tally; the visible tally is 0 once Deleted is written (the head transaction advances the incarnation)
  *   D8 ADR-0420  (no incarnation floor: ordinals derive from held rows only, a redeclared id issues ordinal 1). D8 has no rule of
  *                its own to weaken: its safety rests on D2 (the current row is retained) and D7 (a deleted workload holds no rows);
  *                OrdinalNeverRegresses is checked in Safety and defended by their hazards.
@@ -419,7 +419,7 @@ module terminal_alloc {
   val ViewWithinHeld: bool = not(gh.contains("vwh"))
   // D6: a dedup marker is never dropped while its allocation is hydrated and live (flag `dedup`, set by the SL transition that drops it): no stop is re-emitted
   val DedupHeldWhileHydrated: bool = not(gh.contains("dedup"))
-  // D7 (+ D12 tally cleared): a Deleted workload holds no allocation row, no probe row and a zero tally
+  // D7 (+ D12 tally invisible at Deleted):a Deleted workload holds no allocation row, no probe row and a zero tally
   val DeletedHoldsNoRows: bool = phase == "Deleted" implies and {
     IDS.forall(i => rs.get(i) == "None" and not(probe.get(i))),
     tally == 0,

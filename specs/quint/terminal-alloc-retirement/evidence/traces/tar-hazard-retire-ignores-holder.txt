@@ -30,18 +30,12 @@ State 2 [EvaluateWL]
   wl = {1}
   maxOrd = 1
 
-State 3 [Boot]
+State 3 [Delete]
+  phase = "Deleting"
+
+State 4 [Boot]
   rs = <<"Abandoned", "None", "None">>
 
-State 4 [EvaluateWL]
-  nextId = 3
-  lease = <<TRUE, TRUE, FALSE>>
-  rs = <<"Abandoned", "Pending", "None">>
-  ord = <<1, 2, 0>>
-  scope = <<TRUE, TRUE, FALSE>>
-  wl = {1, 2}
-  maxOrd = 2
-
 State 5 [EvaluateWL]
-  rs = <<"None", "Pending", "None">>
+  rs = <<"None", "None", "None">>
   retired = <<"Abandoned", "", "">>

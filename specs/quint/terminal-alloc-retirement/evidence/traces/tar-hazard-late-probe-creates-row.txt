@@ -36,11 +36,11 @@ State 3 [LaunchOutcome]
 State 4 [WorkloadExit]
   rs = <<"Exited", "None", "None">>
 
-State 5 [ScopeRemoval]
-  scope = <<FALSE, FALSE, FALSE>>
-
-State 6 [Delete]
+State 5 [Delete]
   phase = "Deleting"
+
+State 6 [ScopeRemoval]
+  scope = <<FALSE, FALSE, FALSE>>
 
 State 7 [EvaluateWL]
   lease = <<FALSE, FALSE, FALSE>>

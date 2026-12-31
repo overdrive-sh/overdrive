@@ -40,7 +40,28 @@ State 2: <tar_bugRetireIgnoresHolder_terminal_alloc_EvaluateWL line 1412, col 3 
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_rec = 0
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_fails = <<0, 0, 0>>
 
-State 3: <tar_bugRetireIgnoresHolder_terminal_alloc_Boot line 789, col 3 to line 837, col 63 of module tar_bugRetireIgnoresHolder>
+State 3: <tar_bugRetireIgnoresHolder_terminal_alloc_Delete line 576, col 3 to line 616, col 63 of module tar_bugRetireIgnoresHolder>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_obs = 0
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_nextId = 2
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_rs = <<"Pending", "None", "None">>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_sl = <<0, 0, 0>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_ord = <<1, 0, 0>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_gh = {}
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_tally = 0
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_retired = <<"", "", "">>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_incStart = 1
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_wl = {1}
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_phase = "Deleting"
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_maxOrd = 1
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_down = FALSE
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_rec = 0
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_fails = <<0, 0, 0>>
+
+State 4: <tar_bugRetireIgnoresHolder_terminal_alloc_Boot line 789, col 3 to line 837, col 63 of module tar_bugRetireIgnoresHolder>
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_obs = 0
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_nextId = 2
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
@@ -55,50 +76,29 @@ State 3: <tar_bugRetireIgnoresHolder_terminal_alloc_Boot line 789, col 3 to line
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_incStart = 1
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_wl = {1}
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_phase = "Declared"
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_phase = "Deleting"
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_maxOrd = 1
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_down = FALSE
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_rec = 0
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_fails = <<0, 0, 0>>
-
-State 4: <tar_bugRetireIgnoresHolder_terminal_alloc_EvaluateWL line 1412, col 3 to line 1561, col 63 of module tar_bugRetireIgnoresHolder>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_obs = 0
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_nextId = 3
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_lease = <<TRUE, TRUE, FALSE>>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_rs = <<"Abandoned", "Pending", "None">>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_sl = <<0, 0, 0>>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_ord = <<1, 2, 0>>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_gh = {}
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_tally = 0
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_retired = <<"", "", "">>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_scope = <<TRUE, TRUE, FALSE>>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_incStart = 1
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_wl = {1, 2}
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_phase = "Declared"
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_maxOrd = 2
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_down = FALSE
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_rec = 0
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_fails = <<0, 0, 0>>
 
 State 5: <tar_bugRetireIgnoresHolder_terminal_alloc_EvaluateWL line 1412, col 3 to line 1561, col 63 of module tar_bugRetireIgnoresHolder>
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_obs = 0
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_nextId = 3
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_lease = <<TRUE, TRUE, FALSE>>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_rs = <<"None", "Pending", "None">>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_nextId = 2
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_rs = <<"None", "None", "None">>
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_sl = <<0, 0, 0>>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_ord = <<1, 2, 0>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_ord = <<1, 0, 0>>
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_gh = {}
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_tally = 0
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_retired = <<"Abandoned", "", "">>
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_scope = <<TRUE, TRUE, FALSE>>
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_incStart = 1
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_wl = {1, 2}
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_phase = "Declared"
-/\ tar_bugRetireIgnoresHolder_terminal_alloc_maxOrd = 2
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_wl = {1}
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_phase = "Deleting"
+/\ tar_bugRetireIgnoresHolder_terminal_alloc_maxOrd = 1
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_down = FALSE
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_rec = 0
 /\ tar_bugRetireIgnoresHolder_terminal_alloc_fails = <<0, 0, 0>>

@@ -12,6 +12,9 @@ backend = "tlc"
 expect = "holds"
 ci = false
 timeout_secs = 900
+# Recorded peak 2241 MiB, above the 2 GiB default heap.
+heap_mb = 4096
+workers = 4
 
 [[check]]
 name = "tar-live-rows-bounded-eventually"

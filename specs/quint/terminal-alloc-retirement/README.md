@@ -60,8 +60,11 @@ sum of failure counts folded from retired allocations; the ghost `rec` counts ev
   target (V-3), so it needs no interleaving of its own; it is a separate action here only because it touches the SVID-status row alone and the
   CA fault is an environment fact. `RetireAllocations` inside `EvaluateWL` is ONE atomic store mutation: it removes the row families of every
   named allocation and adds each one's failure count to `tally` in the same step (a named id with no row folds nothing, so retiring twice
-  cannot double-count; saturation is moot under the bound). `CompleteWorkloadDeletion` clears `tally` before writing `Deleted`; `Redeclare`
-  starts at `tally = 0`, `rec = 0`. `SvidIssueFails` is in `tar_main`, `tar_live` (the liveness check affords it: 25.3 s) and the conformance main.
+  cannot double-count; saturation is moot under the bound). `tally` is the visible total of the head's incarnation: the cell is keyed
+  `(workload, incarnation, node)` and read by the head's incarnation, so the head transaction of `CompleteWorkloadDeletion` (which advances the
+  incarnation) makes the visible total `0` in the same atomic step it writes `Deleted`; the model's single step is exactly that transaction, and there is
+  no interim state to model. The finished incarnation's physical cell and its reclaim are not modelled (an invisible cell is no decision input). `Redeclare`
+  starts at `tally = 0`, `rec = 0`. `SvidIssueFails` is in `tar_main`, `tar_live` (the liveness check affords it: 26.0 s) and the conformance main.
 - **Separate actions (environment or asynchronous, not inside an Evaluate):** `CrashAfterPersist` (model-only: an Evaluate that persisted its
   View and dispatched nothing, then a control-plane crash; only `Boot` is enabled afterwards), `Boot` (restart: `Pending` rows end
   `Abandoned`, the in-memory observer read is dropped; rows and Views persist), `LaunchOutcome` (Pending to Running or Failed,
@@ -101,7 +104,7 @@ Conformance-mapped actions (in `tar_conf_main`) and the driving port each reache
 | `WorkloadExit` | a `SimDriver` exit event delivered through `take_exit_receiver` to the production exit observer |
 | `ProbeTick` | `ObservationStore::write_probe_result` |
 | `ScopeRemoval` | environment script of `SimVmHostState` (named arbiter, paired with Tier-3 `vm_host_state_equivalence`) |
-| `SvidIssueFails` | `ObservationStore::record_workload_svid_issue_failure`, through the production issue path |
+| `SvidIssueFails` | `run_convergence_tick("svid-lifecycle", <the workload's target>)` with the `Ca` driven port scripted to fail issuance; the failure is recorded by the production issue path, never written by the driver. Assumption: `SvidLifecycle` issues only for `Running` rows and a workload holds at most one, so the model's per-allocation choice is the one tick of the workload |
 | `OperatorRestart`, `Delete`, `Redeclare` | the restart, delete and submit handlers, as in `docs/feature/random-allocation-identity/feature-delta.md` section 3.7 |
 
 **Model-only actions (no pinned driving port, not in `tar_conf_main`):** `ObserverRead`, `ObserverWrite` (the exit observer's
@@ -114,7 +117,7 @@ Projected state (accessors pinned in the feature-delta): `phase` = `handlers::re
 `scope` = `VmHostState::observe().scopes` (the existing method; `SimVmHostState` is the named arbiter of the fact, paired with
 the Tier-3 `vm_host_state_equivalence` case that proves the real adapter reports the same scopes); `wl`, `sl` = `ViewStoreExt::bulk_load` of the
 two Views; `fails` (held rows) = `ObservationStore::workload_svid_issue_status_row(&AllocationId)` (`issue_failures`, 0 when no row);
-`tally` = `ObservationStore::retired_svid_issue_failures(&WorkloadId) -> Result<u64, ObservationStoreError>` (sum of the workload's per-node cells, 0 when none). Retirement is observed through its postcondition on `alloc_status_rows()`; there is no "retire request" projection.
+`tally` = `ObservationStore::retired_svid_issue_failures(&WorkloadId, IncarnationId) -> Result<u64, ObservationStoreError>` with the head's incarnation (sum of that incarnation's per-node cells, 0 when none). Retirement is observed through its postcondition on `alloc_status_rows()`; there is no "retire request" projection.
 **Model-only (ghosts, not projected):** `retired` (terminal class frozen at retirement), `gh` (flags `regress bnd vwh dedup`),
 `rec` (every SVID-issue failure recorded in the incarnation), `maxOrd`, `incStart`, `nextId`, `obs` (in-memory observer read), `down`, `conf_step`. The ghost "all rows ever issued" is `gcl(i)`
 (held class, else the frozen class).
@@ -204,9 +207,8 @@ behaviour with no protocol interleaving; 6 is a display; 8 (orphan with withdraw
 
 ## Validation cost (budget line)
 
-Recorded on the metal host (4 TLC workers, 2 GiB heap, run `360504-1798758242.607`, kernel 7.0.0-48, 20 checks all matching `expect`):
-`tar-safety` (exhaustive, ten invariants, `FMAX = 1`) 144.1 s, peak 2241 MiB (was 37.9 s before D12: the failure counts and the tally
-multiply the state space; within its 900 s timeout, `ci = false`); liveness on `tar_live` 25.3 s (was 16.3 s); seven hazards 17.3 to 19.1 s
-each (the new one 19.1 s); eleven named runs 3.9 to 4.4 s each; serial sum about 328 s (5.5 minutes), wall clock 144.1 s. The runner
-records times and memory, not state counts. Each `nondet` is scoped to its own disjunct of `step`: with the nondets outside the `any`, the
+Recorded on the metal host (run `363257-1798759318.449`, kernel 7.0.0-48, 20 checks all matching `expect`):
+`tar-safety` (exhaustive, ten invariants, `FMAX = 1`; `heap_mb = 4096`, `workers = 4`) 145.0 s, peak 2232 MiB (within its 900 s timeout, `ci = false`);
+liveness on `tar_live` 26.0 s; seven hazards 17.7 to 19.2 s each; eleven named runs 3.9 to 4.4 s each; serial sum 343.9 s (5.7 minutes), wall clock 145.0 s.
+The failure counts and the tally multiply the state space, which is why `tar-safety` declares its own heap and workers. The runner records times, not state counts; the time ceilings are the budget. Each `nondet` is scoped to its own disjunct of `step`: with the nondets outside the `any`, the
 same model generated 40M successors and took 270 s.

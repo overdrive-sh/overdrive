@@ -82,9 +82,9 @@ State 4: <tar_bugLateProbeCreatesRow_terminal_alloc_WorkloadExit line 292, col 3
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_rec = 0
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_retired = <<"", "", "">>
 
-State 5: <tar_bugLateProbeCreatesRow_terminal_alloc_ScopeRemoval line 435, col 3 to line 499, col 63 of module tar_bugLateProbeCreatesRow>
+State 5: <tar_bugLateProbeCreatesRow_terminal_alloc_Delete line 576, col 3 to line 616, col 63 of module tar_bugLateProbeCreatesRow>
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ tar_bugLateProbeCreatesRow_terminal_alloc_phase = "Declared"
+/\ tar_bugLateProbeCreatesRow_terminal_alloc_phase = "Deleting"
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_rs = <<"Exited", "None", "None">>
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_sl = <<0, 0, 0>>
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_obs = 0
@@ -99,11 +99,11 @@ State 5: <tar_bugLateProbeCreatesRow_terminal_alloc_ScopeRemoval line 435, col 3
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_down = FALSE
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_maxOrd = 1
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_tally = 0
-/\ tar_bugLateProbeCreatesRow_terminal_alloc_scope = <<FALSE, FALSE, FALSE>>
+/\ tar_bugLateProbeCreatesRow_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_rec = 0
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_retired = <<"", "", "">>
 
-State 6: <tar_bugLateProbeCreatesRow_terminal_alloc_Delete line 576, col 3 to line 616, col 63 of module tar_bugLateProbeCreatesRow>
+State 6: <tar_bugLateProbeCreatesRow_terminal_alloc_ScopeRemoval line 435, col 3 to line 499, col 63 of module tar_bugLateProbeCreatesRow>
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_phase = "Deleting"
 /\ tar_bugLateProbeCreatesRow_terminal_alloc_rs = <<"Exited", "None", "None">>

@@ -33,12 +33,12 @@ State 2 [EvaluateWL]
 State 3 [LaunchOutcome]
   rs = <<"Running", "None", "None">>
 
-State 4 [Delete]
-  phase = "Deleting"
-
-State 5 [SvidIssueFails]
+State 4 [SvidIssueFails]
   fails = <<1, 0, 0>>
   rec = 1
+
+State 5 [Delete]
+  phase = "Deleting"
 
 State 6 [EvaluateWL]
   rs = <<"Exited", "None", "None">>

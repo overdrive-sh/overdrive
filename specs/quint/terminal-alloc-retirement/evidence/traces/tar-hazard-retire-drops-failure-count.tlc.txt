@@ -61,11 +61,11 @@ State 3: <tar_bugRetireDropsFailureCount_terminal_alloc_LaunchOutcome line 225, 
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_phase = "Declared"
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_ord = <<1, 0, 0>>
 
-State 4: <tar_bugRetireDropsFailureCount_terminal_alloc_Delete line 582, col 3 to line 622, col 67 of module tar_bugRetireDropsFailureCount>
+State 4: <tar_bugRetireDropsFailureCount_terminal_alloc_SvidIssueFails line 510, col 3 to line 576, col 67 of module tar_bugRetireDropsFailureCount>
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_nextId = 2
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_incStart = 1
-/\ tar_bugRetireDropsFailureCount_terminal_alloc_fails = <<0, 0, 0>>
-/\ tar_bugRetireDropsFailureCount_terminal_alloc_rec = 0
+/\ tar_bugRetireDropsFailureCount_terminal_alloc_fails = <<1, 0, 0>>
+/\ tar_bugRetireDropsFailureCount_terminal_alloc_rec = 1
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_rs = <<"Running", "None", "None">>
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_sl = <<0, 0, 0>>
@@ -79,10 +79,10 @@ State 4: <tar_bugRetireDropsFailureCount_terminal_alloc_Delete line 582, col 3 t
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_retired = <<"", "", "">>
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_wl = {1}
-/\ tar_bugRetireDropsFailureCount_terminal_alloc_phase = "Deleting"
+/\ tar_bugRetireDropsFailureCount_terminal_alloc_phase = "Declared"
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_ord = <<1, 0, 0>>
 
-State 5: <tar_bugRetireDropsFailureCount_terminal_alloc_SvidIssueFails line 510, col 3 to line 576, col 67 of module tar_bugRetireDropsFailureCount>
+State 5: <tar_bugRetireDropsFailureCount_terminal_alloc_Delete line 582, col 3 to line 622, col 67 of module tar_bugRetireDropsFailureCount>
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_nextId = 2
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_incStart = 1
 /\ tar_bugRetireDropsFailureCount_terminal_alloc_fails = <<1, 0, 0>>
