@@ -1,4 +1,4 @@
-# th-hazard-no-owed-completion: counterexample, 8 state(s) (from the TLC trace)
+# th-hazard-no-owed-completion: counterexample, 6 state(s) (from the TLC trace)
 
 State 1
   stopIntent = << >>
@@ -43,26 +43,16 @@ State 3 [Boot]
   booted = TRUE
 
 State 4 [Evaluate]
-  ended = {1}
-  rows = <<"Failed">>
+  rows = <<"Pending">>
   alloc = {1}
   seen = <<1>>
-  recs = {[ord |-> 1, inc |-> 1]}
   booted = FALSE
 
-State 5 [Evaluate]
-  rows = <<"Failed", "Pending">>
-  alloc = {1, 2}
-  seen = <<1, 1>>
+State 5 [Launch]
+  rows = <<"Running">>
+  surf = {1}
 
-State 6 [Launch]
-  rows = <<"Failed", "Running">>
-  surf = {2}
+State 6 [RecordIntent]
+  stopIntent = <<"failclosed">>
 
-State 7 [RecordIntent]
-  stopIntent = (2 :> "failclosed")
-
-State 8 [Restamp]
-  rows = <<"Terminated", "Running">>
-
--> stutters forever in State 8
+-> stutters forever in State 6

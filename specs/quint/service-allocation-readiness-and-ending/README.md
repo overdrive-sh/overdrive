@@ -65,7 +65,6 @@ in the step that emits it.
 | | `OneAuthorPerEnding` | D6 | every failure claim on any row was authored by `workload_lifecycle` |
 | | `StartupFailureNamedOnlyAtGiveUp` | D7 | a `startup_probe_failed` claim exists only as the final attempt's give-up |
 | | `NoStableOverPendingStop` | D8 | `stable` is never announced for an announced id unless the latest startup row is `pass`; `terminal_announced` and Stable stay disjoint |
-| | `CommittedStopIsNotSaved` | D20 of restart-history-across-replacement (ADR-0446) | Stable is never announced for an allocation whose committed stop intent (`ci`) stands: `ServiceLifecycle` owes it nothing and `WorkloadLifecycle` completes the stop. A ghost (`savedCommitted`), because a liveness stop commits over an already Stable allocation, which is not a save |
 | | `FailedStartupStopIsRetried` (temporal) | D8 | an id that stays `running` with the gates holding, whose stop failed, is stopped again while it is owed; no newer row is needed (D12, ADR-0438) |
 | | `LatePassUnstrandsTheInstance` (temporal) | D8 | an announced `running` id whose latest startup row is `pass` reaches Stable |
 | liveness_gate | `LivenessOnlyAfterStable` | D9, B1 | the liveness role is live only for an id whose row carries Stable (`committed`) |

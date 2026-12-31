@@ -32,7 +32,7 @@ State 1: <Initial predicate>
 /\ th_bugRefusalCountedAsTermination_termination_history_pend = {}
 /\ th_bugRefusalCountedAsTermination_termination_history_gone = {}
 
-State 2: <th_bugRefusalCountedAsTermination_termination_history_Refuse line 1947, col 3 to line 2046, col 75 of module th_bugRefusalCountedAsTermination>
+State 2: <th_bugRefusalCountedAsTermination_termination_history_Refuse line 2088, col 3 to line 2187, col 75 of module th_bugRefusalCountedAsTermination>
 /\ th_bugRefusalCountedAsTermination_termination_history_refSeq = 1
 /\ th_bugRefusalCountedAsTermination_termination_history_hiIssued = 0
 /\ th_bugRefusalCountedAsTermination_termination_history_ev = {}

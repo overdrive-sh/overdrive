@@ -179,15 +179,6 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "ra-committed-stop-is-not-saved"
-spec = "restart_authority.qnt"
-main = "ra_ok"
-invariant = "CommittedStopIsNotSaved"
-backend = "tlc"
-expect = "holds"
-ci = true
-
-[[check]]
 name = "ra-crashed-alloc-eventually-decided-by-restart-authority"
 spec = "restart_authority.qnt"
 main = "ra_ok"

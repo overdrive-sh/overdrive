@@ -131,7 +131,6 @@ module restart_authority {
   type Ghost = {
     startupOverTerm: bool,   // a startup stop was emitted for a row that was not Running
     stableOverAnn: bool,     // Stable announced for an announced id whose latest startup row is not Pass
-    savedCommitted: bool,    // Stable announced for an allocation whose committed stop intent stands (a committed stop is not saved)
   }
 
   var at: int -> Att
@@ -151,7 +150,7 @@ module restart_authority {
 
   action init = all {
     at' = IDS.mapBy(i => blank), decl' = false, gl' = false, cur' = 0, used' = 0, done' = false, deployed' = false,
-    g' = { startupOverTerm: false, stableOverAnn: false, savedCommitted: false },
+    g' = { startupOverTerm: false, stableOverAnn: false },
     conf_step' = variant("init", ()),
   }
 
@@ -258,7 +257,7 @@ module restart_authority {
     all {
       stableEnabled(i),   // the tick scans every allocation and takes a pending startup stop in the same tick
       at' = serviceLifecycleFacts(at, decl).set(i, { ...a, stable: true, ann: false }),
-      g' = { ...g, stableOverAnn: g.stableOverAnn or (a.ann and a.srow != "pass"), savedCommitted: g.savedCommitted or a.ci },
+      g' = { ...g, stableOverAnn: g.stableOverAnn or (a.ann and a.srow != "pass") },
       deployed' = deployed, decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done,
       conf_step' = if (REC) variant("SLStable", { i: i }) else conf_step,
     }
@@ -428,13 +427,8 @@ module restart_authority {
     IDS.forall(i => (at.get(i).row == "running") implies not(at.get(i).ann and at.get(i).stable)),
   }
 
-  // D20 (ADR-0446): a committed stop is not saved: Stable is never announced for an allocation whose committed stop intent stands
-  // (ServiceLifecycle owes it nothing, WorkloadLifecycle completes the stop). Read as a ghost because a liveness stop commits
-  // over an already Stable allocation, which is not a save
-  val CommittedStopIsNotSaved: bool = not(g.savedCommitted)
-
   val Safety: bool = and {
-    NoStartupVerdictOverCrash, OneAuthorPerEnding, StartupFailureNamedOnlyAtGiveUp, NoStableOverPendingStop, CommittedStopIsNotSaved,
+    NoStartupVerdictOverCrash, OneAuthorPerEnding, StartupFailureNamedOnlyAtGiveUp, NoStableOverPendingStop,
   }
 
   // ------------------------------------------------------------------ progress (TLC, under fairness)

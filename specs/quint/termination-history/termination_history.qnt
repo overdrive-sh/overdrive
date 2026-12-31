@@ -47,13 +47,18 @@
  *                                   not read `gone`, and ReclaimLost is enabled only for an ordinal with no surface
  *   noOwedCompletion           D17: a standing intent is not owed its completion under workload intent Run
  *
- * Intent classes: "stop" (the arm), "failclosed" (the launch helper), "platform" (host-surface reclamation), "launch" (EndLaunch over
- * a stuck Pending: recorded by the action before its cleanup, carried alongside the end by EndLaunch, by the observer's join and by
- * Boot's close of the Pending row). Fairness (README, "Fairness"): weak fairness on every Overdrive action, ReclaimLost included.
+ * Intent classes: "stop" (the arm), "failclosed" (the launch helper), "platform" (host-surface reclamation), "launch" (the failing
+ * launch site's end: recorded before its effects, carried alongside the end by EndLaunch, by the observer's join and by Boot's close
+ * of the Pending row), and the probe kill's "probe" (Recorded, withdrawable, destroys nothing) and "probec" (the same intent
+ * Committed, irrevocable). R30: a record or commit of any other class over a standing "probe" supersedes it with its own class
+ * (RecordIntent, FailClosedStop, EndBy); the join treats a "probe" as no intent. R29: ServiceLifecycle's kill and withdrawal are
+ * enabled only while the head is Declared with workload intent Run. Fairness (README, "Fairness"): weak fairness on every Overdrive
+ * action, ReclaimLost included; one fair evaluation action `fOwed` for the owed stop and the owed re-emission of a probe kill, and
+ * none on WithdrawIntent, SetIntent, DeleteBegin or a fresh kill.
  *
  * The stop path (D13-D17), at the owner's units of work (README, "Execution model"). The stopper records, destroys and writes NO
  * row; the exit observer is the one writer of the row of an exit; the end is the join of the observed exit and the standing
- * intent. `stopIntent` is the per-allocation intent key (insert-if-absent, never cleared before the workload's deletion).
+ * intent. `stopIntent` is the per-allocation intent key (insert-if-absent; superseded only from a Recorded "probe"; removed by the writer of the ended row, D19).
  * `gone` holds the ordinals whose execution no longer exists while the row is not terminal (destroyed, or vanished with the
  * observer's write exhausted). `ev` is the exit event in flight to the observer (model-only: one event per exit, lost at
  * process death). `claim` is the supervision slot held from the destroying step until the observer's release or its exhausted
@@ -74,9 +79,11 @@ module th_conf {
     | SetIntent({ intent: str })
     | Refuse
     | Launch({ ord: int, ok: bool })
-    | DispatchReturnsErr({ ord: int })
+    | DispatchReturnsErr({ ord: int, recorded: bool })
     | EndLaunch({ ord: int, ok: bool })
     | RecordIntent({ ord: int, cause: str, ok: bool })
+    | CommitIntent({ ord: int, ok: bool })
+    | WithdrawIntent({ ord: int })
     | DestroyRunning({ ord: int, ok: bool, clean: bool })
     | ObserverWrite({ ord: int, kind: str, ok: bool, clean: bool })
     | BackoffElapses
@@ -123,6 +130,7 @@ module termination_history {
   val BUG15: bool = OFF.contains("exitUnderIntentIsTheStop")
   val BUG16: bool = OFF.contains("surfaceDecidesTheEnd")
   val BUG17: bool = OFF.contains("noOwedCompletion")
+  val BUG20: bool = OFF.contains("withdrawIsBareClear")
 
   var phase: str                 // head: Declared | Deleting | Deleted
   var inc: int                   // head: the incarnation identity counter (D11); advanced by DeleteComplete, never reset
@@ -169,6 +177,17 @@ module termination_history {
   // execution, and a natural crash with no intent; every other end (stop, platform, a clean or explained natural exit) is Terminated
   pure def stateOf(c: str, kind: str): str =
     if (c == "failclosed" or c == "crash" or c == "lost" or c == "launch" or (c == "exit" and kind == "crash")) "Failed" else "Terminated"
+  // D19, D20 (ADR-0445, ADR-0446): the intent's value carries its commit state. "probe" is a Recorded probe-kill intent (withdrawable,
+  // destroys nothing), "probec" the same intent Committed; every other class is irrevocable (its record is the existing
+  // RecordIntent / DestroyRunning pair). `cls` is the class the join and the record carry; `committed` is a standing intent that may
+  // gate a destroying effect and is owed its completion.
+  pure def cls(v: str): str = if (v == "probec") "probe" else v
+  pure def committed(si: int -> str, k: int): bool = strOf(si, k, "none") != "none" and strOf(si, k, "none") != "probe"
+  pure def owedKeys(si: int -> str): Set[int] = si.keys().filter(o => si.get(o) != "probe")
+  pure def dropKey(m: int -> str, k: int): int -> str = m.keys().exclude(Set(k)).mapBy(j => m.get(j))
+  pure def isIntentClass(c: str): bool = c == "stop" or c == "failclosed" or c == "platform" or c == "launch" or c == "probe"
+  pure def carries(c: str, a: str): bool =
+    if (isIntentClass(c)) a == c else if (c == "exit") a == "none" else (a == "none" or isIntentClass(a))
   pure def newerThan(s: Set[int], k: int): int = s.filter(j => j > k).size()
   pure def ordsOf(s: Set[TermRec]): Set[int] = s.map(r => r.ord)
   pure def ofInc(s: Set[TermRec], i: int): Set[TermRec] = s.filter(r => r.inc == i)
@@ -216,6 +235,31 @@ module termination_history {
   pure def endMany(rc: Set[TermRec], pd: Set[int], ords: Set[int], sn: int -> int, sep: bool, ret: int, noEv: bool): EndRes =
     ords.fold({ recs: rc, pend: pd }, (acc, k) => endRec(acc.recs, acc.pend, k, stampOf(sn, k), sep, ret, noEv))
 
+  // guards the runs also read (a run asserts that an action is not enabled with these, because `.fail()` is usable only as a run's
+  // last step): ReclaimLost's enabling condition and WithdrawIntent's
+  def reclaimable(o: int): bool =
+    not(down) and gone.contains(o) and BUG16.implies(not(surf.contains(o))) and rowOf(rows, o) == "Running" and not(claim.contains(o))
+  // R29, D20 (ADR-0446): WithdrawIntent is an evaluation of ServiceLifecycle over a head that is Declared with workload intent Run
+  // (`workload_runs`): the intent is Recorded, no arm of the target is between its record and its commit (the broker admits one
+  // evaluation of a target at a time and awaits its dispatch, so `cleanReq` holds no entry for the ordinal). No `claim` and no
+  // `gone` guard: the production executor reads neither (it reads the row and the key), and CommittedIntentOutlivesDestruction
+  // proves a Recorded probe intent and a held slot never coexist. The withdrawIsBareClear hazard also accepts a Committed intent.
+  def withdrawable(o: int): bool = {
+    val v = strOf(stopIntent, o, "none")
+    not(down) and rowOf(rows, o) == "Running" and (v == "probe" or (BUG20 and v == "probec"))
+      and phase == "Declared" and intent == "Run" and not(cleanReq.contains(o))
+  }
+  // R29: ServiceLifecycle's kill over the Running current: head Declared with workload intent Run, the execution exists, and no
+  // intent stands or its own Recorded ("probe") intent does. Not paced in the model (G-4's pacing is "any time later").
+  def killEnabled: bool = {
+    val ins0 = inScopeOrds(rows, floor)
+    val top0 = maxOrdOf(ins0)
+    ins0.size() > 0 and rowOf(rows, top0) == "Running" and top0 <= MAXREC and phase == "Declared" and intent == "Run"
+      and (strOf(stopIntent, top0, "none") == "none" or strOf(stopIntent, top0, "none") == "probe") and not(gone.contains(top0))
+      and not(held) and not(cleanReq.contains(top0))
+  }
+  def owedNow: bool = owedRow(rows, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)
+
   action init = all {
     phase' = "Declared", inc' = 1, floor' = 0, intent' = "Run", rows' = Map(), recs' = Set(),
     cells' = Map(), refSeq' = 0,
@@ -247,12 +291,12 @@ module termination_history {
     val curStuck = ins0.size() > 0 and rowOf(rows, top0) == "Pending" and stuck.contains(top0)
     // D17 (ADR-0443): a Running current with a standing stop intent is owed its completion in every workload intent and phase
     // (the noOwedCompletion hazard withholds it under workload intent Run)
-    val standing = stopIntent.keys().contains(top0) and not(BUG17 and phase == "Declared" and intent == "Run")
+    val standing = committed(stopIntent, top0) and not(BUG17 and phase == "Declared" and intent == "Run")
     val curRunOwed = ins0.size() > 0 and rowOf(rows, top0) == "Running" and (standing or phase == "Deleting" or (phase == "Declared" and intent != "Run"))
-    // a probe kill or replacement stop under workload intent Run, decided before any intent is recorded: the decider's own emission
-    // of StopAllocation over a Running current whose execution still exists (ServiceLifecycle's probe kill, WorkloadLifecycle's replacement)
-    val curKillable = ins0.size() > 0 and rowOf(rows, top0) == "Running" and not(stopIntent.keys().contains(top0)) and not(gone.contains(top0))
-    and top0 <= MAXREC and phase == "Declared" and intent == "Run"
+    // a probe kill or replacement stop under workload intent Run (R29: head Declared), decided before any intent is committed: the
+    // decider's own emission of StopAllocation over a Running current whose execution still exists. ServiceLifecycle re-emits its
+    // kill over its own Recorded ("probe") intent (ADR-0446); WorkloadLifecycle owes the completion of a committed or irrevocable
+    // intent only (owedKeys). `killEnabled` is the whole guard (it includes `held` and `cleanReq`)
     val isP = mode == "pending"
     val isS = mode == "stop"
     val isK = mode == "kill"
@@ -267,7 +311,7 @@ module termination_history {
       not(down),
       if (isP) (curStuck and phase != "Deleted" and not(held) and not(cleanReq.contains(top0)))
       else if (isS) (curRunOwed and not(held) and not(cleanReq.contains(top0)))
-      else if (isK) (curKillable and not(held) and not(cleanReq.contains(top0)))
+      else if (isK) killEnabled
       else (phase == "Declared" and intent == "Run" and wants and nxt <= MAXORD and (mode != "c2" or crashes < MAXC)),
       phase' = phase,
       inc' = inc,
@@ -325,7 +369,7 @@ module termination_history {
       crashes' = crashes,
       stuck' = stuck,
       cleanReq' = cleanReq,
-      held' = (held and owedRow(rows, floor, stuck, phase, i, stopIntent.keys(), BUG17)),
+      held' = (held and owedRow(rows, floor, stuck, phase, i, owedKeys(stopIntent), BUG17)),
       gone' = gone,
       stopIntent' = stopIntent,
       alongside' = alongside,
@@ -451,13 +495,22 @@ module termination_history {
   }
 
 
-  // D8 environment: after WriteFirstRow(Pending) the dispatch returns an error (any of the five write-failure sites of the
-  // design is this one event: the row stays Pending, the dispatch has returned); the Pending row stands, nothing crashes
-  action DispatchReturnsErr(ord: int): bool = 
+  // D8 environment, R24 (ADR-0433, ADR-0440, ADR-0446): after WriteFirstRow(Pending) the dispatch returns an error at one of the
+  // five write-failure sites; the Pending row stands, nothing crashes. The units of work of the failing site are: record the intent,
+  // commit it, the effects, the failed end write, the return; they are ONE event, because nothing observes the states between them
+  // (no observer event exists for a launch whose effects have not run, WorkloadLifecycle plans nothing over a launch whose dispatch
+  // has not returned, and a process death inside the event reaches the state DispatchReturnsErr(ord, true) then Crash reaches).
+  // `recorded = true`: the site recorded and committed its end before its first effect: the "launch" intent stands over the
+  // still-Pending row (the model's one launch class stands for the five per-cause ends). `recorded = false`: the site's record or
+  // commit failed (an intent-store error, charged to the fault budget): it ran no effect and wrote no row, so no intent stands.
+  // The ordering "no effect precedes the commit" is a sequencing inside one atomic unit, asserted by the per-site executor tests.
+  action DispatchReturnsErr(ord: int, recorded: bool): bool =
     all {
       not(down),
       rowOf(rows, ord) == "Pending",
       not(stuck.contains(ord)),
+      recorded.implies(not(stopIntent.keys().contains(ord))),
+      recorded or crashes < MAXC,
       phase' = phase,
       inc' = inc,
       floor' = floor,
@@ -468,12 +521,12 @@ module termination_history {
       refSeq' = refSeq,
       pend' = pend,
       down' = down,
-      crashes' = crashes,
+      crashes' = if (recorded) crashes else crashes + 1,
       stuck' = stuck.union(Set(ord)),
       cleanReq' = cleanReq,
       held' = held,
       gone' = gone,
-      stopIntent' = stopIntent,
+      stopIntent' = if (recorded) stopIntent.put(ord, "launch") else stopIntent,
       alongside' = alongside,
       exitKind' = exitKind,
       endCause' = endCause,
@@ -489,7 +542,7 @@ module termination_history {
       alloc' = alloc,
       dupRec' = dupRec,
       gh' = gh,
-      conf_step' = if (REC) variant("DispatchReturnsErr", { ord: ord }) else conf_step,
+      conf_step' = if (REC) variant("DispatchReturnsErr", { ord: ord, recorded: recorded }) else conf_step,
     }
 
 
@@ -504,7 +557,7 @@ module termination_history {
   action EndLaunch(ord: int, ok: bool): bool = {
     val er = endRec(recs, pend, ord, stampOf(seen, ord), BUG1, RET, BUG3)
     val hasI = stopIntent.keys().contains(ord)
-    val ic = if (hasI) strOf(stopIntent, ord, "launch") else "launch"
+    val ic = if (hasI) cls(strOf(stopIntent, ord, "launch")) else "launch"
 
     all {
       not(down),
@@ -525,9 +578,9 @@ module termination_history {
       crashes' = if (ok) crashes else crashes + 1,
       stuck' = stuck,
       cleanReq' = cleanReq.exclude(Set(ord)),
-      held' = (not(ok) and owedRow(rows, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
+      held' = (not(ok) and owedRow(rows, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)),
       gone' = gone,
-      stopIntent' = if (hasI) stopIntent else stopIntent.put(ord, "launch"),
+      stopIntent' = if (ok) dropKey(stopIntent, ord) else if (hasI) stopIntent else stopIntent.put(ord, "launch"),
       alongside' = if (ok) alongside.put(ord, ic) else alongside,
       exitKind' = exitKind,
       endCause' = if (ok) endCause.put(ord, ic) else endCause,
@@ -553,14 +606,21 @@ module termination_history {
   // destruction (cause "failclosed": the helper; a failing helper record is FailClosedStop(ord, false), which destroys anyway).
   // Success: the intent stands and nothing is destroyed yet. Failure (arm only, environment, bounded by the fault budget): the
   // arm returns before any destroying effect, the action is consumed, the row stays Running, `held` runs the backoff.
+  // Cause "probe" (D20, ADR-0446): ServiceLifecycle's probe kill records a withdrawable intent (state Recorded); it is committed by
+  // CommitIntent before the first destroying effect. There is no workload-intent guard (R29): the record is the arm of an emission
+  // already made, which executes whatever the workload intent has become since. The other classes have no model-level Recorded state: their record and the
+  // destroying effects are this action and DestroyRunning (a Recorded irrevocable intent is "the intent stands, nothing destroyed").
   action RecordIntent(ord: int, cause: str, ok: bool): bool = 
     all {
       not(down),
       ord <= MAXREC,
       rowOf(rows, ord) == "Running",
-      not(stopIntent.keys().contains(ord)),
-      cause == "stop" or cause == "failclosed",
-      if (cause == "stop") cleanReq.contains(ord) else (not(cleanReq.contains(ord)) and not(gone.contains(ord)) and ok),
+      // R30: over a standing Recorded ("probe") intent a record of another class supersedes it with its own class (the model folds
+      // the destroyer's record and commit into one action for every class but "probe"); over any other standing value a record
+      // changes nothing (first committed wins), so the action is not enabled
+      not(stopIntent.keys().contains(ord)) or (strOf(stopIntent, ord, "none") == "probe" and cause != "probe"),
+      cause == "stop" or cause == "failclosed" or cause == "probe",
+      if (cause == "failclosed") (not(cleanReq.contains(ord)) and not(gone.contains(ord)) and ok) else cleanReq.contains(ord),
       ok or crashes < MAXC,
       phase' = phase,
       inc' = inc,
@@ -575,7 +635,7 @@ module termination_history {
       crashes' = if (ok) crashes else crashes + 1,
       stuck' = stuck,
       cleanReq' = if (ok) cleanReq else cleanReq.exclude(Set(ord)),
-      held' = if (ok) held else owedRow(rows, floor, stuck, phase, intent, stopIntent.keys(), BUG17),
+      held' = if (ok) held else owedRow(rows, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17),
       gone' = gone,
       stopIntent' = if (ok) stopIntent.put(ord, cause) else stopIntent,
       alongside' = alongside,
@@ -597,6 +657,98 @@ module termination_history {
     }
 
 
+  // D20 (ADR-0446): the arm commits a Recorded probe intent before its first destroying effect (one conditional write of the intent
+  // store). Success: the intent is Committed ("probec"), irrevocable, and owed its completion. Failure (an intent-store error,
+  // environment, charged): the arm returns before any destroying effect and the action is consumed, as a failed RecordIntent. A
+  // commit that meets a withdrawn key is not a separate outcome: its guard is false and the arm's next attempt records afresh.
+  action CommitIntent(ord: int, ok: bool): bool =
+    all {
+      not(down),
+      rowOf(rows, ord) == "Running",
+      strOf(stopIntent, ord, "none") == "probe",
+      cleanReq.contains(ord),
+      ok or crashes < MAXC,
+      phase' = phase,
+      inc' = inc,
+      floor' = floor,
+      intent' = intent,
+      rows' = rows,
+      recs' = recs,
+      cells' = cells,
+      refSeq' = refSeq,
+      pend' = pend,
+      down' = down,
+      crashes' = if (ok) crashes else crashes + 1,
+      stuck' = stuck,
+      cleanReq' = if (ok) cleanReq else cleanReq.exclude(Set(ord)),
+      held' = if (ok) held else owedRow(rows, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17),
+      gone' = gone,
+      stopIntent' = if (ok) stopIntent.put(ord, "probec") else stopIntent,
+      alongside' = alongside,
+      exitKind' = exitKind,
+      endCause' = endCause,
+      claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
+      ev' = ev,
+      unrecDestroy' = unrecDestroy,
+      booted' = false,
+      seen' = seen,
+      hiIssued' = hiIssued,
+      ended' = ended,
+      alloc' = alloc,
+      dupRec' = dupRec,
+      gh' = gh,
+      conf_step' = if (REC) variant("CommitIntent", { ord: ord, ok: ok }) else conf_step,
+    }
+
+
+  // D20 (ADR-0446): ServiceLifecycle withdraws its Recorded probe intent when the verdict lapses (Action::WithdrawStopIntent): a
+  // conditional delete of the key while it is Recorded. Enabled whenever the guard holds (the lapse of the verdict is the
+  // environment's): the intent is Recorded, nothing is destroyed or being destroyed (no `gone`, no `claim`). The allocation is then
+  // owed nothing by a withdrawn intent. The withdrawIsBareClear hazard ignores the commit state (and so the slot the destroying
+  // effects hold): it clears a Committed intent as well.
+  action WithdrawIntent(ord: int): bool = {
+    val siN = dropKey(stopIntent, ord)
+
+    all {
+      withdrawable(ord),
+      phase' = phase,
+      inc' = inc,
+      floor' = floor,
+      intent' = intent,
+      rows' = rows,
+      recs' = recs,
+      cells' = cells,
+      refSeq' = refSeq,
+      pend' = pend,
+      down' = down,
+      crashes' = crashes,
+      stuck' = stuck,
+      cleanReq' = cleanReq,
+      held' = (held and owedRow(rows, floor, stuck, phase, intent, owedKeys(siN), BUG17)),
+      gone' = gone,
+      stopIntent' = siN,
+      alongside' = alongside,
+      exitKind' = exitKind,
+      endCause' = endCause,
+      claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
+      ev' = ev,
+      unrecDestroy' = unrecDestroy,
+      booted' = false,
+      seen' = seen,
+      hiIssued' = hiIssued,
+      ended' = ended,
+      alloc' = alloc,
+      dupRec' = dupRec,
+      gh' = gh,
+      conf_step' = if (REC) variant("WithdrawIntent", { ord: ord }) else conf_step,
+    }
+  }
+
+
   // D17 (ADR-0443): the arm's destroying effects (lease retirement, Driver::stop, mTLS and network teardown, kill_scope), each
   // under a standing intent. The arm writes NO row and calls neither the hook nor the release. Success: the execution is destroyed
   // (`gone`), the supervision slot is held (`claim`) from Driver::stop and the driver reports the exit as one event (`ev`); a
@@ -611,7 +763,7 @@ module termination_history {
       not(down),
       cleanReq.contains(ord),
       rowOf(rows, ord) == "Running",
-      stopIntent.keys().contains(ord) or ord > MAXREC or BUG14,
+      committed(stopIntent, ord) or ord > MAXREC or BUG14,
       // `clean = false` (the best-effort cleanup left a surface) is meaningful only for a successful first destruction
       ok or clean,
       clean or not(wasGone),
@@ -629,7 +781,7 @@ module termination_history {
       crashes' = if (ok and clean) crashes else crashes + 1,
       stuck' = stuck,
       cleanReq' = cleanReq.exclude(Set(ord)),
-      held' = owedRow(rows, floor, stuck, phase, intent, stopIntent.keys(), BUG17),
+      held' = owedRow(rows, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17),
       gone' = if (ok) gone.union(Set(ord)) else gone,
       stopIntent' = stopIntent,
       alongside' = alongside,
@@ -639,7 +791,7 @@ module termination_history {
       surf' = if (ok and clean and not(wasGone)) surf.exclude(Set(ord)) else surf,
       platLive' = platLive,
       ev' = if (ok and not(wasGone)) ev.union(Set(ord)) else ev,
-      unrecDestroy' = if (ok and not(stopIntent.keys().contains(ord)) and ord <= MAXREC) unrecDestroy.union(Set(ord)) else unrecDestroy,
+      unrecDestroy' = if (ok and not(committed(stopIntent, ord)) and ord <= MAXREC) unrecDestroy.union(Set(ord)) else unrecDestroy,
       booted' = false,
       seen' = seen,
       hiIssued' = hiIssued,
@@ -656,13 +808,21 @@ module termination_history {
   // exit event of a destroyed ordinal (`ev`: the stop's exit, reported once the execution is reaped) or the natural exit of a
   // live execution (Running, or a stuck Pending), reads the standing intent, and ends the row by the join (a terminal row is the
   // first-exit-wins no-op); the end appends its record by the existing rule and releases the slot and the cleanup request.
-  // `kind` is the observed facts: "explained" (a clean exit or status 143 or 137) or "crash" (any other). ok = false models its
-  // write exhausting its retries (environment, budget): no row, the slot released, the execution gone, the row left Running
-  // (D16 ends it). It never drops an exit except in the observerSkipsStopExit hazard.
+  // `kind` is the observed facts (README, "The guest's report"): "explained" is an exit that ADR-0444's table explains (the guest
+  // reported a stop signal delivered and the exit is not a death by a signal the stop did not send: clean, the stop's own signal
+  // or a voluntary nonzero exit; or a VMM-only report with a clear OOM read), "crash" is any other, including an exit before the
+  // stop reached the workload. R27 (retention): ok = false is a failed write attempt (environment, budget): no row; the observer
+  // RETAINS the event (`ev`) and keeps the claim (`claim`), the hook has fired, the execution is gone (`gone`, for a Running row),
+  // and a retry is this same action with ok = true. Only a process death drops the retained event and the claim (Crash); then the
+  // row stays Running and ReclaimLost ends it (D16). A store that fails for every writer for as long as it fails holds the row
+  // Running; the failed attempts of a run are bounded by MAXC. The join sees a standing intent only when it is committed: a
+  // Recorded probe intent ("probe") is treated as none and is removed with the end. The writer of the ended row clears the intent
+  // key (D19); `clean = false` also models the failed clear (an orphan over an ended ordinal), swept at boot. It never drops an
+  // exit except in the observerSkipsStopExit hazard.
   action ObserverWrite(ord: int, kind: str, ok: bool, clean: bool): bool = {
     val st0 = rowOf(rows, ord)
-    val hasI = stopIntent.keys().contains(ord)
-    val ic = strOf(stopIntent, ord, "none")
+    val hasI = committed(stopIntent, ord)
+    val ic = cls(strOf(stopIntent, ord, "none"))
     val destroyed = ev.contains(ord)
     // D15 (ADR-0441): the join of the observed exit and the standing intent. No intent: the exit as observed (class "exit").
     // An intent with an explained exit: the intent's class. An intent with a crash: the crash (the intent alongside).
@@ -694,16 +854,16 @@ module termination_history {
       crashes' = if (ok and clean) crashes else crashes + 1,
       stuck' = stuck,
       cleanReq' = if (ends) cleanReq.exclude(Set(ord)) else cleanReq,
-      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
+      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)),
       gone' = if (ends) gone.exclude(Set(ord)) else if (not(ok) and st0 == "Running") gone.union(Set(ord)) else gone,
-      stopIntent' = stopIntent,
+      stopIntent' = if (ends and clean) dropKey(stopIntent, ord) else stopIntent,
       alongside' = if (ends and hasI) alongside.put(ord, ic) else alongside,
       exitKind' = if (ok and not(terminal(st0))) exitKind.put(ord, kind) else exitKind,
       endCause' = if (ends) endCause.put(ord, cz) else endCause,
-      claim' = claim.exclude(Set(ord)),
+      claim' = if (ok) claim.exclude(Set(ord)) else claim.union(Set(ord)),
       surf' = if (clean) surf.exclude(Set(ord)) else surf,
       platLive' = platLive,
-      ev' = ev.exclude(Set(ord)),
+      ev' = if (ok) ev.exclude(Set(ord)) else ev.union(Set(ord)),
       unrecDestroy' = unrecDestroy,
       booted' = false,
       seen' = seen,
@@ -722,7 +882,9 @@ module termination_history {
   // environment, charged). No cleanup request is emitted (no reconciler owes the helper's destruction) and it writes no row: the
   // driver reports the exit to the observer (`ev`). The supervision slot is held only when the destruction is recorded.
   action FailClosedStop(ord: int, recorded: bool, clean: bool): bool = {
-    val hasI = stopIntent.keys().contains(ord)
+    // R30: a standing Recorded ("probe") intent is no committed intent: the helper's record supersedes it with "failclosed"; with its
+    // record failing it destroys with no committed intent (the stated exposure of § 3.4d) and the stale "probe" is removed with the end
+    val hasI = committed(stopIntent, ord)
     val rec2 = hasI or recorded
 
     all {
@@ -779,7 +941,8 @@ module termination_history {
   // arm's action over a row this step ended is the terminal-row no-op, so the step consumes the request (`cleanReq`). It ends
   // the row Failed with cause "lost" (`ExecutionLost`) and the standing intent alongside, and appends the record by the EndBy rule.
   action ReclaimLost(ord: int): bool = {
-    val hasI = stopIntent.keys().contains(ord)
+    // D20: a Recorded ("probe") intent is no destruction: only a committed or irrevocable intent is carried alongside
+    val hasI = committed(stopIntent, ord)
     // D16 (ADR-0442): the scope read decides the class. An earlier unconfirmed reclaim killed and recorded "platform": the scope is
     // now empty and the end is the platform's (Terminated). Otherwise the execution was never ended by the platform: lost (Failed).
     val plat = strOf(stopIntent, ord, "none") == "platform"
@@ -788,12 +951,9 @@ module termination_history {
     val er = endRec(recs, pend, ord, stampOf(seen, ord), BUG1, RET, BUG3)
 
     all {
-      not(down),
-      gone.contains(ord),
-      // surfaceDecidesTheEnd hazard (the HEAD rule): the executor ends by the presence of a surface, so only a surfaceless ordinal
-      BUG16.implies(not(surf.contains(ord))),
-      rowOf(rows, ord) == "Running",
-      not(claim.contains(ord)),
+      // `gone`, Running, no held claim; surfaceDecidesTheEnd hazard (the HEAD rule): the executor ends by the presence of a surface,
+      // so only a surfaceless ordinal
+      reclaimable(ord),
       phase' = phase,
       inc' = inc,
       floor' = floor,
@@ -807,10 +967,10 @@ module termination_history {
       crashes' = crashes,
       stuck' = stuck,
       cleanReq' = cleanReq.exclude(Set(ord)),
-      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
+      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)),
       gone' = gone.exclude(Set(ord)),
-      stopIntent' = stopIntent,
-      alongside' = if (hasI) alongside.put(ord, strOf(stopIntent, ord, "none")) else alongside,
+      stopIntent' = dropKey(stopIntent, ord),
+      alongside' = if (hasI) alongside.put(ord, cls(strOf(stopIntent, ord, "none"))) else alongside,
       exitKind' = exitKind,
       endCause' = endCause.put(ord, cz),
       claim' = claim,
@@ -877,10 +1037,13 @@ module termination_history {
   // explained exit) with the intent alongside. The record is by the existing EndBy rule. (The stop and probe stoppers write no row;
   // a natural exit is ObserverWrite.)
   action EndBy(ord: int, src: str, confirmed: bool): bool = {
-    val hasI = stopIntent.keys().contains(ord)
-    // the intent that stands, else PlatformReclaimed recorded first (ADR-0440): the confirmed kill is an explained exit
-    val ic = if (hasI) strOf(stopIntent, ord, "none") else "platform"
+    val hasI = committed(stopIntent, ord)
+    // the committed intent that stands, else PlatformReclaimed recorded and committed first (ADR-0440, ADR-0446; one executor step):
+    // the confirmed kill is an explained exit. Over a Recorded ("probe") intent the executor supersedes it with "platform" (R30) and
+    // ends with that class
+    val ic = if (hasI) cls(strOf(stopIntent, ord, "none")) else "platform"
     val recordsHere = not(hasI)
+    val siE = if (hasI) stopIntent else stopIntent.put(ord, "platform")
     val rowsN = if (confirmed) rows.put(ord, stateOf(ic, "explained")) else rows
     val er = endRec(recs, pend, ord, stampOf(seen, ord), BUG1, RET, BUG3)
 
@@ -907,9 +1070,9 @@ module termination_history {
       crashes' = crashes,
       stuck' = stuck,
       cleanReq' = if (confirmed) cleanReq.exclude(Set(ord)) else cleanReq,
-      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
+      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)),
       gone' = if (confirmed) gone.exclude(Set(ord)) else gone.union(Set(ord)),
-      stopIntent' = if (hasI) stopIntent else stopIntent.put(ord, "platform"),
+      stopIntent' = if (confirmed) dropKey(stopIntent, ord) else siE,
       alongside' = if (confirmed) alongside.put(ord, ic) else alongside,
       exitKind' = exitKind,
       endCause' = if (confirmed) endCause.put(ord, ic) else endCause,
@@ -1074,7 +1237,7 @@ module termination_history {
       crashes' = crashes + 1,
       stuck' = stuck,
       cleanReq' = Set(),
-      held' = ((held or cleanReq.size() > 0) and owedRow(rows, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
+      held' = ((held or cleanReq.size() > 0) and owedRow(rows, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)),
       gone' = gone,
       stopIntent' = stopIntent,
       alongside' = alongside,
@@ -1107,6 +1270,9 @@ module termination_history {
     val rowsN = rows.keys().mapBy(k => if (rowOf(rows, k) == "Pending") "Terminated" else rowOf(rows, k))
     // the close of a Pending row carries the standing intent (a launch intent a failed EndLaunch left) alongside, as its end's class
     val closedI = pendingRows.filter(k => stopIntent.keys().contains(k))
+    // D19 (ADR-0445): the sweep: the entry of every ended ordinal (a row the close just ended, or an orphan a failed clear left) is
+    // removed before the reclamation drive; the intent of a non-terminal row stands
+    val siSwept = stopIntent.keys().filter(k => not(terminal(rowOf(rowsN, k)))).mapBy(k => stopIntent.get(k))
 
     all {
       down,
@@ -1123,12 +1289,12 @@ module termination_history {
       crashes' = crashes,
       stuck' = stuck,
       cleanReq' = cleanReq,
-      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
+      held' = (held and owedRow(rowsN, floor, stuck, phase, intent, owedKeys(siSwept), BUG17)),
       gone' = gone,
-      stopIntent' = stopIntent,
-      alongside' = closedI.fold(alongside, (m, k) => m.put(k, strOf(stopIntent, k, "none"))),
+      stopIntent' = siSwept,
+      alongside' = closedI.fold(alongside, (m, k) => m.put(k, cls(strOf(stopIntent, k, "none")))),
       exitKind' = exitKind,
-      endCause' = closedI.fold(endCause, (m, k) => m.put(k, strOf(stopIntent, k, "none"))),
+      endCause' = closedI.fold(endCause, (m, k) => m.put(k, cls(strOf(stopIntent, k, "none")))),
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
@@ -1358,9 +1524,11 @@ module termination_history {
     all { nondet i = Set("Run", "Stopped", "Withdrawn").oneOf(); SetIntent(i) },
     Refuse,
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); Launch(ord, ok) },
-    all { nondet ord = 1.to(MAXORD).oneOf(); DispatchReturnsErr(ord) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); nondet recorded = Set(true, false).oneOf(); DispatchReturnsErr(ord, recorded) },
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); EndLaunch(ord, ok) },
-    all { nondet ord = 1.to(MAXORD).oneOf(); nondet cause = Set("stop", "failclosed").oneOf(); nondet ok = Set(true, false).oneOf(); RecordIntent(ord, cause, ok) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); nondet cause = Set("stop", "failclosed", "probe").oneOf(); nondet ok = Set(true, false).oneOf(); RecordIntent(ord, cause, ok) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); CommitIntent(ord, ok) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); WithdrawIntent(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); nondet clean = Set(true, false).oneOf(); DestroyRunning(ord, ok, clean) },
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet kind = Set("explained", "crash").oneOf(); nondet ok = Set(true, false).oneOf(); nondet clean = Set(true, false).oneOf(); ObserverWrite(ord, kind, ok, clean) },
     BackoffElapses,
@@ -1375,7 +1543,7 @@ module termination_history {
 
   // ---- Overdrive's own actions, the only ones given fairness (liveness) --------------------------------------------
   // teardown of a launch in flight: the delete handler's lane supersession of a Pending row whose dispatch did not return an
-  // error (inside its evaluation). A Running row is ended by StopAllocation through our tick (fEvalStop), its executor
+  // error (inside its evaluation). A Running row is ended by StopAllocation through our tick (fOwed), its executor
   // (fRecordIntent, fDestroy) and the observer (fObserver), paced; a stuck Pending is ended by EndLaunch alone, in every phase and
   // intent.
   action fTeardown = {
@@ -1387,18 +1555,32 @@ module termination_history {
   // D8: our reconcile ticks over an allocation owed a cleanup, the executors of the actions they emit (the success outcome; a
   // failure is the environment's, bounded by the fault budget), and the pacing deadline (our own timer)
   action fEvalPending = Evaluate("pending")
-  action fEvalStop = Evaluate("stop")
+  // R29, R30 (item 17): ONE fair evaluation action for what WorkloadLifecycle and ServiceLifecycle owe at one resync pass. Either
+  // the owed completion of a stop (Evaluate("stop"): a stop owed by desired state, or a committed or irrevocable intent standing, in
+  // every workload intent and phase) or ServiceLifecycle's re-emission of its kill over its own standing Recorded ("probe") intent
+  // (enabled only under head Declared and workload intent Run). The disjunction is enabled continuously whatever the operator does
+  // to the workload intent, so toggling it forever cannot starve it. No fairness on WithdrawIntent (the lapse of the verdict is the
+  // environment's), SetIntent, DeleteBegin or a fresh kill over no standing intent (its trigger is the probe verdict).
+  action fOwed = any {
+    Evaluate("stop"),
+    all { strOf(stopIntent, maxOrdOf(inScopeOrds(rows, floor)), "none") == "probe", Evaluate("kill") },
+  }
   action fEndLaunch = {
     nondet o = cleanReq.filter(k => rowOf(rows, k) == "Pending").oneOf()
     EndLaunch(o, true)
   }
   // D14: the arm's record (its first step) and D17 its destroying effects, success outcomes
   action fRecordIntent = {
-    nondet o = cleanReq.filter(k => rowOf(rows, k) == "Running" and not(stopIntent.keys().contains(k)) and k <= MAXREC).oneOf()
+    nondet o = cleanReq.filter(k => rowOf(rows, k) == "Running" and (strOf(stopIntent, k, "none") == "none" or strOf(stopIntent, k, "none") == "probe") and k <= MAXREC).oneOf()
     RecordIntent(o, "stop", true)
   }
+  // D20: the arm's commit of a Recorded probe intent (success outcome); the lapse of the verdict (WithdrawIntent) is the environment's
+  action fCommitIntent = {
+    nondet o = cleanReq.filter(k => rowOf(rows, k) == "Running" and strOf(stopIntent, k, "none") == "probe").oneOf()
+    CommitIntent(o, true)
+  }
   action fDestroy = {
-    nondet o = cleanReq.filter(k => rowOf(rows, k) == "Running" and (stopIntent.keys().contains(k) or k > MAXREC or BUG14)).oneOf()
+    nondet o = cleanReq.filter(k => rowOf(rows, k) == "Running" and (committed(stopIntent, k) or k > MAXREC or BUG14)).oneOf()
     DestroyRunning(o, true, true)
   }
   // D13: the exit observer's write of the exit event of a destroyed execution (the driver reports an exit it observed)
@@ -1442,7 +1624,7 @@ module termination_history {
   val histLive: bool = phase != "Deleted"
   // D8: the current allocation is a Pending row whose dispatch returned Err
   val curStuckPending: bool = ins.size() > 0 and rowOf(rows, top) == "Pending" and stuck.contains(top)
-  // D14, D17: a standing stop intent whose allocation has not ended
+  // D14, D17, D20: a standing stop intent (committed or Recorded) whose allocation has not ended
   val standingOpen: bool = stopIntent.keys().exists(o => not(terminal(rowOf(rows, o))))
 
   // D2 (ADR-0428): the derived count equals the ghost tally of ended allocations of the incarnation, while Declared and
@@ -1495,32 +1677,43 @@ module termination_history {
   // D4 (ADR-0431): immediately after Boot no record or cell is below the head's identity
   val StaleReclaimedAfterBoot: bool = not(booted) or not(staleHeld)
   // D8 pacing (ADR-0433): the cleanup retry memory is held back only while the allocation is still owed a cleanup
-  val HeldOnlyWhileOwed: bool = not(held) or owedRow(rows, floor, stuck, phase, intent, stopIntent.keys(), BUG17)
+  val HeldOnlyWhileOwed: bool = not(held) or owedRow(rows, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)
 
-  // D15 (ADR-0441): an end that stood under a standing intent carries that intent alongside (the row's `stop_intent`, the record's
-  // copy), whichever writer ended it: the observer, the platform's reclamation or the lost-execution end. Nothing supersedes an
-  // intent, so the intent that stands now is the one that stood at the end.
+  // D15, D19 (ADR-0441, ADR-0445): an end that stood under a committed intent carries that intent alongside (the row's
+  // `stop_intent`, the record's copy), whichever writer ended it: the observer, the platform's reclamation or the lost-execution
+  // end. The writer of the ended row removes the intent key, so the invariant reads what survives the end: an end whose cause is an
+  // intent class (stop, failclosed, platform, launch, probe) carries exactly that class alongside; an end observed as it was (exit)
+  // carries none; a crash or lost end carries none, or the intent that was committed at the end.
   val EndCarriesStandingIntent: bool =
-    stopIntent.keys().forall(o => not(endCause.keys().contains(o)) or strOf(alongside, o, "none") == strOf(stopIntent, o, "unset"))
-  // D15: a crash observed during a stop is never recorded as the stop: an exit the observer consumed under a standing intent whose
-  // kind was a crash has the cause "crash"
+    endCause.keys().forall(o => carries(endCause.get(o), strOf(alongside, o, "none")))
+  // D15: a crash observed during a stop is never recorded as the stop: an exit the observer consumed under a committed intent
+  // (an intent stands alongside the end) whose kind was a crash has the cause "crash"
   val CrashStaysVisible: bool =
-    exitKind.keys().forall(o => not(stopIntent.keys().contains(o)) or exitKind.get(o) != "crash" or strOf(endCause, o, "none") == "crash")
+    exitKind.keys().forall(o => not(alongside.keys().contains(o)) or exitKind.get(o) != "crash" or strOf(endCause, o, "none") == "crash")
   // D13 (ADR-0439): an exit the observer consumed (its write landed) is never recorded as a lost execution
   val ExitRecordedAsObserved: bool = exitKind.keys().forall(o => strOf(endCause, o, "none") != "lost")
-  // D14 (ADR-0440): the destroy follows the record: the arm never destroys an execution with no standing intent (an unrecorded
+  // D14 (ADR-0440): the destroy follows the record: the arm never destroys an execution with no committed intent (an unrecorded
   // fail-closed destruction and a natural exit whose write was exhausted are not the arm's destruction; an ordinal beyond MAXREC
   // is outside the modelled cause protocol)
   val IntentBeforeDestruction: bool = unrecDestroy.size() == 0
   // D16 (ADR-0442): a "platform" intent is recorded only over a live execution (an occupied scope). A natural exit or a stop whose
-  // end was never written is never recorded as a platform kill, whatever surface it left
-  val PlatformIntentNamesLiveExecution: bool = stopIntent.keys().forall(o => stopIntent.get(o) != "platform" or platLive.contains(o))
-  // D16: a lost end never carries a platform intent alongside
-  val LostEndCarriesNoPlatformIntent: bool = endCause.keys().forall(o => endCause.get(o) != "lost" or strOf(alongside, o, "none") != "platform")
+  // end was never written is never recorded as a platform kill, whatever surface it left. Read over what survives the end (D19):
+  // the standing intent or the intent carried alongside
+  val PlatformIntentNamesLiveExecution: bool =
+    stopIntent.keys().union(alongside.keys()).forall(o =>
+      (strOf(stopIntent, o, "none") != "platform" and strOf(alongside, o, "none") != "platform") or platLive.contains(o))
+  // D20 (ADR-0446): an execution whose destroying effects began (the slot is held) and that is not yet reported destroyed has a
+  // committed or irrevocable intent: a Recorded intent is never over a started destruction, so its withdrawal never leaves a
+  // held slot over a Running row with no intent
+  val CommittedIntentOutlivesDestruction: bool =
+    claim.exclude(gone).forall(o => rowOf(rows, o) != "Running" or committed(stopIntent, o))
+  // D19 (ADR-0445): immediately after Boot no ended ordinal has a standing intent (the sweep)
+  val OrphanIntentSweptAtBoot: bool =
+    not(booted) or stopIntent.keys().forall(o => not(terminal(rowOf(rows, o))))
 
   val Safety: bool = and {
     EndCarriesStandingIntent, CrashStaysVisible, ExitRecordedAsObserved, IntentBeforeDestruction,
-    PlatformIntentNamesLiveExecution, LostEndCarriesNoPlatformIntent,
+    PlatformIntentNamesLiveExecution, CommittedIntentOutlivesDestruction, OrphanIntentSweptAtBoot,
     ExactCount, ExactRestarts, NoHiddenTermination, WindowIsNewest, Bounded, OneRecordPerAllocation,
     RecordIffEnded, DenseOrdinals, LowerAllocationsEnded, IncarnationScoped,
     ExactRefusals, LastRefusalIsNewest, RefusalsOutsideTerminations,
@@ -1536,7 +1729,7 @@ module termination_history {
   temporal FairDelete = and {
     weakFair(fTeardown, allVars), weakFair(fComplete, allVars), weakFair(fBoot, allVars),
     weakFair(fEvalPending, allVars), weakFair(fEndLaunch, allVars),
-    weakFair(fEvalStop, allVars), weakFair(fRecordIntent, allVars), weakFair(fDestroy, allVars), weakFair(fObserver, allVars),
+    weakFair(fOwed, allVars), weakFair(fRecordIntent, allVars), weakFair(fDestroy, allVars), weakFair(fObserver, allVars),
     weakFair(fBackoff, allVars), weakFair(fReclaimLost, allVars),
   }
   // D8: our reconcile tick over a stuck Pending current, the executor of its EndLaunch, the pacing timer and boot; nothing else.
@@ -1551,12 +1744,18 @@ module termination_history {
   // Crash (budget MAXC) interrupts it and Boot restores it, and a re-emitted stop does not disable it (ReclaimLost reads no
   // `cleanReq`), so the pass is weakly fair. A launch intent over a stuck Pending is completed by our tick and its executor.
   temporal FairStop = and {
-    weakFair(fReclaimLost, allVars), weakFair(fBoot, allVars), weakFair(fEvalStop, allVars), weakFair(fRecordIntent, allVars),
+    weakFair(fReclaimLost, allVars), weakFair(fBoot, allVars), weakFair(fOwed, allVars), weakFair(fRecordIntent, allVars),
     weakFair(fDestroy, allVars), weakFair(fObserver, allVars), weakFair(fBackoff, allVars),
-    weakFair(fEvalPending, allVars), weakFair(fEndLaunch, allVars),
+    weakFair(fEvalPending, allVars), weakFair(fEndLaunch, allVars), weakFair(fCommitIntent, allVars),
   }
   temporal L_LOST_ENDED = FairStop.implies(always((gone.size() > 0).implies(eventually(gone.size() == 0))))
-  temporal L_STOP_COMPLETES = FairStop.implies(always(standingOpen.implies(eventually(not(standingOpen)))))
+  // R29, R30 (item 17): per ordinal, a standing committed or irrevocable intent (any class but a Recorded "probe") leads to the
+  // ordinal's end; a standing Recorded "probe" leads to the ordinal's end or to the intent no longer standing (withdrawn, or
+  // superseded or committed by an arm)
+  temporal L_STOP_COMPLETES = FairStop.implies(1.to(MAXORD).forall(o => always(and {
+    committed(stopIntent, o).implies(eventually(terminal(rowOf(rows, o)))),
+    (strOf(stopIntent, o, "none") == "probe").implies(eventually(terminal(rowOf(rows, o)) or strOf(stopIntent, o, "none") != "probe")),
+  })))
   temporal L_DELETE_COMPLETES = FairDelete.implies(always((phase == "Deleting").implies(eventually(phase == "Deleted"))))
   temporal L_PENDING_ENDED = FairPending.implies(always(curStuckPending.implies(eventually(not(curStuckPending)))))
 
@@ -1670,7 +1869,7 @@ module termination_history {
   // D8: the dispatch returns Err with the Pending row standing; the next evaluation mints nothing and ends the launch
   // (Failed with its record) before the successor is minted
   run DispatchErrAfterPendingEndedBeforeSuccessor = init
-    .then(Evaluate("none")).then(DispatchReturnsErr(1))
+    .then(Evaluate("none")).then(DispatchReturnsErr(1, true))
     .then(Evaluate("pending"))
     .expect(rowOf(rows, 1) == "Pending" and not(rows.keys().contains(2)) and recOrds == Set() and cleanReq == Set(1) and Safety)
     .then(EndLaunch(1, true))
@@ -1682,14 +1881,14 @@ module termination_history {
   // minted, and the tick still ends it), then, in the same incarnation, while the workload is Deleting (the teardown does not
   // end it; EndLaunch does, then the deletion completes: the head transaction, then the reclaim of the history)
   run StuckPendingEndedWhileStoppedAndDeleting = init
-    .then(Evaluate("none")).then(DispatchReturnsErr(1))
+    .then(Evaluate("none")).then(DispatchReturnsErr(1, true))
     .then(SetIntent("Stopped"))
     .then(Evaluate("pending"))
     .expect(rowOf(rows, 1) == "Pending" and intent == "Stopped" and not(rows.keys().contains(2)) and recOrds == Set() and Safety)
     .then(EndLaunch(1, true))
     .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and not(curStuckPending) and Safety)
     .then(SetIntent("Run"))
-    .then(Evaluate("none")).then(DispatchReturnsErr(2))
+    .then(Evaluate("none")).then(DispatchReturnsErr(2, true))
     .then(DeleteBegin)
     .then(Evaluate("pending"))
     .expect(rowOf(rows, 2) == "Pending" and phase == "Deleting" and curStuckPending and Safety)
@@ -1701,13 +1900,16 @@ module termination_history {
     .expect(phase == "Deleted" and recs == Set() and not(staleHeld) and Safety)
 
   // D8: the exit observer ends a stuck Pending row first (the dispatch returned Err and the row stands): the row is terminal with
-  // one record, the EndLaunch an evaluation emitted is no longer enabled, and nothing is owed
+  // one record, the EndLaunch an evaluation emitted is no longer enabled, and nothing is owed. The failing site's committed
+  // "launch" intent stands over the row, so the join ends it with the intent's class (Failed, "launch") and the writer of the
+  // ended row clears the key
   run ExitVsEndLaunchOneRecord = init
-    .then(Evaluate("none")).then(DispatchReturnsErr(1))
+    .then(Evaluate("none")).then(DispatchReturnsErr(1, true))
     .then(Evaluate("pending"))
     .expect(cleanReq == Set(1) and rowOf(rows, 1) == "Pending" and Safety)
     .then(ObserverWrite(1, "explained", true, true))
-    .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and cleanReq == Set() and not(held) and Safety)
+    .expect(rowOf(rows, 1) == "Failed" and endCause.get(1) == "launch" and alongside.get(1) == "launch" and stopIntent == Map()
+            and recOrds == Set(1) and cleanReq == Set() and not(held) and Safety)
     .then(EndLaunch(1, true))
     .fail()
 
@@ -1738,7 +1940,7 @@ module termination_history {
   // stop under a stop intent: the arm's destroying effects fail twice, then succeed; the row ends when the observer writes the
   // stop's exit. While the retry memory is held, no evaluation emits and none mints.
   run PersistentCleanupFailurePaced = init
-    .then(Evaluate("none")).then(DispatchReturnsErr(1))
+    .then(Evaluate("none")).then(DispatchReturnsErr(1, true))
     .then(Evaluate("pending"))
     .expect(cleanReq == Set(1) and not(held) and rowOf(rows, 1) == "Pending")
     .then(EndLaunch(1, false))
@@ -1787,25 +1989,29 @@ module termination_history {
     .then(DestroyRunning(1, true, true))
     .fail()
 
-  // D14, D17 (ADR-0440, ADR-0443): the stop arm records its intent, its destroying effects fail and the process dies; the slot is
-  // process-local and clears and the intent stands. After boot the next evaluation owes the destruction again; the arm
-  // re-drives it, the driver reports the exit and the observer ends the row with the stopper's class and the intent alongside
+  // D14, D17 (ADR-0440, ADR-0443): a stop intent that stands under workload intent Run (a replacement or a probe kill: no operator
+  // stop) is owed its completion. The arm records its intent, its destroying effects fail and the process dies; the slot is
+  // process-local and clears and the intent stands. After boot the next evaluation owes the destruction again (D17, in every
+  // workload intent: `th-hazard-no-owed-completion`); the arm re-drives it, the driver reports the exit and the observer ends the
+  // row with the stopper's class and the intent alongside, and the writer of the ended row clears the key
   run StoppedAllocationEndsWithStoppersCauseAfterRestart = init
-    .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
+    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
+    .expect(cleanReq == Set(1) and intent == "Run" and stopIntent == Map())
     .then(RecordIntent(1, "stop", true))
-    .expect(stopIntent.get(1) == "stop" and rowOf(rows, 1) == "Running" and gone == Set())
+    .expect(stopIntent.get(1) == "stop" and rowOf(rows, 1) == "Running" and gone == Set() and intent == "Run")
     .then(DestroyRunning(1, false, true))
     .expect(gone == Set() and claim == Set(1) and rowOf(rows, 1) == "Running" and held and recOrds == Set())
     .then(Crash)
     .expect(down and claim == Set() and gone == Set() and stopIntent.get(1) == "stop" and Safety)
     .then(Boot)
-    .expect(held)
+    .expect(not(down) and held and cleanReq == Set() and rowOf(rows, 1) == "Running" and intent == "Run")
     .then(BackoffElapses).then(Evaluate("stop"))
-    .expect(cleanReq == Set(1) and rowOf(rows, 1) == "Running")
+    .expect(cleanReq == Set(1) and rowOf(rows, 1) == "Running" and intent == "Run")
     .then(DestroyRunning(1, true, true))
     .then(ObserverWrite(1, "explained", true, true))
     .expect(gone == Set() and claim == Set() and rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and tally == 1
-            and endCause.get(1) == "stop" and alongside.get(1) == "stop" and EndCarriesStandingIntent and not(dupRec) and Safety)
+            and endCause.get(1) == "stop" and alongside.get(1) == "stop" and stopIntent == Map() and EndCarriesStandingIntent
+            and not(standingOpen) and not(dupRec) and Safety)
 
   // D14 (ADR-0440 item 6): the arm's record fails; nothing is destroyed and the arm's destroying effects are not enabled: the row
   // stays Running, nothing is gone, the action is consumed and re-emitted after the backoff, and the next attempt records,
@@ -1817,7 +2023,7 @@ module termination_history {
             and IntentBeforeDestruction and Safety)
     .then(BackoffElapses).then(Evaluate("stop")).then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
     .then(ObserverWrite(1, "explained", true, true))
-    .expect(rowOf(rows, 1) == "Terminated" and stopIntent.get(1) == "stop" and gone == Set() and recOrds == Set(1) and endCause.get(1) == "stop"
+    .expect(rowOf(rows, 1) == "Terminated" and stopIntent == Map() and gone == Set() and recOrds == Set(1) and endCause.get(1) == "stop"
             and alongside.get(1) == "stop" and Safety)
 
   // D15 (ADR-0441): a workload that crashes while it is being stopped is recorded as the crash, not as the stop: the observer
@@ -1829,53 +2035,40 @@ module termination_history {
     .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "crash" and exitKind.get(1) == "crash"
             and alongside.get(1) == "stop" and CrashStaysVisible and EndCarriesStandingIntent and Safety)
 
-  // D16 (ADR-0442): the observer's write exhausts its retries after the stop's destruction: no row, the slot released, the row
-  // stays Running; VmReclamation's tick ends it as lost with the standing intent alongside
-  run ObserverWriteExhaustedEndsLost = init
-    .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
-    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
-    .then(ObserverWrite(1, "explained", false, true))
-    .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and claim == Set() and ev == Set() and recOrds == Set() and Safety)
-    .then(ReclaimLost(1))
-    .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "lost" and alongside.get(1) == "stop"
-            and gone == Set() and EndCarriesStandingIntent and Safety)
-
-  // D17 (ADR-0443): a stop intent that stands under workload intent Run (a probe kill or replacement) is owed its completion: the
-  // process dies after the record, the emitted action is lost, and after boot the next evaluation re-emits it, the arm destroys,
-  // and the observer ends the allocation
-  run StandingIntentCompletesUnderRunIntent = init
-    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
-    .expect(cleanReq == Set(1) and intent == "Run" and stopIntent == Map())
-    .then(RecordIntent(1, "stop", true))
-    .then(Crash).then(Boot)
-    .expect(not(down) and stopIntent.get(1) == "stop" and cleanReq == Set() and rowOf(rows, 1) == "Running" and gone == Set() and held)
-    .then(BackoffElapses).then(Evaluate("stop"))
-    .expect(cleanReq == Set(1) and intent == "Run")
-    .then(DestroyRunning(1, true, true))
-    .then(ObserverWrite(1, "explained", true, true))
-    .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "stop" and alongside.get(1) == "stop"
-            and not(standingOpen) and Safety)
-
-  // D8, D14 (ADR-0433, ADR-0440): the launch's cleanup records the "launch" intent before it fails; the process dies; boot closes the
-  // Pending row and the end carries the intent alongside (one record)
+  // D8, D14, R24 (ADR-0433, ADR-0440): the failing launch site records and commits its end before its effects (the "launch" intent
+  // stands over the still-Pending row after the dispatch returned); the process dies; boot closes the Pending row and the end
+  // carries the intent alongside (one record); the closer removes the key
   run LaunchEndedAfterCrashCarriesIntent = init
-    .then(Evaluate("none")).then(DispatchReturnsErr(1))
-    .then(Evaluate("pending"))
-    .then(EndLaunch(1, false))
-    .expect(rowOf(rows, 1) == "Pending" and stopIntent.get(1) == "launch" and held and recOrds == Set() and Safety)
+    .then(Evaluate("none")).then(DispatchReturnsErr(1, true))
+    .expect(stopIntent.get(1) == "launch" and rowOf(rows, 1) == "Pending" and Safety)
     .then(Crash).then(Boot)
     .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and tally == 1 and not(dupRec)
-            and stopIntent.get(1) == "launch" and alongside.get(1) == "launch" and EndCarriesStandingIntent and Safety)
+            and stopIntent == Map() and endCause.get(1) == "launch" and alongside.get(1) == "launch" and EndCarriesStandingIntent and Safety)
 
-  // D16 (ADR-0442): a natural exit whose observer write exhausts its retries and whose cleanup left a surface: the scope read finds
-  // no live task, so the end is lost, never a platform kill, with no intent alongside (none stood)
-  run NaturalExitExhaustedLeftoverSurfaceEndsLost = init
+  // R24 (ADR-0433, ADR-0446): the failing launch site's record or commit failed: it ran no effect and wrote no row, so no intent
+  // stands and nothing was destroyed (the site's one event is charged to the fault budget); the next evaluation emits EndLaunch,
+  // which records the "launch" intent itself and ends the row with it alongside
+  run LaunchSiteRecordFailsNothingDestroyedEndedByEndLaunch = init
+    .then(Evaluate("none")).then(DispatchReturnsErr(1, false))
+    .expect(rowOf(rows, 1) == "Pending" and stopIntent == Map() and crashes == 1 and gone == Set() and Safety)
+    .then(Evaluate("pending"))
+    .expect(cleanReq == Set(1))
+    .then(EndLaunch(1, true))
+    .expect(rowOf(rows, 1) == "Failed" and endCause.get(1) == "launch" and alongside.get(1) == "launch" and recOrds == Set(1) and termCnt == 1
+            and stopIntent == Map() and Safety)
+
+  // D16, R27 (ADR-0442): a natural exit whose observer write fails retains the event and keeps the claim (no reclamation meanwhile);
+  // the observer dies with its retained event and its cleanup left a surface: after boot the scope read finds no live task, so
+  // the end is lost, never a platform kill, with no intent alongside (none stood)
+  run NaturalExitObserverDiesLeftoverSurfaceEndsLost = init
     .then(Evaluate("none")).then(Launch(1, true))
     .then(ObserverWrite(1, "explained", false, false))
-    .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and surf == Set(1) and claim == Set() and Safety)
+    .expect(rowOf(rows, 1) == "Running" and claim == Set(1) and ev == Set(1) and gone == Set(1) and surf == Set(1) and not(reclaimable(1)) and Safety)
+    .then(Crash).then(Boot)
+    .expect(claim == Set() and ev == Set() and gone == Set(1) and reclaimable(1))
     .then(ReclaimLost(1))
     .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "lost" and not(alongside.keys().contains(1))
-            and gone == Set() and surf == Set() and platLive == Set() and LostEndCarriesNoPlatformIntent and Safety)
+            and gone == Set() and surf == Set() and platLive == Set() and Safety)
 
   // D16: the stop destroyed the execution and its cleanup left a surface, then the process died before the exit was written: after
   // boot the scope holds no live task, so the end is lost with the standing "stop" intent alongside
@@ -1886,15 +2079,15 @@ module termination_history {
     .then(Crash).then(Boot)
     .then(ReclaimLost(1))
     .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "lost" and alongside.get(1) == "stop"
-            and surf == Set() and EndCarriesStandingIntent and LostEndCarriesNoPlatformIntent and Safety)
+            and surf == Set() and EndCarriesStandingIntent and Safety)
 
   // D16, D17: a re-emitted stop over an execution that no longer exists destroys nothing (a no-op); the reclamation ends the row once,
   // as lost, with the intent alongside; a later arm action over the ended row is not enabled
   run RetriedStopOverGoneExecutionEndsOnceLost = init
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
     .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
-    .then(ObserverWrite(1, "explained", false, true))
-    .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and claim == Set() and surf == Set() and Safety)
+    .then(Crash).then(Boot)
+    .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and claim == Set() and ev == Set() and surf == Set() and Safety)
     .then(BackoffElapses).then(Evaluate("stop"))
     .then(DestroyRunning(1, true, true))
     .expect(gone == Set(1) and claim == Set() and ev == Set() and cleanReq == Set() and rowOf(rows, 1) == "Running" and Safety)
@@ -1913,7 +2106,7 @@ module termination_history {
             and recOrds == Set() and PlatformIntentNamesLiveExecution and Safety)
     .then(ReclaimLost(1))
     .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "platform" and alongside.get(1) == "platform"
-            and surf == Set() and gone == Set() and not(dupRec) and EndCarriesStandingIntent and LostEndCarriesNoPlatformIntent and Safety)
+            and surf == Set() and gone == Set() and not(dupRec) and EndCarriesStandingIntent and Safety)
 
   // D14, D16 (ADR-0440, ADR-0442): platform reclamation of a live (occupied-scope) allocation records its intent first. Over a standing
   // "stop" intent the end is the standing class; over none, PlatformReclaimed is recorded and is the end's class
@@ -1921,12 +2114,119 @@ module termination_history {
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
     .then(RecordIntent(1, "stop", true))
     .then(EndBy(1, "reclaim", true))
-    .expect(rowOf(rows, 1) == "Terminated" and stopIntent.get(1) == "stop" and endCause.get(1) == "stop" and alongside.get(1) == "stop"
+    .expect(rowOf(rows, 1) == "Terminated" and stopIntent == Map() and endCause.get(1) == "stop" and alongside.get(1) == "stop"
             and recOrds == Set(1) and Safety)
     .then(SetIntent("Run")).then(Evaluate("none")).then(Launch(2, true))
     .then(EndBy(2, "reclaim", true))
-    .expect(rowOf(rows, 2) == "Terminated" and stopIntent.get(2) == "platform" and endCause.get(2) == "platform" and alongside.get(2) == "platform"
+    .expect(rowOf(rows, 2) == "Terminated" and stopIntent == Map() and endCause.get(2) == "platform" and alongside.get(2) == "platform"
             and recOrds == Set(1, 2) and termCnt == 2 and EndCarriesStandingIntent and Safety)
+
+  // R27 (ADR-0439): the observer's write fails; it retains the event and keeps the claim, the row stays Running, nothing is
+  // reclaimed meanwhile (ReclaimLost is not enabled over a held claim); the retry writes the end from the retained facts
+  run ObserverWriteFailsThenRetriedKeepsFacts = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
+    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "crash", false, true))
+    .expect(claim == Set(1) and ev == Set(1) and rowOf(rows, 1) == "Running" and recOrds == Set() and not(reclaimable(1)) and Safety)
+    .then(ObserverWrite(1, "crash", true, true))
+    .expect(rowOf(rows, 1) == "Failed" and endCause.get(1) == "crash" and alongside.get(1) == "stop" and exitKind.get(1) == "crash"
+            and recOrds == Set(1) and termCnt == 1 and claim == Set() and ev == Set() and stopIntent == Map() and Safety)
+
+  // D19 (ADR-0445): the observer's clear of the intent key failed (an orphan over an ended ordinal); the process dies; boot's sweep
+  // removes the key before the reclamation drive: one record, the intent alongside, no standing intent
+  run StopIntentOrphanSweptAtBoot = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
+    .then(RecordIntent(1, "probe", true)).then(CommitIntent(1, true)).then(DestroyRunning(1, true, false))
+    .then(ObserverWrite(1, "explained", true, false))
+    .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and stopIntent.get(1) == "probec" and alongside.get(1) == "probe" and Safety)
+    .then(Crash).then(Boot)
+    .expect(stopIntent == Map() and recOrds == Set(1) and termCnt == 1 and alongside.get(1) == "probe" and endCause.get(1) == "probe"
+            and OrphanIntentSweptAtBoot and Safety)
+
+  // D20, R29 (ADR-0446): ServiceLifecycle's Recorded probe intent is withdrawn when the verdict lapses. The arm of the emission is in
+  // flight (its cleanReq entry stands), so no withdrawal is enabled; its commit fails (Recorded stands, the entry is consumed, one
+  // fault charged); the next evaluation then withdraws: nothing was destroyed, no record, no count, and with no intent standing
+  // there is nothing for the arm to destroy
+  run ProbeKillWithdrawnWhenVerdictLapses = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
+    .then(RecordIntent(1, "probe", true))
+    .expect(stopIntent.get(1) == "probe" and cleanReq == Set(1) and not(withdrawable(1)) and Safety)
+    .then(CommitIntent(1, false))
+    .expect(stopIntent.get(1) == "probe" and cleanReq == Set() and crashes == 1 and withdrawable(1) and Safety)
+    .then(WithdrawIntent(1))
+    .expect(stopIntent == Map() and rowOf(rows, 1) == "Running" and gone == Set() and recOrds == Set() and termCnt == 0 and Safety)
+    .then(DestroyRunning(1, true, true))
+    .fail()
+
+  // D20: a Committed probe intent is not withdrawn (its destruction is owed even though the verdict lapses): after a partial
+  // destruction (the slot is held, nothing reported destroyed) the state is "probec" and no withdrawal is enabled (with the
+  // withdrawIsBareClear hazard the same trace violates CommittedIntentOutlivesDestruction); WorkloadLifecycle's owed stop
+  // re-drives, and the observer ends the allocation with the probe class and the intent alongside
+  run CommittedProbeKillIsNotWithdrawn = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
+    .then(RecordIntent(1, "probe", true)).then(CommitIntent(1, true))
+    .expect(stopIntent.get(1) == "probec" and not(withdrawable(1)) and Safety)
+    .then(DestroyRunning(1, false, true))
+    .expect(stopIntent.get(1) == "probec" and claim == Set(1) and gone == Set() and rowOf(rows, 1) == "Running" and cleanReq == Set()
+            and not(withdrawable(1)) and Safety)
+    .then(BackoffElapses).then(Evaluate("stop"))
+    .then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "explained", true, true))
+    .expect(rowOf(rows, 1) == "Terminated" and endCause.get(1) == "probe" and alongside.get(1) == "probe" and stopIntent == Map()
+            and recOrds == Set(1) and termCnt == 1 and Safety)
+
+  // D20, D17: a Recorded probe intent survives a process death and is re-decided by ServiceLifecycle: WorkloadLifecycle owes a
+  // Recorded intent nothing (its evaluation emits no cleanup), ServiceLifecycle's own kill re-emits; the re-emitted kill commits,
+  // destroys and the observer ends the allocation. A second allocation's Recorded intent, re-decided after a restart (no arm is in
+  // flight), is withdrawn
+  run RecordedProbeIntentSurvivesCrashAndIsRedecided = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
+    .then(RecordIntent(1, "probe", true))
+    .then(Crash).then(Boot)
+    .expect(stopIntent.get(1) == "probe" and cleanReq == Set() and not(held) and not(owedNow) and rowOf(rows, 1) == "Running" and Safety)
+    .then(Evaluate("kill"))
+    .expect(cleanReq == Set(1))
+    .then(CommitIntent(1, true)).then(DestroyRunning(1, true, true)).then(ObserverWrite(1, "explained", true, true))
+    .expect(rowOf(rows, 1) == "Terminated" and endCause.get(1) == "probe" and alongside.get(1) == "probe" and stopIntent == Map()
+            and recOrds == Set(1) and Safety)
+    .then(Evaluate("none")).then(Launch(2, true)).then(Evaluate("kill"))
+    .then(RecordIntent(2, "probe", true))
+    .then(Crash).then(Boot)
+    .expect(stopIntent.get(2) == "probe" and cleanReq == Set() and withdrawable(2))
+    .then(WithdrawIntent(2))
+    .expect(stopIntent == Map() and rowOf(rows, 2) == "Running" and gone == Set() and recOrds == Set(1) and Safety)
+
+  // R29, R30 (item 17): the operator stops the workload while a Recorded probe intent stands (its commit failed): ServiceLifecycle's
+  // kill and withdrawal are disabled (the head runs no more), WorkloadLifecycle's owed stop supersedes the Recorded intent with its
+  // own class, and the observer ends the allocation with that class and the intent alongside; one record
+  run OperatorStopSupersedesRecordedProbeIntent = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
+    .then(RecordIntent(1, "probe", true)).then(CommitIntent(1, false))
+    .then(SetIntent("Stopped"))
+    .expect(stopIntent.get(1) == "probe" and not(killEnabled) and not(withdrawable(1)) and Safety)
+    .then(Evaluate("stop"))
+    .then(RecordIntent(1, "stop", true))
+    .expect(stopIntent.get(1) == "stop" and Safety)
+    .then(DestroyRunning(1, true, true)).then(ObserverWrite(1, "explained", true, true))
+    .expect(rowOf(rows, 1) == "Terminated" and endCause.get(1) == "stop" and alongside.get(1) == "stop" and stopIntent == Map()
+            and recOrds == Set(1) and termCnt == 1 and not(dupRec) and Safety)
+
+  // R29, R30, D17 (item 17): the workload is deleted while a Recorded probe intent stands: no kill and no withdrawal is enabled once the
+  // head is Deleting, the teardown's stop supersedes the Recorded intent, the observer ends the allocation, and the deletion
+  // completes (the head transaction, then the reclaim), with one record before the reclaim
+  run DeletingWorkloadCompletesOverRecordedProbeIntent = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(Evaluate("kill"))
+    .then(RecordIntent(1, "probe", true)).then(CommitIntent(1, false))
+    .then(DeleteBegin)
+    .expect(phase == "Deleting" and stopIntent.get(1) == "probe" and not(killEnabled) and not(withdrawable(1)) and Safety)
+    .then(Evaluate("stop"))
+    .then(RecordIntent(1, "stop", true))
+    .then(DestroyRunning(1, true, true)).then(ObserverWrite(1, "explained", true, true))
+    .expect(rowOf(rows, 1) == "Terminated" and endCause.get(1) == "stop" and alongside.get(1) == "stop" and recOrds == Set(1) and Safety)
+    .then(DeleteComplete)
+    .expect(phase == "Deleted" and recs == Set({ inc: 1, ord: 1 }) and stopIntent == Map() and Safety)
+    .then(ReclaimHistory)
+    .expect(phase == "Deleted" and recs == Set() and not(staleHeld) and Safety)
 }
 
 // main instance: the accepted rules at the smallest bound that covers every scenario within the validation ceiling (README,

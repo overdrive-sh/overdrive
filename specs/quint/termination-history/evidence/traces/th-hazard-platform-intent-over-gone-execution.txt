@@ -1,0 +1,55 @@
+# th-hazard-platform-intent-over-gone-execution: counterexample, 6 state(s) (from the TLC trace)
+
+State 1
+  phase = "Declared"
+  gh = [rtally |-> 0, lastRef |-> 0]
+  rows = << >>
+  down = FALSE
+  cells = << >>
+  crashes = 0
+  unrecDestroy = {}
+  hiIssued = 0
+  stuck = {}
+  floor = 0
+  held = FALSE
+  alloc = {}
+  seen = << >>
+  dupRec = FALSE
+  recs = {}
+  stopIntent = << >>
+  surf = {}
+  inc = 1
+  pend = {}
+  intent = "Run"
+  platLive = {}
+  gone = {}
+  booted = FALSE
+  claim = {}
+  exitKind = << >>
+  endCause = << >>
+  cleanReq = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  refSeq = 0
+  alongside = << >>
+  ev = {}
+  ended = {}
+
+State 2 [Evaluate]
+  rows = <<"Pending">>
+  alloc = {1}
+  seen = <<1>>
+
+State 3 [SetIntent]
+  intent = "Stopped"
+
+State 4 [Launch]
+  rows = <<"Running">>
+  surf = {1}
+
+State 5 [FailClosedStop]
+  crashes = 1
+  gone = {1}
+  ev = {1}
+
+State 6 [EndBy]
+  stopIntent = <<"platform">>

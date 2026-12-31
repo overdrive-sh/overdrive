@@ -40,6 +40,7 @@ State 2 [Evaluate]
   seen = <<1>>
 
 State 3 [DispatchReturnsErr]
+  crashes = 1
   stuck = {1}
 
 State 4 [Evaluate]

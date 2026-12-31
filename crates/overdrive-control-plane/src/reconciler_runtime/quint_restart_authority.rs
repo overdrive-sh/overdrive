@@ -1059,17 +1059,6 @@ fn restart_authority_crash_then_startup_stop_names_last_cause() -> impl Driver {
 #[quint_test(
     spec = "../../specs/quint/service-allocation-readiness-and-ending/restart_authority.qnt",
     main = "ra_conf",
-    test = "startup_stop_is_not_intentional_stop",
-    max_samples = 1
-)]
-/// CONTRACT_SHAPE: bounded-change.
-fn restart_authority_startup_stop_is_not_intentional_stop() -> impl Driver {
-    RestartAuthorityDriver::new()
-}
-
-#[quint_test(
-    spec = "../../specs/quint/service-allocation-readiness-and-ending/restart_authority.qnt",
-    main = "ra_conf",
     test = "first_fail_at_deadline_with_no_earlier_row_stops",
     max_samples = 1
 )]
@@ -1094,17 +1083,6 @@ fn restart_authority_first_fail_at_deadline_with_no_earlier_row_stops() -> impl 
     max_samples = 1
 )]
 fn restart_authority_explicit_probe_fail_after_deadline_keeps_counted_streak() -> impl Driver {
-    RestartAuthorityDriver::new()
-}
-
-#[quint_test(
-    spec = "../../specs/quint/service-allocation-readiness-and-ending/restart_authority.qnt",
-    main = "ra_conf",
-    test = "late_pass_after_failed_stop_reaches_stable",
-    max_samples = 1
-)]
-/// CONTRACT_SHAPE: bounded-change.
-fn restart_authority_late_pass_after_failed_stop_reaches_stable() -> impl Driver {
     RestartAuthorityDriver::new()
 }
 

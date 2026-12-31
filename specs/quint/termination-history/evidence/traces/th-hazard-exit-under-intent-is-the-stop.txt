@@ -1,4 +1,4 @@
-# th-hazard-exit-under-intent-is-the-stop: counterexample, 5 state(s) (from the TLC trace)
+# th-hazard-exit-under-intent-is-the-stop: counterexample, 4 state(s) (from the TLC trace)
 
 State 1
   claim = {}
@@ -39,18 +39,15 @@ State 2 [Evaluate]
   rows = <<"Pending">>
   seen = <<1>>
 
-State 3 [Launch]
-  surf = {1}
-  rows = <<"Running">>
+State 3 [DispatchReturnsErr]
+  stopIntent = <<"launch">>
+  stuck = {1}
 
-State 4 [RecordIntent]
-  stopIntent = <<"failclosed">>
-
-State 5 [ObserverWrite]
-  surf = {}
+State 4 [ObserverWrite]
   ended = {1}
-  alongside = <<"failclosed">>
+  alongside = <<"launch">>
+  stopIntent = << >>
   exitKind = <<"crash">>
-  endCause = <<"failclosed">>
+  endCause = <<"launch">>
   rows = <<"Failed">>
   recs = {[ord |-> 1, inc |-> 1]}

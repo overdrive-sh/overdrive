@@ -32,7 +32,7 @@ State 1: <Initial predicate>
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {}
 
-State 2: <th_bugObserverSkipsStopExit_termination_history_Evaluate line 1611, col 3 to line 1755, col 69 of module th_bugObserverSkipsStopExit>
+State 2: <th_bugObserverSkipsStopExit_termination_history_Evaluate line 1754, col 3 to line 1895, col 69 of module th_bugObserverSkipsStopExit>
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
@@ -66,7 +66,7 @@ State 2: <th_bugObserverSkipsStopExit_termination_history_Evaluate line 1611, co
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {}
 
-State 3: <th_bugObserverSkipsStopExit_termination_history_Launch line 2012, col 3 to line 2113, col 69 of module th_bugObserverSkipsStopExit>
+State 3: <th_bugObserverSkipsStopExit_termination_history_Launch line 2153, col 3 to line 2254, col 69 of module th_bugObserverSkipsStopExit>
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
@@ -100,7 +100,7 @@ State 3: <th_bugObserverSkipsStopExit_termination_history_Launch line 2012, col 
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {}
 
-State 4: <th_bugObserverSkipsStopExit_termination_history_FailClosedStop line 675, col 3 to line 793, col 69 of module th_bugObserverSkipsStopExit>
+State 4: <th_bugObserverSkipsStopExit_termination_history_FailClosedStop line 1313, col 3 to line 1431, col 69 of module th_bugObserverSkipsStopExit>
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
@@ -134,7 +134,7 @@ State 4: <th_bugObserverSkipsStopExit_termination_history_FailClosedStop line 67
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {1}
 
-State 5: <th_bugObserverSkipsStopExit_termination_history_ObserverWrite line 2653, col 3 to line 2822, col 69 of module th_bugObserverSkipsStopExit>
+State 5: <th_bugObserverSkipsStopExit_termination_history_ObserverWrite line 3003, col 3 to line 3183, col 69 of module th_bugObserverSkipsStopExit>
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
@@ -168,7 +168,7 @@ State 5: <th_bugObserverSkipsStopExit_termination_history_ObserverWrite line 265
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {1}
 
-State 6: <th_bugObserverSkipsStopExit_termination_history_ReclaimLost line 3102, col 3 to line 3219, col 69 of module th_bugObserverSkipsStopExit>
+State 6: <th_bugObserverSkipsStopExit_termination_history_ReclaimLost line 3472, col 3 to line 3581, col 69 of module th_bugObserverSkipsStopExit>
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
@@ -177,7 +177,7 @@ State 6: <th_bugObserverSkipsStopExit_termination_history_ReclaimLost line 3102,
 /\ th_bugObserverSkipsStopExit_termination_history_refSeq = 0
 /\ th_bugObserverSkipsStopExit_termination_history_rows = <<"Failed">>
 /\ th_bugObserverSkipsStopExit_termination_history_down = FALSE
-/\ th_bugObserverSkipsStopExit_termination_history_stopIntent = <<"failclosed">>
+/\ th_bugObserverSkipsStopExit_termination_history_stopIntent = << >>
 /\ th_bugObserverSkipsStopExit_termination_history_alongside = <<"failclosed">>
 /\ th_bugObserverSkipsStopExit_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugObserverSkipsStopExit_termination_history_claim = {}

@@ -4,7 +4,7 @@ State 1
   used = 0
   deployed = FALSE
   at = ( 0 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
-  g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+  g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
   done = FALSE
   decl = FALSE
   cur = 0
@@ -16,10 +16,10 @@ State 2 [Deploy]
   at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
   decl = TRUE
 
-State 3 [Deadline]
-  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+State 3 [StartupRow]
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 1, sstreak |-> 1, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
-State 4 [StartupRow]
+State 4 [Deadline]
   at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 1, sstreak |-> 1, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
 State 5 [StartupRow]
@@ -30,4 +30,4 @@ State 6 [Crash]
 
 State 7 [SLStartupStop]
   at = ( 0 :> [ row |-> "t_startup", sup |-> FALSE, srow |-> "fail", sseq |-> 2, sstreak |-> 2, dl |-> TRUE, stable |-> FALSE, ann |-> TRUE, stopped |-> "landed", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> TRUE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
-  g = [startupOverTerm |-> TRUE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+  g = [startupOverTerm |-> TRUE, stableOverAnn |-> FALSE]

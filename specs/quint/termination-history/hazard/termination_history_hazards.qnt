@@ -25,6 +25,12 @@
 //                                      and is never ended as lost (L_LOST_ENDED).
 //   D17 (noOwedCompletion):            a standing intent is not owed its completion under workload intent Run: after a crash that
 //                                      loses the emitted stop, nothing re-plans it (liveness).
+//   D20 (withdrawIsBareClear):         the probe-kill withdrawal is a bare clear of the key: it ignores the commit state, so it
+//                                      clears a Committed intent after a partial destruction and leaves a held slot over a Running
+//                                      row with no intent. (R29, R30 are clauses of D20: the two runs OperatorStopSupersedes-
+//                                      RecordedProbeIntent and DeletingWorkloadCompletesOverRecordedProbeIntent carry their teeth.)
+//   (D16's second property check, th-hazard-platform-intent-over-gone-execution, reads PlatformIntentNamesLiveExecution on the
+//   th_bugSurfaceDecidesTheEnd main: the same hazard, a second property.)
 module th_bugRecordInSeparateStep {
   import termination_history(OFF = Set("recordInSeparateStep"), REC = false, RET = 2, MAXORD = 4, MAXC = 2, MAXREF = 0, MAXREC = 4, MAXINC = 2).* from "../termination_history"
 }
@@ -60,4 +66,7 @@ module th_bugSurfaceDecidesTheEnd {
 }
 module th_bugNoOwedCompletion {
   import termination_history(OFF = Set("noOwedCompletion"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
+}
+module th_bugWithdrawIsBareClear {
+  import termination_history(OFF = Set("withdrawIsBareClear"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
 }

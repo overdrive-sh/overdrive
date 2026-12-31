@@ -1,0 +1,63 @@
+# th-hazard-withdraw-is-bare-clear: counterexample, 8 state(s) (from the TLC trace)
+
+State 1
+  cleanReq = {}
+  exitKind = << >>
+  endCause = << >>
+  rows = << >>
+  down = FALSE
+  ev = {}
+  ended = {}
+  phase = "Declared"
+  inc = 1
+  cells = << >>
+  held = FALSE
+  unrecDestroy = {}
+  gh = [rtally |-> 0, lastRef |-> 0]
+  dupRec = FALSE
+  stuck = {}
+  floor = 0
+  seen = << >>
+  hiIssued = 0
+  alloc = {}
+  recs = {}
+  stopIntent = << >>
+  surf = {}
+  intent = "Run"
+  booted = FALSE
+  crashes = 0
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  pend = {}
+  gone = {}
+  alongside = << >>
+  platLive = {}
+  refSeq = 0
+  claim = {}
+
+State 2 [Evaluate]
+  rows = <<"Pending">>
+  seen = <<1>>
+  alloc = {1}
+
+State 3 [Launch]
+  rows = <<"Running">>
+  surf = {1}
+
+State 4 [Evaluate]
+  cleanReq = {1}
+
+State 5 [RecordIntent]
+  stopIntent = <<"probe">>
+
+State 6 [CommitIntent]
+  stopIntent = <<"probec">>
+
+State 7 [DestroyRunning]
+  cleanReq = {}
+  held = TRUE
+  crashes = 1
+  claim = {1}
+
+State 8 [WithdrawIntent]
+  held = FALSE
+  stopIntent = << >>

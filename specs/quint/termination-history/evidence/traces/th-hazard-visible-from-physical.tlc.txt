@@ -32,7 +32,7 @@ State 1: <Initial predicate>
 /\ th_bugVisibleFromPhysical_termination_history_claim = {}
 /\ th_bugVisibleFromPhysical_termination_history_refSeq = 0
 
-State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1636, col 3 to line 1780, col 67 of module th_bugVisibleFromPhysical>
+State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1775, col 3 to line 1916, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_alongside = << >>
@@ -66,7 +66,7 @@ State 2: <th_bugVisibleFromPhysical_termination_history_Evaluate line 1636, col 
 /\ th_bugVisibleFromPhysical_termination_history_claim = {}
 /\ th_bugVisibleFromPhysical_termination_history_refSeq = 0
 
-State 3: <th_bugVisibleFromPhysical_termination_history_DeleteBegin line 966, col 3 to line 1033, col 67 of module th_bugVisibleFromPhysical>
+State 3: <th_bugVisibleFromPhysical_termination_history_DeleteBegin line 908, col 3 to line 975, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_alongside = << >>
@@ -100,7 +100,7 @@ State 3: <th_bugVisibleFromPhysical_termination_history_DeleteBegin line 966, co
 /\ th_bugVisibleFromPhysical_termination_history_claim = {}
 /\ th_bugVisibleFromPhysical_termination_history_refSeq = 0
 
-State 4: <th_bugVisibleFromPhysical_termination_history_DeleteComplete line 1331, col 3 to line 1394, col 67 of module th_bugVisibleFromPhysical>
+State 4: <th_bugVisibleFromPhysical_termination_history_DeleteComplete line 1487, col 3 to line 1550, col 67 of module th_bugVisibleFromPhysical>
 /\ th_bugVisibleFromPhysical_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugVisibleFromPhysical_termination_history_pend = {}
 /\ th_bugVisibleFromPhysical_termination_history_alongside = << >>

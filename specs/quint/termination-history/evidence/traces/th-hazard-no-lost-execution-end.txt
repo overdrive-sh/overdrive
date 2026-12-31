@@ -1,4 +1,4 @@
-# th-hazard-no-lost-execution-end: counterexample, 7 state(s) (from the TLC trace)
+# th-hazard-no-lost-execution-end: counterexample, 11 state(s) (from the TLC trace)
 
 State 1
   phase = "Declared"
@@ -34,27 +34,42 @@ State 1
   ev = {}
   ended = {}
 
-State 2 [DeleteBegin]
-  phase = "Deleting"
-
-State 3 [DeleteComplete]
-  phase = "Deleted"
-  inc = 2
-
-State 4 [Redeclare]
-  phase = "Declared"
-
-State 5 [Evaluate]
+State 2 [Evaluate]
   rows = <<"Pending">>
   alloc = {1}
-  seen = <<2>>
+  seen = <<1>>
 
-State 6 [Launch]
+State 3 [Launch]
   rows = <<"Running">>
   surf = {1}
 
-State 7 [ObserverWrite]
-  crashes = 1
+State 4 [Evaluate]
+  cleanReq = {1}
+
+State 5 [SetIntent]
+  intent = "Withdrawn"
+
+State 6 [EndBy]
+  stopIntent = <<"platform">>
+  platLive = {1}
   gone = {1}
 
--> stutters forever in State 7
+State 7 [DestroyRunning]
+  crashes = 1
+  held = TRUE
+  cleanReq = {}
+
+State 8 [BackoffElapses]
+  held = FALSE
+
+State 9 [SetIntent]
+  intent = "Run"
+
+State 10 [Evaluate]
+  cleanReq = {1}
+
+State 11 [DestroyRunning]
+  held = TRUE
+  cleanReq = {}
+
+-> loops back to State 7

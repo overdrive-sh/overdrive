@@ -57,6 +57,7 @@ State 5 [ObserverWrite]
 
 State 6 [ReclaimLost]
   rows = <<"Failed">>
+  stopIntent = << >>
   alongside = <<"failclosed">>
   recs = {[ord |-> 1, inc |-> 1]}
   endCause = <<"lost">>

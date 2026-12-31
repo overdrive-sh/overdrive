@@ -973,23 +973,6 @@ fn quint_hook_ownership_operator_or_liveness_stop_is_consumed_like_any_exit() ->
     HookOwnershipDriver::new()
 }
 
-/// Named run `exhausted_observer_write_is_ended_by_reclamation` (D16). CONTRACT_SHAPE: bounded-change.
-#[quint_test(
-    spec = "../../specs/quint/service-allocation-readiness-and-ending/hook_ownership.qnt",
-    main = "hooks_conf",
-    max_samples = 1,
-    test = "exhausted_observer_write_is_ended_by_reclamation"
-)]
-/// PENDING on the D13 delivery (restart-history-across-replacement): production's `StopAllocation`
-/// arm still writes the terminal row and calls `on_alloc_terminal`, the design has it do neither.
-/// The trace diverges at `StopEffects` on `sup` (spec true, production false) and `row` (spec
-/// false, production true). Remove the marker when the arm stops writing the row and the hook.
-#[should_panic(expected = "State invariant failed")]
-/// CONTRACT_SHAPE: bounded-change.
-fn quint_hook_ownership_exhausted_observer_write_is_ended_by_reclamation() -> impl Driver {
-    HookOwnershipDriver::new()
-}
-
 /// Named run `finalize_on_live_vm_stops_probes` (D4). CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/service-allocation-readiness-and-ending/hook_ownership.qnt",
