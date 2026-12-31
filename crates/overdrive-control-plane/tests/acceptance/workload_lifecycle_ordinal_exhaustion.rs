@@ -12,16 +12,6 @@
 //! `overdrive-reconcilers` (`workload_lifecycle_ordinal_exhaustion`); the renderer line lives in
 //! `overdrive-cli` (`workload_describe_exhausted_ordinals`).
 //!
-//! The two earlier tests of this file asserted a hydrate-time refusal of the workload and are
-//! replaced, not salvaged:
-//! `hydration_refuses_a_workload_whose_stored_allocation_holds_the_last_ordinal` became
-//! `hydration_succeeds_for_a_stored_row_at_the_last_ordinal`, and
-//! `hydration_refuses_a_workload_whose_incarnation_floor_is_the_last_ordinal` became
-//! `hydration_succeeds_for_a_head_floor_at_the_last_ordinal`.
-//!
-//! Pending tests carry `#[should_panic(expected = ..)]` with the failure the body produces
-//! today; the activator of each is the step that makes exhaustion withhold only the start.
-//!
 //! CONTRACT_SHAPE: bounded-change.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown, clippy::expect_fun_call)]
@@ -32,11 +22,12 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use overdrive_control_plane::AppState;
 use overdrive_control_plane::action_shim::dispatch_with_guest_network_provisioner_for_test;
-use overdrive_control_plane::api::AllocStatusResponse;
-use overdrive_control_plane::handlers::{AllocStatusQuery, alloc_status};
+use overdrive_control_plane::api::{AllocStatusResponse, DeleteWorkloadQuery};
+use overdrive_control_plane::handlers::{AllocStatusQuery, alloc_status, delete_workload};
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::TransitionReason;
 use overdrive_core::UnixInstant;
@@ -452,11 +443,80 @@ async fn a_redeclared_id_whose_floor_is_the_last_ordinal_is_deletable() {
     assert_eq!(deleted.alloc_floor, floor_of(u32::MAX), "the floor stays saturated");
 }
 
-/// A redeclared id at the last ordinal hydrates, so the evaluation reaches the start decision
-/// that withholds the start (the reconcile half is in `overdrive-reconcilers`).
+// ---------------------------------------------------------------------------
+// A withheld start is not announced as a restart; a deleting workload is not "exhausted"
+// ---------------------------------------------------------------------------
+
+/// The stream's `will_restart` is `restart_status_for_alloc(..).1`: the one decision the
+/// reconciler also makes.
+async fn will_restart_for(n: u32) -> bool {
+    let tmp = TempDir::new().expect("tmpdir");
+    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(
+        tmp.path(),
+        Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
+    )
+    .expect("runtime");
+    runtime.register(overdrive_control_plane::workload_lifecycle()).await.expect("register");
+    let target = TargetResource::new(&format!("workload/{WORKLOAD}")).expect("target");
+    let failed = row(n);
+    runtime.restart_status_for_alloc(&target, WorkloadKind::Service, true, &[&failed], 0).1
+}
+
 #[tokio::test]
-async fn a_redeclared_id_whose_floor_is_the_last_ordinal_hydrates() {
-    if let Err(refusal) = hydrate_for(Cause::HeadFloor).await {
-        panic!("{NEVER_REFUSES}: the redeclared id was refused with {refusal}");
+async fn the_control_failed_row_is_announced_as_restarting() {
+    assert!(
+        will_restart_for(u32::MAX - 1).await,
+        "a Failed Service row one ordinal below the last restarts"
+    );
+}
+
+#[tokio::test]
+#[should_panic(expected = "will_restart must be false for an ordinal-exhausted workload")]
+async fn a_failed_row_at_the_last_ordinal_is_not_announced_as_restarting() {
+    assert!(
+        !will_restart_for(u32::MAX).await,
+        "will_restart must be false for an ordinal-exhausted workload: the reconciler withholds its restart"
+    );
+}
+
+/// Delete `cause`'s workload through the production route and read `GET /v1/allocs` after.
+async fn response_while_deleting(cause: Cause) -> (bool, AllocStatusResponse) {
+    let tmp = TempDir::new().expect("tmpdir");
+    let state = app_state(&tmp).await;
+    declare_workload(&*state.store, &WorkloadIntent::Service(payments_service())).await;
+    persist(&*state.store, state.obs.as_ref(), cause).await;
+    let query = || Query(AllocStatusQuery { job: Some(WORKLOAD.to_owned()) });
+    let before = alloc_status(State(state.clone()), query()).await.expect("alloc_status").0;
+    delete_workload(
+        State(state.clone()),
+        HeaderMap::new(),
+        Path(WORKLOAD.to_owned()),
+        Query(DeleteWorkloadQuery { volumes: false }),
+    )
+    .await
+    .expect("the delete is accepted");
+    let after = alloc_status(State(state.clone()), query()).await.expect("alloc_status").0;
+    (before.ordinals_exhausted, after)
+}
+
+/// Deletion withdraws the workload from placement, so no start is withheld: the flag is a fact
+/// about a start that would happen, and none will.
+#[tokio::test]
+#[should_panic(expected = "ordinals_exhausted: false while the workload is Deleting")]
+async fn a_deleting_workload_is_not_reported_ordinals_exhausted() {
+    for cause in [Cause::StoredRow, Cause::HeadFloor] {
+        let (before, after) = response_while_deleting(cause).await;
+        assert!(before, "setup: the declared workload ({cause:?}) is exhausted");
+        assert!(
+            matches!(
+                after.lifecycle,
+                overdrive_control_plane::api::WorkloadLifecycleBody::Deleting { .. }
+            ),
+            "setup: the head is Deleting ({cause:?})"
+        );
+        assert!(
+            !after.ordinals_exhausted,
+            "GET /v1/allocs must report ordinals_exhausted: false while the workload is Deleting ({cause:?})"
+        );
     }
 }

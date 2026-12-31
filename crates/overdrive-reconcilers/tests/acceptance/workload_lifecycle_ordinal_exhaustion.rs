@@ -10,14 +10,14 @@
 //! * stop, replacement stop and finalisation (spent budget, a Job's natural exit) still emit;
 //! * `start_withheld_by_exhausted_ordinals` is true and `start_blocked_only_by_capacity` is false,
 //!   at the cap and below it, and both agree with whether `reconcile` starts;
+//! * a Failed row holding a guest-network lease is reclaimed, and no restart wake is owed, when the
+//!   start is withheld (the withheld start owns no pending restart);
 //! * a redeclared id whose floor is `u32::MAX` issues nothing;
 //! * over every `(floor, rows)` no input panics or wraps, and an issued ordinal exceeds every
 //!   held ordinal and is at least the floor.
 //!
 //! The wire field and the hydration half are in `overdrive-control-plane`; the describe line is in
 //! `overdrive-cli`.
-//!
-//! Pending tests carry `#[should_panic(expected = ..)]` with the failure the body produces today.
 //!
 //! CONTRACT_SHAPE: pure-function (rows, View and floor in; actions and View out).
 
@@ -35,9 +35,9 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::guest_network::{GuestAttachmentOccupancy, MAX_GUEST_NETWORK_ATTACHMENTS};
 use overdrive_core::id::{AllocationId, AllocationOrdinal, NodeId, Region, WorkloadId};
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext, TickNonce};
-use overdrive_core::traits::GuestAttachmentObservation;
 use overdrive_core::traits::driver::Resources;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, LogicalTimestamp};
+use overdrive_core::traits::{GuestAttachmentLease, GuestAttachmentObservation};
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
@@ -49,6 +49,8 @@ use proptest::prelude::*;
 const WORKLOAD: &str = "payments";
 const CAP: u32 = MAX_GUEST_NETWORK_ATTACHMENTS;
 const LAST: u32 = u32::MAX;
+/// The evaluation instant: far past every backoff window of a row that failed earlier.
+const NOW_SECS: u64 = 100_000;
 
 fn wid() -> WorkloadId {
     WorkloadId::new(WORKLOAD).expect("valid workload id")
@@ -248,17 +250,28 @@ impl Fixture {
 
     /// `reconcile`'s actions and next View, or the panic it raised as text.
     fn reconcile(&self, held: u32) -> Result<(Vec<Action>, WorkloadLifecycleView), String> {
-        let observation = observation(held);
-        let (desired, actual) = self.states(&observation);
+        self.reconcile_observing(&observation(held), NOW_SECS)
+    }
+
+    fn tick(now_secs: u64) -> TickContext {
         let now = Instant::now();
-        let tick = TickContext {
+        TickContext {
             now,
-            // Far past every backoff window.
-            now_unix: UnixInstant::from_unix_duration(Duration::from_secs(100_000)),
+            now_unix: UnixInstant::from_unix_duration(Duration::from_secs(now_secs)),
             tick: 1,
             deadline: now + Duration::from_secs(1),
             nonce: TickNonce::from_bytes([7; 16]),
-        };
+        }
+    }
+
+    /// `reconcile` over the given guest-network observation at `now_secs`.
+    fn reconcile_observing(
+        &self,
+        observation: &GuestAttachmentObservation,
+        now_secs: u64,
+    ) -> Result<(Vec<Action>, WorkloadLifecycleView), String> {
+        let (desired, actual) = self.states(observation);
+        let tick = Self::tick(now_secs);
         catch_unwind(AssertUnwindSafe(|| {
             WorkloadLifecycle::canonical().reconcile(&desired, &actual, &self.view, &tick)
         }))
@@ -269,6 +282,32 @@ impl Fixture {
                 .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_owned()))
                 .unwrap_or_else(|| "a panic with no text".to_owned())
         })
+    }
+
+    /// The reconciler's next wake over the given observation at `now_secs`.
+    fn next_wake(
+        &self,
+        observation: &GuestAttachmentObservation,
+        now_secs: u64,
+    ) -> Option<UnixInstant> {
+        let (desired, actual) = self.states(observation);
+        WorkloadLifecycle::canonical().next_evaluation_at(
+            &desired,
+            &actual,
+            &self.view,
+            &Self::tick(now_secs),
+        )
+    }
+
+    /// Every row's failure was seen at `secs`, so its restart backoff stands until a second later.
+    fn failed_at(mut self, secs: u64) -> Self {
+        for row in &self.rows {
+            self.view.last_failure_seen_at.insert(
+                row.alloc_id.clone(),
+                UnixInstant::from_unix_duration(Duration::from_secs(secs)),
+            );
+        }
+        self
     }
 
     fn refs(&self) -> Vec<&AllocStatusRow> {
@@ -459,6 +498,88 @@ fn a_jobs_natural_exit_still_finalises_at_the_last_ordinal_and_below() {
         emits(&fixture, &format!("natural exit ({cause:?})"), |a| {
             matches!(a, Action::FinalizeFailed { .. })
         });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A withheld start owns no restart: the finished row's lease is reclaimed, no wake is owed
+// ---------------------------------------------------------------------------
+
+/// One guest-network lease held by the fixture's row, below the cap.
+fn leased(fixture: &Fixture) -> GuestAttachmentObservation {
+    GuestAttachmentObservation {
+        occupancy: GuestAttachmentOccupancy { held: 1, retiring: 0 },
+        leases: fixture
+            .rows
+            .iter()
+            .map(|row| (row.alloc_id.clone(), GuestAttachmentLease::Admitted))
+            .collect(),
+    }
+}
+
+fn reclaimed(actions: &[Action]) -> Vec<AllocationId> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::ReclaimAllocationNetwork { alloc_id } => Some(alloc_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Control: one ordinal remains, so the Failed row's restart is pending and owns its predecessor's
+/// cleanup; nothing is reclaimed below the cap while the restart is due.
+#[test]
+fn the_control_failed_row_with_a_lease_below_the_cap_is_left_to_its_restart() {
+    let fixture = Fixture::new(WorkloadKind::Service, Cause::Control, Class::Crashed);
+    let (actions, _) =
+        fixture.reconcile_observing(&leased(&fixture), NOW_SECS).expect("the control reconciles");
+    assert_eq!(starts(&actions), 1, "the control restarts: {actions:?}");
+    assert!(reclaimed(&actions).is_empty(), "the pending restart owns the cleanup: {actions:?}");
+}
+
+const RECLAIM: &str = "an ordinal-exhausted Failed row holding a lease must be reclaimed: its start is withheld, so no restart owns it";
+
+/// A withheld start is not a pending restart: the row's lease is reclaimed below the cap, whether
+/// the restart backoff would be due or not.
+#[test]
+#[should_panic(expected = "an ordinal-exhausted Failed row holding a lease must be reclaimed")]
+fn an_exhausted_failed_row_holding_a_lease_below_the_cap_is_reclaimed() {
+    for cause in [Cause::StoredRow, Cause::HeadFloor] {
+        for failed_at in [None, Some(NOW_SECS)] {
+            let base = Fixture::new(WorkloadKind::Service, cause, Class::Crashed);
+            let fixture = failed_at.map_or(base, |secs| {
+                Fixture::new(WorkloadKind::Service, cause, Class::Crashed).failed_at(secs)
+            });
+            let (actions, _) = fixture
+                .reconcile_observing(&leased(&fixture), NOW_SECS)
+                .unwrap_or_else(|panic| panic!("{RECLAIM}: reconcile panicked: {panic}"));
+            let expected: Vec<AllocationId> =
+                fixture.rows.iter().map(|row| row.alloc_id.clone()).collect();
+            assert_eq!(
+                reclaimed(&actions),
+                expected,
+                "{RECLAIM} ({cause:?}, failed at {failed_at:?}): got {actions:?}"
+            );
+            assert_eq!(starts(&actions), 0, "nothing starts alongside the reclaim: {actions:?}");
+        }
+    }
+}
+
+/// A withheld start schedules no restart wake: the restart backoff boundary is owed only to a
+/// start that will happen.
+#[test]
+#[should_panic(expected = "must owe no restart wake")]
+fn an_exhausted_failed_row_owes_no_restart_wake() {
+    for cause in [Cause::StoredRow, Cause::HeadFloor] {
+        let fixture =
+            Fixture::new(WorkloadKind::Service, cause, Class::Crashed).failed_at(NOW_SECS);
+        // No lease: the only wake the row could owe is the restart backoff deadline.
+        assert_eq!(
+            fixture.next_wake(&observation(0), NOW_SECS),
+            None,
+            "an ordinal-exhausted workload ({cause:?}) must owe no restart wake: its start is withheld"
+        );
     }
 }
 

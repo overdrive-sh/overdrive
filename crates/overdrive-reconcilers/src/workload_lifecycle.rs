@@ -4224,6 +4224,8 @@ mod restart_ssot_agreement {
     use super::netns_density_lifecycle_fixture::{
         Intent, RowFact, at, observation, reconcile, row, states, view,
     };
+    use overdrive_core::aggregate::lineage::AllocFloor;
+
     use super::{RESTART_BACKOFF_CEILING, current_alloc, restart_after_failure};
 
     /// The current row's class (feature-delta obligation 4's list).
@@ -4420,6 +4422,117 @@ mod restart_ssot_agreement {
         }
     }
 
+    /// Where the lineage's ordinals stand: the fixture's own (every row `1`), or numbered
+    /// consecutively up to `top`, with the incarnation floor zero or at the lowest row.
+    #[derive(Debug, Clone, Copy)]
+    struct Ordinals {
+        top: Option<u32>,
+        floor_at_lowest_row: bool,
+    }
+
+    /// Number `rows` (oldest first) consecutively ending at `ordinals.top`, and return the
+    /// incarnation floor the workload carries. With no `top` the rows keep the fixture's ordinal.
+    fn number_from(rows: &mut [AllocStatusRow], ordinals: Ordinals) -> AllocFloor {
+        let Some(top) = ordinals.top else { return AllocFloor::ZERO };
+        let last = rows.len() - 1;
+        for (index, row) in rows.iter_mut().enumerate() {
+            let ordinal = top - u32::try_from(last - index).expect("at most four rows");
+            row.ordinal = ordinal.to_string().parse().expect("an ordinal");
+        }
+        if ordinals.floor_at_lowest_row {
+            rows[0].ordinal.to_string().parse().expect("a floor")
+        } else {
+            AllocFloor::ZERO
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn agreement(
+        kind: WorkloadKind,
+        attempts: u32,
+        generation_replacement: bool,
+        intent: Intent,
+        class: Class,
+        lineage: &[bool],
+        abandoned_successor: Option<bool>,
+        ordinals: Ordinals,
+    ) -> Result<(), TestCaseError> {
+        let earlier = u32::try_from(lineage.len()).expect("at most two earlier rows");
+        let mut rows: Vec<AllocStatusRow> = lineage
+            .iter()
+            .enumerate()
+            .map(|(n, reclaimed)| {
+                earlier_row(u32::try_from(n).expect("small index"), *reclaimed, kind)
+            })
+            .collect();
+        let ran_row = current_row(earlier, class, kind);
+        rows.push(ran_row.clone());
+        let issued = rows
+            .iter()
+            .map(|r| (r.alloc_id.clone(), 0))
+            .chain([(ran_row.alloc_id.clone(), attempts)]);
+        let mut lifecycle_view = view(issued, Some((ran_row.alloc_id, at(1_000))));
+        lifecycle_view.issued_generation.clear();
+        // The launch placed after `ran_row` may have ended before it ran: an abandoned row,
+        // the workload's current allocation, carrying a count of its own (a crash restart's
+        // `attempts + 1`) that no decision may read. The decision reads the count basis.
+        //
+        // A finished Job (a Job row carrying a terminal claim, an operator stop included) is
+        // never replaced (ADR-0335 item 3, H1): `generation_replacement_pending` reads false
+        // for it, so no launch is issued after it and no generation is pending against it.
+        // Both inputs below are unreachable for it and are left out.
+        let finished_job = kind == WorkloadKind::Job && ran_row.terminal.is_some();
+        let abandoned_successor = abandoned_successor
+            .filter(|_| class.can_precede_an_abandoned_launch(kind) && !finished_job);
+        let generation_replacement = !finished_job
+            && (generation_replacement
+                || (abandoned_successor.is_some() && class.is_intentional_stop()));
+        if let Some(lost) = abandoned_successor {
+            let successor = abandoned_row(earlier + 1, lost, kind);
+            lifecycle_view
+                .restart_counts
+                .insert(successor.alloc_id.clone(), attempts.saturating_add(1));
+            rows.push(successor);
+        }
+        let floor = number_from(&mut rows, ordinals);
+        let refs: Vec<&AllocStatusRow> = rows.iter().collect();
+        let current = current_alloc(&refs).expect("a current row").alloc_id.clone();
+        let (mut desired, mut actual) = states(
+            intent,
+            kind,
+            rows.clone(),
+            &observation(0, 0, std::collections::BTreeMap::new()),
+        );
+        desired.generation = u64::from(generation_replacement);
+        desired.ordinal_floor = floor;
+        actual.ordinal_floor = floor;
+        let run_desired = desired.job.is_some() && !desired.desired_to_stop;
+
+        // Far past every backoff window, below the attachment cap.
+        let now = at(1_000 + 24 * 60 * 60 * 1_000);
+        let (actions, _) = reconcile(&desired, &actual, &lifecycle_view, now);
+        let restarted = actions.iter().any(|action| {
+            matches!(
+                action,
+                Action::RestartAllocation { alloc_id, .. } if *alloc_id == current
+            )
+        });
+
+        prop_assert_eq!(
+            restart_after_failure(kind, run_desired, &refs, &lifecycle_view, desired.generation),
+            restarted,
+            "restart_after_failure must agree with one reconcile: {:?} row of a {:?} at {} \
+                 attempts, generation pending {}, intent {:?}, abandoned successor {:?}",
+            class,
+            kind,
+            attempts,
+            generation_replacement,
+            intent,
+            abandoned_successor
+        );
+        Ok(())
+    }
+
     proptest! {
         /// CONTRACT_SHAPE: pure-function.
         #[test]
@@ -4432,72 +4545,44 @@ mod restart_ssot_agreement {
             lineage in prop::collection::vec(any::<bool>(), 0..=2),
             abandoned_successor in prop::option::of(any::<bool>()),
         ) {
-            let earlier = u32::try_from(lineage.len()).expect("at most two earlier rows");
-            let mut rows: Vec<AllocStatusRow> = lineage
-                .iter()
-                .enumerate()
-                .map(|(n, reclaimed)| {
-                    earlier_row(u32::try_from(n).expect("small index"), *reclaimed, kind)
-                })
-                .collect();
-            let ran_row = current_row(earlier, class, kind);
-            rows.push(ran_row.clone());
-            let issued = rows.iter().map(|r| (r.alloc_id.clone(), 0)).chain([(ran_row.alloc_id.clone(), attempts)]);
-            let mut lifecycle_view = view(issued, Some((ran_row.alloc_id, at(1_000))));
-            lifecycle_view.issued_generation.clear();
-            // The launch placed after `ran_row` may have ended before it ran: an abandoned row,
-            // the workload's current allocation, carrying a count of its own (a crash restart's
-            // `attempts + 1`) that no decision may read. The decision reads the count basis.
-            //
-            // A finished Job (a Job row carrying a terminal claim, an operator stop included) is
-            // never replaced (ADR-0335 item 3, H1): `generation_replacement_pending` reads false
-            // for it, so no launch is issued after it and no generation is pending against it.
-            // Both inputs below are unreachable for it and are left out.
-            let finished_job = kind == WorkloadKind::Job && ran_row.terminal.is_some();
-            let abandoned_successor = abandoned_successor
-                .filter(|_| class.can_precede_an_abandoned_launch(kind) && !finished_job);
-            let generation_replacement = !finished_job
-                && (generation_replacement
-                    || (abandoned_successor.is_some() && class.is_intentional_stop()));
-            if let Some(lost) = abandoned_successor {
-                let successor = abandoned_row(earlier + 1, lost, kind);
-                lifecycle_view
-                    .restart_counts
-                    .insert(successor.alloc_id.clone(), attempts.saturating_add(1));
-                rows.push(successor);
-            }
-            let refs: Vec<&AllocStatusRow> = rows.iter().collect();
-            let current = current_alloc(&refs).expect("a current row").alloc_id.clone();
-            let (mut desired, actual) = states(
-                intent,
+            agreement(
                 kind,
-                rows.clone(),
-                &observation(0, 0, std::collections::BTreeMap::new()),
-            );
-            desired.generation = u64::from(generation_replacement);
-            let run_desired = desired.job.is_some() && !desired.desired_to_stop;
+                attempts,
+                generation_replacement,
+                intent,
+                class,
+                &lineage,
+                abandoned_successor,
+                Ordinals { top: None, floor_at_lowest_row: false },
+            )?;
+        }
 
-            // Far past every backoff window, below the attachment cap.
-            let now = at(1_000 + 24 * 60 * 60 * 1_000);
-            let (actions, _) = reconcile(&desired, &actual, &lifecycle_view, now);
-            let restarted = actions.iter().any(|action| matches!(
-                action,
-                Action::RestartAllocation { alloc_id, .. } if *alloc_id == current
-            ));
-
-            prop_assert_eq!(
-                restart_after_failure(
-                    kind,
-                    run_desired,
-                    &refs,
-                    &lifecycle_view,
-                    desired.generation
-                ),
-                restarted,
-                "restart_after_failure must agree with one reconcile: {:?} row of a {:?} at {} \
-                 attempts, generation pending {}, intent {:?}, abandoned successor {:?}",
-                class, kind, attempts, generation_replacement, intent, abandoned_successor
-            );
+        /// The same agreement over the ordinal floor, `u32::MAX` included: a workload whose
+        /// greatest ordinal is the last one has its start withheld, so no restart is placed and
+        /// none may be announced. CONTRACT_SHAPE: pure-function.
+        #[test]
+        #[should_panic(expected = "restart_after_failure must agree with one reconcile")]
+        fn restart_after_failure_agrees_with_one_reconcile_over_the_ordinal_floor(
+            kind in kind_strategy(),
+            attempts in 0..=2 * RESTART_BACKOFF_CEILING,
+            generation_replacement in any::<bool>(),
+            intent in intent_strategy(),
+            class in prop::sample::select(CLASSES.to_vec()),
+            lineage in prop::collection::vec(any::<bool>(), 0..=2),
+            abandoned_successor in prop::option::of(any::<bool>()),
+            top in prop_oneof![Just(6_u32), Just(u32::MAX - 1), Just(u32::MAX)],
+            floor_at_lowest_row in any::<bool>(),
+        ) {
+            agreement(
+                kind,
+                attempts,
+                generation_replacement,
+                intent,
+                class,
+                &lineage,
+                abandoned_successor,
+                Ordinals { top: Some(top), floor_at_lowest_row },
+            )?;
         }
     }
 }
