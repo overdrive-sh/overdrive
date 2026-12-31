@@ -20,6 +20,8 @@ State 1
   recs = {}
   ended = {}
   phase = "Declared"
+  platLive = {}
+  surf = {}
   cells = << >>
   exitKind = << >>
   endCause = << >>

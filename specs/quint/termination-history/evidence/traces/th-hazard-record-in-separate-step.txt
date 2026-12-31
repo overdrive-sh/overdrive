@@ -6,6 +6,7 @@ State 1
   stuck = {}
   floor = 0
   gone = {}
+  platLive = {}
   alloc = {}
   intent = "Run"
   alongside = << >>
@@ -26,6 +27,7 @@ State 1
   recs = {}
   unrecDestroy = {}
   dupRec = FALSE
+  surf = {}
   ev = {}
   ended = {}
   phase = "Declared"

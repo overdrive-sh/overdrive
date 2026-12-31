@@ -11,6 +11,7 @@ State 1
   claim = {}
   held = FALSE
   seen = << >>
+  platLive = {}
   stopIntent = << >>
   cleanReq = {}
   recs = {}
@@ -19,6 +20,7 @@ State 1
   dupRec = FALSE
   ended = {}
   phase = "Declared"
+  surf = {}
   cells = << >>
   ev = {}
   stuck = {}

@@ -8,9 +8,11 @@ State 1
   booted = FALSE
   stopIntent = << >>
   recs = {}
+  surf = {}
   inc = 1
   refSeq = 0
   ev = {}
+  platLive = {}
   crashes = 0
   pend = {}
   cleanReq = {}
@@ -38,12 +40,14 @@ State 2 [Evaluate]
   rows = <<"Pending">>
 
 State 3 [Launch]
+  surf = {1}
   rows = <<"Running">>
 
 State 4 [Evaluate]
   cleanReq = {1}
 
 State 5 [DestroyRunning]
+  surf = {}
   ev = {1}
   cleanReq = {}
   claim = {1}

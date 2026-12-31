@@ -43,7 +43,8 @@
  *                                   nothing (the exit is suppressed because a stop was requested)
  *   destroyBeforeIntent        D14: DestroyRunning is enabled without a standing intent (the destroy precedes the record)
  *   exitUnderIntentIsTheStop   D15: the join classes every exit under a standing intent as the intent, a crash included
- *   noLostExecutionEnd         D16: ReclaimLost is disabled: nothing ends a Running row whose execution no longer exists
+ *   surfaceDecidesTheEnd       D16: the end is decided by the presence of a surface (the HEAD rule ADR-0442 replaces): EndBy reclaim does
+ *                                   not read `gone`, and ReclaimLost is enabled only for an ordinal with no surface
  *   noOwedCompletion           D17: a standing intent is not owed its completion under workload intent Run
  *
  * Intent classes: "stop" (the arm), "failclosed" (the launch helper), "platform" (host-surface reclamation), "launch" (EndLaunch over
@@ -56,7 +57,8 @@
  * `gone` holds the ordinals whose execution no longer exists while the row is not terminal (destroyed, or vanished with the
  * observer's write exhausted). `ev` is the exit event in flight to the observer (model-only: one event per exit, lost at
  * process death). `claim` is the supervision slot held from the destroying step until the observer's release or its exhausted
- * write. `endCause`, `alongside`, `exitKind`, `unrecDestroy` are ghosts (never projected, except as README says).
+ * write. `surf` (D16: the ordinals with any host surface) and `platLive` (ghost: "platform" recorded over a live execution) are
+ * model-only. `endCause`, `alongside`, `exitKind`, `unrecDestroy` are ghosts (never projected, except as README says).
  */
 module th_conf {
   // the writer node's tally cell of one incarnation: the count, the version (the refusal sequence id of its last write) and the
@@ -75,11 +77,11 @@ module th_conf {
     | DispatchReturnsErr({ ord: int })
     | EndLaunch({ ord: int, ok: bool })
     | RecordIntent({ ord: int, cause: str, ok: bool })
-    | DestroyRunning({ ord: int, ok: bool })
-    | ObserverWrite({ ord: int, kind: str, ok: bool })
+    | DestroyRunning({ ord: int, ok: bool, clean: bool })
+    | ObserverWrite({ ord: int, kind: str, ok: bool, clean: bool })
     | BackoffElapses
-    | EndBy({ ord: int, src: str })
-    | FailClosedStop({ ord: int, recorded: bool })
+    | EndBy({ ord: int, src: str, confirmed: bool })
+    | FailClosedStop({ ord: int, recorded: bool, clean: bool })
     | ReclaimLost({ ord: int })
     | Restamp({ ord: int })
     | AppendRec({ ord: int })
@@ -119,7 +121,7 @@ module termination_history {
   val BUG13: bool = OFF.contains("observerSkipsStopExit")
   val BUG14: bool = OFF.contains("destroyBeforeIntent")
   val BUG15: bool = OFF.contains("exitUnderIntentIsTheStop")
-  val BUG16: bool = OFF.contains("noLostExecutionEnd")
+  val BUG16: bool = OFF.contains("surfaceDecidesTheEnd")
   val BUG17: bool = OFF.contains("noOwedCompletion")
 
   var phase: str                 // head: Declared | Deleting | Deleted
@@ -142,6 +144,8 @@ module termination_history {
   var exitKind: int -> str       // ghost: the kind (explained | crash) of an exit the observer consumed with its write landed (or, in the D13 hazard, consumed and skipped)
   var endCause: int -> str       // D15 ghost: the class of the terminal record written by the observer, reclamation or the lost end (exit | stop | failclosed | platform | crash | lost)
   var claim: Set[int]            // D17, MODEL-ONLY: the supervision slot held from the destroying step until the observer's release (or its exhausted write)
+  var surf: Set[int]             // D16 (ADR-0442), MODEL-ONLY: the ordinals with any host surface (scope, run directory or clone); an execution that lives has one (V-10)
+  var platLive: Set[int]         // D16 ghost, MODEL-ONLY: ordinals at which a "platform" intent was recorded over a live execution (not gone)
   var ev: Set[int]               // D13, MODEL-ONLY: the exit event of a destroyed ordinal in flight to the observer (one per exit; lost at process death)
   var unrecDestroy: Set[int]     // ghost: ordinals the arm destroyed with no standing intent (only the destroyBeforeIntent hazard reaches it)
   var booted: bool               // ghost: the last action was Boot (StaleReclaimedAfterBoot reads it)
@@ -218,7 +222,7 @@ module termination_history {
     pend' = Set(), down' = false, crashes' = 0,
     stuck' = Set(), cleanReq' = Set(), held' = false, booted' = false, seen' = Map(),
     gone' = Set(), stopIntent' = Map(), alongside' = Map(), exitKind' = Map(), endCause' = Map(), claim' = Set(),
-    ev' = Set(), unrecDestroy' = Set(),
+    ev' = Set(), unrecDestroy' = Set(), surf' = Set(), platLive' = Set(),
     hiIssued' = 0, ended' = Set(), alloc' = Set(), dupRec' = false,
     gh' = { rtally: 0, lastRef: 0 },
     conf_step' = variant("init", ()),
@@ -285,6 +289,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -326,6 +332,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -379,6 +387,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -425,6 +435,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = if (ns == "Running") surf.union(Set(ord)) else surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -466,6 +478,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -518,6 +532,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = if (ok) endCause.put(ord, ic) else endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -566,6 +582,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -586,7 +604,7 @@ module termination_history {
   // re-emission is paced (`held`). Failure (the effects or kill_scope returned an error; environment, budget): nothing is
   // reported destroyed, the slot stays held from Driver::stop, the action is consumed and `held` runs the backoff.
   // destroyBeforeIntent (D14 hazard): enabled with no standing intent.
-  action DestroyRunning(ord: int, ok: bool): bool = {
+  action DestroyRunning(ord: int, ok: bool, clean: bool): bool = {
     val wasGone = gone.contains(ord)
 
     all {
@@ -594,7 +612,10 @@ module termination_history {
       cleanReq.contains(ord),
       rowOf(rows, ord) == "Running",
       stopIntent.keys().contains(ord) or ord > MAXREC or BUG14,
-      ok or crashes < MAXC,
+      // `clean = false` (the best-effort cleanup left a surface) is meaningful only for a successful first destruction
+      ok or clean,
+      clean or not(wasGone),
+      (ok and clean) or crashes < MAXC,
       phase' = phase,
       inc' = inc,
       floor' = floor,
@@ -605,7 +626,7 @@ module termination_history {
       refSeq' = refSeq,
       pend' = pend,
       down' = down,
-      crashes' = if (ok) crashes else crashes + 1,
+      crashes' = if (ok and clean) crashes else crashes + 1,
       stuck' = stuck,
       cleanReq' = cleanReq.exclude(Set(ord)),
       held' = owedRow(rows, floor, stuck, phase, intent, stopIntent.keys(), BUG17),
@@ -615,6 +636,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = if (wasGone) claim else claim.union(Set(ord)),
+      surf' = if (ok and clean and not(wasGone)) surf.exclude(Set(ord)) else surf,
+      platLive' = platLive,
       ev' = if (ok and not(wasGone)) ev.union(Set(ord)) else ev,
       unrecDestroy' = if (ok and not(stopIntent.keys().contains(ord)) and ord <= MAXREC) unrecDestroy.union(Set(ord)) else unrecDestroy,
       booted' = false,
@@ -624,7 +647,7 @@ module termination_history {
       alloc' = alloc,
       dupRec' = dupRec,
       gh' = gh,
-      conf_step' = if (REC) variant("DestroyRunning", { ord: ord, ok: ok }) else conf_step,
+      conf_step' = if (REC) variant("DestroyRunning", { ord: ord, ok: ok, clean: clean }) else conf_step,
     }
   }
 
@@ -636,7 +659,7 @@ module termination_history {
   // `kind` is the observed facts: "explained" (a clean exit or status 143 or 137) or "crash" (any other). ok = false models its
   // write exhausting its retries (environment, budget): no row, the slot released, the execution gone, the row left Running
   // (D16 ends it). It never drops an exit except in the observerSkipsStopExit hazard.
-  action ObserverWrite(ord: int, kind: str, ok: bool): bool = {
+  action ObserverWrite(ord: int, kind: str, ok: bool, clean: bool): bool = {
     val st0 = rowOf(rows, ord)
     val hasI = stopIntent.keys().contains(ord)
     val ic = strOf(stopIntent, ord, "none")
@@ -655,7 +678,9 @@ module termination_history {
       kind == "explained" or kind == "crash",
       destroyed or (not(gone.contains(ord)) and (st0 == "Running" or (st0 == "Pending" and stuck.contains(ord)))),
       not(terminal(st0)) or ok,
-      ok or crashes < MAXC,
+      // `clean = false` (the exit's best-effort cleanup left a surface) is meaningful only while a surface exists
+      clean or surf.contains(ord),
+      (ok and clean) or crashes < MAXC,
       phase' = phase,
       inc' = inc,
       floor' = floor,
@@ -666,7 +691,7 @@ module termination_history {
       refSeq' = refSeq,
       pend' = if (ends) er.pend else pend,
       down' = down,
-      crashes' = if (ok) crashes else crashes + 1,
+      crashes' = if (ok and clean) crashes else crashes + 1,
       stuck' = stuck,
       cleanReq' = if (ends) cleanReq.exclude(Set(ord)) else cleanReq,
       held' = (held and owedRow(rowsN, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
@@ -676,6 +701,8 @@ module termination_history {
       exitKind' = if (ok and not(terminal(st0))) exitKind.put(ord, kind) else exitKind,
       endCause' = if (ends) endCause.put(ord, cz) else endCause,
       claim' = claim.exclude(Set(ord)),
+      surf' = if (clean) surf.exclude(Set(ord)) else surf,
+      platLive' = platLive,
       ev' = ev.exclude(Set(ord)),
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -685,7 +712,7 @@ module termination_history {
       alloc' = alloc,
       dupRec' = (dupRec or (ends and ended.contains(ord))),
       gh' = gh,
-      conf_step' = if (REC) variant("ObserverWrite", { ord: ord, kind: kind, ok: ok }) else conf_step,
+      conf_step' = if (REC) variant("ObserverWrite", { ord: ord, kind: kind, ok: ok, clean: clean }) else conf_step,
     }
   }
 
@@ -694,7 +721,7 @@ module termination_history {
   // and destroys even when the record fails (fail closed outranks, `recorded = false`: an intent-store write failure,
   // environment, charged). No cleanup request is emitted (no reconciler owes the helper's destruction) and it writes no row: the
   // driver reports the exit to the observer (`ev`). The supervision slot is held only when the destruction is recorded.
-  action FailClosedStop(ord: int, recorded: bool): bool = {
+  action FailClosedStop(ord: int, recorded: bool, clean: bool): bool = {
     val hasI = stopIntent.keys().contains(ord)
     val rec2 = hasI or recorded
 
@@ -706,7 +733,8 @@ module termination_history {
       not(cleanReq.contains(ord)),
       not(claim.contains(ord)),
       recorded or not(hasI),
-      recorded or crashes < MAXC,
+      clean or surf.contains(ord),
+      (recorded and clean) or crashes < MAXC,
       phase' = phase,
       inc' = inc,
       floor' = floor,
@@ -717,7 +745,7 @@ module termination_history {
       refSeq' = refSeq,
       pend' = pend,
       down' = down,
-      crashes' = if (recorded) crashes else crashes + 1,
+      crashes' = if (recorded and clean) crashes else crashes + 1,
       stuck' = stuck,
       cleanReq' = cleanReq,
       held' = held,
@@ -727,6 +755,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = if (rec2) claim.union(Set(ord)) else claim,
+      surf' = if (clean) surf.exclude(Set(ord)) else surf,
+      platLive' = platLive,
       ev' = ev.union(Set(ord)),
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -736,7 +766,7 @@ module termination_history {
       alloc' = alloc,
       dupRec' = dupRec,
       gh' = gh,
-      conf_step' = if (REC) variant("FailClosedStop", { ord: ord, recorded: recorded }) else conf_step,
+      conf_step' = if (REC) variant("FailClosedStop", { ord: ord, recorded: recorded, clean: clean }) else conf_step,
     }
   }
 
@@ -750,13 +780,18 @@ module termination_history {
   // the row Failed with cause "lost" (`ExecutionLost`) and the standing intent alongside, and appends the record by the EndBy rule.
   action ReclaimLost(ord: int): bool = {
     val hasI = stopIntent.keys().contains(ord)
-    val rowsN = rows.put(ord, "Failed")
+    // D16 (ADR-0442): the scope read decides the class. An earlier unconfirmed reclaim killed and recorded "platform": the scope is
+    // now empty and the end is the platform's (Terminated). Otherwise the execution was never ended by the platform: lost (Failed).
+    val plat = strOf(stopIntent, ord, "none") == "platform"
+    val cz = if (plat) "platform" else "lost"
+    val rowsN = rows.put(ord, stateOf(cz, "explained"))
     val er = endRec(recs, pend, ord, stampOf(seen, ord), BUG1, RET, BUG3)
 
     all {
       not(down),
-      not(BUG16),
       gone.contains(ord),
+      // surfaceDecidesTheEnd hazard (the HEAD rule): the executor ends by the presence of a surface, so only a surfaceless ordinal
+      BUG16.implies(not(surf.contains(ord))),
       rowOf(rows, ord) == "Running",
       not(claim.contains(ord)),
       phase' = phase,
@@ -777,8 +812,10 @@ module termination_history {
       stopIntent' = stopIntent,
       alongside' = if (hasI) alongside.put(ord, strOf(stopIntent, ord, "none")) else alongside,
       exitKind' = exitKind,
-      endCause' = endCause.put(ord, "lost"),
+      endCause' = endCause.put(ord, cz),
       claim' = claim,
+      surf' = surf.exclude(Set(ord)),
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -817,6 +854,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -830,53 +869,63 @@ module termination_history {
   }
 
 
-  // D14, D16 (ADR-0440, ADR-0442): the host-surface case of ReclaimAllocation over a Running row (the executor takes the supervision
-  // slot, so it never preempts a stop in process: `not(claim)`): it records PlatformReclaimed as the stop intent when none stands,
+  // D14, D16 (ADR-0440, ADR-0442): the host-surface case of ReclaimAllocation over a Running row whose scope holds a live task (an
+  // occupied scope: `surf`, not `gone`; the executor takes the supervision slot, so it never preempts a stop in process:
+  // `not(claim)`). `confirmed = false` is the steady-state busy kill (kill_scope answered ResourceBusy): it records the intent,
+  // the execution is removed (`gone`), no row is written and the surface stays; the next ReclaimLost ends it. confirmed: it records PlatformReclaimed as the stop intent when none stands,
   // kills the scope and, once kill_scope returned Ok, writes the end, which is the standing intent's class (the confirmed kill is an
   // explained exit) with the intent alongside. The record is by the existing EndBy rule. (The stop and probe stoppers write no row;
   // a natural exit is ObserverWrite.)
-  action EndBy(ord: int, src: str): bool = {
+  action EndBy(ord: int, src: str, confirmed: bool): bool = {
     val hasI = stopIntent.keys().contains(ord)
     // the intent that stands, else PlatformReclaimed recorded first (ADR-0440): the confirmed kill is an explained exit
     val ic = if (hasI) strOf(stopIntent, ord, "none") else "platform"
-    val rowsN = rows.put(ord, stateOf(ic, "explained"))
+    val recordsHere = not(hasI)
+    val rowsN = if (confirmed) rows.put(ord, stateOf(ic, "explained")) else rows
     val er = endRec(recs, pend, ord, stampOf(seen, ord), BUG1, RET, BUG3)
 
     all {
       not(down),
       src == "reclaim",
       rowOf(rows, ord) == "Running",
+      // D16 (ADR-0442): an occupied scope, a live orphan: the execution exists (not `gone`) and its surface is there. The
+      // surfaceDecidesTheEnd hazard (HEAD rule) decides by the surface alone, so a destroyed execution with a leftover surface is
+      // "reclaimed" as a platform kill.
+      surf.contains(ord),
+      BUG16 or not(gone.contains(ord)),
       not(claim.contains(ord)),
       phase' = phase,
       inc' = inc,
       floor' = floor,
       intent' = intent,
       rows' = rowsN,
-      recs' = er.recs,
+      recs' = if (confirmed) er.recs else recs,
       cells' = cells,
       refSeq' = refSeq,
-      pend' = er.pend,
+      pend' = if (confirmed) er.pend else pend,
       down' = down,
       crashes' = crashes,
       stuck' = stuck,
-      cleanReq' = cleanReq.exclude(Set(ord)),
+      cleanReq' = if (confirmed) cleanReq.exclude(Set(ord)) else cleanReq,
       held' = (held and owedRow(rowsN, floor, stuck, phase, intent, stopIntent.keys(), BUG17)),
-      gone' = gone.exclude(Set(ord)),
+      gone' = if (confirmed) gone.exclude(Set(ord)) else gone.union(Set(ord)),
       stopIntent' = if (hasI) stopIntent else stopIntent.put(ord, "platform"),
-      alongside' = alongside.put(ord, ic),
+      alongside' = if (confirmed) alongside.put(ord, ic) else alongside,
       exitKind' = exitKind,
-      endCause' = endCause.put(ord, ic),
+      endCause' = if (confirmed) endCause.put(ord, ic) else endCause,
       claim' = claim,
+      surf' = if (confirmed) surf.exclude(Set(ord)) else surf,
+      platLive' = if (recordsHere and not(gone.contains(ord))) platLive.union(Set(ord)) else platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
       seen' = seen,
       hiIssued' = hiIssued,
-      ended' = ended.union(Set(ord)),
+      ended' = if (confirmed) ended.union(Set(ord)) else ended,
       alloc' = alloc,
-      dupRec' = (dupRec or ended.contains(ord)),
+      dupRec' = (dupRec or (confirmed and ended.contains(ord))),
       gh' = gh,
-      conf_step' = if (REC) variant("EndBy", { ord: ord, src: src }) else conf_step,
+      conf_step' = if (REC) variant("EndBy", { ord: ord, src: src, confirmed: confirmed }) else conf_step,
     }
   }
 
@@ -907,6 +956,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -947,6 +998,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -987,6 +1040,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1026,6 +1081,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = Set(),
+      surf' = surf,
+      platLive' = platLive,
       ev' = Set(),
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1073,6 +1130,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = closedI.fold(endCause, (m, k) => m.put(k, strOf(stopIntent, k, "none"))),
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = true,
@@ -1113,6 +1172,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1161,6 +1222,8 @@ module termination_history {
       exitKind' = Map(),
       endCause' = Map(),
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = Set(),
       unrecDestroy' = Set(),
       booted' = false,
@@ -1201,6 +1264,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1238,6 +1303,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1271,6 +1338,8 @@ module termination_history {
       exitKind' = exitKind,
       endCause' = endCause,
       claim' = claim,
+      surf' = surf,
+      platLive' = platLive,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1292,11 +1361,11 @@ module termination_history {
     all { nondet ord = 1.to(MAXORD).oneOf(); DispatchReturnsErr(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); EndLaunch(ord, ok) },
     all { nondet ord = 1.to(MAXORD).oneOf(); nondet cause = Set("stop", "failclosed").oneOf(); nondet ok = Set(true, false).oneOf(); RecordIntent(ord, cause, ok) },
-    all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); DestroyRunning(ord, ok) },
-    all { nondet ord = 1.to(MAXORD).oneOf(); nondet kind = Set("explained", "crash").oneOf(); nondet ok = Set(true, false).oneOf(); ObserverWrite(ord, kind, ok) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); nondet ok = Set(true, false).oneOf(); nondet clean = Set(true, false).oneOf(); DestroyRunning(ord, ok, clean) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); nondet kind = Set("explained", "crash").oneOf(); nondet ok = Set(true, false).oneOf(); nondet clean = Set(true, false).oneOf(); ObserverWrite(ord, kind, ok, clean) },
     BackoffElapses,
-    all { nondet ord = 1.to(MAXORD).oneOf(); EndBy(ord, "reclaim") },
-    all { nondet ord = 1.to(MAXORD).oneOf(); nondet recorded = Set(true, false).oneOf(); FailClosedStop(ord, recorded) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); nondet confirmed = Set(true, false).oneOf(); EndBy(ord, "reclaim", confirmed) },
+    all { nondet ord = 1.to(MAXORD).oneOf(); nondet recorded = Set(true, false).oneOf(); nondet clean = Set(true, false).oneOf(); FailClosedStop(ord, recorded, clean) },
     all { nondet ord = 1.to(MAXORD).oneOf(); ReclaimLost(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); Restamp(ord) },
     all { nondet ord = 1.to(MAXORD).oneOf(); AppendRec(ord) },
@@ -1330,12 +1399,12 @@ module termination_history {
   }
   action fDestroy = {
     nondet o = cleanReq.filter(k => rowOf(rows, k) == "Running" and (stopIntent.keys().contains(k) or k > MAXREC or BUG14)).oneOf()
-    DestroyRunning(o, true)
+    DestroyRunning(o, true, true)
   }
   // D13: the exit observer's write of the exit event of a destroyed execution (the driver reports an exit it observed)
   action fObserver = {
     nondet o = ev.oneOf()
-    ObserverWrite(o, "explained", true)
+    ObserverWrite(o, "explained", true, true)
   }
   // D16: VmReclamation's resync pass and boot drive (Overdrive's own tick) over a Running row whose execution no longer exists
   action fReclaimLost = {
@@ -1443,16 +1512,22 @@ module termination_history {
   // fail-closed destruction and a natural exit whose write was exhausted are not the arm's destruction; an ordinal beyond MAXREC
   // is outside the modelled cause protocol)
   val IntentBeforeDestruction: bool = unrecDestroy.size() == 0
+  // D16 (ADR-0442): a "platform" intent is recorded only over a live execution (an occupied scope). A natural exit or a stop whose
+  // end was never written is never recorded as a platform kill, whatever surface it left
+  val PlatformIntentNamesLiveExecution: bool = stopIntent.keys().forall(o => stopIntent.get(o) != "platform" or platLive.contains(o))
+  // D16: a lost end never carries a platform intent alongside
+  val LostEndCarriesNoPlatformIntent: bool = endCause.keys().forall(o => endCause.get(o) != "lost" or strOf(alongside, o, "none") != "platform")
 
   val Safety: bool = and {
     EndCarriesStandingIntent, CrashStaysVisible, ExitRecordedAsObserved, IntentBeforeDestruction,
+    PlatformIntentNamesLiveExecution, LostEndCarriesNoPlatformIntent,
     ExactCount, ExactRestarts, NoHiddenTermination, WindowIsNewest, Bounded, OneRecordPerAllocation,
     RecordIffEnded, DenseOrdinals, LowerAllocationsEnded, IncarnationScoped,
     ExactRefusals, LastRefusalIsNewest, RefusalsOutsideTerminations,
     StaleReclaimedAfterBoot, HeldOnlyWhileOwed,
   }
 
-  val allVars = (phase, inc, floor, intent, rows, recs, cells, refSeq, pend, down, crashes, stuck, cleanReq, held, booted, seen, hiIssued, ended, alloc, dupRec, gh, gone, stopIntent, alongside, exitKind, endCause, claim, ev, unrecDestroy, conf_step)
+  val allVars = (phase, inc, floor, intent, rows, recs, cells, refSeq, pend, down, crashes, stuck, cleanReq, held, booted, seen, hiIssued, ended, alloc, dupRec, gh, gone, stopIntent, alongside, exitKind, endCause, claim, ev, unrecDestroy, surf, platLive, conf_step)
 
   // D8, D4: a deletion eventually completes (the head transaction), with fairness only on Overdrive's own actions: the teardown
   // of launches in flight, our tick over a stuck Pending or a Running row owed a stop, the executors of the actions it emits, the
@@ -1488,11 +1563,11 @@ module termination_history {
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // D3: a crash loop beyond the window keeps the newest RET records and the exact count (natural exits, no intent standing)
   run CrashLoopBeyondWindowKeepsCount = init
-    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "crash", true))
-    .then(Evaluate("none")).then(Launch(2, true)).then(ObserverWrite(2, "crash", true))
+    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "crash", true, true))
+    .then(Evaluate("none")).then(Launch(2, true)).then(ObserverWrite(2, "crash", true, true))
     .expect(recOrds == Set(1, 2) and termCnt == 2 and rowOf(rows, 1) == "Failed")
-    .then(Evaluate("none")).then(Launch(3, true)).then(ObserverWrite(3, "crash", true))
-    .then(Evaluate("none")).then(Launch(4, true)).then(ObserverWrite(4, "crash", true))
+    .then(Evaluate("none")).then(Launch(3, true)).then(ObserverWrite(3, "crash", true, true))
+    .then(Evaluate("none")).then(Launch(4, true)).then(ObserverWrite(4, "crash", true, true))
     .expect(recOrds == Set(3, 4) and termCnt == 4 and restartCnt == 3 and tally == 4 and Safety)
 
   // D1/D2: a launch rejected with no Pending row is one termination; the retry that runs shows one restart
@@ -1514,17 +1589,17 @@ module termination_history {
   // executor (the third, which records PlatformReclaimed first); the successor is a later ordinal
   run NonExitSourcesRecorded = init
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
-    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true))
+    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
     .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and ev == Set(1) and claim == Set(1) and recOrds == Set())
-    .then(ObserverWrite(1, "explained", true))
+    .then(ObserverWrite(1, "explained", true, true))
     .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and restartCnt == 0 and endCause.get(1) == "stop"
             and alongside.get(1) == "stop" and gone == Set() and claim == Set() and ev == Set() and Safety)
     .then(SetIntent("Run")).then(Evaluate("none")).then(Launch(2, true))
     .expect(rowOf(rows, 2) == "Running" and recOrds == Set(1) and termCnt == 1 and restartCnt == 1 and Safety)
-    .then(EndBy(2, "reclaim"))
+    .then(EndBy(2, "reclaim", true))
     .expect(recOrds == Set(1, 2) and termCnt == 2 and tally == 2 and not(dupRec) and endCause.get(2) == "platform" and Safety)
     .then(Evaluate("none")).then(Launch(3, true)).then(Evaluate("kill"))
-    .then(RecordIntent(3, "stop", true)).then(DestroyRunning(3, true)).then(ObserverWrite(3, "explained", true))
+    .then(RecordIntent(3, "stop", true)).then(DestroyRunning(3, true, true)).then(ObserverWrite(3, "explained", true, true))
     .expect(recOrds == Set(2, 3) and termCnt == 3 and tally == 3 and restartCnt == 2 and endCause.get(3) == "stop" and not(dupRec) and Safety)
 
   // D1: a terminal-to-terminal re-stamp appends no record and does not change the count
@@ -1539,10 +1614,10 @@ module termination_history {
   run RaceExitVsStopOneRecord = init
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
     .then(RecordIntent(1, "stop", true))
-    .then(ObserverWrite(1, "crash", true))
+    .then(ObserverWrite(1, "crash", true, true))
     .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and not(dupRec) and termCnt == 1 and tally == 1 and endCause.get(1) == "crash"
             and alongside.get(1) == "stop" and cleanReq == Set() and Safety)
-    .then(DestroyRunning(1, true))
+    .then(DestroyRunning(1, true, true))
     .fail()
 
   // D1/D2: a crash after the View write and before the first row leaves no row, no record and no count; the retry takes the
@@ -1560,7 +1635,7 @@ module termination_history {
   // the finished incarnation's records are still on disk and invisible (the count is 0 for the new identity); the reclaim then
   // deletes them. The redeclared workload starts at zero above the floor.
   run DeleteRedeployResetsHistory = init
-    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "explained", true))
+    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "explained", true, true))
     .then(Evaluate("none")).then(Launch(2, false))
     .expect(recOrds == Set(1, 2) and termCnt == 2)
     .then(DeleteBegin)
@@ -1572,14 +1647,14 @@ module termination_history {
     .expect(phase == "Deleted" and recs == Set() and cells == Map() and not(staleHeld) and Safety)
     .then(Redeclare)
     .expect(phase == "Declared" and termCnt == 0 and recs == Set() and Safety)
-    .then(Evaluate("none")).then(Launch(3, true)).then(ObserverWrite(3, "explained", true))
+    .then(Evaluate("none")).then(Launch(3, true)).then(ObserverWrite(3, "explained", true, true))
     .expect(rowOf(rows, 3) == "Terminated" and recOrds == Set(3) and termCnt == 1 and tally == 1 and Safety)
 
   // D4, D11: a crash falls between the head transaction and the reclaim. The finished incarnation's records and cell stay on
   // disk, invisible; boot reclaims them before anything else runs; the redeclared workload shows counts 0 and holds no record or
   // cell below its identity.
   run CrashBetweenCompletionTransactionAndReclaim = init
-    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "explained", true))
+    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "explained", true, true))
     .then(Refuse)
     .expect(termCnt == 1 and refCnt == 1)
     .then(DeleteBegin).then(DeleteComplete)
@@ -1631,7 +1706,7 @@ module termination_history {
     .then(Evaluate("none")).then(DispatchReturnsErr(1))
     .then(Evaluate("pending"))
     .expect(cleanReq == Set(1) and rowOf(rows, 1) == "Pending" and Safety)
-    .then(ObserverWrite(1, "explained", true))
+    .then(ObserverWrite(1, "explained", true, true))
     .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and cleanReq == Set() and not(held) and Safety)
     .then(EndLaunch(1, true))
     .fail()
@@ -1645,10 +1720,10 @@ module termination_history {
             and termCnt == 0 and restartCnt == 0 and Safety)
     .then(Refuse)
     .expect(refCnt == 2 and lastRefShown == 2 and gh.rtally == 2 and gh.lastRef == 2 and rows.keys().size() == 0 and termCnt == 0 and Safety)
-    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "explained", true))
+    .then(Evaluate("none")).then(Launch(1, true)).then(ObserverWrite(1, "explained", true, true))
     .then(Evaluate("none")).then(Launch(2, true))
     .expect(alloc == Set(1, 2) and DenseOrdinals and termCnt == 1 and restartCnt == 1 and refCnt == 2 and lastRefShown == 2 and Safety)
-    .then(ObserverWrite(2, "explained", true))
+    .then(ObserverWrite(2, "explained", true, true))
     .then(DeleteBegin)
     .expect(refCnt == 2 and lastRefShown == 2 and phase == "Deleting" and Safety)
     .then(DeleteComplete)
@@ -1682,15 +1757,15 @@ module termination_history {
     .then(Evaluate("stop"))
     .expect(cleanReq == Set(2) and not(held) and rowOf(rows, 2) == "Running")
     .then(RecordIntent(2, "stop", true))
-    .then(DestroyRunning(2, false))
+    .then(DestroyRunning(2, false, true))
     .expect(rowOf(rows, 2) == "Running" and held and cleanReq == Set() and gone == Set() and recOrds == Set(1) and HeldOnlyWhileOwed and Safety)
     .then(BackoffElapses)
-    .then(Evaluate("stop")).then(DestroyRunning(2, false))
+    .then(Evaluate("stop")).then(DestroyRunning(2, false, true))
     .expect(rowOf(rows, 2) == "Running" and held and recOrds == Set(1) and Safety)
     .then(BackoffElapses)
-    .then(Evaluate("stop")).then(DestroyRunning(2, true))
+    .then(Evaluate("stop")).then(DestroyRunning(2, true, true))
     .expect(rowOf(rows, 2) == "Running" and gone == Set(2) and ev == Set(2) and held and recOrds == Set(1) and Safety)
-    .then(ObserverWrite(2, "explained", true))
+    .then(ObserverWrite(2, "explained", true, true))
     .expect(rowOf(rows, 2) == "Terminated" and recOrds == Set(1, 2) and termCnt == 2 and not(held) and cleanReq == Set() and Safety)
     .then(SetIntent("Run"))
     .then(Evaluate("none"))
@@ -1700,16 +1775,16 @@ module termination_history {
   // slot is held, the row stays Running (the helper writes no row). VmReclamation's tick ends it, once, as lost; the observer's
   // later write of the same exit finds a terminal row and leaves the record set unchanged
   run LostExecutionEndedOnce = init
-    .then(Evaluate("none")).then(Launch(1, true)).then(FailClosedStop(1, false))
+    .then(Evaluate("none")).then(Launch(1, true)).then(FailClosedStop(1, false, true))
     .expect(gone == Set(1) and rowOf(rows, 1) == "Running" and cleanReq == Set() and claim == Set() and ev == Set(1) and recOrds == Set()
             and stopIntent == Map() and IntentBeforeDestruction and Safety)
     .then(ReclaimLost(1))
     .expect(gone == Set() and rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and tally == 1 and not(dupRec)
             and endCause.get(1) == "lost" and Safety)
-    .then(ObserverWrite(1, "explained", true))
+    .then(ObserverWrite(1, "explained", true, true))
     .expect(recOrds == Set(1) and termCnt == 1 and tally == 1 and not(dupRec) and rowOf(rows, 1) == "Failed" and endCause.get(1) == "lost"
             and ev == Set() and Safety)
-    .then(DestroyRunning(1, true))
+    .then(DestroyRunning(1, true, true))
     .fail()
 
   // D14, D17 (ADR-0440, ADR-0443): the stop arm records its intent, its destroying effects fail and the process dies; the slot is
@@ -1719,7 +1794,7 @@ module termination_history {
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
     .then(RecordIntent(1, "stop", true))
     .expect(stopIntent.get(1) == "stop" and rowOf(rows, 1) == "Running" and gone == Set())
-    .then(DestroyRunning(1, false))
+    .then(DestroyRunning(1, false, true))
     .expect(gone == Set() and claim == Set(1) and rowOf(rows, 1) == "Running" and held and recOrds == Set())
     .then(Crash)
     .expect(down and claim == Set() and gone == Set() and stopIntent.get(1) == "stop" and Safety)
@@ -1727,8 +1802,8 @@ module termination_history {
     .expect(held)
     .then(BackoffElapses).then(Evaluate("stop"))
     .expect(cleanReq == Set(1) and rowOf(rows, 1) == "Running")
-    .then(DestroyRunning(1, true))
-    .then(ObserverWrite(1, "explained", true))
+    .then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "explained", true, true))
     .expect(gone == Set() and claim == Set() and rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and tally == 1
             and endCause.get(1) == "stop" and alongside.get(1) == "stop" and EndCarriesStandingIntent and not(dupRec) and Safety)
 
@@ -1740,8 +1815,8 @@ module termination_history {
     .then(RecordIntent(1, "stop", false))
     .expect(rowOf(rows, 1) == "Running" and stopIntent == Map() and gone == Set() and cleanReq == Set() and held and recOrds == Set()
             and IntentBeforeDestruction and Safety)
-    .then(BackoffElapses).then(Evaluate("stop")).then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true))
-    .then(ObserverWrite(1, "explained", true))
+    .then(BackoffElapses).then(Evaluate("stop")).then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "explained", true, true))
     .expect(rowOf(rows, 1) == "Terminated" and stopIntent.get(1) == "stop" and gone == Set() and recOrds == Set(1) and endCause.get(1) == "stop"
             and alongside.get(1) == "stop" and Safety)
 
@@ -1749,8 +1824,8 @@ module termination_history {
   // joins the crash with the standing intent, the end is Failed with the cause "crash" and the intent alongside
   run CrashDuringStopStaysVisible = init
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
-    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true))
-    .then(ObserverWrite(1, "crash", true))
+    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "crash", true, true))
     .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "crash" and exitKind.get(1) == "crash"
             and alongside.get(1) == "stop" and CrashStaysVisible and EndCarriesStandingIntent and Safety)
 
@@ -1758,8 +1833,8 @@ module termination_history {
   // stays Running; VmReclamation's tick ends it as lost with the standing intent alongside
   run ObserverWriteExhaustedEndsLost = init
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
-    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true))
-    .then(ObserverWrite(1, "explained", false))
+    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "explained", false, true))
     .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and claim == Set() and ev == Set() and recOrds == Set() and Safety)
     .then(ReclaimLost(1))
     .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "lost" and alongside.get(1) == "stop"
@@ -1776,8 +1851,8 @@ module termination_history {
     .expect(not(down) and stopIntent.get(1) == "stop" and cleanReq == Set() and rowOf(rows, 1) == "Running" and gone == Set() and held)
     .then(BackoffElapses).then(Evaluate("stop"))
     .expect(cleanReq == Set(1) and intent == "Run")
-    .then(DestroyRunning(1, true))
-    .then(ObserverWrite(1, "explained", true))
+    .then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "explained", true, true))
     .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "stop" and alongside.get(1) == "stop"
             and not(standingOpen) and Safety)
 
@@ -1792,16 +1867,64 @@ module termination_history {
     .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and tally == 1 and not(dupRec)
             and stopIntent.get(1) == "launch" and alongside.get(1) == "launch" and EndCarriesStandingIntent and Safety)
 
-  // D14, D16 (ADR-0440, ADR-0442): platform reclamation of a surface-bearing allocation records its intent first. Over a standing
+  // D16 (ADR-0442): a natural exit whose observer write exhausts its retries and whose cleanup left a surface: the scope read finds
+  // no live task, so the end is lost, never a platform kill, with no intent alongside (none stood)
+  run NaturalExitExhaustedLeftoverSurfaceEndsLost = init
+    .then(Evaluate("none")).then(Launch(1, true))
+    .then(ObserverWrite(1, "explained", false, false))
+    .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and surf == Set(1) and claim == Set() and Safety)
+    .then(ReclaimLost(1))
+    .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "lost" and not(alongside.keys().contains(1))
+            and gone == Set() and surf == Set() and platLive == Set() and LostEndCarriesNoPlatformIntent and Safety)
+
+  // D16: the stop destroyed the execution and its cleanup left a surface, then the process died before the exit was written: after
+  // boot the scope holds no live task, so the end is lost with the standing "stop" intent alongside
+  run StopThenCrashLeftoverSurfaceEndsLostWithIntent = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
+    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, false))
+    .expect(gone == Set(1) and surf == Set(1) and rowOf(rows, 1) == "Running" and Safety)
+    .then(Crash).then(Boot)
+    .then(ReclaimLost(1))
+    .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "lost" and alongside.get(1) == "stop"
+            and surf == Set() and EndCarriesStandingIntent and LostEndCarriesNoPlatformIntent and Safety)
+
+  // D16, D17: a re-emitted stop over an execution that no longer exists destroys nothing (a no-op); the reclamation ends the row once,
+  // as lost, with the intent alongside; a later arm action over the ended row is not enabled
+  run RetriedStopOverGoneExecutionEndsOnceLost = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
+    .then(RecordIntent(1, "stop", true)).then(DestroyRunning(1, true, true))
+    .then(ObserverWrite(1, "explained", false, true))
+    .expect(rowOf(rows, 1) == "Running" and gone == Set(1) and claim == Set() and surf == Set() and Safety)
+    .then(BackoffElapses).then(Evaluate("stop"))
+    .then(DestroyRunning(1, true, true))
+    .expect(gone == Set(1) and claim == Set() and ev == Set() and cleanReq == Set() and rowOf(rows, 1) == "Running" and Safety)
+    .then(ReclaimLost(1))
+    .expect(rowOf(rows, 1) == "Failed" and recOrds == Set(1) and termCnt == 1 and tally == 1 and not(dupRec)
+            and endCause.get(1) == "lost" and alongside.get(1) == "stop" and Safety)
+    .then(DestroyRunning(1, true, true))
+    .fail()
+
+  // D16: a platform kill of a live orphan met a busy scope (the steady-state busy kill): the intent is recorded, no row is written,
+  // the surface stays; once the scope is empty the next reclamation ends it as the platform's end with the platform intent alongside
+  run PlatformKillBusyThenEmptyEndsPlatform = init
+    .then(Evaluate("none")).then(Launch(1, true))
+    .then(EndBy(1, "reclaim", false))
+    .expect(rowOf(rows, 1) == "Running" and stopIntent.get(1) == "platform" and platLive == Set(1) and gone == Set(1) and surf == Set(1)
+            and recOrds == Set() and PlatformIntentNamesLiveExecution and Safety)
+    .then(ReclaimLost(1))
+    .expect(rowOf(rows, 1) == "Terminated" and recOrds == Set(1) and termCnt == 1 and endCause.get(1) == "platform" and alongside.get(1) == "platform"
+            and surf == Set() and gone == Set() and not(dupRec) and EndCarriesStandingIntent and LostEndCarriesNoPlatformIntent and Safety)
+
+  // D14, D16 (ADR-0440, ADR-0442): platform reclamation of a live (occupied-scope) allocation records its intent first. Over a standing
   // "stop" intent the end is the standing class; over none, PlatformReclaimed is recorded and is the end's class
   run PlatformReclaimRecordsIntentFirst = init
     .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
     .then(RecordIntent(1, "stop", true))
-    .then(EndBy(1, "reclaim"))
+    .then(EndBy(1, "reclaim", true))
     .expect(rowOf(rows, 1) == "Terminated" and stopIntent.get(1) == "stop" and endCause.get(1) == "stop" and alongside.get(1) == "stop"
             and recOrds == Set(1) and Safety)
     .then(SetIntent("Run")).then(Evaluate("none")).then(Launch(2, true))
-    .then(EndBy(2, "reclaim"))
+    .then(EndBy(2, "reclaim", true))
     .expect(rowOf(rows, 2) == "Terminated" and stopIntent.get(2) == "platform" and endCause.get(2) == "platform" and alongside.get(2) == "platform"
             and recOrds == Set(1, 2) and termCnt == 2 and EndCarriesStandingIntent and Safety)
 }

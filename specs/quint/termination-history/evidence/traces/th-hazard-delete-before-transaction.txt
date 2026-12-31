@@ -17,6 +17,7 @@ State 1
   stuck = {}
   floor = 0
   alloc = {}
+  surf = {}
   stopIntent = << >>
   pend = {}
   gone = {}
@@ -24,6 +25,7 @@ State 1
   intent = "Run"
   booted = FALSE
   alongside = << >>
+  platLive = {}
   cleanReq = {}
   exitKind = << >>
   endCause = << >>

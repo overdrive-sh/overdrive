@@ -1,5 +1,6 @@
 State 1: <Initial predicate>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
+/\ th_bugExitUnderIntentIsTheStop_termination_history_surf = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gone = {}
@@ -7,6 +8,7 @@ State 1: <Initial predicate>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_ended = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_phase = "Declared"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugExitUnderIntentIsTheStop_termination_history_platLive = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_intent = "Run"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_cells = << >>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
@@ -30,8 +32,9 @@ State 1: <Initial predicate>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 2: <th_bugExitUnderIntentIsTheStop_termination_history_Evaluate line 1574, col 3 to line 1718, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 2: <th_bugExitUnderIntentIsTheStop_termination_history_Evaluate line 1637, col 3 to line 1785, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
+/\ th_bugExitUnderIntentIsTheStop_termination_history_surf = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gone = {}
@@ -39,6 +42,7 @@ State 2: <th_bugExitUnderIntentIsTheStop_termination_history_Evaluate line 1574,
 /\ th_bugExitUnderIntentIsTheStop_termination_history_ended = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_phase = "Declared"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugExitUnderIntentIsTheStop_termination_history_platLive = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_intent = "Run"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_cells = << >>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
@@ -62,8 +66,9 @@ State 2: <th_bugExitUnderIntentIsTheStop_termination_history_Evaluate line 1574,
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 3: <th_bugExitUnderIntentIsTheStop_termination_history_Launch line 1969, col 3 to line 2063, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 3: <th_bugExitUnderIntentIsTheStop_termination_history_Launch line 2044, col 3 to line 2145, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
+/\ th_bugExitUnderIntentIsTheStop_termination_history_surf = {1}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gone = {}
@@ -71,6 +76,7 @@ State 3: <th_bugExitUnderIntentIsTheStop_termination_history_Launch line 1969, c
 /\ th_bugExitUnderIntentIsTheStop_termination_history_ended = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_phase = "Declared"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugExitUnderIntentIsTheStop_termination_history_platLive = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_intent = "Run"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_cells = << >>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
@@ -94,8 +100,9 @@ State 3: <th_bugExitUnderIntentIsTheStop_termination_history_Launch line 1969, c
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 4: <th_bugExitUnderIntentIsTheStop_termination_history_RecordIntent line 2260, col 3 to line 2373, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 4: <th_bugExitUnderIntentIsTheStop_termination_history_RecordIntent line 2346, col 3 to line 2463, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
+/\ th_bugExitUnderIntentIsTheStop_termination_history_surf = {1}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gone = {}
@@ -103,6 +110,7 @@ State 4: <th_bugExitUnderIntentIsTheStop_termination_history_RecordIntent line 2
 /\ th_bugExitUnderIntentIsTheStop_termination_history_ended = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_phase = "Declared"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugExitUnderIntentIsTheStop_termination_history_platLive = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_intent = "Run"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_cells = << >>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
@@ -126,8 +134,9 @@ State 4: <th_bugExitUnderIntentIsTheStop_termination_history_RecordIntent line 2
 /\ th_bugExitUnderIntentIsTheStop_termination_history_recs = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_unrecDestroy = {}
 
-State 5: <th_bugExitUnderIntentIsTheStop_termination_history_ObserverWrite line 2582, col 3 to line 2742, col 72 of module th_bugExitUnderIntentIsTheStop>
+State 5: <th_bugExitUnderIntentIsTheStop_termination_history_ObserverWrite line 2689, col 3 to line 2862, col 72 of module th_bugExitUnderIntentIsTheStop>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_claim = {}
+/\ th_bugExitUnderIntentIsTheStop_termination_history_surf = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_dupRec = FALSE
 /\ th_bugExitUnderIntentIsTheStop_termination_history_pend = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gone = {}
@@ -135,6 +144,7 @@ State 5: <th_bugExitUnderIntentIsTheStop_termination_history_ObserverWrite line 
 /\ th_bugExitUnderIntentIsTheStop_termination_history_ended = {1}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_phase = "Declared"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugExitUnderIntentIsTheStop_termination_history_platLive = {}
 /\ th_bugExitUnderIntentIsTheStop_termination_history_intent = "Run"
 /\ th_bugExitUnderIntentIsTheStop_termination_history_cells = << >>
 /\ th_bugExitUnderIntentIsTheStop_termination_history_gh = [rtally |-> 0, lastRef |-> 0]

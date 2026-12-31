@@ -2,6 +2,7 @@
 
 State 1
   claim = {}
+  surf = {}
   dupRec = FALSE
   pend = {}
   gone = {}
@@ -9,6 +10,7 @@ State 1
   ended = {}
   phase = "Declared"
   conf_step = [init |-> [tag |-> "UNIT"]]
+  platLive = {}
   intent = "Run"
   cells = << >>
   gh = [rtally |-> 0, lastRef |-> 0]
@@ -38,12 +40,14 @@ State 2 [Evaluate]
   seen = <<1>>
 
 State 3 [Launch]
+  surf = {1}
   rows = <<"Running">>
 
 State 4 [RecordIntent]
   stopIntent = <<"failclosed">>
 
 State 5 [ObserverWrite]
+  surf = {}
   ended = {1}
   alongside = <<"failclosed">>
   exitKind = <<"crash">>

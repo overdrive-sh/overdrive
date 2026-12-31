@@ -6,9 +6,11 @@ State 1: <Initial predicate>
 /\ th_bugDestroyBeforeIntent_termination_history_booted = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_stopIntent = << >>
 /\ th_bugDestroyBeforeIntent_termination_history_recs = {}
+/\ th_bugDestroyBeforeIntent_termination_history_surf = {}
 /\ th_bugDestroyBeforeIntent_termination_history_inc = 1
 /\ th_bugDestroyBeforeIntent_termination_history_refSeq = 0
 /\ th_bugDestroyBeforeIntent_termination_history_ev = {}
+/\ th_bugDestroyBeforeIntent_termination_history_platLive = {}
 /\ th_bugDestroyBeforeIntent_termination_history_crashes = 0
 /\ th_bugDestroyBeforeIntent_termination_history_pend = {}
 /\ th_bugDestroyBeforeIntent_termination_history_cleanReq = {}
@@ -30,7 +32,7 @@ State 1: <Initial predicate>
 /\ th_bugDestroyBeforeIntent_termination_history_stuck = {}
 /\ th_bugDestroyBeforeIntent_termination_history_floor = 0
 
-State 2: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1540, col 3 to line 1680, col 67 of module th_bugDestroyBeforeIntent>
+State 2: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1603, col 3 to line 1747, col 67 of module th_bugDestroyBeforeIntent>
 /\ th_bugDestroyBeforeIntent_termination_history_alloc = {1}
 /\ th_bugDestroyBeforeIntent_termination_history_held = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_intent = "Run"
@@ -38,9 +40,11 @@ State 2: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1540, col 
 /\ th_bugDestroyBeforeIntent_termination_history_booted = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_stopIntent = << >>
 /\ th_bugDestroyBeforeIntent_termination_history_recs = {}
+/\ th_bugDestroyBeforeIntent_termination_history_surf = {}
 /\ th_bugDestroyBeforeIntent_termination_history_inc = 1
 /\ th_bugDestroyBeforeIntent_termination_history_refSeq = 0
 /\ th_bugDestroyBeforeIntent_termination_history_ev = {}
+/\ th_bugDestroyBeforeIntent_termination_history_platLive = {}
 /\ th_bugDestroyBeforeIntent_termination_history_crashes = 0
 /\ th_bugDestroyBeforeIntent_termination_history_pend = {}
 /\ th_bugDestroyBeforeIntent_termination_history_cleanReq = {}
@@ -62,7 +66,7 @@ State 2: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1540, col 
 /\ th_bugDestroyBeforeIntent_termination_history_stuck = {}
 /\ th_bugDestroyBeforeIntent_termination_history_floor = 0
 
-State 3: <th_bugDestroyBeforeIntent_termination_history_Launch line 1929, col 3 to line 2023, col 67 of module th_bugDestroyBeforeIntent>
+State 3: <th_bugDestroyBeforeIntent_termination_history_Launch line 2004, col 3 to line 2105, col 67 of module th_bugDestroyBeforeIntent>
 /\ th_bugDestroyBeforeIntent_termination_history_alloc = {1}
 /\ th_bugDestroyBeforeIntent_termination_history_held = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_intent = "Run"
@@ -70,9 +74,11 @@ State 3: <th_bugDestroyBeforeIntent_termination_history_Launch line 1929, col 3 
 /\ th_bugDestroyBeforeIntent_termination_history_booted = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_stopIntent = << >>
 /\ th_bugDestroyBeforeIntent_termination_history_recs = {}
+/\ th_bugDestroyBeforeIntent_termination_history_surf = {1}
 /\ th_bugDestroyBeforeIntent_termination_history_inc = 1
 /\ th_bugDestroyBeforeIntent_termination_history_refSeq = 0
 /\ th_bugDestroyBeforeIntent_termination_history_ev = {}
+/\ th_bugDestroyBeforeIntent_termination_history_platLive = {}
 /\ th_bugDestroyBeforeIntent_termination_history_crashes = 0
 /\ th_bugDestroyBeforeIntent_termination_history_pend = {}
 /\ th_bugDestroyBeforeIntent_termination_history_cleanReq = {}
@@ -94,7 +100,7 @@ State 3: <th_bugDestroyBeforeIntent_termination_history_Launch line 1929, col 3 
 /\ th_bugDestroyBeforeIntent_termination_history_stuck = {}
 /\ th_bugDestroyBeforeIntent_termination_history_floor = 0
 
-State 4: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1540, col 3 to line 1680, col 67 of module th_bugDestroyBeforeIntent>
+State 4: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1603, col 3 to line 1747, col 67 of module th_bugDestroyBeforeIntent>
 /\ th_bugDestroyBeforeIntent_termination_history_alloc = {1}
 /\ th_bugDestroyBeforeIntent_termination_history_held = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_intent = "Run"
@@ -102,9 +108,11 @@ State 4: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1540, col 
 /\ th_bugDestroyBeforeIntent_termination_history_booted = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_stopIntent = << >>
 /\ th_bugDestroyBeforeIntent_termination_history_recs = {}
+/\ th_bugDestroyBeforeIntent_termination_history_surf = {1}
 /\ th_bugDestroyBeforeIntent_termination_history_inc = 1
 /\ th_bugDestroyBeforeIntent_termination_history_refSeq = 0
 /\ th_bugDestroyBeforeIntent_termination_history_ev = {}
+/\ th_bugDestroyBeforeIntent_termination_history_platLive = {}
 /\ th_bugDestroyBeforeIntent_termination_history_crashes = 0
 /\ th_bugDestroyBeforeIntent_termination_history_pend = {}
 /\ th_bugDestroyBeforeIntent_termination_history_cleanReq = {1}
@@ -126,7 +134,7 @@ State 4: <th_bugDestroyBeforeIntent_termination_history_Evaluate line 1540, col 
 /\ th_bugDestroyBeforeIntent_termination_history_stuck = {}
 /\ th_bugDestroyBeforeIntent_termination_history_floor = 0
 
-State 5: <th_bugDestroyBeforeIntent_termination_history_DestroyRunning line 2341, col 3 to line 2440, col 67 of module th_bugDestroyBeforeIntent>
+State 5: <th_bugDestroyBeforeIntent_termination_history_DestroyRunning line 2431, col 3 to line 2546, col 67 of module th_bugDestroyBeforeIntent>
 /\ th_bugDestroyBeforeIntent_termination_history_alloc = {1}
 /\ th_bugDestroyBeforeIntent_termination_history_held = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_intent = "Run"
@@ -134,9 +142,11 @@ State 5: <th_bugDestroyBeforeIntent_termination_history_DestroyRunning line 2341
 /\ th_bugDestroyBeforeIntent_termination_history_booted = FALSE
 /\ th_bugDestroyBeforeIntent_termination_history_stopIntent = << >>
 /\ th_bugDestroyBeforeIntent_termination_history_recs = {}
+/\ th_bugDestroyBeforeIntent_termination_history_surf = {}
 /\ th_bugDestroyBeforeIntent_termination_history_inc = 1
 /\ th_bugDestroyBeforeIntent_termination_history_refSeq = 0
 /\ th_bugDestroyBeforeIntent_termination_history_ev = {1}
+/\ th_bugDestroyBeforeIntent_termination_history_platLive = {}
 /\ th_bugDestroyBeforeIntent_termination_history_crashes = 0
 /\ th_bugDestroyBeforeIntent_termination_history_pend = {}
 /\ th_bugDestroyBeforeIntent_termination_history_cleanReq = {}

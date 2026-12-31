@@ -10,6 +10,7 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
 /\ th_bugMintOverPending_termination_history_crashes = 0
@@ -21,6 +22,7 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintOverPending_termination_history_platLive = {}
 /\ th_bugMintOverPending_termination_history_cells = << >>
 /\ th_bugMintOverPending_termination_history_dupRec = FALSE
 /\ th_bugMintOverPending_termination_history_cleanReq = {}
@@ -30,7 +32,7 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 2: <th_bugMintOverPending_termination_history_Evaluate line 1532, col 3 to line 1670, col 63 of module th_bugMintOverPending>
+State 2: <th_bugMintOverPending_termination_history_Evaluate line 1595, col 3 to line 1737, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
@@ -42,6 +44,7 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1532, col 3 to
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
 /\ th_bugMintOverPending_termination_history_crashes = 0
@@ -53,6 +56,7 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1532, col 3 to
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintOverPending_termination_history_platLive = {}
 /\ th_bugMintOverPending_termination_history_cells = << >>
 /\ th_bugMintOverPending_termination_history_dupRec = FALSE
 /\ th_bugMintOverPending_termination_history_cleanReq = {}
@@ -62,7 +66,7 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1532, col 3 to
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 472, col 3 to line 540, col 63 of module th_bugMintOverPending>
+State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 486, col 3 to line 558, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
@@ -74,6 +78,7 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 472,
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
 /\ th_bugMintOverPending_termination_history_crashes = 0
@@ -85,6 +90,7 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 472,
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintOverPending_termination_history_platLive = {}
 /\ th_bugMintOverPending_termination_history_cells = << >>
 /\ th_bugMintOverPending_termination_history_dupRec = FALSE
 /\ th_bugMintOverPending_termination_history_cleanReq = {}
@@ -94,7 +100,7 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 472,
 /\ th_bugMintOverPending_termination_history_stuck = {1}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 4: <th_bugMintOverPending_termination_history_Evaluate line 1532, col 3 to line 1670, col 63 of module th_bugMintOverPending>
+State 4: <th_bugMintOverPending_termination_history_Evaluate line 1595, col 3 to line 1737, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1, 2}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending", "Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
@@ -106,6 +112,7 @@ State 4: <th_bugMintOverPending_termination_history_Evaluate line 1532, col 3 to
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
 /\ th_bugMintOverPending_termination_history_crashes = 0
@@ -117,6 +124,7 @@ State 4: <th_bugMintOverPending_termination_history_Evaluate line 1532, col 3 to
 /\ th_bugMintOverPending_termination_history_ended = {}
 /\ th_bugMintOverPending_termination_history_phase = "Declared"
 /\ th_bugMintOverPending_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugMintOverPending_termination_history_platLive = {}
 /\ th_bugMintOverPending_termination_history_cells = << >>
 /\ th_bugMintOverPending_termination_history_dupRec = FALSE
 /\ th_bugMintOverPending_termination_history_cleanReq = {}

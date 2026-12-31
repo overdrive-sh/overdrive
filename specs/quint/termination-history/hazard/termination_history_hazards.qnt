@@ -19,9 +19,10 @@
 //                                      a destroyed execution has no intent, and a crash before the record leaves a cause-less end.
 //   D15 (exitUnderIntentIsTheStop):    the join classes every exit under a standing intent as the intent: a crash during a stop is
 //                                      recorded as the stop.
-//   D16 (noLostExecutionEnd):          nothing ends a Running row whose execution no longer exists: ReclaimLost is disabled, so a
-//                                      failed observer write or an unrecorded fail-closed destruction leaves the row Running for good
-//                                      (liveness).
+//   D16 (surfaceDecidesTheEnd):        the end is decided by the presence of a surface (the rule ADR-0442 replaces): EndBy reclaim does
+//                                      not read `gone` and ReclaimLost is enabled only for an ordinal with no surface. A destroyed
+//                                      execution with a leftover surface is recorded as a platform kill (PlatformIntentNamesLiveExecution)
+//                                      and is never ended as lost (L_LOST_ENDED).
 //   D17 (noOwedCompletion):            a standing intent is not owed its completion under workload intent Run: after a crash that
 //                                      loses the emitted stop, nothing re-plans it (liveness).
 module th_bugRecordInSeparateStep {
@@ -54,8 +55,8 @@ module th_bugDestroyBeforeIntent {
 module th_bugExitUnderIntentIsTheStop {
   import termination_history(OFF = Set("exitUnderIntentIsTheStop"), REC = false, RET = 1, MAXORD = 2, MAXC = 0, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
 }
-module th_bugNoLostExecutionEnd {
-  import termination_history(OFF = Set("noLostExecutionEnd"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
+module th_bugSurfaceDecidesTheEnd {
+  import termination_history(OFF = Set("surfaceDecidesTheEnd"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
 }
 module th_bugNoOwedCompletion {
   import termination_history(OFF = Set("noOwedCompletion"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"

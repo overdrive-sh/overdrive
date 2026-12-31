@@ -15,12 +15,14 @@ State 1
   claim = {}
   held = FALSE
   seen = << >>
+  platLive = {}
   ev = {}
   recs = {}
   cleanReq = {}
   exitKind = << >>
   endCause = << >>
   dupRec = FALSE
+  surf = {}
   ended = {}
   gh = [rtally |-> 0, lastRef |-> 0]
   phase = "Declared"
@@ -39,11 +41,13 @@ State 2 [Evaluate]
 
 State 3 [Launch]
   rows = <<"Running">>
+  surf = {1}
 
 State 4 [FailClosedStop]
   stopIntent = <<"failclosed">>
   claim = {1}
   ev = {1}
+  surf = {}
   gone = {1}
 
 State 5 [ObserverWrite]

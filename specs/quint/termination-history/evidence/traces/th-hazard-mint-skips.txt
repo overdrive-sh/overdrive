@@ -7,6 +7,7 @@ State 1
   down = FALSE
   held = FALSE
   intent = "Run"
+  platLive = {}
   claim = {}
   booted = FALSE
   unrecDestroy = {}
@@ -19,6 +20,7 @@ State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
   alongside = << >>
   inc = 1
+  surf = {}
   gh = [rtally |-> 0, lastRef |-> 0]
   refSeq = 0
   ended = {}

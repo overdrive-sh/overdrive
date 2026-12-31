@@ -4,6 +4,7 @@ State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
   pend = {}
   alongside = << >>
+  platLive = {}
   gone = {}
   stopIntent = << >>
   endCause = << >>
@@ -29,6 +30,7 @@ State 1
   recs = {}
   crashes = 0
   gh = [rtally |-> 0, lastRef |-> 0]
+  surf = {}
   claim = {}
   refSeq = 0
 

@@ -1,89 +1,60 @@
-# th-hazard-no-lost-execution-end: counterexample, 15 state(s) (from the TLC trace)
+# th-hazard-no-lost-execution-end: counterexample, 7 state(s) (from the TLC trace)
 
 State 1
-  cleanReq = {}
-  unrecDestroy = {}
-  exitKind = << >>
-  dupRec = FALSE
-  ended = {}
   phase = "Declared"
+  gh = [rtally |-> 0, lastRef |-> 0]
   rows = << >>
   down = FALSE
   cells = << >>
-  conf_step = [init |-> [tag |-> "UNIT"]]
-  stuck = {}
-  held = FALSE
-  alongside = << >>
-  floor = 0
-  hiIssued = 0
-  alloc = {}
-  intent = "Run"
-  ev = {}
-  seen = << >>
-  booted = FALSE
-  recs = {}
-  gh = [rtally |-> 0, lastRef |-> 0]
-  inc = 1
-  refSeq = 0
   crashes = 0
-  pend = {}
-  gone = {}
-  stopIntent = << >>
-  claim = {}
-  endCause = << >>
-
-State 2 [Evaluate]
-  ended = {1}
-  rows = <<"Failed">>
-  alloc = {1}
-  seen = <<1>>
-  recs = {[ord |-> 1, inc |-> 1]}
-
-State 3 [Restamp]
-  rows = <<"Terminated">>
-
-State 4 [Evaluate]
-  rows = <<"Terminated", "Pending">>
-  alloc = {1, 2}
-  seen = <<1, 1>>
-
-State 5 [Launch]
-  rows = <<"Terminated", "Running">>
-
-State 6 [FailClosedStop]
-  ev = {2}
-  gone = {2}
-  stopIntent = (2 :> "failclosed")
-  claim = {2}
-
-State 7 [Evaluate]
-  cleanReq = {2}
-
-State 8 [ObserverWrite]
-  ev = {}
-  crashes = 1
-  claim = {}
-
-State 9 [SetIntent]
-  intent = "Withdrawn"
-
-State 10 [SetIntent]
-  intent = "Stopped"
-
-State 11 [SetIntent]
-  intent = "Withdrawn"
-
-State 12 [SetIntent]
-  intent = "Run"
-
-State 13 [DestroyRunning]
-  cleanReq = {}
-  held = TRUE
-
-State 14 [BackoffElapses]
+  unrecDestroy = {}
+  hiIssued = 0
+  stuck = {}
+  floor = 0
   held = FALSE
+  alloc = {}
+  seen = << >>
+  dupRec = FALSE
+  recs = {}
+  stopIntent = << >>
+  surf = {}
+  inc = 1
+  pend = {}
+  intent = "Run"
+  platLive = {}
+  gone = {}
+  booted = FALSE
+  claim = {}
+  exitKind = << >>
+  endCause = << >>
+  cleanReq = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  refSeq = 0
+  alongside = << >>
+  ev = {}
+  ended = {}
 
-State 15 [SetIntent]
-  intent = "Withdrawn"
+State 2 [DeleteBegin]
+  phase = "Deleting"
 
--> loops back to State 9
+State 3 [DeleteComplete]
+  phase = "Deleted"
+  inc = 2
+
+State 4 [Redeclare]
+  phase = "Declared"
+
+State 5 [Evaluate]
+  rows = <<"Pending">>
+  alloc = {1}
+  seen = <<2>>
+
+State 6 [Launch]
+  rows = <<"Running">>
+  surf = {1}
+
+State 7 [ObserverWrite]
+  crashes = 1
+  gone = {1}
+
+-> stutters forever in State 7

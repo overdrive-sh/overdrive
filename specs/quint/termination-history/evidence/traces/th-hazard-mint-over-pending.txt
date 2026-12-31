@@ -12,6 +12,7 @@ State 1
   inc = 1
   recs = {}
   hiIssued = 0
+  surf = {}
   refSeq = 0
   claim = {}
   crashes = 0
@@ -23,6 +24,7 @@ State 1
   ended = {}
   phase = "Declared"
   conf_step = [init |-> [tag |-> "UNIT"]]
+  platLive = {}
   cells = << >>
   dupRec = FALSE
   cleanReq = {}

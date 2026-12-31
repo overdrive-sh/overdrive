@@ -15,6 +15,7 @@ State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {}
+/\ th_bugDeleteBeforeTransaction_termination_history_surf = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_stopIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
@@ -22,6 +23,7 @@ State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_alongside = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_platLive = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_exitKind = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>
@@ -30,7 +32,7 @@ State 1: <Initial predicate>
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1606, col 3 to line 1749, col 71 of module th_bugDeleteBeforeTransaction>
+State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1670, col 3 to line 1817, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_unrecDestroy = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
@@ -47,6 +49,7 @@ State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1606, 
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
+/\ th_bugDeleteBeforeTransaction_termination_history_surf = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_stopIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
@@ -54,6 +57,7 @@ State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1606, 
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_alongside = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_platLive = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_exitKind = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>
@@ -62,7 +66,7 @@ State 2: <th_bugDeleteBeforeTransaction_termination_history_Evaluate line 1606, 
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 932, col 3 to line 995, col 71 of module th_bugDeleteBeforeTransaction>
+State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 976, col 3 to line 1043, col 71 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_unrecDestroy = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
@@ -79,6 +83,7 @@ State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 932
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
+/\ th_bugDeleteBeforeTransaction_termination_history_surf = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_stopIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
@@ -86,6 +91,7 @@ State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 932
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_alongside = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_platLive = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_exitKind = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>
@@ -94,7 +100,7 @@ State 3: <th_bugDeleteBeforeTransaction_termination_history_DeleteBegin line 932
 /\ th_bugDeleteBeforeTransaction_termination_history_down = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_refSeq = 0
 
-State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 3562, col 9 to line 3563, col 70 of module th_bugDeleteBeforeTransaction>
+State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 3771, col 9 to line 3772, col 70 of module th_bugDeleteBeforeTransaction>
 /\ th_bugDeleteBeforeTransaction_termination_history_crashes = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_unrecDestroy = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_held = FALSE
@@ -111,6 +117,7 @@ State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 3562, col 
 /\ th_bugDeleteBeforeTransaction_termination_history_stuck = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_floor = 0
 /\ th_bugDeleteBeforeTransaction_termination_history_alloc = {1}
+/\ th_bugDeleteBeforeTransaction_termination_history_surf = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_stopIntent = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_pend = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_gone = {}
@@ -118,6 +125,7 @@ State 4: <th_bugDeleteBeforeTransaction_termination_history_step line 3562, col 
 /\ th_bugDeleteBeforeTransaction_termination_history_intent = "Run"
 /\ th_bugDeleteBeforeTransaction_termination_history_booted = FALSE
 /\ th_bugDeleteBeforeTransaction_termination_history_alongside = << >>
+/\ th_bugDeleteBeforeTransaction_termination_history_platLive = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_cleanReq = {}
 /\ th_bugDeleteBeforeTransaction_termination_history_exitKind = << >>
 /\ th_bugDeleteBeforeTransaction_termination_history_endCause = << >>

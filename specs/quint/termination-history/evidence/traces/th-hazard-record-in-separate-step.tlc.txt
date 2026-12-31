@@ -4,6 +4,7 @@ State 1: <Initial predicate>
 /\ th_bugRecordInSeparateStep_termination_history_stuck = {}
 /\ th_bugRecordInSeparateStep_termination_history_floor = 0
 /\ th_bugRecordInSeparateStep_termination_history_gone = {}
+/\ th_bugRecordInSeparateStep_termination_history_platLive = {}
 /\ th_bugRecordInSeparateStep_termination_history_alloc = {}
 /\ th_bugRecordInSeparateStep_termination_history_intent = "Run"
 /\ th_bugRecordInSeparateStep_termination_history_alongside = << >>
@@ -24,18 +25,20 @@ State 1: <Initial predicate>
 /\ th_bugRecordInSeparateStep_termination_history_recs = {}
 /\ th_bugRecordInSeparateStep_termination_history_unrecDestroy = {}
 /\ th_bugRecordInSeparateStep_termination_history_dupRec = FALSE
+/\ th_bugRecordInSeparateStep_termination_history_surf = {}
 /\ th_bugRecordInSeparateStep_termination_history_ev = {}
 /\ th_bugRecordInSeparateStep_termination_history_ended = {}
 /\ th_bugRecordInSeparateStep_termination_history_phase = "Declared"
 /\ th_bugRecordInSeparateStep_termination_history_cells = << >>
 /\ th_bugRecordInSeparateStep_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 
-State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1569, col 3 to line 1709, col 68 of module th_bugRecordInSeparateStep>
+State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1632, col 3 to line 1776, col 68 of module th_bugRecordInSeparateStep>
 /\ th_bugRecordInSeparateStep_termination_history_pend = {1}
 /\ th_bugRecordInSeparateStep_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugRecordInSeparateStep_termination_history_stuck = {}
 /\ th_bugRecordInSeparateStep_termination_history_floor = 0
 /\ th_bugRecordInSeparateStep_termination_history_gone = {}
+/\ th_bugRecordInSeparateStep_termination_history_platLive = {}
 /\ th_bugRecordInSeparateStep_termination_history_alloc = {1}
 /\ th_bugRecordInSeparateStep_termination_history_intent = "Run"
 /\ th_bugRecordInSeparateStep_termination_history_alongside = << >>
@@ -56,6 +59,7 @@ State 2: <th_bugRecordInSeparateStep_termination_history_Evaluate line 1569, col
 /\ th_bugRecordInSeparateStep_termination_history_recs = {}
 /\ th_bugRecordInSeparateStep_termination_history_unrecDestroy = {}
 /\ th_bugRecordInSeparateStep_termination_history_dupRec = FALSE
+/\ th_bugRecordInSeparateStep_termination_history_surf = {}
 /\ th_bugRecordInSeparateStep_termination_history_ev = {}
 /\ th_bugRecordInSeparateStep_termination_history_ended = {1}
 /\ th_bugRecordInSeparateStep_termination_history_phase = "Declared"
