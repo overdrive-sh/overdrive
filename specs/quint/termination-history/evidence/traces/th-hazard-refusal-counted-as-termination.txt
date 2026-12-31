@@ -10,6 +10,7 @@ State 1
   down = FALSE
   claim = {}
   gh = [rtally |-> 0, lastRef |-> 0]
+  launderedEnd = {}
   held = FALSE
   stopIntent = << >>
   dupRec = FALSE
@@ -18,8 +19,10 @@ State 1
   inc = 1
   crashes = 0
   recs = {}
+  bareEnd = {}
   ended = {}
   phase = "Declared"
+  reached = {}
   platLive = {}
   surf = {}
   cells = << >>
@@ -31,6 +34,7 @@ State 1
   booted = FALSE
   alloc = {}
   cleanReq = {}
+  destroyedUnder = {}
   pend = {}
   gone = {}
 

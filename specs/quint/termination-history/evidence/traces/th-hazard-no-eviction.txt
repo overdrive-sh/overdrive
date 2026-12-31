@@ -4,12 +4,16 @@ State 1
   alongside = << >>
   inc = 1
   refSeq = 0
+  launderedEnd = {}
+  destroyedUnder = {}
   rows = << >>
   unrecDestroy = {}
   down = FALSE
   crashes = 0
   claim = {}
+  bareEnd = {}
   held = FALSE
+  reached = {}
   seen = << >>
   platLive = {}
   stopIntent = << >>

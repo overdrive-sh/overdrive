@@ -3,15 +3,15 @@
 # D4 ADR-0431 (the head transaction advances the incarnation, then the history is reclaimed; boot reclaims), D6 ADR-0436 (the
 # placement-refusal tally cell), D8 ADR-0433 (outstanding launch ended before a successor; its re-emission paced), D10 ADR-0435
 # (visibility is a function of the record set and the head's incarnation identity), D11 ADR-0437 (the incarnation identity).
-# One hazard per decision (D1, D2, D3, D4, D6, D8 outstanding launch, D10 and D11 sharing one, D13, D14, D15, D16, D17, D20; D8's pacing is a clause of D8; D18 to D19 carry no hazard of their own: the guest's report is outside the model and the intent lifetime is carried by OrphanIntentSweptAtBoot and its run). th-hazard-platform-intent-over-gone-execution is a second property check on the D16 hazard main, not a second hazard; D5 and D7 have no protocol rule; D9
+# One hazard per decision (D1, D2, D3, D4, D6, D8 outstanding launch, D10 and D11 sharing one, D13, D14, D15, D16, D17, D19 (clear before the row is durable), D20, and the host stop mark X-1 (the join trusts the guest's claim); D8's pacing is a clause of D8; D18 carries no hazard of its own: the guest's report is outside the model, only the host fact that gates it is modelled (X-1)). th-hazard-platform-intent-over-gone-execution is a second property check on the D16 hazard main, not a second hazard; D5 and D7 have no protocol rule; D9
 # (the write basis) moved to terminal-alloc-retirement and the replica model is deferred (GH #337). th_conf_main hosts the named
-# runs the base conformance driver pins (32); th_main is the exhaustive Safety; th_live the four liveness checks. Ceiling (user,
-# 2026-12-30): 120 s per check, 1,000,000 distinct states per main, 12 minutes in series. The model EXCEEDS it (R26, item 18, user
-# decision): th_main reaches 1,598,028 distinct states and the exhaustive checks run 164 s to 266 s; nothing is re-bounded and
+# runs the base conformance driver pins (33); th_main is the exhaustive Safety; th_live the four liveness checks. Ceiling (user,
+# 2026-12-30): 120 s per check, 1,000,000 distinct states per main, 12 minutes in series. The model EXCEEDS it (R26 and R31, user
+# decision): th_main reaches 2,093,736 distinct states and the exhaustive checks run 126 s to 379 s; nothing is re-bounded and
 # clean = false stays. Every check whose recorded time exceeds 120 s is ci = false, timeout_secs = 3 x its recorded time rounded
-# up to 60 s, heap_mb and workers declared (th-safety and the three liveness checks that explore th_main or th_live in full);
-# `cargo xtask quint verify-evidence` is CI's guard on them (a changed spec fails it until they are re-recorded). The hazards, the
-# runs and th-live-pending-ended (recorded 101.5 s, timeout 180 s for margin) stay ci = true.
+# up to 60 s, heap_mb and workers declared (th-safety and the four liveness checks that explore th_main or th_live in full);
+# `cargo xtask quint verify-evidence` is CI's guard on them (a changed spec fails it until they are re-recorded). The hazards and
+# the runs stay ci = true.
 
 [[check]]
 name = "th-safety"
@@ -21,7 +21,7 @@ invariant = "Safety"
 backend = "tlc"
 expect = "holds"
 ci = false
-timeout_secs = 660
+timeout_secs = 900
 heap_mb = 4096
 workers = 4
 
@@ -33,7 +33,7 @@ temporal = "L_DELETE_COMPLETES"
 backend = "tlc"
 expect = "holds"
 ci = false
-timeout_secs = 540
+timeout_secs = 720
 heap_mb = 4096
 workers = 4
 
@@ -44,8 +44,10 @@ main = "th_live"
 temporal = "L_PENDING_ENDED"
 backend = "tlc"
 expect = "holds"
-ci = true
-timeout_secs = 180
+ci = false
+timeout_secs = 420
+heap_mb = 4096
+workers = 4
 
 [[check]]
 name = "th-live-lost-ended"
@@ -55,7 +57,7 @@ temporal = "L_LOST_ENDED"
 backend = "tlc"
 expect = "holds"
 ci = false
-timeout_secs = 480
+timeout_secs = 780
 heap_mb = 4096
 workers = 4
 
@@ -300,7 +302,7 @@ temporal = "L_STOP_COMPLETES"
 backend = "tlc"
 expect = "holds"
 ci = false
-timeout_secs = 840
+timeout_secs = 1140
 heap_mb = 4096
 workers = 4
 
@@ -498,3 +500,32 @@ run = "DeletingWorkloadCompletesOverRecordedProbeIntent"
 backend = "evaluator"
 expect = "holds"
 ci = true
+
+[[check]]
+name = "th-run-host-gate-contradicts-forged-delivery-claim"
+spec = "termination_history.qnt"
+main = "th_conf_main"
+run = "HostGateContradictsForgedDeliveryClaim"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "th-hazard-join-trusts-guest-claim"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugJoinTrustsGuestClaim"
+invariant = "CrashNeverLaunderedAsStop"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 120
+
+[[check]]
+name = "th-hazard-clear-before-row"
+spec = "hazard/termination_history_hazards.qnt"
+main = "th_bugClearBeforeRow"
+invariant = "EndCarriesDestroyingIntent"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 120

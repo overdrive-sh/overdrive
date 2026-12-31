@@ -13,6 +13,7 @@ State 1
   cleanReq = {}
   exitKind = << >>
   cells = << >>
+  destroyedUnder = {}
   dupRec = FALSE
   stuck = {}
   floor = 0
@@ -20,6 +21,7 @@ State 1
   inc = 1
   rows = << >>
   down = FALSE
+  launderedEnd = {}
   hiIssued = 0
   held = FALSE
   intent = "Run"
@@ -29,9 +31,11 @@ State 1
   ev = {}
   recs = {}
   crashes = 0
+  bareEnd = {}
   gh = [rtally |-> 0, lastRef |-> 0]
   surf = {}
   claim = {}
+  reached = {}
   refSeq = 0
 
 State 2 [Evaluate]

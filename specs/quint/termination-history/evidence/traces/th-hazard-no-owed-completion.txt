@@ -1,4 +1,4 @@
-# th-hazard-no-owed-completion: counterexample, 6 state(s) (from the TLC trace)
+# th-hazard-no-owed-completion: counterexample, 10 state(s) (from the TLC trace)
 
 State 1
   stopIntent = << >>
@@ -6,6 +6,8 @@ State 1
   crashes = 0
   conf_step = [init |-> [tag |-> "UNIT"]]
   inc = 1
+  bareEnd = {}
+  reached = {}
   ended = {}
   phase = "Declared"
   alongside = << >>
@@ -25,10 +27,12 @@ State 1
   cleanReq = {}
   seen = << >>
   recs = {}
+  launderedEnd = {}
   unrecDestroy = {}
   surf = {}
   intent = "Run"
   booted = FALSE
+  destroyedUnder = {}
   hiIssued = 0
   claim = {}
   pend = {}
@@ -55,4 +59,16 @@ State 5 [Launch]
 State 6 [RecordIntent]
   stopIntent = <<"failclosed">>
 
--> stutters forever in State 6
+State 7 [SetIntent]
+  intent = "Stopped"
+
+State 8 [SetIntent]
+  intent = "Withdrawn"
+
+State 9 [SetIntent]
+  intent = "Stopped"
+
+State 10 [SetIntent]
+  intent = "Run"
+
+-> loops back to State 7

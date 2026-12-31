@@ -4,6 +4,8 @@ State 1: <Initial predicate>
 /\ th_bugNoOwedCompletion_termination_history_crashes = 0
 /\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
 /\ th_bugNoOwedCompletion_termination_history_ended = {}
 /\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
 /\ th_bugNoOwedCompletion_termination_history_alongside = << >>
@@ -23,21 +25,25 @@ State 1: <Initial predicate>
 /\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
 /\ th_bugNoOwedCompletion_termination_history_seen = << >>
 /\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
 /\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
 /\ th_bugNoOwedCompletion_termination_history_surf = {}
 /\ th_bugNoOwedCompletion_termination_history_intent = "Run"
 /\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
 /\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
 /\ th_bugNoOwedCompletion_termination_history_claim = {}
 /\ th_bugNoOwedCompletion_termination_history_pend = {}
 /\ th_bugNoOwedCompletion_termination_history_gone = {}
 
-State 2: <th_bugNoOwedCompletion_termination_history_Evaluate line 1751, col 3 to line 1890, col 64 of module th_bugNoOwedCompletion>
+State 2: <th_bugNoOwedCompletion_termination_history_Evaluate line 1876, col 3 to line 2023, col 64 of module th_bugNoOwedCompletion>
 /\ th_bugNoOwedCompletion_termination_history_stopIntent = << >>
 /\ th_bugNoOwedCompletion_termination_history_refSeq = 0
 /\ th_bugNoOwedCompletion_termination_history_crashes = 1
 /\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
 /\ th_bugNoOwedCompletion_termination_history_ended = {}
 /\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
 /\ th_bugNoOwedCompletion_termination_history_alongside = << >>
@@ -57,21 +63,25 @@ State 2: <th_bugNoOwedCompletion_termination_history_Evaluate line 1751, col 3 t
 /\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
 /\ th_bugNoOwedCompletion_termination_history_seen = << >>
 /\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
 /\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
 /\ th_bugNoOwedCompletion_termination_history_surf = {}
 /\ th_bugNoOwedCompletion_termination_history_intent = "Run"
 /\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
 /\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
 /\ th_bugNoOwedCompletion_termination_history_claim = {}
 /\ th_bugNoOwedCompletion_termination_history_pend = {}
 /\ th_bugNoOwedCompletion_termination_history_gone = {}
 
-State 3: <th_bugNoOwedCompletion_termination_history_Boot line 3813, col 3 to line 3946, col 64 of module th_bugNoOwedCompletion>
+State 3: <th_bugNoOwedCompletion_termination_history_Boot line 4109, col 3 to line 4255, col 64 of module th_bugNoOwedCompletion>
 /\ th_bugNoOwedCompletion_termination_history_stopIntent = << >>
 /\ th_bugNoOwedCompletion_termination_history_refSeq = 0
 /\ th_bugNoOwedCompletion_termination_history_crashes = 1
 /\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
 /\ th_bugNoOwedCompletion_termination_history_ended = {}
 /\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
 /\ th_bugNoOwedCompletion_termination_history_alongside = << >>
@@ -91,21 +101,25 @@ State 3: <th_bugNoOwedCompletion_termination_history_Boot line 3813, col 3 to li
 /\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
 /\ th_bugNoOwedCompletion_termination_history_seen = << >>
 /\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
 /\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
 /\ th_bugNoOwedCompletion_termination_history_surf = {}
 /\ th_bugNoOwedCompletion_termination_history_intent = "Run"
 /\ th_bugNoOwedCompletion_termination_history_booted = TRUE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
 /\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
 /\ th_bugNoOwedCompletion_termination_history_claim = {}
 /\ th_bugNoOwedCompletion_termination_history_pend = {}
 /\ th_bugNoOwedCompletion_termination_history_gone = {}
 
-State 4: <th_bugNoOwedCompletion_termination_history_Evaluate line 1751, col 3 to line 1890, col 64 of module th_bugNoOwedCompletion>
+State 4: <th_bugNoOwedCompletion_termination_history_Evaluate line 1876, col 3 to line 2023, col 64 of module th_bugNoOwedCompletion>
 /\ th_bugNoOwedCompletion_termination_history_stopIntent = << >>
 /\ th_bugNoOwedCompletion_termination_history_refSeq = 0
 /\ th_bugNoOwedCompletion_termination_history_crashes = 1
 /\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
 /\ th_bugNoOwedCompletion_termination_history_ended = {}
 /\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
 /\ th_bugNoOwedCompletion_termination_history_alongside = << >>
@@ -125,21 +139,25 @@ State 4: <th_bugNoOwedCompletion_termination_history_Evaluate line 1751, col 3 t
 /\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
 /\ th_bugNoOwedCompletion_termination_history_seen = <<1>>
 /\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
 /\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
 /\ th_bugNoOwedCompletion_termination_history_surf = {}
 /\ th_bugNoOwedCompletion_termination_history_intent = "Run"
 /\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
 /\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
 /\ th_bugNoOwedCompletion_termination_history_claim = {}
 /\ th_bugNoOwedCompletion_termination_history_pend = {}
 /\ th_bugNoOwedCompletion_termination_history_gone = {}
 
-State 5: <th_bugNoOwedCompletion_termination_history_Launch line 2146, col 3 to line 2246, col 64 of module th_bugNoOwedCompletion>
+State 5: <th_bugNoOwedCompletion_termination_history_Launch line 2295, col 3 to line 2403, col 64 of module th_bugNoOwedCompletion>
 /\ th_bugNoOwedCompletion_termination_history_stopIntent = << >>
 /\ th_bugNoOwedCompletion_termination_history_refSeq = 0
 /\ th_bugNoOwedCompletion_termination_history_crashes = 1
 /\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
 /\ th_bugNoOwedCompletion_termination_history_ended = {}
 /\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
 /\ th_bugNoOwedCompletion_termination_history_alongside = << >>
@@ -159,21 +177,25 @@ State 5: <th_bugNoOwedCompletion_termination_history_Launch line 2146, col 3 to 
 /\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
 /\ th_bugNoOwedCompletion_termination_history_seen = <<1>>
 /\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
 /\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
 /\ th_bugNoOwedCompletion_termination_history_surf = {1}
 /\ th_bugNoOwedCompletion_termination_history_intent = "Run"
 /\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
 /\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
 /\ th_bugNoOwedCompletion_termination_history_claim = {}
 /\ th_bugNoOwedCompletion_termination_history_pend = {}
 /\ th_bugNoOwedCompletion_termination_history_gone = {}
 
-State 6: <th_bugNoOwedCompletion_termination_history_RecordIntent line 2444, col 3 to line 2563, col 64 of module th_bugNoOwedCompletion>
+State 6: <th_bugNoOwedCompletion_termination_history_RecordIntent line 2613, col 3 to line 2740, col 64 of module th_bugNoOwedCompletion>
 /\ th_bugNoOwedCompletion_termination_history_stopIntent = <<"failclosed">>
 /\ th_bugNoOwedCompletion_termination_history_refSeq = 0
 /\ th_bugNoOwedCompletion_termination_history_crashes = 1
 /\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
 /\ th_bugNoOwedCompletion_termination_history_ended = {}
 /\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
 /\ th_bugNoOwedCompletion_termination_history_alongside = << >>
@@ -193,13 +215,167 @@ State 6: <th_bugNoOwedCompletion_termination_history_RecordIntent line 2444, col
 /\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
 /\ th_bugNoOwedCompletion_termination_history_seen = <<1>>
 /\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
 /\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
 /\ th_bugNoOwedCompletion_termination_history_surf = {1}
 /\ th_bugNoOwedCompletion_termination_history_intent = "Run"
 /\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
 /\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
 /\ th_bugNoOwedCompletion_termination_history_claim = {}
 /\ th_bugNoOwedCompletion_termination_history_pend = {}
 /\ th_bugNoOwedCompletion_termination_history_gone = {}
 
-State 7: Stuttering
+State 7: <th_bugNoOwedCompletion_termination_history_SetIntent line 2029, col 3 to line 2111, col 64 of module th_bugNoOwedCompletion>
+/\ th_bugNoOwedCompletion_termination_history_stopIntent = <<"failclosed">>
+/\ th_bugNoOwedCompletion_termination_history_refSeq = 0
+/\ th_bugNoOwedCompletion_termination_history_crashes = 1
+/\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
+/\ th_bugNoOwedCompletion_termination_history_ended = {}
+/\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
+/\ th_bugNoOwedCompletion_termination_history_alongside = << >>
+/\ th_bugNoOwedCompletion_termination_history_cells = << >>
+/\ th_bugNoOwedCompletion_termination_history_rows = <<"Running">>
+/\ th_bugNoOwedCompletion_termination_history_down = FALSE
+/\ th_bugNoOwedCompletion_termination_history_stuck = {}
+/\ th_bugNoOwedCompletion_termination_history_platLive = {}
+/\ th_bugNoOwedCompletion_termination_history_floor = 0
+/\ th_bugNoOwedCompletion_termination_history_ev = {}
+/\ th_bugNoOwedCompletion_termination_history_alloc = {1}
+/\ th_bugNoOwedCompletion_termination_history_exitKind = << >>
+/\ th_bugNoOwedCompletion_termination_history_endCause = << >>
+/\ th_bugNoOwedCompletion_termination_history_dupRec = FALSE
+/\ th_bugNoOwedCompletion_termination_history_held = FALSE
+/\ th_bugNoOwedCompletion_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
+/\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
+/\ th_bugNoOwedCompletion_termination_history_seen = <<1>>
+/\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
+/\ th_bugNoOwedCompletion_termination_history_surf = {1}
+/\ th_bugNoOwedCompletion_termination_history_intent = "Stopped"
+/\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
+/\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
+/\ th_bugNoOwedCompletion_termination_history_claim = {}
+/\ th_bugNoOwedCompletion_termination_history_pend = {}
+/\ th_bugNoOwedCompletion_termination_history_gone = {}
+
+State 8: <th_bugNoOwedCompletion_termination_history_SetIntent line 2029, col 3 to line 2111, col 64 of module th_bugNoOwedCompletion>
+/\ th_bugNoOwedCompletion_termination_history_stopIntent = <<"failclosed">>
+/\ th_bugNoOwedCompletion_termination_history_refSeq = 0
+/\ th_bugNoOwedCompletion_termination_history_crashes = 1
+/\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
+/\ th_bugNoOwedCompletion_termination_history_ended = {}
+/\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
+/\ th_bugNoOwedCompletion_termination_history_alongside = << >>
+/\ th_bugNoOwedCompletion_termination_history_cells = << >>
+/\ th_bugNoOwedCompletion_termination_history_rows = <<"Running">>
+/\ th_bugNoOwedCompletion_termination_history_down = FALSE
+/\ th_bugNoOwedCompletion_termination_history_stuck = {}
+/\ th_bugNoOwedCompletion_termination_history_platLive = {}
+/\ th_bugNoOwedCompletion_termination_history_floor = 0
+/\ th_bugNoOwedCompletion_termination_history_ev = {}
+/\ th_bugNoOwedCompletion_termination_history_alloc = {1}
+/\ th_bugNoOwedCompletion_termination_history_exitKind = << >>
+/\ th_bugNoOwedCompletion_termination_history_endCause = << >>
+/\ th_bugNoOwedCompletion_termination_history_dupRec = FALSE
+/\ th_bugNoOwedCompletion_termination_history_held = FALSE
+/\ th_bugNoOwedCompletion_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
+/\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
+/\ th_bugNoOwedCompletion_termination_history_seen = <<1>>
+/\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
+/\ th_bugNoOwedCompletion_termination_history_surf = {1}
+/\ th_bugNoOwedCompletion_termination_history_intent = "Withdrawn"
+/\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
+/\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
+/\ th_bugNoOwedCompletion_termination_history_claim = {}
+/\ th_bugNoOwedCompletion_termination_history_pend = {}
+/\ th_bugNoOwedCompletion_termination_history_gone = {}
+
+State 9: <th_bugNoOwedCompletion_termination_history_SetIntent line 2029, col 3 to line 2111, col 64 of module th_bugNoOwedCompletion>
+/\ th_bugNoOwedCompletion_termination_history_stopIntent = <<"failclosed">>
+/\ th_bugNoOwedCompletion_termination_history_refSeq = 0
+/\ th_bugNoOwedCompletion_termination_history_crashes = 1
+/\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
+/\ th_bugNoOwedCompletion_termination_history_ended = {}
+/\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
+/\ th_bugNoOwedCompletion_termination_history_alongside = << >>
+/\ th_bugNoOwedCompletion_termination_history_cells = << >>
+/\ th_bugNoOwedCompletion_termination_history_rows = <<"Running">>
+/\ th_bugNoOwedCompletion_termination_history_down = FALSE
+/\ th_bugNoOwedCompletion_termination_history_stuck = {}
+/\ th_bugNoOwedCompletion_termination_history_platLive = {}
+/\ th_bugNoOwedCompletion_termination_history_floor = 0
+/\ th_bugNoOwedCompletion_termination_history_ev = {}
+/\ th_bugNoOwedCompletion_termination_history_alloc = {1}
+/\ th_bugNoOwedCompletion_termination_history_exitKind = << >>
+/\ th_bugNoOwedCompletion_termination_history_endCause = << >>
+/\ th_bugNoOwedCompletion_termination_history_dupRec = FALSE
+/\ th_bugNoOwedCompletion_termination_history_held = FALSE
+/\ th_bugNoOwedCompletion_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
+/\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
+/\ th_bugNoOwedCompletion_termination_history_seen = <<1>>
+/\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
+/\ th_bugNoOwedCompletion_termination_history_surf = {1}
+/\ th_bugNoOwedCompletion_termination_history_intent = "Stopped"
+/\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
+/\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
+/\ th_bugNoOwedCompletion_termination_history_claim = {}
+/\ th_bugNoOwedCompletion_termination_history_pend = {}
+/\ th_bugNoOwedCompletion_termination_history_gone = {}
+
+State 10: <th_bugNoOwedCompletion_termination_history_SetIntent line 2029, col 3 to line 2111, col 64 of module th_bugNoOwedCompletion>
+/\ th_bugNoOwedCompletion_termination_history_stopIntent = <<"failclosed">>
+/\ th_bugNoOwedCompletion_termination_history_refSeq = 0
+/\ th_bugNoOwedCompletion_termination_history_crashes = 1
+/\ th_bugNoOwedCompletion_termination_history_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ th_bugNoOwedCompletion_termination_history_inc = 1
+/\ th_bugNoOwedCompletion_termination_history_bareEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_reached = {}
+/\ th_bugNoOwedCompletion_termination_history_ended = {}
+/\ th_bugNoOwedCompletion_termination_history_phase = "Declared"
+/\ th_bugNoOwedCompletion_termination_history_alongside = << >>
+/\ th_bugNoOwedCompletion_termination_history_cells = << >>
+/\ th_bugNoOwedCompletion_termination_history_rows = <<"Running">>
+/\ th_bugNoOwedCompletion_termination_history_down = FALSE
+/\ th_bugNoOwedCompletion_termination_history_stuck = {}
+/\ th_bugNoOwedCompletion_termination_history_platLive = {}
+/\ th_bugNoOwedCompletion_termination_history_floor = 0
+/\ th_bugNoOwedCompletion_termination_history_ev = {}
+/\ th_bugNoOwedCompletion_termination_history_alloc = {1}
+/\ th_bugNoOwedCompletion_termination_history_exitKind = << >>
+/\ th_bugNoOwedCompletion_termination_history_endCause = << >>
+/\ th_bugNoOwedCompletion_termination_history_dupRec = FALSE
+/\ th_bugNoOwedCompletion_termination_history_held = FALSE
+/\ th_bugNoOwedCompletion_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
+/\ th_bugNoOwedCompletion_termination_history_cleanReq = {}
+/\ th_bugNoOwedCompletion_termination_history_seen = <<1>>
+/\ th_bugNoOwedCompletion_termination_history_recs = {}
+/\ th_bugNoOwedCompletion_termination_history_launderedEnd = {}
+/\ th_bugNoOwedCompletion_termination_history_unrecDestroy = {}
+/\ th_bugNoOwedCompletion_termination_history_surf = {1}
+/\ th_bugNoOwedCompletion_termination_history_intent = "Run"
+/\ th_bugNoOwedCompletion_termination_history_booted = FALSE
+/\ th_bugNoOwedCompletion_termination_history_destroyedUnder = {}
+/\ th_bugNoOwedCompletion_termination_history_hiIssued = 0
+/\ th_bugNoOwedCompletion_termination_history_claim = {}
+/\ th_bugNoOwedCompletion_termination_history_pend = {}
+/\ th_bugNoOwedCompletion_termination_history_gone = {}
+
+Back to state 7: <th_bugNoOwedCompletion_termination_history_SetIntent line 2029, col 3 to line 2111, col 64 of module th_bugNoOwedCompletion>

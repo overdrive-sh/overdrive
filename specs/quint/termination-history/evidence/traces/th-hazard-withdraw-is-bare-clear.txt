@@ -7,6 +7,7 @@ State 1
   rows = << >>
   down = FALSE
   ev = {}
+  launderedEnd = {}
   ended = {}
   phase = "Declared"
   inc = 1
@@ -21,15 +22,18 @@ State 1
   hiIssued = 0
   alloc = {}
   recs = {}
+  destroyedUnder = {}
   stopIntent = << >>
   surf = {}
   intent = "Run"
   booted = FALSE
   crashes = 0
   conf_step = [init |-> [tag |-> "UNIT"]]
+  bareEnd = {}
   pend = {}
   gone = {}
   alongside = << >>
+  reached = {}
   platLive = {}
   refSeq = 0
   claim = {}
@@ -56,6 +60,7 @@ State 7 [DestroyRunning]
   cleanReq = {}
   held = TRUE
   crashes = 1
+  reached = {1}
   claim = {1}
 
 State 8 [WithdrawIntent]

@@ -14,9 +14,9 @@ Kubernetes clears a cause when it no longer applies (KEP-3329). Kept until the w
 
 **A stop intent is cleared by the writer of its allocation's first terminal row, after that row is durable. Boot and the workload's completion sweep any key a failed clear or a crash left.**
 
-1. The writers are the exit observer, the reclamation executor, `EndLaunch` and boot's `close_lost_launches`; the `StopAllocation` arm clears a key it inserted when its re-read after the record finds the row terminal. A writer whose row write is exhausted does not clear.
+1. The writers are the exit observer, the reclamation executor, `EndLaunch` and boot's `close_lost_launches`; the `StopAllocation` arm clears a key it inserted when its re-read after the commit finds the row terminal. A writer whose row write is exhausted does not clear.
 2. The clear is one idempotent delete. Its failure is logged and never fails the writer or the end. The row is written first and the clear follows, so a crash between them leaves a key over a terminal row that no reader consults.
-3. At boot, before the node serves and after the reclamation drive, a sweep deletes every key whose allocation's row is terminal or absent. It is non-fatal. The completion of a workload removes every key under the workload structurally.
+3. At boot, before the node serves and after the reclamation drive, a sweep deletes every key whose allocation's row is terminal or absent; a key over a non-terminal row is an owed intent and stays. It is non-fatal. The completion of a workload removes every key under the workload structurally.
 4. The key stays under `workloads/<id>/`: live keys are at most one per non-terminal allocation, so the scans copy at most one extra key per active stop.
 
 ## Alternatives considered

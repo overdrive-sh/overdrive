@@ -12,9 +12,11 @@ State 1
   inc = 1
   refSeq = 0
   ev = {}
+  launderedEnd = {}
   platLive = {}
   crashes = 0
   pend = {}
+  bareEnd = {}
   cleanReq = {}
   alongside = << >>
   conf_step = [init |-> [tag |-> "UNIT"]]
@@ -24,9 +26,11 @@ State 1
   gh = [rtally |-> 0, lastRef |-> 0]
   gone = {}
   endCause = << >>
+  reached = {}
   dupRec = FALSE
   ended = {}
   phase = "Declared"
+  destroyedUnder = {}
   cells = << >>
   rows = << >>
   down = FALSE
@@ -53,3 +57,4 @@ State 5 [DestroyRunning]
   claim = {1}
   unrecDestroy = {1}
   gone = {1}
+  reached = {1}

@@ -2,7 +2,9 @@
 
 State 1
   crashes = 0
+  bareEnd = {}
   unrecDestroy = {}
+  reached = {}
   held = FALSE
   ev = {}
   ended = {}
@@ -24,12 +26,14 @@ State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
   intent = "Run"
   booted = FALSE
+  destroyedUnder = {}
   alongside = << >>
   platLive = {}
   cleanReq = {}
   exitKind = << >>
   endCause = << >>
   claim = {}
+  launderedEnd = {}
   rows = << >>
   down = FALSE
   refSeq = 0

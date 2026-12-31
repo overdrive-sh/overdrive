@@ -1,10 +1,13 @@
 # th-hazard-observer-skips-stop-exit: counterexample, 6 state(s) (from the TLC trace)
 
 State 1
+  reached = {}
   intent = "Run"
+  launderedEnd = {}
   booted = FALSE
   hiIssued = 0
   unrecDestroy = {}
+  destroyedUnder = {}
   inc = 1
   refSeq = 0
   rows = << >>
@@ -32,6 +35,7 @@ State 1
   crashes = 0
   pend = {}
   alloc = {}
+  bareEnd = {}
   gone = {}
 
 State 2 [Evaluate]
@@ -44,6 +48,8 @@ State 3 [Launch]
   surf = {1}
 
 State 4 [FailClosedStop]
+  reached = {1}
+  destroyedUnder = {1}
   stopIntent = <<"failclosed">>
   claim = {1}
   ev = {1}
@@ -51,11 +57,13 @@ State 4 [FailClosedStop]
   gone = {1}
 
 State 5 [ObserverWrite]
+  reached = {}
   claim = {}
   ev = {}
   exitKind = <<"crash">>
 
 State 6 [ReclaimLost]
+  destroyedUnder = {}
   rows = <<"Failed">>
   stopIntent = << >>
   alongside = <<"failclosed">>

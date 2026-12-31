@@ -29,6 +29,12 @@
 //                                      clears a Committed intent after a partial destruction and leaves a held slot over a Running
 //                                      row with no intent. (R29, R30 are clauses of D20: the two runs OperatorStopSupersedes-
 //                                      RecordedProbeIntent and DeletingWorkloadCompletesOverRecordedProbeIntent carry their teeth.)
+//   D15 / X-1 (joinTrustsGuestClaim):  the join trusts the guest's claim of delivery without the host's stop mark: a workload that
+//                                      crashes before the host's stop reached it and claims delivery is recorded as the stop's
+//                                      explained end (CrashNeverLaunderedAsStop).
+//   D19 (clearBeforeRow):              the writer of the ended row clears the intent key before its row is durable (clear first,
+//                                      row second): a row write that then fails has already lost the intent, and the end carries
+//                                      no intent although the intent destroyed the execution (EndCarriesDestroyingIntent).
 //   (D16's second property check, th-hazard-platform-intent-over-gone-execution, reads PlatformIntentNamesLiveExecution on the
 //   th_bugSurfaceDecidesTheEnd main: the same hazard, a second property.)
 module th_bugRecordInSeparateStep {
@@ -69,4 +75,10 @@ module th_bugNoOwedCompletion {
 }
 module th_bugWithdrawIsBareClear {
   import termination_history(OFF = Set("withdrawIsBareClear"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
+}
+module th_bugJoinTrustsGuestClaim {
+  import termination_history(OFF = Set("joinTrustsGuestClaim"), REC = false, RET = 1, MAXORD = 2, MAXC = 0, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
+}
+module th_bugClearBeforeRow {
+  import termination_history(OFF = Set("clearBeforeRow"), REC = false, RET = 1, MAXORD = 2, MAXC = 1, MAXREF = 0, MAXREC = 2, MAXINC = 2).* from "../termination_history"
 }

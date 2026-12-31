@@ -10,6 +10,7 @@ State 1
   ended = {}
   phase = "Declared"
   conf_step = [init |-> [tag |-> "UNIT"]]
+  destroyedUnder = {}
   platLive = {}
   intent = "Run"
   cells = << >>
@@ -28,8 +29,11 @@ State 1
   refSeq = 0
   crashes = 0
   held = FALSE
+  bareEnd = {}
   inc = 1
   seen = << >>
+  launderedEnd = {}
+  reached = {}
   hiIssued = 0
   recs = {}
   unrecDestroy = {}
@@ -42,6 +46,7 @@ State 2 [Evaluate]
 State 3 [DispatchReturnsErr]
   stopIntent = <<"launch">>
   stuck = {1}
+  reached = {1}
 
 State 4 [ObserverWrite]
   ended = {1}
@@ -50,4 +55,5 @@ State 4 [ObserverWrite]
   exitKind = <<"crash">>
   endCause = <<"launch">>
   rows = <<"Failed">>
+  reached = {}
   recs = {[ord |-> 1, inc |-> 1]}

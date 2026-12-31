@@ -20,10 +20,14 @@ State 1
   down = FALSE
   stopIntent = << >>
   crashes = 0
+  bareEnd = {}
   claim = {}
   held = FALSE
   hiIssued = 0
+  destroyedUnder = {}
+  reached = {}
   seen = << >>
+  launderedEnd = {}
   recs = {}
   unrecDestroy = {}
   dupRec = FALSE

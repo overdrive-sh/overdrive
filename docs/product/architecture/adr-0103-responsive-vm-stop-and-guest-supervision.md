@@ -26,8 +26,8 @@ stop path stop owns the outcome and the watcher's claim returns `None`. The
 overall stop bound is unchanged. See the host decision and the Changed
 Assumptions table below.
 
-**Superseded in part, 2026-12-31 (PROPOSED, ADR-0439, awaiting the user's ruling):
-the exit event of a stop.** The clauses that the watcher "emits no `ExitEvent`"
+**Superseded in part, 2026-12-31 (accepted, decision D13 of
+`restart-history-across-replacement`, ADR-0439): the exit event of a stop.** The clauses that the watcher "emits no `ExitEvent`"
 when `VmDriver::stop` has claimed the entry (the `VmDriver::stop` row of the
 ownership table) and that the stop path leaves "the operator terminal authorship
 unchanged" are replaced: the VM driver reports the exit of a stop as exactly one

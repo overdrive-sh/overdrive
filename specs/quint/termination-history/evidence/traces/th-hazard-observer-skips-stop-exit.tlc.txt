@@ -1,8 +1,11 @@
 State 1: <Initial predicate>
+/\ th_bugObserverSkipsStopExit_termination_history_reached = {}
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
+/\ th_bugObserverSkipsStopExit_termination_history_launderedEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
 /\ th_bugObserverSkipsStopExit_termination_history_unrecDestroy = {}
+/\ th_bugObserverSkipsStopExit_termination_history_destroyedUnder = {}
 /\ th_bugObserverSkipsStopExit_termination_history_inc = 1
 /\ th_bugObserverSkipsStopExit_termination_history_refSeq = 0
 /\ th_bugObserverSkipsStopExit_termination_history_rows = << >>
@@ -30,13 +33,17 @@ State 1: <Initial predicate>
 /\ th_bugObserverSkipsStopExit_termination_history_crashes = 0
 /\ th_bugObserverSkipsStopExit_termination_history_pend = {}
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {}
+/\ th_bugObserverSkipsStopExit_termination_history_bareEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {}
 
-State 2: <th_bugObserverSkipsStopExit_termination_history_Evaluate line 1754, col 3 to line 1895, col 69 of module th_bugObserverSkipsStopExit>
+State 2: <th_bugObserverSkipsStopExit_termination_history_Evaluate line 1877, col 3 to line 2026, col 69 of module th_bugObserverSkipsStopExit>
+/\ th_bugObserverSkipsStopExit_termination_history_reached = {}
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
+/\ th_bugObserverSkipsStopExit_termination_history_launderedEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
 /\ th_bugObserverSkipsStopExit_termination_history_unrecDestroy = {}
+/\ th_bugObserverSkipsStopExit_termination_history_destroyedUnder = {}
 /\ th_bugObserverSkipsStopExit_termination_history_inc = 1
 /\ th_bugObserverSkipsStopExit_termination_history_refSeq = 0
 /\ th_bugObserverSkipsStopExit_termination_history_rows = <<"Pending">>
@@ -64,13 +71,17 @@ State 2: <th_bugObserverSkipsStopExit_termination_history_Evaluate line 1754, co
 /\ th_bugObserverSkipsStopExit_termination_history_crashes = 0
 /\ th_bugObserverSkipsStopExit_termination_history_pend = {}
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
+/\ th_bugObserverSkipsStopExit_termination_history_bareEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {}
 
-State 3: <th_bugObserverSkipsStopExit_termination_history_Launch line 2153, col 3 to line 2254, col 69 of module th_bugObserverSkipsStopExit>
+State 3: <th_bugObserverSkipsStopExit_termination_history_Launch line 2300, col 3 to line 2409, col 69 of module th_bugObserverSkipsStopExit>
+/\ th_bugObserverSkipsStopExit_termination_history_reached = {}
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
+/\ th_bugObserverSkipsStopExit_termination_history_launderedEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
 /\ th_bugObserverSkipsStopExit_termination_history_unrecDestroy = {}
+/\ th_bugObserverSkipsStopExit_termination_history_destroyedUnder = {}
 /\ th_bugObserverSkipsStopExit_termination_history_inc = 1
 /\ th_bugObserverSkipsStopExit_termination_history_refSeq = 0
 /\ th_bugObserverSkipsStopExit_termination_history_rows = <<"Running">>
@@ -98,13 +109,17 @@ State 3: <th_bugObserverSkipsStopExit_termination_history_Launch line 2153, col 
 /\ th_bugObserverSkipsStopExit_termination_history_crashes = 0
 /\ th_bugObserverSkipsStopExit_termination_history_pend = {}
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
+/\ th_bugObserverSkipsStopExit_termination_history_bareEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {}
 
-State 4: <th_bugObserverSkipsStopExit_termination_history_FailClosedStop line 1313, col 3 to line 1431, col 69 of module th_bugObserverSkipsStopExit>
+State 4: <th_bugObserverSkipsStopExit_termination_history_FailClosedStop line 1412, col 3 to line 1542, col 69 of module th_bugObserverSkipsStopExit>
+/\ th_bugObserverSkipsStopExit_termination_history_reached = {1}
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
+/\ th_bugObserverSkipsStopExit_termination_history_launderedEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
 /\ th_bugObserverSkipsStopExit_termination_history_unrecDestroy = {}
+/\ th_bugObserverSkipsStopExit_termination_history_destroyedUnder = {1}
 /\ th_bugObserverSkipsStopExit_termination_history_inc = 1
 /\ th_bugObserverSkipsStopExit_termination_history_refSeq = 0
 /\ th_bugObserverSkipsStopExit_termination_history_rows = <<"Running">>
@@ -132,13 +147,17 @@ State 4: <th_bugObserverSkipsStopExit_termination_history_FailClosedStop line 13
 /\ th_bugObserverSkipsStopExit_termination_history_crashes = 0
 /\ th_bugObserverSkipsStopExit_termination_history_pend = {}
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
+/\ th_bugObserverSkipsStopExit_termination_history_bareEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {1}
 
-State 5: <th_bugObserverSkipsStopExit_termination_history_ObserverWrite line 3003, col 3 to line 3183, col 69 of module th_bugObserverSkipsStopExit>
+State 5: <th_bugObserverSkipsStopExit_termination_history_ObserverWrite line 3220, col 3 to line 3432, col 69 of module th_bugObserverSkipsStopExit>
+/\ th_bugObserverSkipsStopExit_termination_history_reached = {}
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
+/\ th_bugObserverSkipsStopExit_termination_history_launderedEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
 /\ th_bugObserverSkipsStopExit_termination_history_unrecDestroy = {}
+/\ th_bugObserverSkipsStopExit_termination_history_destroyedUnder = {1}
 /\ th_bugObserverSkipsStopExit_termination_history_inc = 1
 /\ th_bugObserverSkipsStopExit_termination_history_refSeq = 0
 /\ th_bugObserverSkipsStopExit_termination_history_rows = <<"Running">>
@@ -166,13 +185,17 @@ State 5: <th_bugObserverSkipsStopExit_termination_history_ObserverWrite line 300
 /\ th_bugObserverSkipsStopExit_termination_history_crashes = 0
 /\ th_bugObserverSkipsStopExit_termination_history_pend = {}
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
+/\ th_bugObserverSkipsStopExit_termination_history_bareEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {1}
 
-State 6: <th_bugObserverSkipsStopExit_termination_history_ReclaimLost line 3472, col 3 to line 3581, col 69 of module th_bugObserverSkipsStopExit>
+State 6: <th_bugObserverSkipsStopExit_termination_history_ReclaimLost line 3736, col 3 to line 3860, col 69 of module th_bugObserverSkipsStopExit>
+/\ th_bugObserverSkipsStopExit_termination_history_reached = {}
 /\ th_bugObserverSkipsStopExit_termination_history_intent = "Run"
+/\ th_bugObserverSkipsStopExit_termination_history_launderedEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_booted = FALSE
 /\ th_bugObserverSkipsStopExit_termination_history_hiIssued = 0
 /\ th_bugObserverSkipsStopExit_termination_history_unrecDestroy = {}
+/\ th_bugObserverSkipsStopExit_termination_history_destroyedUnder = {}
 /\ th_bugObserverSkipsStopExit_termination_history_inc = 1
 /\ th_bugObserverSkipsStopExit_termination_history_refSeq = 0
 /\ th_bugObserverSkipsStopExit_termination_history_rows = <<"Failed">>
@@ -200,4 +223,5 @@ State 6: <th_bugObserverSkipsStopExit_termination_history_ReclaimLost line 3472,
 /\ th_bugObserverSkipsStopExit_termination_history_crashes = 0
 /\ th_bugObserverSkipsStopExit_termination_history_pend = {}
 /\ th_bugObserverSkipsStopExit_termination_history_alloc = {1}
+/\ th_bugObserverSkipsStopExit_termination_history_bareEnd = {}
 /\ th_bugObserverSkipsStopExit_termination_history_gone = {}

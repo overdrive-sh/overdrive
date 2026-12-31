@@ -3,9 +3,19 @@
 ## Status
 
 Accepted, 2026-11-03 (approval: feature delta § Approval record, B2; accepted as
-proposed). Not implemented. GH #318, GH #334. The exact ordering, the lifecycle
-gate (G-5) and the model changes live in the
+proposed). Implemented: the stop arm fires `on_alloc_terminal` after its durable
+terminal row (`action_shim/mod.rs:3598-3603`). GH #318, GH #334. The exact ordering,
+the lifecycle gate (G-5) and the model changes live in the
 [feature delta](../../feature/service-allocation-readiness-and-ending/feature-delta.md).
+
+**Superseded in part, 2026-12-31 (accepted, decision D17 of
+`restart-history-across-replacement`, ADR-0443).** The stop arm writes no row and
+fires no hook. The hook fires where the end is observed, before the row write
+(ADR-0439, feature delta § 3.4c), and the supervision claim is released after the
+row is durable. The reason this ADR fires the hook after the row, probe rows as the
+stop's retry trigger, no longer holds: a stop's completion is level-driven from the
+row and the standing intent (ADR-0443). The text below records the decision as it
+stood when it was implemented.
 
 ## Context
 

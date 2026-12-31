@@ -46,6 +46,24 @@
  *   surfaceDecidesTheEnd       D16: the end is decided by the presence of a surface (the HEAD rule ADR-0442 replaces): EndBy reclaim does
  *                                   not read `gone`, and ReclaimLost is enabled only for an ordinal with no surface
  *   noOwedCompletion           D17: a standing intent is not owed its completion under workload intent Run
+ *   withdrawIsBareClear        D20: the probe-kill withdrawal is a bare clear of the key (it also clears a Committed intent)
+ *   joinTrustsGuestClaim       X-1 (ADR-0444): the join trusts the guest's claim of delivery without the host's stop mark
+ *   clearBeforeRow             D19 (ADR-0445): the writer of the ended row clears the intent key before its row is durable
+ *
+ * One write per non-probe destroyer (P-2, ADR-0440, ADR-0446): only a probe kill ever stands Recorded ("probe"). Every other cause
+ * is ONE operation, `commit(own end)`, which is the model's RecordIntent for "stop" and "failclosed" (the same step for "launch",
+ * "platform"): over an absent key it inserts the destroyer's own class Committed (one durable write), over a standing Recorded
+ * "probe" it supersedes it with its own class (R30), and over a standing committed value it changes nothing (first committed wins:
+ * the action is not enabled and DestroyRunning acts on the standing intent). The model has no Recorded state for a non-probe cause
+ * and no `Gone` outcome: a commit over an absent key inserts. A probe kill's arm is RecordIntent("probe"), then CommitIntent.
+ *
+ * Host stop mark (X-1, ADR-0444): the driver keeps, per execution, a monotone host-side stop mark recorded as the FIRST step of
+ * Driver::stop (`shutdown == Attempted`, `terminate_sent`), sampled once when the host reads the guest's EXIT line (or, for a
+ * no-report exit, at the VMM reap) and carried on the exit event. The model abstracts it to ONE per-ordinal fact, `reached`, set by
+ * the destroying step of every destroyer (DestroyRunning, FailClosedStop, the reclamation kill EndBy, the launch site and EndLaunch
+ * cleanup) and process-local (Crash clears it). The guest's claim is the observer's `kind`: "explained" is a claim of delivery with
+ * a consistent exit, honest or forged (the environment may forge it for any exit, before the stop reached the execution included);
+ * "crash" is any other exit. The join writes an explained end only when intent committed AND claim delivered AND `reached`.
  *
  * Intent classes: "stop" (the arm), "failclosed" (the launch helper), "platform" (host-surface reclamation), "launch" (the failing
  * launch site's end: recorded before its effects, carried alongside the end by EndLaunch, by the observer's join and by Boot's close
@@ -131,6 +149,8 @@ module termination_history {
   val BUG16: bool = OFF.contains("surfaceDecidesTheEnd")
   val BUG17: bool = OFF.contains("noOwedCompletion")
   val BUG20: bool = OFF.contains("withdrawIsBareClear")
+  val BUG21: bool = OFF.contains("joinTrustsGuestClaim")
+  val BUG22: bool = OFF.contains("clearBeforeRow")
 
   var phase: str                 // head: Declared | Deleting | Deleted
   var inc: int                   // head: the incarnation identity counter (D11); advanced by DeleteComplete, never reset
@@ -154,6 +174,10 @@ module termination_history {
   var claim: Set[int]            // D17, MODEL-ONLY: the supervision slot held from the destroying step until the observer's release (or its exhausted write)
   var surf: Set[int]             // D16 (ADR-0442), MODEL-ONLY: the ordinals with any host surface (scope, run directory or clone); an execution that lives has one (V-10)
   var platLive: Set[int]         // D16 ghost, MODEL-ONLY: ordinals at which a "platform" intent was recorded over a live execution (not gone)
+  var reached: Set[int]          // X-1 (ADR-0444), MODEL-ONLY: ordinals whose execution the host's stop has reached (the driver's per-execution stop mark, `shutdown == Attempted`, set as the FIRST step of Driver::stop); process-local (cleared by Crash), spent when the row ends
+  var launderedEnd: Set[int]     // X-1 ghost: ordinals the observer ended as the intent's explained end although the host's stop had not reached the execution (only the joinTrustsGuestClaim hazard populates it)
+  var destroyedUnder: Set[int]   // D16, D19 ghost: ordinals destroyed (DestroyRunning, FailClosedStop) while a committed intent stood; spent when the row ends
+  var bareEnd: Set[int]          // D19 ghost: ordinals ended with no intent alongside although a committed intent destroyed the execution (only the clearBeforeRow hazard populates it)
   var ev: Set[int]               // D13, MODEL-ONLY: the exit event of a destroyed ordinal in flight to the observer (one per exit; lost at process death)
   var unrecDestroy: Set[int]     // ghost: ordinals the arm destroyed with no standing intent (only the destroyBeforeIntent hazard reaches it)
   var booted: bool               // ghost: the last action was Boot (StaleReclaimedAfterBoot reads it)
@@ -266,7 +290,7 @@ module termination_history {
     pend' = Set(), down' = false, crashes' = 0,
     stuck' = Set(), cleanReq' = Set(), held' = false, booted' = false, seen' = Map(),
     gone' = Set(), stopIntent' = Map(), alongside' = Map(), exitKind' = Map(), endCause' = Map(), claim' = Set(),
-    ev' = Set(), unrecDestroy' = Set(), surf' = Set(), platLive' = Set(),
+    ev' = Set(), unrecDestroy' = Set(), surf' = Set(), platLive' = Set(), reached' = Set(), launderedEnd' = Set(), destroyedUnder' = Set(), bareEnd' = Set(),
     hiIssued' = 0, ended' = Set(), alloc' = Set(), dupRec' = false,
     gh' = { rtally: 0, lastRef: 0 },
     conf_step' = variant("init", ()),
@@ -335,6 +359,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -378,6 +406,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -433,6 +465,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -481,6 +517,10 @@ module termination_history {
       claim' = claim,
       surf' = if (ns == "Running") surf.union(Set(ord)) else surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -533,6 +573,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = if (recorded) reached.union(Set(ord)) else reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -587,6 +631,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = if (ok) reached.exclude(Set(ord)) else reached.union(Set(ord)),
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -606,10 +654,12 @@ module termination_history {
   // destruction (cause "failclosed": the helper; a failing helper record is FailClosedStop(ord, false), which destroys anyway).
   // Success: the intent stands and nothing is destroyed yet. Failure (arm only, environment, bounded by the fault budget): the
   // arm returns before any destroying effect, the action is consumed, the row stays Running, `held` runs the backoff.
+  // P-2: for "stop" and "failclosed" this action IS the destroyer's one durable write, `commit(own end)`: insert-if-absent as
+  // Committed over an absent key, supersession over a Recorded "probe" (R30), no change over a standing committed intent.
   // Cause "probe" (D20, ADR-0446): ServiceLifecycle's probe kill records a withdrawable intent (state Recorded); it is committed by
   // CommitIntent before the first destroying effect. There is no workload-intent guard (R29): the record is the arm of an emission
-  // already made, which executes whatever the workload intent has become since. The other classes have no model-level Recorded state: their record and the
-  // destroying effects are this action and DestroyRunning (a Recorded irrevocable intent is "the intent stands, nothing destroyed").
+  // already made, which executes whatever the workload intent has become since. The other classes have no Recorded state (P-2): their commit and the
+  // destroying effects are this action and DestroyRunning (a standing Committed intent with nothing destroyed is "owed its completion").
   action RecordIntent(ord: int, cause: str, ok: bool): bool = 
     all {
       not(down),
@@ -644,6 +694,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -690,6 +744,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -735,6 +793,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -790,6 +852,10 @@ module termination_history {
       claim' = if (wasGone) claim else claim.union(Set(ord)),
       surf' = if (ok and clean and not(wasGone)) surf.exclude(Set(ord)) else surf,
       platLive' = platLive,
+      reached' = if (wasGone) reached else reached.union(Set(ord)),
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = if (ok and not(wasGone) and committed(stopIntent, ord)) destroyedUnder.union(Set(ord)) else destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = if (ok and not(wasGone)) ev.union(Set(ord)) else ev,
       unrecDestroy' = if (ok and not(committed(stopIntent, ord)) and ord <= MAXREC) unrecDestroy.union(Set(ord)) else unrecDestroy,
       booted' = false,
@@ -826,7 +892,11 @@ module termination_history {
     val destroyed = ev.contains(ord)
     // D15 (ADR-0441): the join of the observed exit and the standing intent. No intent: the exit as observed (class "exit").
     // An intent with an explained exit: the intent's class. An intent with a crash: the crash (the intent alongside).
-    val cz = if (not(hasI)) "exit" else if (kind == "crash" and not(BUG15)) "crash" else ic
+    // X-1 (ADR-0444): the guest's claim of delivery (`kind = "explained"`) is EFFECTIVE only when the host's stop had reached the
+    // execution (`reached`, the stop mark sampled when the host read the EXIT line); otherwise it is contradicted and the exit is
+    // the exit's own (a crash). The joinTrustsGuestClaim hazard (BUG21) drops the host fact.
+    val claimEffective = kind == "explained" and (BUG21 or reached.contains(ord))
+    val cz = if (not(hasI)) "exit" else if (not(claimEffective) and not(BUG15)) "crash" else ic
     // D13 hazard: the exit of a destroyed ordinal under a standing intent is consumed with no effect
     val skip = BUG13 and hasI and destroyed
     val ends = not(terminal(st0)) and ok and not(skip)
@@ -856,13 +926,19 @@ module termination_history {
       cleanReq' = if (ends) cleanReq.exclude(Set(ord)) else cleanReq,
       held' = (held and owedRow(rowsN, floor, stuck, phase, intent, owedKeys(stopIntent), BUG17)),
       gone' = if (ends) gone.exclude(Set(ord)) else if (not(ok) and st0 == "Running") gone.union(Set(ord)) else gone,
-      stopIntent' = if (ends and clean) dropKey(stopIntent, ord) else stopIntent,
+      // D19 (ADR-0445): the writer of the ended row clears the key AFTER its row is durable (row first, clear second). The
+      // clearBeforeRow hazard (BUG22) clears first: a row write that then fails (ok = false) has already lost the intent
+      stopIntent' = if (ends and clean) dropKey(stopIntent, ord) else if (BUG22 and not(ok) and hasI) dropKey(stopIntent, ord) else stopIntent,
       alongside' = if (ends and hasI) alongside.put(ord, ic) else alongside,
       exitKind' = if (ok and not(terminal(st0))) exitKind.put(ord, kind) else exitKind,
       endCause' = if (ends) endCause.put(ord, cz) else endCause,
       claim' = if (ok) claim.exclude(Set(ord)) else claim.union(Set(ord)),
       surf' = if (clean) surf.exclude(Set(ord)) else surf,
       platLive' = platLive,
+      reached' = if (ok) reached.exclude(Set(ord)) else reached,
+      launderedEnd' = if (ends and hasI and cz != "crash" and not(reached.contains(ord))) launderedEnd.union(Set(ord)) else launderedEnd,
+      destroyedUnder' = if (ends) destroyedUnder.exclude(Set(ord)) else destroyedUnder,
+      bareEnd' = if (ends and destroyedUnder.contains(ord) and not(hasI)) bareEnd.union(Set(ord)) else bareEnd,
       ev' = if (ok) ev.exclude(Set(ord)) else ev.union(Set(ord)),
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -919,6 +995,10 @@ module termination_history {
       claim' = if (rec2) claim.union(Set(ord)) else claim,
       surf' = if (clean) surf.exclude(Set(ord)) else surf,
       platLive' = platLive,
+      reached' = reached.union(Set(ord)),
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = if (rec2) destroyedUnder.union(Set(ord)) else destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev.union(Set(ord)),
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -976,6 +1056,10 @@ module termination_history {
       claim' = claim,
       surf' = surf.exclude(Set(ord)),
       platLive' = platLive,
+      reached' = reached.exclude(Set(ord)),
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder.exclude(Set(ord)),
+      bareEnd' = if (destroyedUnder.contains(ord) and not(hasI)) bareEnd.union(Set(ord)) else bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1016,6 +1100,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1079,6 +1167,10 @@ module termination_history {
       claim' = claim,
       surf' = if (confirmed) surf.exclude(Set(ord)) else surf,
       platLive' = if (recordsHere and not(gone.contains(ord))) platLive.union(Set(ord)) else platLive,
+      reached' = if (confirmed) reached.exclude(Set(ord)) else reached.union(Set(ord)),
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = if (confirmed) destroyedUnder.exclude(Set(ord)) else destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1121,6 +1213,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1163,6 +1259,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1205,6 +1305,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1246,6 +1350,10 @@ module termination_history {
       claim' = Set(),
       surf' = surf,
       platLive' = platLive,
+      reached' = Set(),
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = Set(),
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1298,6 +1406,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached.filter(k => not(pendingRows.contains(k))),
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = true,
@@ -1340,6 +1452,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1390,6 +1506,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = Set(),
+      launderedEnd' = Set(),
+      destroyedUnder' = Set(),
+      bareEnd' = Set(),
       ev' = Set(),
       unrecDestroy' = Set(),
       booted' = false,
@@ -1432,6 +1552,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1471,6 +1595,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1506,6 +1634,10 @@ module termination_history {
       claim' = claim,
       surf' = surf,
       platLive' = platLive,
+      reached' = reached,
+      launderedEnd' = launderedEnd,
+      destroyedUnder' = destroyedUnder,
+      bareEnd' = bareEnd,
       ev' = ev,
       unrecDestroy' = unrecDestroy,
       booted' = false,
@@ -1707,6 +1839,14 @@ module termination_history {
   // held slot over a Running row with no intent
   val CommittedIntentOutlivesDestruction: bool =
     claim.exclude(gone).forall(o => rowOf(rows, o) != "Running" or committed(stopIntent, o))
+  // X-1 (ADR-0444, ADR-0441): a crash is never recorded as the stop's explained end unless the host's stop reached the execution:
+  // the guest's claim of delivery is contradicted by the host's stop mark when the stop never reached it, so no end the observer
+  // wrote under an intent class has an unreached ordinal behind it (a crash before the stop reached the guest stays a crash)
+  val CrashNeverLaunderedAsStop: bool = launderedEnd.size() == 0
+  // D16, D19 (ADR-0442, ADR-0445): an intent that destroyed an execution stands until the row of its end is durable (row first,
+  // clear second), so whichever writer ends the allocation (the observer, reclamation, the lost-execution rule) finds it and
+  // carries it alongside: no end of an execution a committed intent destroyed is written with no intent standing (`bareEnd`)
+  val EndCarriesDestroyingIntent: bool = bareEnd.size() == 0
   // D19 (ADR-0445): immediately after Boot no ended ordinal has a standing intent (the sweep)
   val OrphanIntentSweptAtBoot: bool =
     not(booted) or stopIntent.keys().forall(o => not(terminal(rowOf(rows, o))))
@@ -1714,13 +1854,14 @@ module termination_history {
   val Safety: bool = and {
     EndCarriesStandingIntent, CrashStaysVisible, ExitRecordedAsObserved, IntentBeforeDestruction,
     PlatformIntentNamesLiveExecution, CommittedIntentOutlivesDestruction, OrphanIntentSweptAtBoot,
+    CrashNeverLaunderedAsStop, EndCarriesDestroyingIntent,
     ExactCount, ExactRestarts, NoHiddenTermination, WindowIsNewest, Bounded, OneRecordPerAllocation,
     RecordIffEnded, DenseOrdinals, LowerAllocationsEnded, IncarnationScoped,
     ExactRefusals, LastRefusalIsNewest, RefusalsOutsideTerminations,
     StaleReclaimedAfterBoot, HeldOnlyWhileOwed,
   }
 
-  val allVars = (phase, inc, floor, intent, rows, recs, cells, refSeq, pend, down, crashes, stuck, cleanReq, held, booted, seen, hiIssued, ended, alloc, dupRec, gh, gone, stopIntent, alongside, exitKind, endCause, claim, ev, unrecDestroy, surf, platLive, conf_step)
+  val allVars = (phase, inc, floor, intent, rows, recs, cells, refSeq, pend, down, crashes, stuck, cleanReq, held, booted, seen, hiIssued, ended, alloc, dupRec, gh, gone, stopIntent, alongside, exitKind, endCause, claim, ev, unrecDestroy, surf, platLive, reached, launderedEnd, destroyedUnder, bareEnd, conf_step)
 
   // D8, D4: a deletion eventually completes (the head transaction), with fairness only on Overdrive's own actions: the teardown
   // of launches in flight, our tick over a stuck Pending or a Running row owed a stop, the executors of the actions it emits, the
@@ -2227,6 +2368,20 @@ module termination_history {
     .expect(phase == "Deleted" and recs == Set({ inc: 1, ord: 1 }) and stopIntent == Map() and Safety)
     .then(ReclaimHistory)
     .expect(phase == "Deleted" and recs == Set() and not(staleHeld) and Safety)
+
+  // X-1 (ADR-0444, ADR-0441): the intent is committed and the host's stop has not reached the execution (the process could die, or
+  // the arm could be between its commit and `Driver::stop`); the workload crashes on its own and its guest claims delivery. The
+  // host fact contradicts the claim: the observer ends the row `Failed` as the crash, with the intent alongside, never as the
+  // stop's `Terminated`; one record; the arm's destroying effects are then not enabled
+  run HostGateContradictsForgedDeliveryClaim = init
+    .then(Evaluate("none")).then(Launch(1, true)).then(SetIntent("Stopped")).then(Evaluate("stop"))
+    .then(RecordIntent(1, "stop", true))
+    .expect(stopIntent.get(1) == "stop" and reached == Set() and rowOf(rows, 1) == "Running" and gone == Set() and Safety)
+    .then(ObserverWrite(1, "explained", true, true))
+    .expect(rowOf(rows, 1) == "Failed" and endCause.get(1) == "crash" and alongside.get(1) == "stop" and recOrds == Set(1) and termCnt == 1
+            and not(dupRec) and launderedEnd == Set() and CrashNeverLaunderedAsStop and EndCarriesStandingIntent and Safety)
+    .then(DestroyRunning(1, true, true))
+    .fail()
 }
 
 // main instance: the accepted rules at the smallest bound that covers every scenario within the validation ceiling (README,

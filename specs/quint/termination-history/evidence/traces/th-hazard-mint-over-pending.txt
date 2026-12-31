@@ -4,6 +4,7 @@ State 1
   alloc = {}
   rows = << >>
   down = FALSE
+  launderedEnd = {}
   intent = "Run"
   held = FALSE
   unrecDestroy = {}
@@ -12,6 +13,7 @@ State 1
   inc = 1
   recs = {}
   hiIssued = 0
+  destroyedUnder = {}
   surf = {}
   refSeq = 0
   claim = {}
@@ -19,6 +21,8 @@ State 1
   stopIntent = << >>
   ev = {}
   pend = {}
+  bareEnd = {}
+  reached = {}
   gone = {}
   gh = [rtally |-> 0, lastRef |-> 0]
   ended = {}

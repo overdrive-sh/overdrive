@@ -1,0 +1,62 @@
+# th-hazard-join-trusts-guest-claim: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  surf = {}
+  exitKind = << >>
+  endCause = << >>
+  bareEnd = {}
+  reached = {}
+  cleanReq = {}
+  refSeq = 0
+  pend = {}
+  launderedEnd = {}
+  gone = {}
+  destroyedUnder = {}
+  claim = {}
+  unrecDestroy = {}
+  ev = {}
+  hiIssued = 0
+  inc = 1
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  gh = [rtally |-> 0, lastRef |-> 0]
+  ended = {}
+  alongside = << >>
+  phase = "Declared"
+  dupRec = FALSE
+  rows = << >>
+  down = FALSE
+  cells = << >>
+  stopIntent = << >>
+  stuck = {}
+  floor = 0
+  held = FALSE
+  alloc = {}
+  seen = << >>
+  recs = {}
+  intent = "Run"
+  platLive = {}
+  booted = FALSE
+  crashes = 0
+
+State 2 [Evaluate]
+  rows = <<"Pending">>
+  alloc = {1}
+  seen = <<1>>
+
+State 3 [Launch]
+  surf = {1}
+  rows = <<"Running">>
+
+State 4 [RecordIntent]
+  stopIntent = <<"failclosed">>
+
+State 5 [ObserverWrite]
+  surf = {}
+  exitKind = <<"explained">>
+  endCause = <<"failclosed">>
+  launderedEnd = {1}
+  ended = {1}
+  alongside = <<"failclosed">>
+  rows = <<"Failed">>
+  stopIntent = << >>
+  recs = {[ord |-> 1, inc |-> 1]}

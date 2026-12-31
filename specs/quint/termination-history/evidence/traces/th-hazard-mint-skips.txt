@@ -2,9 +2,13 @@
 
 State 1
   dupRec = FALSE
+  destroyedUnder = {}
   crashes = 0
+  bareEnd = {}
   rows = << >>
+  reached = {}
   down = FALSE
+  launderedEnd = {}
   held = FALSE
   intent = "Run"
   platLive = {}

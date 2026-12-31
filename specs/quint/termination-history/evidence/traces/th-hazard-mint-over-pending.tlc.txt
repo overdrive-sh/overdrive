@@ -2,6 +2,7 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_alloc = {}
 /\ th_bugMintOverPending_termination_history_rows = << >>
 /\ th_bugMintOverPending_termination_history_down = FALSE
+/\ th_bugMintOverPending_termination_history_launderedEnd = {}
 /\ th_bugMintOverPending_termination_history_intent = "Run"
 /\ th_bugMintOverPending_termination_history_held = FALSE
 /\ th_bugMintOverPending_termination_history_unrecDestroy = {}
@@ -10,6 +11,7 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_destroyedUnder = {}
 /\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
@@ -17,6 +19,8 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_stopIntent = << >>
 /\ th_bugMintOverPending_termination_history_ev = {}
 /\ th_bugMintOverPending_termination_history_pend = {}
+/\ th_bugMintOverPending_termination_history_bareEnd = {}
+/\ th_bugMintOverPending_termination_history_reached = {}
 /\ th_bugMintOverPending_termination_history_gone = {}
 /\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
@@ -32,10 +36,11 @@ State 1: <Initial predicate>
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 2: <th_bugMintOverPending_termination_history_Evaluate line 1732, col 3 to line 1871, col 63 of module th_bugMintOverPending>
+State 2: <th_bugMintOverPending_termination_history_Evaluate line 1855, col 3 to line 2002, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
+/\ th_bugMintOverPending_termination_history_launderedEnd = {}
 /\ th_bugMintOverPending_termination_history_intent = "Run"
 /\ th_bugMintOverPending_termination_history_held = FALSE
 /\ th_bugMintOverPending_termination_history_unrecDestroy = {}
@@ -44,6 +49,7 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1732, col 3 to
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_destroyedUnder = {}
 /\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
@@ -51,6 +57,8 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1732, col 3 to
 /\ th_bugMintOverPending_termination_history_stopIntent = << >>
 /\ th_bugMintOverPending_termination_history_ev = {}
 /\ th_bugMintOverPending_termination_history_pend = {}
+/\ th_bugMintOverPending_termination_history_bareEnd = {}
+/\ th_bugMintOverPending_termination_history_reached = {}
 /\ th_bugMintOverPending_termination_history_gone = {}
 /\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
@@ -66,10 +74,11 @@ State 2: <th_bugMintOverPending_termination_history_Evaluate line 1732, col 3 to
 /\ th_bugMintOverPending_termination_history_stuck = {}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 534, col 3 to line 630, col 63 of module th_bugMintOverPending>
+State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 562, col 3 to line 669, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
+/\ th_bugMintOverPending_termination_history_launderedEnd = {}
 /\ th_bugMintOverPending_termination_history_intent = "Run"
 /\ th_bugMintOverPending_termination_history_held = FALSE
 /\ th_bugMintOverPending_termination_history_unrecDestroy = {}
@@ -78,6 +87,7 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 534,
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_destroyedUnder = {}
 /\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
@@ -85,6 +95,8 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 534,
 /\ th_bugMintOverPending_termination_history_stopIntent = << >>
 /\ th_bugMintOverPending_termination_history_ev = {}
 /\ th_bugMintOverPending_termination_history_pend = {}
+/\ th_bugMintOverPending_termination_history_bareEnd = {}
+/\ th_bugMintOverPending_termination_history_reached = {}
 /\ th_bugMintOverPending_termination_history_gone = {}
 /\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
@@ -100,10 +112,11 @@ State 3: <th_bugMintOverPending_termination_history_DispatchReturnsErr line 534,
 /\ th_bugMintOverPending_termination_history_stuck = {1}
 /\ th_bugMintOverPending_termination_history_floor = 0
 
-State 4: <th_bugMintOverPending_termination_history_Evaluate line 1732, col 3 to line 1871, col 63 of module th_bugMintOverPending>
+State 4: <th_bugMintOverPending_termination_history_Evaluate line 1855, col 3 to line 2002, col 63 of module th_bugMintOverPending>
 /\ th_bugMintOverPending_termination_history_alloc = {1, 2}
 /\ th_bugMintOverPending_termination_history_rows = <<"Pending", "Pending">>
 /\ th_bugMintOverPending_termination_history_down = FALSE
+/\ th_bugMintOverPending_termination_history_launderedEnd = {}
 /\ th_bugMintOverPending_termination_history_intent = "Run"
 /\ th_bugMintOverPending_termination_history_held = FALSE
 /\ th_bugMintOverPending_termination_history_unrecDestroy = {}
@@ -112,6 +125,7 @@ State 4: <th_bugMintOverPending_termination_history_Evaluate line 1732, col 3 to
 /\ th_bugMintOverPending_termination_history_inc = 1
 /\ th_bugMintOverPending_termination_history_recs = {}
 /\ th_bugMintOverPending_termination_history_hiIssued = 0
+/\ th_bugMintOverPending_termination_history_destroyedUnder = {}
 /\ th_bugMintOverPending_termination_history_surf = {}
 /\ th_bugMintOverPending_termination_history_refSeq = 0
 /\ th_bugMintOverPending_termination_history_claim = {}
@@ -119,6 +133,8 @@ State 4: <th_bugMintOverPending_termination_history_Evaluate line 1732, col 3 to
 /\ th_bugMintOverPending_termination_history_stopIntent = << >>
 /\ th_bugMintOverPending_termination_history_ev = {}
 /\ th_bugMintOverPending_termination_history_pend = {}
+/\ th_bugMintOverPending_termination_history_bareEnd = {}
+/\ th_bugMintOverPending_termination_history_reached = {}
 /\ th_bugMintOverPending_termination_history_gone = {}
 /\ th_bugMintOverPending_termination_history_gh = [rtally |-> 0, lastRef |-> 0]
 /\ th_bugMintOverPending_termination_history_ended = {}
