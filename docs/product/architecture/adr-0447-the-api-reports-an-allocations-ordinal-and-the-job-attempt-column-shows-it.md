@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D9). A user choice among options; not accepted until the user approves it. Replaces the Shape B ruling of `random-allocation-identity` (2026-12-29: `ordinal` not exposed, Attempt column `i + 1`), which that feature handed to this one.
+Accepted 2026-12-31 (DESIGN of `terminal-alloc-retirement`, GH #320, decision D9, approved by the user as recommended). Replaces the Shape B ruling of `random-allocation-identity` (2026-12-29: `ordinal` not exposed, Attempt column `i + 1`), which that feature handed to this one.
 
 ## Context
 

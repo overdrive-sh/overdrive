@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D6). Not accepted until the user approves it. Supersedes nothing operative. The issued-id ledger role that ADR-0104 gave `restart_counts` keys was already ended by ADR-0411 to ADR-0413: ADR-0104's Status note reads "the View no longer reserves identity". A key therefore no longer reserves an id, and an orphan key is only residue. (Whether ADR-0108's reservation wording needs the same note is DELIVER's re-read, not a decision here.)
+Accepted 2026-12-31 (DESIGN of `terminal-alloc-retirement`, GH #320, decision D6, approved by the user as recommended). Supersedes nothing operative. The issued-id ledger role that ADR-0104 gave `restart_counts` keys was already ended by ADR-0411 to ADR-0413: ADR-0104's Status note reads "the View no longer reserves identity". A key therefore no longer reserves an id, and an orphan key is only residue. (Whether ADR-0108's reservation wording needs the same note is DELIVER's re-read, not a decision here.)
 
 ## Context
 

@@ -6,6 +6,8 @@ State 1
   retired = <<"", "", "">>
   maxOrd = 0
   incStart = 1
+  rec = 0
+  fails = <<0, 0, 0>>
   obs = 0
   nextId = 1
   lease = <<FALSE, FALSE, FALSE>>
@@ -15,6 +17,7 @@ State 1
   sl = <<0, 0, 0>>
   gh = {}
   down = FALSE
+  tally = 0
   ord = <<0, 0, 0>>
   scope = <<FALSE, FALSE, FALSE>>
 

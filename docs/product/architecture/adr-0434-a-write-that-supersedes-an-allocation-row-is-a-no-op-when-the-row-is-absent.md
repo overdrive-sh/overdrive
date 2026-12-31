@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D5). Not accepted until the user approves it. Restart-history ruling 5 (Y2, accepted 2026-12-30) assigned the obligation to land a write basis before the first allocation-row deletion to this feature, because the state it defends is created only by row retirement; the ruling left this ADR Proposed and owned here. Removing the basis (option R below) would reverse that ruling. **D8 (ADR-0420) is offered only with this decision accepted as written.**
+Accepted 2026-12-31 (DESIGN of `terminal-alloc-retirement`, GH #320, decision D5, option K on every caller, approved by the user as recommended). Restart-history ruling 5 (Y2, accepted 2026-12-30) assigned the obligation to land a write basis before the first allocation-row deletion to this feature, because the state it defends is created only by row retirement; this ADR is owned here. Removing the basis (option R below) would have reversed that ruling. **D8 (ADR-0420) rests on this decision as written.**
 
 ## Context
 

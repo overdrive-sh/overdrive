@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D8). A recommendation, not a requirement of #320; not accepted until the user approves it. **Coupled to D5 (ADR-0434): offered only if D5 = K (keep the write basis).** If approved it supersedes ADR-0384 (the floor in the head) and ADR-0414 (the floor over the ordinal), both operative since `random-allocation-identity`, in the clauses quoted in feature-delta section 4 (Changed assumptions). Sequencing: lands with or after ADR-0419.
+Accepted 2026-12-31 (DESIGN of `terminal-alloc-retirement`, GH #320, decision D8, approved by the user as recommended; not a requirement of #320). **Coupled to D5 (ADR-0434): valid only with D5 = K (keep the write basis), which the user ruled the same day.** It supersedes ADR-0384 (the floor in the head) and ADR-0414 (the floor over the ordinal), both operative since `random-allocation-identity`, in the clauses quoted in feature-delta section 4 (Changed assumptions). Sequencing: lands with or after ADR-0419.
 
 ## Context
 

@@ -9,6 +9,7 @@ State 1
   sl = <<0, 0, 0>>
   ord = <<0, 0, 0>>
   gh = {}
+  tally = 0
   retired = <<"", "", "">>
   scope = <<FALSE, FALSE, FALSE>>
   conf_step = [init |-> [tag |-> "UNIT"]]
@@ -17,6 +18,8 @@ State 1
   phase = "Declared"
   maxOrd = 0
   down = FALSE
+  rec = 0
+  fails = <<0, 0, 0>>
 
 State 2 [EvaluateWL]
   nextId = 2

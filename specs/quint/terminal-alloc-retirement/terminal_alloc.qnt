@@ -1,6 +1,6 @@
 // -*- mode: Bluespec; -*-
 /**
- * Terminal allocation retirement (feature `terminal-alloc-retirement`, GH #320). Decisions modelled (all PROPOSED,
+ * Terminal allocation retirement (feature `terminal-alloc-retirement`, GH #320). Decisions modelled (all ACCEPTED 2026-12-31,
  * docs/feature/terminal-alloc-retirement/feature-delta.md sections 2-4, 8, 9):
  *   D2 ADR-0417  retention: a row is retained iff non-terminal, current (greatest ordinal), count basis (greatest ordinal
  *                that is not an abandoned launch), or leased; every other terminal row is named
@@ -13,12 +13,15 @@
  *                tick's own issuance inserts; ServiceLifecycle at the end of reconcile, after every dedup read)
  *   D7 ADR-0419  teardown stage RetiringAllocations: under a Deleting head, once no row is non-terminal the plan retires
  *                every held row with no lease; CompleteWorkloadDeletion only when no row remains
+ *   D12 (O3)     SVID-issue failure conservation: RetireAllocations is ONE atomic store mutation that removes the row families and folds the
+ *                allocation's SVID-issue failure count into the per-workload tally; the tally is deleted before Deleted is written
  *   D8 ADR-0420  (no incarnation floor: ordinals derive from held rows only, a redeclared id issues ordinal 1). D8 has no rule of
  *                its own to weaken: its safety rests on D2 (the current row is retained) and D7 (a deleted workload holds no rows);
  *                OrdinalNeverRegresses is checked in Safety and defended by their hazards.
  * Not modelled: D1 (sequencing), D9 (wire ordinal), Job natural-exit retention (the model is a Service), the address
  * and volume teardown stages (they do not interact with the retained rows), the SVID-status row and the occurrence rows
- * (they ride with the alloc row: V-3 serialises every other writer with the retire).
+ * (they ride with the alloc row: V-3 serialises every other writer with the retire). D10 is decided A: there is no scope guard,
+ * the guest-network lease is the only guard. The SVID-status row is modelled only by its monotone failure count (D12).
  *
  * EXECUTION MODEL (README): one atomic step of the owner is ONE `Evaluate(reconciler, target)` = hydrate + reconcile +
  * persist View (fsync) + dispatch every action, awaited; the scheduler holds a target from admit through dispatch
@@ -50,6 +53,7 @@ module tar_conf {
     | ProbeTick({ id: int })
     | ScopeRemoval({ id: int })
     | OperatorRestart
+    | SvidIssueFails({ id: int })
     | Delete
     | Redeclare
     | Idle
@@ -63,6 +67,7 @@ module terminal_alloc {
   const NI: int          // allocation ids ever issued across the run (tokens 1..NI)
   const MAXORD: int      // ordinals 1..MAXORD within an incarnation
   val IDS: Set[int] = 1.to(NI)
+  val FMAX: int = 1      // environment bound: failures recorded per allocation (0..FMAX), keeps the state space inside the validation budget
 
   // hazards: one weakened rule per decision
   val BUGPROBE: bool = OFF.contains("lateProbeCreatesRow")     // D4: a probe write for an absent row creates a probe row
@@ -70,6 +75,7 @@ module terminal_alloc {
   val BUGHOLD: bool = OFF.contains("retireIgnoresHolder")      // D3: the planner ignores the lease
   val BUGBASIS: bool = OFF.contains("retireCountBasis")        // D2: the count basis is not retained
   val BUGPRUNE: bool = OFF.contains("pruneHydratedKey")        // D6: the SL prune drops the dedup key of a hydrated live allocation
+  val BUGFAIL: bool = OFF.contains("retireDropsFailureCount")  // D12: RetireAllocations removes the row without folding its failure count into the tally
   val BUGCOMP: bool = OFF.contains("completeBeforeRetire")     // D7: no RetiringAllocations stage
 
   var phase: str                  // workload phase: Declared | Deleting | Deleted
@@ -87,6 +93,9 @@ module terminal_alloc {
   var obs: int                   // in-memory: the id the exit observer read and has not yet written (0 none)
   var down: bool                 // control plane crashed and has not rebooted
   var gh: Set[str]               // ghost flags: regress | bnd | vwh | dedup
+  var fails: int -> int          // D12: issue_failures of the held SVID-status row (rides with the alloc row; 0 for an id with no row)
+  var tally: int                 // D12: per-workload tally of failure counts folded from retired allocations
+  var rec: int                   // ghost: every SVID-issue failure ever recorded in the incarnation
   var conf_step: ConfStep
 
   pure def terminal(s: str): bool = s == "Exited" or s == "Failed" or s == "Abandoned"
@@ -99,7 +108,7 @@ module terminal_alloc {
   val HS: Set[int] = IDS.filter(i => rs.get(i) != "None")                  // held rows
   val CUR: int = pickMax(ord, HS)                                           // current_alloc
   val BASIS: int = pickMax(ord, HS.filter(i => rs.get(i) != "Abandoned"))   // last_ran_alloc (count basis; a Pending row counts)
-  // PROPOSED REVISION R1 of ADR-0417 rule (c): the retained count basis is the SETTLED basis, the greatest-ordinal row that is
+  // REVISION R1 of ADR-0417 rule (c): the retained count basis is the SETTLED basis, the greatest-ordinal row that is
   // neither an abandoned launch nor Pending. A Pending successor is the production count basis (`last_ran_alloc`), but a control-plane
   // restart abandons it (`close_lost_launches`), and the basis then falls back to the predecessor, which must still be held.
   val SETTLED: int = pickMax(ord, HS.filter(i => rs.get(i) != "Abandoned" and rs.get(i) != "Pending"))
@@ -141,6 +150,9 @@ module terminal_alloc {
     obs' = 0,
     down' = false,
     gh' = Set(),
+    fails' = IDS.mapBy(i => 0),
+    tally' = 0,
+    rec' = 0,
     conf_step' = variant("init", ()),
   }
 
@@ -172,6 +184,9 @@ module terminal_alloc {
       maxOrd' = if (ISSUES) NXT else maxOrd,
       obs' = obs,
       down' = down,
+      fails' = IDS.mapBy(i => if (NAMED.contains(i)) 0 else fails.get(i)),
+      tally' = if (COMPLETES) 0 else if (BUGFAIL) tally else tally + NAMED.fold(0, (a, i) => a + fails.get(i)),
+      rec' = rec,
       gh' = gh
         .union(if (ISSUES and NXT <= maxOrd) Set("regress") else Set())
         .union(if (phase == "Declared" and not(holderStood) and not(postHeld.subseteq(retainedPlan.union(if (ISSUES) Set(newId) else Set())))) Set("bnd") else Set())
@@ -195,7 +210,7 @@ module terminal_alloc {
       phase != "Deleted",
       phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl,
       sl' = sl2,
-      retired' = retired,
+      retired' = retired, fails' = fails, tally' = tally, rec' = rec,
       nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down,
       gh' = gh
         .union(if (IDS.exists(i => sl2.get(i) > 0 and not(HS.contains(i)))) Set("vwh") else Set())
@@ -212,7 +227,7 @@ module terminal_alloc {
     phase != "Deleted",
     phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe,
     wl' = WLNEXT,
-    sl' = sl, retired' = retired,
+    sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = if (ISSUES) nextId + 1 else nextId,
     incStart' = incStart, maxOrd' = maxOrd, obs' = obs,
     down' = true,
@@ -224,7 +239,7 @@ module terminal_alloc {
   action Boot = all {
     phase' = phase,
     rs' = IDS.mapBy(i => if (rs.get(i) == "Pending") "Abandoned" else rs.get(i)),
-    ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd,
+    ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd,
     obs' = 0,
     down' = false,
     gh' = gh,
@@ -236,7 +251,7 @@ module terminal_alloc {
     not(down),
     rs.get(i) == "Pending",
     rs' = rs.put(i, if (phase == "Deleting") "Abandoned" else if (ok) "Running" else "Failed"),
-    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("LaunchOutcome", { id: i, ok: ok }) else conf_step,
   }
@@ -246,7 +261,7 @@ module terminal_alloc {
     not(down),
     rs.get(i) == "Running",
     rs' = rs.put(i, "Exited"),
-    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("WorkloadExit", { id: i }) else conf_step,
   }
@@ -258,7 +273,7 @@ module terminal_alloc {
     obs == 0,
     rs.get(i) == "Exited",
     obs' = i,
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, down' = down, gh' = gh,
     conf_step' = if (REC) variant("ObserverRead", { id: i }) else conf_step,
   }
@@ -270,7 +285,7 @@ module terminal_alloc {
     obs != 0,
     rs' = if (rs.get(obs) == "None" and BUGSUP) rs.put(obs, "Exited") else rs,
     obs' = 0,
-    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, down' = down, gh' = gh,
     conf_step' = if (REC) variant("ObserverWrite", ()) else conf_step,
   }
@@ -280,7 +295,7 @@ module terminal_alloc {
     not(down),
     ranBy(i),
     probe' = probe.put(i, if (rs.get(i) != "None" or BUGPROBE) true else probe.get(i)),
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("ProbeTick", { id: i }) else conf_step,
   }
@@ -293,7 +308,7 @@ module terminal_alloc {
     terminal(rs.get(i)),
     scope.get(i),
     scope' = scope.put(i, false),
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("ScopeRemoval", { id: i }) else conf_step,
   }
@@ -305,16 +320,30 @@ module terminal_alloc {
     CUR != 0,
     rs.get(CUR) == "Running",
     rs' = rs.put(CUR, "Exited"),
-    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("OperatorRestart", ()) else conf_step,
+  }
+
+  // D12 environment/CA fault: an SVID issue for a Running allocation fails and its monotone `issue_failures` is bumped. In production this is
+  // part of the awaited dispatch of the workload target (V-3); it is a separate action here because it touches only the SVID-status row.
+  action SvidIssueFails(i: int): bool = all {
+    not(down),
+    rs.get(i) == "Running",
+    fails.get(i) < FMAX,
+    fails' = fails.put(i, fails.get(i) + 1),
+    rec' = rec + 1,
+    tally' = tally,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("SvidIssueFails", { id: i }) else conf_step,
   }
 
   action Delete = all {
     not(down),
     phase == "Declared",
     phase' = "Deleting",
-    rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Delete", ()) else conf_step,
   }
@@ -326,13 +355,13 @@ module terminal_alloc {
     phase' = "Declared",
     incStart' = nextId,
     maxOrd' = 0,
-    rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = 0,
     nextId' = nextId, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Redeclare", ()) else conf_step,
   }
 
   action Idle = all {
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired, fails' = fails, tally' = tally, rec' = rec,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Idle", ()) else conf_step,
   }
@@ -357,6 +386,8 @@ module terminal_alloc {
     { nondet i = IDS.oneOf()
       ScopeRemoval(i) },
     OperatorRestart,
+    { nondet i = IDS.oneOf()
+      SvidIssueFails(i) },
     Delete,
     Redeclare,
     Idle,
@@ -388,14 +419,20 @@ module terminal_alloc {
   val ViewWithinHeld: bool = not(gh.contains("vwh"))
   // D6: a dedup marker is never dropped while its allocation is hydrated and live (flag `dedup`, set by the SL transition that drops it): no stop is re-emitted
   val DedupHeldWhileHydrated: bool = not(gh.contains("dedup"))
-  // D7: a Deleted workload holds no allocation row and no probe row
-  val DeletedHoldsNoRows: bool = phase == "Deleted" implies IDS.forall(i => rs.get(i) == "None" and not(probe.get(i)))
+  // D7 (+ D12 tally cleared): a Deleted workload holds no allocation row, no probe row and a zero tally
+  val DeletedHoldsNoRows: bool = phase == "Deleted" implies and {
+    IDS.forall(i => rs.get(i) == "None" and not(probe.get(i))),
+    tally == 0,
+  }
+  // D12: while the head is not Deleted, the failure counts of held rows plus the tally equal every failure ever recorded in the incarnation
+  val SvidFailuresConserved: bool = phase != "Deleted" implies IDS.fold(0, (a, i) => a + fails.get(i)) + tally == rec
   // D2/D3: after an Evaluate completes with no lease standing, the held rows are within the plan-time retained set
   val BoundedRows: bool = not(gh.contains("bnd"))
 
   val Safety: bool = and {
     LeaseSafety, DecisionPreserved, CurrentAlwaysHeld, OrdinalNeverRegresses,
     NoResurrection, ViewWithinHeld, DedupHeldWhileHydrated, DeletedHoldsNoRows, BoundedRows,
+    SvidFailuresConserved,
   }
 
   // ------------------------------------------------------------------ progress
@@ -413,7 +450,7 @@ module terminal_alloc {
     else true
   action fEvalWL = EvaluateWL
   temporal FairEval = and {
-    weakFair(fEvalWL, (phase, rs, ord, lease, scope, probe, wl, sl, retired, nextId, incStart, maxOrd, obs, down, gh, conf_step)),
+    weakFair(fEvalWL, (phase, rs, ord, lease, scope, probe, wl, sl, retired, nextId, incStart, maxOrd, obs, down, gh, fails, tally, rec, conf_step)),
     eventually(always(up)),
   }
   temporal rowsBoundedEventually = FairEval.implies(always(eventually(noDebt)))
@@ -570,6 +607,25 @@ module terminal_alloc {
     .expect(phase == "Declared" and incStart == 3 and HS.size() == 0 and maxOrd == 0)
     .then(EvaluateWL)
     .expect(rs.get(3) == "Pending" and ord.get(3) == 1 and OrdinalNeverRegresses and CurrentAlwaysHeld and Safety)
+
+  // D12: an allocation fails SVID issuance, is superseded, ends, its lease is reclaimed, a later Evaluate retires it: the tally holds its count
+  run RetireFoldsFailureCount = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(SvidIssueFails(1))
+    .expect(fails.get(1) == 1 and rec == 1 and tally == 0 and SvidFailuresConserved)
+    .then(OperatorRestart)
+    .then(EvaluateWL)
+    .expect(rs.get(2) == "Pending" and rs.get(1) == "Exited" and fails.get(1) == 1)
+    .then(ScopeRemoval(1))
+    .then(EvaluateWL)
+    .expect(not(lease.get(1)) and rs.get(1) == "Exited" and tally == 0)
+    .then(LaunchOutcome(2, true))
+    .then(SvidIssueFails(2))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "None" and retired.get(1) == "Exited" and fails.get(1) == 0 and tally == 1 and fails.get(2) == 1 and rec == 2 and SvidFailuresConserved)
+    .then(Boot)
+    .expect(tally == 1 and fails.get(2) == 1 and SvidFailuresConserved and Safety)
 
   // 2: the count basis (greatest ordinal that is not an abandoned launch) stays while an abandoned launch is current
   run CountBasisRetained = init

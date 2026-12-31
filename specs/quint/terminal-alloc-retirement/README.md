@@ -1,9 +1,9 @@
 # terminal-alloc-retirement
 
 Quint model of the retirement protocol of `docs/feature/terminal-alloc-retirement/feature-delta.md` (sections 2 to 4, 8, 9; GH #320).
-All decisions are PROPOSED, none accepted. Decisions modelled: D2 ADR-0417 (retention rule), D3 ADR-0416 (owner and holder
+All decisions D1 to D12 are ACCEPTED (2026-12-31). D10 is decided A: there is no scope guard, the guest-network lease is the only guard (the spec has none). Decisions modelled: D2 ADR-0417 (retention rule), D3 ADR-0416 (owner and holder
 guard: the guest-network lease), D4 ADR-0415 (atomic `retire_allocations`, probe write follows the row), D5 ADR-0434 (`Supersede` over an absent row is a
-no-op), D6 ADR-0418 (View prune to the hydrated set), D7 ADR-0419 (`RetiringAllocations`). D8 ADR-0420 (no incarnation floor) is modelled by `Redeclare` and the ordinal
+no-op), D6 ADR-0418 (View prune to the hydrated set), D7 ADR-0419 (`RetiringAllocations`), D12 (option O3: SVID-issue failure conservation across retirement). D8 ADR-0420 (no incarnation floor) is modelled by `Redeclare` and the ordinal
 derivation over held rows; it has no rule of its own the model can weaken, so it has no hazard (see "Hazards"). Not modelled: D1 (sequencing), D9 (wire ordinal).
 
 Spec: `terminal_alloc.qnt` (modules `tar_conf`, `terminal_alloc`, `tar_main`, `tar_live`, `tar_conf_main`). The conformance main
@@ -38,8 +38,10 @@ Failed | Abandoned` (`Exited`, `Failed`, `Abandoned` are terminal; `Failed` = la
 or by deletion, never ran). An id's ordinal is fixed when its row is first written; an issue whose dispatch was lost leaves a View
 key and no row (ordinal not consumed). The head phase is `Declared | Deleting | Deleted`; `Redeclare` starts a new incarnation
 (`incStart`), ordinals restart at 1 (no floor). The address and volume teardown stages are omitted (they do not interact with the
-retained rows). The occurrence rows and the SVID-status row ride with the alloc row (written and removed with it; V-3 serialises
-every other writer with the retire); only the probe row has an independent writer in the model.
+retained rows). The occurrence rows ride with the alloc row (written and removed with it; V-3 serialises
+every other writer with the retire); only the probe row has an independent writer in the model. The SVID-status row is modelled only by its
+monotone failure count `fails(id)` (D12); it rides with the alloc row. A per-workload `tally` (one number: one workload, one node) holds the
+sum of failure counts folded from retired allocations; the ghost `rec` counts every failure recorded in the incarnation.
 
 ## Execution model (assumption, obeyed by the actions)
 
@@ -52,6 +54,14 @@ every other writer with the retire); only the probe row has an independent write
   rows and the completion. The prune of `wl` precedes the tick's own issuance insert; the `sl` prune is the last step of its tick.
   The plan is computed from the rows hydrated at the start of the tick (so a row whose lease the same tick reclaims is named one
   Evaluate later).
+- **D12 `SvidIssueFails(id)`** is an environment/CA-fault action, enabled for a Running row (SvidLifecycle issues only for Running rows)
+  while `fails(id) < FMAX`. **Environment assumption: `FMAX = 1`**, a count bound of one failure per allocation, to keep the state space within
+  the validation budget (sums over three ids reach 3). In production the failure is recorded inside the awaited dispatch of the workload
+  target (V-3), so it needs no interleaving of its own; it is a separate action here only because it touches the SVID-status row alone and the
+  CA fault is an environment fact. `RetireAllocations` inside `EvaluateWL` is ONE atomic store mutation: it removes the row families of every
+  named allocation and adds each one's failure count to `tally` in the same step (a named id with no row folds nothing, so retiring twice
+  cannot double-count; saturation is moot under the bound). `CompleteWorkloadDeletion` clears `tally` before writing `Deleted`; `Redeclare`
+  starts at `tally = 0`, `rec = 0`. `SvidIssueFails` is in `tar_main`, `tar_live` (the liveness check affords it: 25.3 s) and the conformance main.
 - **Separate actions (environment or asynchronous, not inside an Evaluate):** `CrashAfterPersist` (model-only: an Evaluate that persisted its
   View and dispatched nothing, then a control-plane crash; only `Boot` is enabled afterwards), `Boot` (restart: `Pending` rows end
   `Abandoned`, the in-memory observer read is dropped; rows and Views persist), `LaunchOutcome` (Pending to Running or Failed,
@@ -91,6 +101,7 @@ Conformance-mapped actions (in `tar_conf_main`) and the driving port each reache
 | `WorkloadExit` | a `SimDriver` exit event delivered through `take_exit_receiver` to the production exit observer |
 | `ProbeTick` | `ObservationStore::write_probe_result` |
 | `ScopeRemoval` | environment script of `SimVmHostState` (named arbiter, paired with Tier-3 `vm_host_state_equivalence`) |
+| `SvidIssueFails` | `ObservationStore::record_workload_svid_issue_failure`, through the production issue path |
 | `OperatorRestart`, `Delete`, `Redeclare` | the restart, delete and submit handlers, as in `docs/feature/random-allocation-identity/feature-delta.md` section 3.7 |
 
 **Model-only actions (no pinned driving port, not in `tar_conf_main`):** `ObserverRead`, `ObserverWrite` (the exit observer's
@@ -102,14 +113,15 @@ Projected state (accessors pinned in the feature-delta): `phase` = `handlers::re
 `alloc_status_rows()` filtered to the workload; `probe` = `list_probe_results_for_alloc`; `lease` = `GuestAttachmentView::observe`;
 `scope` = `VmHostState::observe().scopes` (the existing method; `SimVmHostState` is the named arbiter of the fact, paired with
 the Tier-3 `vm_host_state_equivalence` case that proves the real adapter reports the same scopes); `wl`, `sl` = `ViewStoreExt::bulk_load` of the
-two Views. Retirement is observed through its postcondition on `alloc_status_rows()`; there is no "retire request" projection.
+two Views; `fails` (held rows) = `ObservationStore::workload_svid_issue_status_row(&AllocationId)` (`issue_failures`, 0 when no row);
+`tally` = `ObservationStore::retired_svid_issue_failures(&WorkloadId) -> Result<u64, ObservationStoreError>` (sum of the workload's per-node cells, 0 when none). Retirement is observed through its postcondition on `alloc_status_rows()`; there is no "retire request" projection.
 **Model-only (ghosts, not projected):** `retired` (terminal class frozen at retirement), `gh` (flags `regress bnd vwh dedup`),
-`maxOrd`, `incStart`, `nextId`, `obs` (in-memory observer read), `down`, `conf_step`. The ghost "all rows ever issued" is `gcl(i)`
+`rec` (every SVID-issue failure recorded in the incarnation), `maxOrd`, `incStart`, `nextId`, `obs` (in-memory observer read), `down`, `conf_step`. The ghost "all rows ever issued" is `gcl(i)`
 (held class, else the frozen class).
 
 ## Invariants (named after the decision they defend)
 
-`Safety` is the conjunction of the nine below, checked exhaustively as one check (`tar-safety`).
+`Safety` is the conjunction of the ten below, checked exhaustively as one check (`tar-safety`).
 
 | Invariant | Decision | Meaning |
 |---|---|---|
@@ -120,8 +132,9 @@ two Views. Retirement is observed through its postcondition on `alloc_status_row
 | `NoResurrection` | D4, D5 | a retired allocation never has an alloc row or a probe row again |
 | `ViewWithinHeld` | D6 | after an Evaluate completes, every per-allocation View key of that reconciler is a row hydrated by that Evaluate or the successor it issued (a retired row's key follows one Evaluate later, an orphan key is pruned) |
 | `DedupHeldWhileHydrated` | D6 | `ServiceLifecycle` never drops the dedup marker of an allocation that is still hydrated and live, so no stop is re-emitted |
-| `DeletedHoldsNoRows` | D7 | a `Deleted` workload holds no alloc row and no probe row |
+| `DeletedHoldsNoRows` | D7 (+ D12 tally clear) | a `Deleted` workload holds no alloc row, no probe row and a zero tally |
 | `BoundedRows` | D2/D3 | after an Evaluate with no holder standing, the held rows are within the plan-time retained set |
+| `SvidFailuresConserved` | D12 | while the head is not `Deleted`, the sum of the failure counts of held rows plus `tally` equals the ghost total recorded in the incarnation |
 
 Liveness `rowsBoundedEventually` (D2/D3/D7): under `weakFair(EvaluateWL)` and `eventually(always(up))`, always eventually no
 held terminal row is un-retained (not current, not the settled basis) and holds no lease; under `Deleting`, once no row
@@ -131,7 +144,7 @@ on `tar_live`.
 
 ## Hazards (one per decision, `expect = "violation"`)
 
-D8 has no hazard: it has no rule of its own to weaken (below). No witnesses, no `*-alt-*` checks, no bounded copy of an exhaustive check.
+D8 has no hazard: it has no rule of its own to weaken (below). The `Deleted` tally-zero clause is part of `DeletedHoldsNoRows` and has no hazard of its own. No witnesses, no `*-alt-*` checks, no bounded copy of an exhaustive check.
 
 | Check | Decision | Rule weakened | Invariant |
 |---|---|---|---|
@@ -141,6 +154,7 @@ D8 has no hazard: it has no rule of its own to weaken (below). No witnesses, no 
 | `tar-hazard-retire-count-basis` (`bugRetireCountBasis`) | D2 | the settled count basis is not retained | `DecisionPreserved` |
 | `tar-hazard-prune-hydrated-key` (`bugPruneHydratedKey`) | D6 | the `ServiceLifecycle` prune keeps only this tick's emissions, dropping the marker of a hydrated live allocation | `DedupHeldWhileHydrated` |
 | `tar-hazard-complete-before-retire` (`bugCompleteBeforeRetire`) | D7 | no `RetiringAllocations` stage: `CompleteWorkloadDeletion` once no row is non-terminal | `DeletedHoldsNoRows` |
+| `tar-hazard-retire-drops-failure-count` (`bugRetireDropsFailureCount`) | D12 | `RetireAllocations` removes the row without folding its failure count into the tally | `SvidFailuresConserved` |
 
 **D8 has no hazard.** D8 removes the incarnation floor; ordinals derive from held rows only, so a redeclared id issues ordinal 1
 because a deleted workload holds no rows. Each candidate weakening against `OrdinalNeverRegresses` belongs to another decision. (w1) the derivation ignores
@@ -164,6 +178,7 @@ simplification whose only safety dependencies are D2 and D7. `OrdinalNeverRegres
 | 9 a leased terminal row delays completion until the lease is reclaimed | `DeleteWaitsForLease` |
 | 9, 10 redeploy starts at ordinal 1 with no rows | `RedeployStartsAtOrdinalOne` |
 | 2 the count basis stays while an abandoned launch is current | `CountBasisRetained` |
+| D12 an allocation fails SVID issuance, is superseded, ends, its lease is reclaimed, a later Evaluate retires it: the tally reads 1 while held rows hold the rest; conserved across `Boot` | `RetireFoldsFailureCount` |
 
 Scenarios 2, 6, 7, 8 of section 5 have no run: 2 (store error retries) and 7 (feature disabled: nothing named) are planner or store
 behaviour with no protocol interleaving; 6 is a display; 8 (orphan with withdrawn intent) is a resync-driven Evaluate that the
@@ -176,7 +191,8 @@ behaviour with no protocol interleaving; 6 is a display; 8 (orphan with withdraw
 | Evaluations of one target are serialised across reconcilers, held from admit through dispatch | V-1 (**Held**: `convergence_scheduler.rs`, `eval_broker.rs`) |
 | A probe write can follow the terminal row, cancellation and retirement | V-2 (reachable by code, not observed in 54 stops, P-2, kernel 7.0.0-48); the model keeps the over-approximation |
 | The exit observer can write over a terminal Service row | V-4 (reachable by code, not observed in 54 stops, P-2); `ObserverRead`/`ObserverWrite` (model-only) stay while D5 awaits the user's ruling (feature-delta section 2a) |
-| Every writer of an allocation-keyed row other than the observer, the probe runner and vm-reclamation runs inside an awaited dispatch of the workload target (so the SVID-status and occurrence rows need no interleaving of their own) | V-3 (**Held**) |
+| Every writer of an allocation-keyed row other than the observer, the probe runner and vm-reclamation runs inside an awaited dispatch of the workload target (so the SVID-status and occurrence rows need no interleaving of their own; in particular `issue_failures` is recorded only there, so the retire's fold cannot interleave with a recording) | V-3 (**Held**) |
+| D12 bound: at most `FMAX = 1` SVID-issue failure is recorded per allocation (an environment bound for the state space, not a production limit; the rule is count-independent) | the validation budget below; no production item |
 | A lease is reclaimed once the row is terminal and its scope is absent (`teardown_guest_network` releases a lease only after the scope is observed absent); the reclaim runs under `Deleting` | V-8 (**Held**, P-1, native metal, kernel 7.0.0-48: scope removed by `vm-reclamation`, lease released by the reclaim retry, head stayed `Deleting`) |
 | A5: on the production composition a cgroup scope exists only while its guest-network lease is held (the only scope creator is `VmDriver`; the lease is assigned before any VMM; the lease is released only once the scope is observed absent; boot reserves a lease for a busy scope). The model's `scope` bit is the cgroup scope only (run dirs and clones are discarded without a row, S-1); it never reaches "scope held, no lease". This is the sole reason a row whose scope stands is never retired | V-12 (verified at HEAD) |
 | After a reclaim tick the target is re-evaluated at once; after an artifact-only release only the resync pass wakes it | feature-delta section 3.4 wakeup table. The model's only fairness is `weakFair(EvaluateWL)` (the resync pass), the weaker wake, so no action or property changes |
@@ -188,7 +204,9 @@ behaviour with no protocol interleaving; 6 is a display; 8 (orphan with withdraw
 
 ## Validation cost (budget line)
 
-Recorded on the metal host (4 TLC workers, 2 GiB heap, run `342281-1798737503.961`): `tar-safety` 37.9 s; liveness on `tar_live`
-16.3 s; six hazards 15.3 to 16.9 s each; ten named runs 3.6 to 3.9 s each; 18 checks, serial sum about 183 s (3.1 minutes), wall clock
-37.9 s. Each `nondet` is scoped to its own disjunct of `step`: with the nondets outside the `any`, the same model generated 40M
-successors and took 270 s.
+Recorded on the metal host (4 TLC workers, 2 GiB heap, run `360504-1798758242.607`, kernel 7.0.0-48, 20 checks all matching `expect`):
+`tar-safety` (exhaustive, ten invariants, `FMAX = 1`) 144.1 s, peak 2241 MiB (was 37.9 s before D12: the failure counts and the tally
+multiply the state space; within its 900 s timeout, `ci = false`); liveness on `tar_live` 25.3 s (was 16.3 s); seven hazards 17.3 to 19.1 s
+each (the new one 19.1 s); eleven named runs 3.9 to 4.4 s each; serial sum about 328 s (5.5 minutes), wall clock 144.1 s. The runner
+records times and memory, not state counts. Each `nondet` is scoped to its own disjunct of `step`: with the nondets outside the `any`, the
+same model generated 40M successors and took 270 s.

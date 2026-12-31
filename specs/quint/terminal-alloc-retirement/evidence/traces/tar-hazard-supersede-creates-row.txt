@@ -4,6 +4,7 @@ State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
   nextId = 1
   down = FALSE
+  fails = <<0, 0, 0>>
   ord = <<0, 0, 0>>
   rs = <<"None", "None", "None">>
   sl = <<0, 0, 0>>
@@ -11,6 +12,8 @@ State 1
   gh = {}
   lease = <<FALSE, FALSE, FALSE>>
   probe = <<FALSE, FALSE, FALSE>>
+  tally = 0
+  rec = 0
   scope = <<FALSE, FALSE, FALSE>>
   wl = {}
   incStart = 1
@@ -30,11 +33,11 @@ State 2 [EvaluateWL]
 State 3 [LaunchOutcome]
   rs = <<"Running", "None", "None">>
 
-State 4 [Delete]
-  phase = "Deleting"
-
-State 5 [EvaluateWL]
+State 4 [WorkloadExit]
   rs = <<"Exited", "None", "None">>
+
+State 5 [Delete]
+  phase = "Deleting"
 
 State 6 [ObserverRead]
   obs = 1

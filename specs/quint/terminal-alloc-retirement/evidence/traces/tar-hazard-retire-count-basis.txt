@@ -1,17 +1,20 @@
 # tar-hazard-retire-count-basis: counterexample, 7 state(s) (from the TLC trace)
 
 State 1
+  fails = <<0, 0, 0>>
   rs = <<"None", "None", "None">>
   nextId = 1
   retired = <<"", "", "">>
   sl = <<0, 0, 0>>
   gh = {}
+  rec = 0
   incStart = 1
   lease = <<FALSE, FALSE, FALSE>>
   probe = <<FALSE, FALSE, FALSE>>
   obs = 0
   wl = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
+  tally = 0
   scope = <<FALSE, FALSE, FALSE>>
   ord = <<0, 0, 0>>
   maxOrd = 0

@@ -2,6 +2,8 @@
 
 State 1
   rs = <<"None", "None", "None">>
+  rec = 0
+  tally = 0
   down = FALSE
   sl = <<0, 0, 0>>
   gh = {}
@@ -12,6 +14,7 @@ State 1
   obs = 0
   phase = "Declared"
   wl = {}
+  fails = <<0, 0, 0>>
   ord = <<0, 0, 0>>
   retired = <<"", "", "">>
   maxOrd = 0
@@ -27,11 +30,11 @@ State 2 [EvaluateWL]
   maxOrd = 1
   lease = <<TRUE, FALSE, FALSE>>
 
-State 3 [Boot]
-  rs = <<"Abandoned", "None", "None">>
-
-State 4 [Delete]
+State 3 [Delete]
   phase = "Deleting"
+
+State 4 [Boot]
+  rs = <<"Abandoned", "None", "None">>
 
 State 5 [EvaluateWL]
   phase = "Deleted"

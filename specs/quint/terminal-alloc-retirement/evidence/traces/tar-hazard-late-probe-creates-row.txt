@@ -8,6 +8,7 @@ State 1
   obs = 0
   gh = {}
   nextId = 1
+  fails = <<0, 0, 0>>
   ord = <<0, 0, 0>>
   wl = {}
   lease = <<FALSE, FALSE, FALSE>>
@@ -15,7 +16,9 @@ State 1
   incStart = 1
   down = FALSE
   maxOrd = 0
+  tally = 0
   scope = <<FALSE, FALSE, FALSE>>
+  rec = 0
   retired = <<"", "", "">>
 
 State 2 [EvaluateWL]
@@ -30,14 +33,14 @@ State 2 [EvaluateWL]
 State 3 [LaunchOutcome]
   rs = <<"Running", "None", "None">>
 
-State 4 [Delete]
-  phase = "Deleting"
-
-State 5 [EvaluateWL]
+State 4 [WorkloadExit]
   rs = <<"Exited", "None", "None">>
 
-State 6 [ScopeRemoval]
+State 5 [ScopeRemoval]
   scope = <<FALSE, FALSE, FALSE>>
+
+State 6 [Delete]
+  phase = "Deleting"
 
 State 7 [EvaluateWL]
   lease = <<FALSE, FALSE, FALSE>>

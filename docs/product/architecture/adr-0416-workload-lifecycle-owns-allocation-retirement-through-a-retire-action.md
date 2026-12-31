@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D3). Not accepted until the user approves it. Whether retirement also guards on a cgroup scope (D10) is recorded below as a rejected alternative; if the user rules otherwise, the scope guard becomes its own ADR.
+Accepted 2026-12-31 (DESIGN of `terminal-alloc-retirement`, GH #320, decision D3, approved by the user as recommended). D10 (no scope guard, the lease is the only guard; option A) was ruled the same day and is recorded below as rejected alternatives; it has no ADR and no interface contract of its own. If a future `Driver` creates a scope without a lease, the guard is re-opened as its own decision.
 
 ## Context
 
@@ -17,9 +17,9 @@ Someone must decide when an allocation's rows may go. Three facts bound the answ
 - **The exit observer or the action shim retires on supersession.** Violates crash safety and the guards: an executor holds no convergence logic, a crash between the supersession and the retire is never repaired, and it cannot see leases.
 - **A new host-backed retirement reconciler on a `node/<id>` target.** Violates serialisation: it would run concurrently with launches and with `ServiceLifecycle` for the same workload; it also re-derives hydration the owner already has.
 - **`ServiceLifecycle` retires.** Violates "converge only on what you author" (`reconcilers.md`, ADR-0079): it authors `service_backends` health, not allocation rows.
-- **Guard on an SVID hold as well.** Not adopted: `DropSvid` is emitted from the held set and the running set and needs no row. The requirement text lists the SVID; the user may overrule.
+- **Guard on an SVID hold as well.** Not adopted: `DropSvid` is emitted from the held set and the running set and needs no row.
 - **Guard on every host artifact (scope, run directory, clone).** Violates "no more than correct": run directories and clones are discarded by `vm-reclamation` without a row, so guarding them only delays deletion.
-- **A separate scope guard through a per-candidate scope probe on `VmHostState`, or through `VmHostState::observe()`.** The guarded state, a terminal row with a scope and no lease, has no production producer (V-12). The probe costs a new required port method with six implementers, a hydrated set and a host-read failure mode; `observe()` costs one `cgroup.procs` read per node scope on every candidate evaluation (46 ms at 1,000 scopes, `spike/findings-s1-scope-presence-read.md`). Neither buys a reachable property. It is the user's choice if a driver that creates a scope without a lease is planned; the guard then returns as the per-candidate probe.
+- **A separate scope guard (D10 options B and C), rejected by the user's ruling A.** B: a per-candidate scope probe on `VmHostState`; C: `VmHostState::observe()` narrowed to its scopes. The guarded state, a terminal row with a scope and no lease, has no production producer (V-12). B costs a new required port method with six implementers, a hydrated set and a host-read failure mode (22 to 57 microseconds at six candidates with `std::fs::metadata`, 120 to 180 with `tokio::fs::metadata`); C costs one `cgroup.procs` read per node scope on every candidate evaluation (46 ms at 1,000 scopes, `spike/findings-s1-scope-presence-read.md`, which stays as the evidence for C's rejection). Neither buys a reachable property. If a driver that creates a scope without a lease is introduced, the guard returns as a per-candidate probe in its own ADR.
 
 ## Consequences
 
