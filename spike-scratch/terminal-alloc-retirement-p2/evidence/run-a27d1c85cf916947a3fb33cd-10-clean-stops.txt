@@ -1,0 +1,134 @@
+# metal run a27d1c85cf916947a3fb33cd, kernel 7.0.0-48-generic. 10 clean operator stops.
+    PROBE uname -r: 7.0.0-48-generic
+    test p2_late_probe_and_late_observer_writes_over_stop has been running for over 60 seconds
+    ---- TIMELINE (ms since probe start) ----
+        2526 ms  OBS write_alloc_lifecycle alloc=alloc-40b594 prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+        6134 ms  OBS write_alloc_lifecycle alloc=alloc-40b594 prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+        6228 ms  OBS write_probe_result alloc=alloc-40b594 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-40b594d1b705bc6d328f78ba5afebe82"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+        6389 ms  OBS write_alloc_lifecycle alloc=alloc-40b594 prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+        6597 ms  MARK cycle=0 p2-0 Running alloc=alloc-40b594
+        7225 ms  OBS write_probe_result alloc=alloc-40b594 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-40b594d1b705bc6d328f78ba5afebe82"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+        7233 ms  OBS write_probe_result alloc=alloc-40b594 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-40b594d1b705bc6d328f78ba5afebe82"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+        7309 ms  MARK cycle=0 POST stop alloc=alloc-40b594
+        7605 ms  OBS write_alloc_lifecycle alloc=alloc-40b594 prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+        7842 ms  MARK cycle=0 API shows every row terminal alloc=alloc-40b594
+       12843 ms  MARK cycle=0 settled alloc=alloc-40b594
+       12885 ms  OBS write_alloc_lifecycle alloc=alloc-9036d6 prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       16375 ms  OBS write_alloc_lifecycle alloc=alloc-9036d6 prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       16443 ms  MARK cycle=1 p2-1 Running alloc=alloc-9036d6
+       16474 ms  OBS write_probe_result alloc=alloc-9036d6 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-9036d6e4a98ed4009fb7349b9e669d8f"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       16640 ms  OBS write_alloc_lifecycle alloc=alloc-9036d6 prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       17461 ms  OBS write_probe_result alloc=alloc-9036d6 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-9036d6e4a98ed4009fb7349b9e669d8f"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       17466 ms  OBS write_probe_result alloc=alloc-9036d6 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-9036d6e4a98ed4009fb7349b9e669d8f"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       17657 ms  MARK cycle=1 POST stop alloc=alloc-9036d6
+       17840 ms  OBS write_alloc_lifecycle alloc=alloc-9036d6 prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       18186 ms  MARK cycle=1 API shows every row terminal alloc=alloc-9036d6
+       23187 ms  MARK cycle=1 settled alloc=alloc-9036d6
+       23230 ms  OBS write_alloc_lifecycle alloc=alloc-c6cf41 prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       26730 ms  OBS write_alloc_lifecycle alloc=alloc-c6cf41 prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       26791 ms  MARK cycle=2 p2-2 Running alloc=alloc-c6cf41
+       26831 ms  OBS write_probe_result alloc=alloc-c6cf41 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-c6cf413c40b2347c054a29b672d6d879"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       26987 ms  OBS write_alloc_lifecycle alloc=alloc-c6cf41 prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       27826 ms  OBS write_probe_result alloc=alloc-c6cf41 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-c6cf413c40b2347c054a29b672d6d879"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       27831 ms  OBS write_probe_result alloc=alloc-c6cf41 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-c6cf413c40b2347c054a29b672d6d879"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       28102 ms  MARK cycle=2 POST stop alloc=alloc-c6cf41
+       28334 ms  OBS write_alloc_lifecycle alloc=alloc-c6cf41 prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       28643 ms  MARK cycle=2 API shows every row terminal alloc=alloc-c6cf41
+       33644 ms  MARK cycle=2 settled alloc=alloc-c6cf41
+       33708 ms  OBS write_alloc_lifecycle alloc=alloc-e42680 prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       37165 ms  OBS write_alloc_lifecycle alloc=alloc-e42680 prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       37257 ms  OBS write_probe_result alloc=alloc-e42680 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-e42680a9ae129939889fe41a4a4318ea"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       37265 ms  MARK cycle=3 p2-3 Running alloc=alloc-e42680
+       37368 ms  OBS write_alloc_lifecycle alloc=alloc-e42680 prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       38255 ms  OBS write_probe_result alloc=alloc-e42680 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-e42680a9ae129939889fe41a4a4318ea"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       38260 ms  OBS write_probe_result alloc=alloc-e42680 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-e42680a9ae129939889fe41a4a4318ea"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       38570 ms  MARK cycle=3 POST stop alloc=alloc-e42680
+       38757 ms  OBS write_alloc_lifecycle alloc=alloc-e42680 prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       39100 ms  MARK cycle=3 API shows every row terminal alloc=alloc-e42680
+       44102 ms  MARK cycle=3 settled alloc=alloc-e42680
+       44143 ms  OBS write_alloc_lifecycle alloc=alloc-217ade prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       47795 ms  OBS write_alloc_lifecycle alloc=alloc-217ade prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       47899 ms  OBS write_probe_result alloc=alloc-217ade alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-217ade2201414937f917f28b5a9bbb7a"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       48031 ms  OBS write_alloc_lifecycle alloc=alloc-217ade prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       48221 ms  MARK cycle=4 p2-4 Running alloc=alloc-217ade
+       48881 ms  OBS write_probe_result alloc=alloc-217ade alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-217ade2201414937f917f28b5a9bbb7a"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       48886 ms  OBS write_probe_result alloc=alloc-217ade alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-217ade2201414937f917f28b5a9bbb7a"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       49324 ms  MARK cycle=4 POST stop alloc=alloc-217ade
+       49509 ms  OBS write_alloc_lifecycle alloc=alloc-217ade prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       49853 ms  MARK cycle=4 API shows every row terminal alloc=alloc-217ade
+       54854 ms  MARK cycle=4 settled alloc=alloc-217ade
+       54893 ms  OBS write_alloc_lifecycle alloc=alloc-2ba521 prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       58388 ms  OBS write_alloc_lifecycle alloc=alloc-2ba521 prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       58451 ms  MARK cycle=5 p2-5 Running alloc=alloc-2ba521
+       58488 ms  OBS write_probe_result alloc=alloc-2ba521 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-2ba521097713b0478870dd70047c5073"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       58621 ms  OBS write_alloc_lifecycle alloc=alloc-2ba521 prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       59473 ms  OBS write_probe_result alloc=alloc-2ba521 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-2ba521097713b0478870dd70047c5073"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       59478 ms  OBS write_probe_result alloc=alloc-2ba521 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-2ba521097713b0478870dd70047c5073"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       60055 ms  MARK cycle=5 POST stop alloc=alloc-2ba521
+       60279 ms  OBS write_alloc_lifecycle alloc=alloc-2ba521 prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       60587 ms  MARK cycle=5 API shows every row terminal alloc=alloc-2ba521
+       65589 ms  MARK cycle=5 settled alloc=alloc-2ba521
+       65634 ms  OBS write_alloc_lifecycle alloc=alloc-051b0a prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       69178 ms  OBS write_alloc_lifecycle alloc=alloc-051b0a prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       69201 ms  MARK cycle=6 p2-6 Running alloc=alloc-051b0a
+       69276 ms  OBS write_probe_result alloc=alloc-051b0a alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-051b0a082a1524ee46281b3d8f51aa6e"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       69446 ms  OBS write_alloc_lifecycle alloc=alloc-051b0a prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       70264 ms  OBS write_probe_result alloc=alloc-051b0a alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-051b0a082a1524ee46281b3d8f51aa6e"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       70268 ms  OBS write_probe_result alloc=alloc-051b0a alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-051b0a082a1524ee46281b3d8f51aa6e"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       70901 ms  MARK cycle=6 POST stop alloc=alloc-051b0a
+       71097 ms  OBS write_alloc_lifecycle alloc=alloc-051b0a prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       71431 ms  MARK cycle=6 API shows every row terminal alloc=alloc-051b0a
+       76433 ms  MARK cycle=6 settled alloc=alloc-051b0a
+       76470 ms  OBS write_alloc_lifecycle alloc=alloc-6b907d prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       79915 ms  OBS write_alloc_lifecycle alloc=alloc-6b907d prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       80010 ms  OBS write_probe_result alloc=alloc-6b907d alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-6b907d4829329c9e69e51757c3765fe9"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       80029 ms  MARK cycle=7 p2-7 Running alloc=alloc-6b907d
+       80174 ms  OBS write_alloc_lifecycle alloc=alloc-6b907d prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       80999 ms  OBS write_probe_result alloc=alloc-6b907d alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-6b907d4829329c9e69e51757c3765fe9"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       81004 ms  OBS write_probe_result alloc=alloc-6b907d alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-6b907d4829329c9e69e51757c3765fe9"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       81727 ms  MARK cycle=7 POST stop alloc=alloc-6b907d
+       81945 ms  OBS write_alloc_lifecycle alloc=alloc-6b907d prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       82273 ms  MARK cycle=7 API shows every row terminal alloc=alloc-6b907d
+       87275 ms  MARK cycle=7 settled alloc=alloc-6b907d
+       87321 ms  OBS write_alloc_lifecycle alloc=alloc-16cca7 prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+       90764 ms  OBS write_alloc_lifecycle alloc=alloc-16cca7 prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+       90855 ms  OBS write_probe_result alloc=alloc-16cca7 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-16cca7c8b77aeb2813f8387e4cee0f34"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+       90876 ms  MARK cycle=8 p2-8 Running alloc=alloc-16cca7
+       91007 ms  OBS write_alloc_lifecycle alloc=alloc-16cca7 prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+       91849 ms  OBS write_probe_result alloc=alloc-16cca7 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-16cca7c8b77aeb2813f8387e4cee0f34"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+       91853 ms  OBS write_probe_result alloc=alloc-16cca7 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-16cca7c8b77aeb2813f8387e4cee0f34"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+       92674 ms  MARK cycle=8 POST stop alloc=alloc-16cca7
+       92856 ms  OBS write_probe_result alloc=alloc-16cca7 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-16cca7c8b77aeb2813f8387e4cee0f34"), probe_idx: ProbeIdx(0), role: Readiness, status: Fail { last_fail_reason: "
+       92864 ms  OBS write_probe_result alloc=alloc-16cca7 alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-16cca7c8b77aeb2813f8387e4cee0f34"), probe_idx: ProbeIdx(1), role: Readiness, status: Fail { last_fail_reason: "
+       92899 ms  OBS write_alloc_lifecycle alloc=alloc-16cca7 prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+       93205 ms  MARK cycle=8 API shows every row terminal alloc=alloc-16cca7
+       98206 ms  MARK cycle=8 settled alloc=alloc-16cca7
+       98244 ms  OBS write_alloc_lifecycle alloc=alloc-0eedef prior=ABSENT new=Pending source=Reconciler reason=None prior_terminal=false applied=true
+      101699 ms  OBS write_alloc_lifecycle alloc=alloc-0eedef prior=Pending new=Running source=Driver(Vm) reason=Some(Started) prior_terminal=false applied=true
+      101792 ms  OBS write_probe_result alloc=alloc-0eedef alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-0eedef424fd78cd01adf205c6c89da9c"), probe_idx: ProbeIdx(0), role: Startup, status: Pass, last_observed_at_unix_
+      101806 ms  MARK cycle=9 p2-9 Running alloc=alloc-0eedef
+      101943 ms  OBS write_alloc_lifecycle alloc=alloc-0eedef prior=Running new=Running source=Reconciler reason=Some(Started) prior_terminal=false applied=true
+      102785 ms  OBS write_probe_result alloc=alloc-0eedef alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-0eedef424fd78cd01adf205c6c89da9c"), probe_idx: ProbeIdx(0), role: Readiness, status: Pass, last_observed_at_uni
+      102790 ms  OBS write_probe_result alloc=alloc-0eedef alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-0eedef424fd78cd01adf205c6c89da9c"), probe_idx: ProbeIdx(1), role: Readiness, status: Pass, last_observed_at_uni
+      103699 ms  MARK cycle=9 POST stop alloc=alloc-0eedef
+      103792 ms  OBS write_probe_result alloc=alloc-0eedef alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-0eedef424fd78cd01adf205c6c89da9c"), probe_idx: ProbeIdx(0), role: Readiness, status: Fail { last_fail_reason: "
+      103798 ms  OBS write_probe_result alloc=alloc-0eedef alloc_row_at_write=Running alloc_row_terminal=false ok=true row=ProbeResultRowV2 { alloc_id: AllocationId("alloc-0eedef424fd78cd01adf205c6c89da9c"), probe_idx: ProbeIdx(1), role: Readiness, status: Fail { last_fail_reason: "
+      103892 ms  OBS write_alloc_lifecycle alloc=alloc-0eedef prior=Running new=Terminated source=Reconciler reason=Some(Stopped { by: Reconciler }) prior_terminal=false applied=true
+      104231 ms  MARK cycle=9 API shows every row terminal alloc=alloc-0eedef
+      109233 ms  MARK cycle=9 settled alloc=alloc-0eedef
+    ---- END TIMELINE ----
+    ---- SUMMARY (per allocation) ----
+    SUMMARY p2-0 alloc=alloc-40b594 probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-1 alloc=alloc-9036d6 probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-2 alloc=alloc-c6cf41 probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-3 alloc=alloc-e42680 probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-4 alloc=alloc-217ade probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-5 alloc=alloc-2ba521 probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-6 alloc=alloc-051b0a probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-7 alloc=alloc-6b907d probe_writes=3 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-8 alloc=alloc-16cca7 probe_writes=5 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY p2-9 alloc=alloc-0eedef probe_writes=5 probe_writes_with_terminal_alloc_row=0 lifecycle_writes_over_terminal_row=0 of_which_applied=0
+    SUMMARY TOTAL cycles=10 probe_writes_after_terminal=0 lifecycle_writes_over_terminal=0 applied=0
+    test p2_late_probe_and_late_observer_writes_over_stop ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 110.76s

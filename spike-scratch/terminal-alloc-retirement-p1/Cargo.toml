@@ -1,0 +1,25 @@
+# P-1 (V-8) spike probe, terminal-alloc-retirement. Throwaway, isolated; NOT a workspace member.
+[workspace]
+
+[package]
+name = "tar-p1-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+
+[dependencies]
+overdrive-system-conformance = { path = "../../tests/conformance", features = ["integration-tests"] }
+overdrive-control-plane = { path = "../../crates/overdrive-control-plane", features = ["integration-tests"] }
+overdrive-core = { path = "../../crates/overdrive-core" }
+overdrive-testing = { path = "../../crates/overdrive-testing" }
+async-trait = "0.1"
+bytes = "1"
+futures = "0.3"
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"
+tempfile = "3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["registry"] }

@@ -1,0 +1,97 @@
+# metal run d49006661ea6584ce54797ac, kernel 7.0.0-48-generic. Scenario A (stop, no delete) is valid. The HeldDelete scenario in this run PARKED the completion commit, which stalls the target evaluation: confounded, superseded by run a305aa13a470fd83ea356435. The baseline scenario in this run panicked in the probe (rows poll after Deleted): superseded too.
+    PROBE uname -r: 7.0.0-48-generic
+    ---- TIMELINE (ms since process start of probe) ----
+        3310 ms  EVENT vm.lifecycle.create_enter alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=creating VMM
+        3346 ms  EVENT vm.lifecycle.created alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=VMM created pid=255
+        6952 ms  EVENT vm.lifecycle.ready alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=VM READY accepted
+        6963 ms  EVENT vm.beacon.exec.released alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=released guest EXEC after intercept install
+        7400 ms  MARK  Running alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 scope_exists=true run_dir_exists=true
+        7400 ms  MARK  blocker child cgroup created inside the scope
+        7434 ms  MARK  POST stop sent
+        7436 ms  EVENT guest_network.lease_retired alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease retired
+        7436 ms  EVENT vm.lifecycle.stop_enter alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=VM stop claimed Live supervision pid=255
+        7559 ms  EVENT vm.lifecycle.writer_finished alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 disposition=completed message=VM beacon writer consumed
+        7561 ms  EVENT vm.lifecycle.cleanup_calls_finished alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=VM cleanup calls finished
+        7576 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+        7614 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+        7957 ms  MARK  every row terminal; scope_exists=true
+        8627 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+        9627 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       10667 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       11648 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       12634 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       13641 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       14641 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       15645 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       15968 ms  MARK  8 s with blocker present: scope_exists=true held_commit=false delete_outcomes=[]
+       15968 ms  MARK  lease_held seen=true lease_released seen=false
+       15968 ms  MARK  blocker removed (transient condition cleared)
+       16650 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       17653 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       18650 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       19650 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       20652 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       21649 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       22653 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       23661 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       24672 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       25650 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       26657 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       27655 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       28659 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       29665 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       30663 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       31692 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       32665 ms  EVENT guest_network.lease_held alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease held while the VM's scope is present
+       33670 ms  EVENT guest_network.lease_released alloc=alloc-34dcc1df9d717532da2d52e7ba79a3e9 message=guest network lease released
+       33700 ms  MARK  lease_released event observed=true
+       33700 ms  MARK  after clear: lease_released=true scope_gone=true (ms from blocker removal: Some(33670))
+    ---- END TIMELINE ----
+    test p1_stop_with_blocker_reclaim_path_alone ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 35.20s
+    PROBE uname -r: 7.0.0-48-generic
+    test p1_delete_baseline_current_behaviour has been running for over 60 seconds
+
+    thread 'p1_delete_baseline_current_behaviour' (177) panicked at /home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/tests/conformance/src/vm_job.rs:219:13:
+    workload tar-p1 did not settle every retained allocation row terminal within 90s; rows=[]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test p1_delete_baseline_current_behaviour ... FAILED
+
+    failures:
+
+    failures:
+        p1_delete_baseline_current_behaviour
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 98.37s
+    PROBE uname -r: 7.0.0-48-generic
+    test p1_delete_with_completion_held_head_stays_deleting has been running for over 60 seconds
+    ---- TIMELINE (ms since process start of probe) ----
+        3112 ms  EVENT vm.lifecycle.create_enter alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=creating VMM
+        3144 ms  EVENT vm.lifecycle.created alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=VMM created pid=253
+        7182 ms  EVENT vm.lifecycle.ready alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=VM READY accepted
+        7205 ms  EVENT vm.beacon.exec.released alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=released guest EXEC after intercept install
+        7233 ms  MARK  Running alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab scope_exists=true run_dir_exists=true
+        7233 ms  MARK  blocker child cgroup created inside the scope
+        7270 ms  MARK  DELETE sent -> 200 OK accepted
+        7270 ms  MARK  completion commit armed to be held at the intent-store port
+        7270 ms  EVENT guest_network.lease_retired alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=guest network lease retired
+        7270 ms  EVENT vm.lifecycle.stop_enter alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=VM stop claimed Live supervision pid=253
+        7404 ms  EVENT vm.lifecycle.writer_finished alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab disposition=completed message=VM beacon writer consumed
+        7406 ms  EVENT vm.lifecycle.cleanup_calls_finished alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=VM cleanup calls finished
+        7422 ms  EVENT guest_network.lease_held alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=guest network lease held while the VM's scope is present
+        7797 ms  MARK  every row terminal; scope_exists=true
+       15883 ms  MARK  8 s with blocker present: scope_exists=true held_commit=true delete_outcomes=["200 OK already_deleting", "200 OK already_deleting", "200 OK already_deleting", "200 OK already_deleting", "200 OK already_deleting", "200 OK already_deleting", "200 OK already_deleting", "200 OK already_deleting"]
+       15883 ms  MARK  lease_held seen=true lease_released seen=false
+       15883 ms  MARK  blocker removed (transient condition cleared)
+      115939 ms  MARK  lease_released event observed=false
+      115939 ms  MARK  after clear: lease_released=false scope_gone=true (ms from blocker removal: None)
+      115999 ms  MARK  head outcome after clear: 200 OK already_deleting
+      115999 ms  MARK  held completion commit released
+      116016 ms  EVENT guest_network.lease_released alloc=alloc-d1f24a3ac7fb41e2548a9d33bb6cb1ab message=guest network lease released
+      146201 ms  MARK  head outcome after release: 200 OK already_deleted
+      146209 ms  MARK  alloc rows after Deleted: Ok(0)
+    ---- END TIMELINE ----
+    test p1_delete_with_completion_held_head_stays_deleting ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 147.29s
