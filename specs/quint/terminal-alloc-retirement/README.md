@@ -133,10 +133,11 @@ behaviour with no protocol interleaving; 6 is a display; 8 (orphan with withdraw
 | Assumption | Discharged by |
 |---|---|
 | Evaluations of one target are serialised across reconcilers, held from admit through dispatch | V-1 (**Held**: `convergence_scheduler.rs`, `eval_broker.rs`) |
-| A probe write can follow the terminal row and cancellation | V-2 (**Held** by reading), probe P-2 |
-| The exit observer can write over a terminal Service row | V-4 (**Held** by reading), probe P-2 |
+| A probe write can follow the terminal row, cancellation and retirement | V-2 (reachable by code, not observed in 54 stops, P-2, kernel 7.0.0-48); the model keeps the over-approximation |
+| The exit observer can write over a terminal Service row | V-4 (reachable by code, not observed in 54 stops, P-2); `ObserverRead`/`ObserverWrite` stay while D5 awaits the user's ruling (feature-delta section 2a) |
 | Every writer of an allocation-keyed row other than the observer, the probe runner and vm-reclamation runs inside an awaited dispatch of the workload target (so the SVID-status and occurrence rows need no interleaving of their own) | V-3 (**Held**) |
-| A lease is reclaimed once the row is terminal and its scope is absent (`teardown_guest_network` releases a lease only after the scope is observed absent); the reclaim runs under `Deleting` | V-8 (**Open, probe P-1 required**): the model encodes the dependency; if P-1 falsifies it (lease never released under `Deleting`), deletion pins on the lease and the liveness of D7 changes, not the safety invariants |
+| A lease is reclaimed once the row is terminal and its scope is absent (`teardown_guest_network` releases a lease only after the scope is observed absent); the reclaim runs under `Deleting` | V-8 (**Held**, P-1, native metal, kernel 7.0.0-48: scope removed by `vm-reclamation`, lease released by the reclaim retry, head stayed `Deleting`). The model's `art` bit also covers run dirs and clones, which hold no lease in production; the model therefore never reaches "artifact held, lease released" (feature-delta section 8) |
+| After a reclaim tick the target is re-evaluated at once; after an artifact-only release only the resync pass wakes it | feature-delta section 3.4 wakeup table. The model's only fairness is `weakFair(EvaluateWL)` (the resync pass), the weaker wake, so no action or property changes |
 | `VmHostState::observe` reports every scope, run dir and clone | existing `vm_host_state_equivalence` (A5) |
 | A launch parked when the head enters `Deleting` is abandoned before Running | `random-allocation-identity` assumption (`LaunchSuperseded`) |
 | `close_lost_launches` ends every `Pending` row terminal at boot | `vm_reclamation_boot.rs`; feature-delta 3.2 of `random-allocation-identity` |

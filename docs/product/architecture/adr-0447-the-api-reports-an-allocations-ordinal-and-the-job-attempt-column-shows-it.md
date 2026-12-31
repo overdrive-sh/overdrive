@@ -1,4 +1,4 @@
-# ADR-0446: The API reports an allocation's ordinal and the Job Attempt column shows it
+# ADR-0447: The API reports an allocation's ordinal and the Job Attempt column shows it
 
 ## Status
 
