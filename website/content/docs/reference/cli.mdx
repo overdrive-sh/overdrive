@@ -195,7 +195,7 @@ stdout, one connection per process. stdout carries only tunnel bytes. Every
 diagnostic is one line on stderr that begins `overdrive tunnel: `.
 
 Without `--alloc`, the command connects to the `Running` instance on this node
-with the most recent update, and the greatest allocation ID breaks a tie.
+with the most recent update, and the newest allocation breaks a tie.
 `--alloc` pins one instance and refuses if it is not a `Running` instance of the
 Service. The command reads the endpoint and trust from `~/.overdrive/config` and
 has no endpoint flag.
@@ -244,6 +244,22 @@ deployed, and check the allocation count. When the workload has an allocation
 row with a resolved size, it also prints the declared `Memory:` and `CPU:` in
 their [canonical form](/docs/reference/workload-spec#where-the-canonical-form-appears),
 for example `1GiB` and `500m`.
+
+An allocation ID is `alloc-` followed by 32 lowercase hexadecimal characters, 38
+bytes in all, for every workload. The ID is opaque. It does not contain the
+workload name or an attempt number, and a 128-bit random ID is not reused. `describe`
+lists a workload's allocations oldest first, and the newest is the current
+allocation. A `Job` table numbers its rows in that order in the `Attempt` column.
+
+A workload that has used every allocation number it can has no new allocation
+issued. This is reachable only from a corrupted node file. Stopping and deleting
+the workload still work, and `describe` prints
+`Exhausted  no new allocation will be issued: this workload's allocation ordinals are exhausted.`
+The `GET /v1/allocs` response carries the same fact as `ordinals_exhausted: true`.
+
+Allocation rows of ended allocations stay in the list. Issue
+[#320: ServiceLifecycle view and terminal allocation rows are never pruned](https://github.com/overdrive-sh/overdrive/issues/320)
+tracks removing them.
 
 For each running allocation that has been issued an identity, the `describe`
 output also lists its current certificate — serial, SPIFFE identity, issuer

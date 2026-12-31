@@ -193,7 +193,7 @@ control plane returned HTTP 404: not_found (retire-jbo: no such workload; declar
 
 While a delete runs, the control plane holds the id. `deploy`, `job stop`, `workload restart` and `tunnel` on it are refused with `409 workload_deleting`. The message reads `workload <id> is being deleted (remaining: <stages>)`. Wait for `Deleted`, then deploy.
 
-After the delete, the same spec is a first deploy. The redeployed workload starts with one attempt, no `restarts:` line, and none of the earlier workload's allocation rows.
+After the delete, the same spec is a first deploy. The redeployed workload starts with no earlier allocations and no `restarts:` line. Its allocation IDs are new, and no ID of the earlier workload returns.
 
 ## Limits
 

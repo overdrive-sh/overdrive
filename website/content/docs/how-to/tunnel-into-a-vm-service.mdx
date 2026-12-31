@@ -114,14 +114,14 @@ has written the whole file.
 - It considers instances on this node that are `Running` and have a workload
   address.
 - It chooses the one with the most recent update. If two share the same update
-  time, it chooses the greatest allocation ID.
+  time, it chooses the newest allocation.
 - `--alloc <ALLOC_ID>` pins one instance. If that allocation is not a `Running`
   instance of the Service, the tunnel refuses instead of choosing another.
 
 To list a Service's allocations, run `overdrive workload describe <ID>`.
 
 ```bash
-overdrive tunnel herdr-box 22 --alloc alloc-herdr-box-1
+overdrive tunnel herdr-box 22 --alloc alloc-3f9c1e07b25a4d68a1c0e9d47b3a5f12
 ```
 
 After `overdrive workload restart herdr-box`, a new tunnel lands on the

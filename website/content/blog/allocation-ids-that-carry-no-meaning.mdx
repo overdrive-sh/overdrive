@@ -1,0 +1,71 @@
+---
+title: Allocation ids that carry no meaning
+description: Why Overdrive allocation ids are random 128-bit values with an explicit ordinal beside them, and what we gave up to make deleting finished allocations safe.
+date: 2026-12-31
+author: The Overdrive team
+summary: An allocation id used to be `alloc-<workload>-<N>`, and the suffix doubled as the order and the proof that an id was never reused. Removing finished allocations would break that proof, so we moved order into a row field and made the id a random value.
+---
+
+An allocation is one running instance of a workload. Each time Overdrive starts a workload, restarts it, or replaces it after a crash, it creates a new allocation with its own id and its own row in the observation store, the node's record of what is actually running. Until now that id was `alloc-<workload>-<N>`, where `N` counted attempts. A workload called `payments` produced `alloc-payments-1`, `alloc-payments-2`, and so on.
+
+The ids are now `alloc-` followed by 32 random hexadecimal characters. This post explains why. The change is a prerequisite: the feature that needs it, removing finished allocations, is not shipped.
+
+## The leak, and why deleting rows is not simple
+
+Nothing removes an allocation row once the allocation ends. A workload that crashes and restarts for months accumulates one row per attempt, and every reconciler that reads the workload's allocations walks all of them. Issue [#320: ServiceLifecycle view and terminal allocation rows are never pruned](https://github.com/overdrive-sh/overdrive/issues/320) tracks the leak, and the fix is to delete rows for allocations that are finished.
+
+Deleting rows is unsafe while the suffix does the work it did. The `N` carried three facts. It said which row was current, because the highest suffix won. It said which rows belonged to the current incarnation of a workload deleted and redeployed under the same id. And it said that an id was never reused, because the counter survived as long as the highest row did. The third fact is the dangerous one. If the next `N` comes from the surviving rows, removing the newest finished row lets the counter fall back and mint an id that an earlier allocation already used. Anything that remembers the old id, such as an identity certificate or a log line, would then point at the wrong allocation.
+
+The suffix had a second cost. The id is embedded in operating-system names that have their own length limits, including a cgroup scope name and a Unix socket path under `/run/overdrive/vm/<id>/api`, which is limited to 108 bytes. A workload name could be up to 253 characters, so a long name produced an id that did not fit.
+
+## Three alternatives
+
+We weighed three ways to make removal safe.
+
+**Keep the deterministic id and use the ordinal as the suffix.** The id would be `alloc-<workload>-<ordinal>`. This is safe as long as no row is removed, because every new ordinal is above every row that exists. We rejected it because its safety rests on the surviving rows, which is exactly the property deletion breaks. It also keeps the long-name problem.
+
+**Keep the id and add a durable counter.** A counter that never decreases cannot reuse a number. We rejected it because it is a second durable fact. If it is lost or reset, ids repeat, and the operating-system name overflow remains.
+
+**Make the id random.** A 128-bit random value is unique by construction. It needs no counter and does not depend on which rows survive. Kubernetes gives a pod a server-minted UID and Nomad gives an allocation a UUID, and both carry order in a separate field. We took this option. A UUID or ULID encodes the same bits in a longer form, and a ULID would tie the id to the clock and suggest an order we do not want anything to read, so we use plain hex.
+
+## What we built
+
+An id is `alloc-` plus 32 lowercase hex characters from 16 random bytes, 38 bytes in all, for every workload. Nothing parses it, orders by it, or derives the workload from it.
+
+Order moved to an explicit field. Each allocation row carries an ordinal, the workload's nth allocation, numbered from 1. The current allocation is the one with the highest ordinal. A new ordinal is the larger of the workload's incarnation floor and one more than the highest ordinal among its rows. The floor is the number a redeployed workload continues from, so a workload deleted and redeployed under the same id issues above its earlier rows instead of back at 1. The floor compares ordinals, where it used to compare suffixes.
+
+The randomness comes from the reconciler runtime. `reconcile` is a pure function, so it cannot draw random bytes itself. The runtime draws one 16-byte nonce from the platform's entropy source per evaluation and passes it in with the clock reading. The reconciler that starts allocations builds the id from that nonce. Because the nonce arrives as an input, a simulated run with a fixed seed produces the same ids every time, and a crash between issuing an id and writing the row reissues the allocation under a fresh nonce instead of creating two.
+
+`GET /v1/allocs` and `workload describe` list rows in ordinal order, oldest first. The ordinal itself is not on the API. A Job's describe table numbers its rows in the `Attempt` column, by position in that list. We chose not to publish a field before anything reads it.
+
+One edge case needs a rule. The ordinal is a 32-bit number, and a corrupted node file could hold a row at the maximum value. A workload with no ordinal left gets no new allocation. Stopping and deleting still work, `workload describe` prints an `Exhausted` line, and the API sets `ordinals_exhausted: true`. A healthy node cannot reach this state.
+
+## What it costs
+
+- **Ids are not human-ordered.** Operators read order from the list position, not from the id.
+- **Rows gain a field.** The allocation row and the start and restart actions carry the ordinal, and every writer of a row forwards it. An observation file written by an older build is discarded.
+- **Consumers read the ordinal.** Everything that chose the newest allocation by id text or by update time, including the restart-budget readers and the streaming status, now reads the ordinal. The tunnel still prefers the most recently updated instance and breaks ties by ordinal.
+- **Simulation expected output changes.** Every minted id changes, and the runtime shares the boot's one entropy source with the certificate authority. A simulated run's later draws, such as certificate material, differ from runs of the same seed before this change. We regenerated the expected-output files that print ids.
+- **A draw per evaluation.** Each evaluation draws 16 bytes whether or not it mints. We did not measure this cost. Every evaluation already pays a durable write of the reconciler's view, and we judged the draw small against it.
+- **The `Attempt` number is a position.** Once rows are removed, a surviving row's position changes, so the column's meaning after removal is open. Issue [#320: ServiceLifecycle view and terminal allocation rows are never pruned](https://github.com/overdrive-sh/overdrive/issues/320) covers the removal.
+
+## What the work shows
+
+We checked the identity protocol as a Quint model, a language for executable models of a system's states and actions. The model covers one workload, the issue of allocations, a crash after the view is written but before the row, deletion and redeploy. It states four invariants: ids are unique, ordinals are unique within an incarnation, the current allocation is the highest ordinal, and every new ordinal is at or above the floor. TLC, a model checker, explored the model exhaustively with no counterexample. Three deliberately broken variants of the model, one each for the nonce, the ordinal and the floor, each violate an invariant, which shows the invariants can fail.
+
+We then replayed the model's traces against the production runtime. The replay showed the model allowed sequences production cannot produce, and we made four corrections. Deletion completes inside evaluations instead of as a separate step. A Service's teardown takes three evaluations: release the frontend address, release the virtual IP, complete the deletion. No evaluation runs for a workload while its launch is parked, because the scheduler holds the workload until its dispatch finishes. And an evaluation under deletion stops a running allocation and advances no teardown stage. We also aligned the workload-deletion model so that a dispatch lost before its row is written reissues the same ordinal.
+
+The replay also measured two differences in production, and both came from a temporary shim that kept the old suffix logic running while we moved the consumers over. After a crash between the view write and the row, the model expected rows `{1: Ended, 2: Pending}` where production produced `{1: Ended, 3: Pending}`. After a redeploy, the model expected a floor of 3 where production gave 2. Both vanished when we removed the shim.
+
+We then ran the built binary on a bare-metal x86_64 server running Linux 7.0.0-48, with one `overdrive serve` and four cases.
+
+- A workload named `a`, restarted twice, listed three rows. Every id matched `alloc-` plus 32 lowercase hex characters, 38 bytes. One row was `Running`, the last. No id repeated.
+- A workload restarted eleven times listed twelve rows in creation order, and the twelfth was the only `Running` one. A text sort of the old suffixes would have put `-9` after `-10`, so this is the case the old scheme got wrong.
+- A workload with a 124-character name deployed and ran, restarted once, with ids still 38 bytes and none containing the name.
+- Deleting `a` and deploying it again listed one row with a new id that matched none of the earlier three.
+
+## What is not proven
+
+This feature does not remove any row. The leak in [#320](https://github.com/overdrive-sh/overdrive/issues/320) is still open, and terminal rows still accumulate. The change makes removal safe. It does not do the removal.
+
+The run is one run of four cases, not a statistical result. `workload restart` of a Job ends it and leaves it down by design, so a Job shows one row after a restart and the `Attempt` column cannot count up there. Issue [#301: `overdrive workload restart` on a stopped Job is silently ignored](https://github.com/overdrive-sh/overdrive/issues/301) tracks this. Row ordering is shown by the Service cases, which list rows oldest first, and tests cover it. We did not measure the cost of the per-evaluation draw. No real node has reached the exhaustion path, because only a corrupted file produces it.
