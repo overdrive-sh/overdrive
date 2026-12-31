@@ -471,7 +471,6 @@ async fn the_control_failed_row_is_announced_as_restarting() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "will_restart must be false for an ordinal-exhausted workload")]
 async fn a_failed_row_at_the_last_ordinal_is_not_announced_as_restarting() {
     assert!(
         !will_restart_for(u32::MAX).await,
@@ -502,7 +501,6 @@ async fn response_while_deleting(cause: Cause) -> (bool, AllocStatusResponse) {
 /// Deletion withdraws the workload from placement, so no start is withheld: the flag is a fact
 /// about a start that would happen, and none will.
 #[tokio::test]
-#[should_panic(expected = "ordinals_exhausted: false while the workload is Deleting")]
 async fn a_deleting_workload_is_not_reported_ordinals_exhausted() {
     for cause in [Cause::StoredRow, Cause::HeadFloor] {
         let (before, after) = response_while_deleting(cause).await;

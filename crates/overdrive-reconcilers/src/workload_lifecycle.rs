@@ -364,9 +364,14 @@ impl Reconciler for WorkloadLifecycle {
         let restart_boundary = (|| {
             let run_desired = desired.job.is_some() && !desired.desired_to_stop;
             let allocs: Vec<&AllocStatusRow> = actual.allocations.values().collect();
-            let Ok(Launch::Restart(restart)) =
-                start_rules(desired.workload_kind, run_desired, &allocs, view, desired.generation)
-            else {
+            let Ok(Launch::Restart(restart)) = launch_decision(
+                desired.workload_kind,
+                run_desired,
+                &allocs,
+                view,
+                desired.generation,
+                actual.ordinal_floor,
+            ) else {
                 return None;
             };
             let deadline = restart.backoff_deadline(view)?;
@@ -404,9 +409,14 @@ fn pending_restart_owner<'a>(
 ) -> Option<&'a AllocationId> {
     let run_desired = desired.job.is_some() && !desired.desired_to_stop;
     let allocations: Vec<&AllocStatusRow> = actual.allocations.values().collect();
-    let Ok(Launch::Restart(restart)) =
-        start_rules(desired.workload_kind, run_desired, &allocations, view, desired.generation)
-    else {
+    let Ok(Launch::Restart(restart)) = launch_decision(
+        desired.workload_kind,
+        run_desired,
+        &allocations,
+        view,
+        desired.generation,
+        actual.ordinal_floor,
+    ) else {
         return None;
     };
     let restart_not_due =
@@ -1832,6 +1842,7 @@ fn start_rules<'a>(
 
 /// [`start_rules`] with the ordinal check: a launch is owed only when an ordinal
 /// exists to issue it, so an exhausted workload withholds the start and nothing else.
+/// Every reader of "will a start or restart happen" goes through this one decision.
 /// Applied before capacity, so a workload that can never start never waits for it.
 fn launch_decision<'a>(
     kind: WorkloadKind,
@@ -1919,8 +1930,8 @@ fn is_restart_candidate(row: &AllocStatusRow, replacement_pending: bool) -> bool
 /// the current allocation of a workload of kind `kind` (RESTART-SSOT, GH #324;
 /// RB-14, H4).
 ///
-/// `true` exactly when [`start_rules`], the start decision before capacity is
-/// applied, answers a restart over `rows`, `view` and `desired_generation`:
+/// `true` exactly when [`launch_decision`], the start decision before capacity is
+/// applied (ordinal exhaustion included), answers a restart over `rows`, `view` and `desired_generation`:
 /// one `WorkloadLifecycle::reconcile` over the same inputs, past the backoff
 /// deadline and with a free guest-network slot, emits
 /// `RestartAllocation { alloc_id: current_alloc(rows).alloc_id, .. }`. `false`
@@ -1941,7 +1952,13 @@ pub fn restart_after_failure(
     view: &WorkloadLifecycleView,
     desired_generation: u64,
 ) -> bool {
-    matches!(start_rules(kind, run_desired, rows, view, desired_generation), Ok(Launch::Restart(_)))
+    // The incarnation floor is not a parameter: the failed row under decision is one of
+    // `rows`, so its ordinal is at or above the floor and the ordinal check reads the
+    // exhaustion through the rows alone (a zero floor owns every ordinal).
+    matches!(
+        launch_decision(kind, run_desired, rows, view, desired_generation, AllocFloor::ZERO),
+        Ok(Launch::Restart(_))
+    )
 }
 
 /// True iff the alloc row is a candidate for a `RestartAllocation`
@@ -4561,7 +4578,6 @@ mod restart_ssot_agreement {
         /// greatest ordinal is the last one has its start withheld, so no restart is placed and
         /// none may be announced. CONTRACT_SHAPE: pure-function.
         #[test]
-        #[should_panic(expected = "restart_after_failure must agree with one reconcile")]
         fn restart_after_failure_agrees_with_one_reconcile_over_the_ordinal_floor(
             kind in kind_strategy(),
             attempts in 0..=2 * RESTART_BACKOFF_CEILING,

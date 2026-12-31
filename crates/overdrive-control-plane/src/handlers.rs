@@ -2129,8 +2129,11 @@ pub async fn alloc_status(
     let lifecycle_view = state.runtime.view_for_workload_lifecycle(&workload_target(&workload_id)?);
     let row_refs: Vec<&AllocStatusRow> = workload_rows.iter().collect();
     // The reconciler's own `run_desired`: a Schedule intent has no `job`
-    // (`read_job` yields `None`), so it never starts and never waits.
-    let run_desired = !matches!(intent, WorkloadIntent::Schedule(_)) && !stop_present;
+    // (`read_job` yields `None`), so it never starts and never waits, and a
+    // Deleting workload is withdrawn from placement (the reconciler hydrates no
+    // job for it), so it makes no start decision.
+    let run_desired =
+        !matches!(intent, WorkloadIntent::Schedule(_)) && !stop_present && deletion.is_none();
     let ordinal_floor = head.alloc_floor;
     let capacity_wait = start_blocked_only_by_capacity(
         kind,

@@ -543,7 +543,6 @@ const RECLAIM: &str = "an ordinal-exhausted Failed row holding a lease must be r
 /// A withheld start is not a pending restart: the row's lease is reclaimed below the cap, whether
 /// the restart backoff would be due or not.
 #[test]
-#[should_panic(expected = "an ordinal-exhausted Failed row holding a lease must be reclaimed")]
 fn an_exhausted_failed_row_holding_a_lease_below_the_cap_is_reclaimed() {
     for cause in [Cause::StoredRow, Cause::HeadFloor] {
         for failed_at in [None, Some(NOW_SECS)] {
@@ -569,7 +568,6 @@ fn an_exhausted_failed_row_holding_a_lease_below_the_cap_is_reclaimed() {
 /// A withheld start schedules no restart wake: the restart backoff boundary is owed only to a
 /// start that will happen.
 #[test]
-#[should_panic(expected = "must owe no restart wake")]
 fn an_exhausted_failed_row_owes_no_restart_wake() {
     for cause in [Cause::StoredRow, Cause::HeadFloor] {
         let fixture =
