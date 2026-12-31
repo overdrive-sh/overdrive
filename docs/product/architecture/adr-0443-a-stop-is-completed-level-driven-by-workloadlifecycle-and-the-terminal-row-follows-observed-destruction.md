@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed** (decision D17 of `restart-history-across-replacement`, awaiting the user's ruling). The interface contract, gate and failure projection are in the feature delta (§ 3.4e, Gate G-6). It refines the stop arm of ADR-0266 and the pacing of ADR-0433.
+**Proposed** (decision D17 of `restart-history-across-replacement`, awaiting the user's ruling). The interface contract, gate and failure projection are in the feature delta (§ 3.4e, Gate G-6). On the user's ruling it supersedes the stop arm of ADR-0266 (the arm writes no row and fires no hook; the hook fires where the end is observed, ADR-0439) and refines the pacing of ADR-0433.
 
 ## Context
 
