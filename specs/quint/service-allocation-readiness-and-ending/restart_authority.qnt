@@ -24,11 +24,16 @@
  *            consecutive failures, capped at MAXA (the startup max_attempts)
  *   dl       the startup deadline has passed;  stable: Stable announced;  ann: terminal_announced membership
  *   stopped  outcome of the last startup stop: none | landed | failed;  vm: the VM slot is live
- *   Stop stages (B2, ADR-0266): a stop (startup or liveness) is the shim's StopAllocation arm in the order effects
- *            (VmDriver::stop, mTLS stop, network teardown), terminal row write, on_alloc_terminal hook. The stage parameter is
- *            landed (all three ran), pre_hook (an effect failed: nothing changed, the row stays Running) or row_write (the
- *            effects ran, the VM is stopped, the row write failed: the row stays Running and, in the design, the supervisor
- *            stays registered because the hook has not run)
+ *   ci       a committed stop intent stands for the attempt (ADR-0446, D20): the destroyer moved the intent to Committed before its
+ *            first destroying effect, so the stop is owed its completion by WorkloadLifecycle whatever the verdict does next
+ *   Stop stages (ADR-0440, ADR-0443, ADR-0446, ADR-0439): a stop (startup or liveness) is the shim's StopAllocation arm: record
+ *            the intent, COMMIT it, then the destroying effects (VmDriver::stop, mTLS stop, network teardown); the arm writes no row
+ *            and calls no hook, the exit observer writes the row and the hook fires at the exit event. The stage parameter is
+ *            landed (the stop completed: the row is Terminated, ci cleared; after a committed intent the landing is
+ *            WorkloadLifecycle's completion), pre_commit (the stop failed before its intent was committed: nothing was destroyed,
+ *            the row stays Running, a late Pass ends the owed stop), post_commit (the intent is committed, nothing is destroyed
+ *            yet, the VM still runs) or row_write (the effects ran, the VM is stopped and the supervisor is released at the exit
+ *            event; the row stays Running while the observer's write is retried, R27; ci stands)
  *   claim    the failure claim on the row's terminal: "" | early_exit | startup_probe_failed | liveness_probe_failed |
  *            backoff_exhausted;  author: the reconciler that authored the claim
  *   crashed  ghost: the row was once failed_crash
@@ -38,7 +43,7 @@
  *
  * Actors. Environment: Deploy, Crash, CleanExit, OperatorStop, StartupRow, Deadline.
  * ServiceLifecycle: SLAnnounceTerminal (DG-12: any Failed / Terminated row joins ann), SLStable, SLStartupStop (the dispatch of the stop is awaited inside the reconcile tick, so its
- * stage (landed | pre_hook | row_write) is decided in the same step, as in probe-count PC-4), SLLivenessStop. WorkloadLifecycle: WLRestart,
+ * stage (landed | pre_commit | post_commit | row_write) is decided in the same step, as in probe-count PC-4), SLLivenessStop. WorkloadLifecycle: WLRestart,
  * WLGiveUp (the only author of a failure claim).
  *
  * Not modelled (stated by the design, not reached by an invariant here): E-2 (a crash racing the stop between evaluation
@@ -69,11 +74,11 @@
  *   RA-4  A dead guest cannot produce a startup Pass (V18, Q3): the model writes startup rows only while the supervisor is
  *         present and the row is Running. Discharged by: V18, S-30.
  *   RA-5  A failed stop that stays owed is re-emitted on the teardown backoff (1, 2, 5, 10, 30 s, then every 60 s) whatever the
- *         probe period, from ServiceLifecycle's retry memory while no stop intent stands (the record failed) and from
- *         WorkloadLifecycle's cleanup_emissions once one stands (D14, D17: the destroyer records the stop intent before it
- *         destroys; a failed stop after the record leaves a Running row with a standing intent, which this model's row class
- *         `running` stands for: "stop owed" is emitter-agnostic); the model abstracts the emitter and the schedule as "any time
- *         later". Discharged by: the G-4 and G-6 emission-schedule cases and the seeded persistent-failure case.
+ *         probe period, from ServiceLifecycle's retry memory while no committed intent stands (before the record, or a Recorded
+ *         intent: ServiceLifecycle's retry memory and its withdrawal) and from WorkloadLifecycle's cleanup_emissions once one is
+ *         committed (D14, D17, D20: the destroyer records the stop intent and commits it before it destroys; a failed stop after
+ *         the commit leaves a Running row with a committed intent, `ci`, which this model's row class `running` stands for: "stop
+ *         owed" is emitter-agnostic); the model abstracts the emitter and the schedule as "any time later". Discharged by: the G-4 and G-6 emission-schedule cases and the seeded persistent-failure case.
  *   RA-6  A re-emission held back on its backoff is re-evaluated at its deadline (next_evaluation_at returns the earliest held
  *         deadline), an Overdrive timer, so weak fairness on the stop action is justified. Discharged by: the G-4 case
  *         "held-back tick is re-evaluated at the deadline" and the seeded persistent-failure case.
@@ -121,11 +126,12 @@ module restart_authority {
 
   type Att = {
     row: str, sup: bool, srow: str, sseq: int, sstreak: int, dl: bool, stable: bool, ann: bool,
-    stopped: str, vm: bool, claim: str, author: str, crashed: bool,
+    stopped: str, vm: bool, claim: str, author: str, crashed: bool, ci: bool,
   }
   type Ghost = {
     startupOverTerm: bool,   // a startup stop was emitted for a row that was not Running
     stableOverAnn: bool,     // Stable announced for an announced id whose latest startup row is not Pass
+    savedCommitted: bool,    // Stable announced for an allocation whose committed stop intent stands (a committed stop is not saved)
   }
 
   var at: int -> Att
@@ -140,12 +146,12 @@ module restart_authority {
 
   val blank: Att = {
     row: "none", sup: false, srow: "absent", sseq: 0, sstreak: 0, dl: false, stable: false, ann: false,
-    stopped: "none", vm: false, claim: "", author: "", crashed: false,
+    stopped: "none", vm: false, claim: "", author: "", crashed: false, ci: false,
   }
 
   action init = all {
     at' = IDS.mapBy(i => blank), decl' = false, gl' = false, cur' = 0, used' = 0, done' = false, deployed' = false,
-    g' = { startupOverTerm: false, stableOverAnn: false },
+    g' = { startupOverTerm: false, stableOverAnn: false, savedCommitted: false },
     conf_step' = variant("init", ()),
   }
 
@@ -178,7 +184,7 @@ module restart_authority {
   // the guest crashes (the exit observer writes the Failed row; the D1 hook has stopped the probes)
   action Crash(i: int): bool = all {
     at.get(i).row == "running", at.get(i).vm,
-    at' = at.set(i, { ...at.get(i), row: "failed_crash", sup: false, vm: false, crashed: true }),
+    at' = at.set(i, { ...at.get(i), row: "failed_crash", sup: false, vm: false, crashed: true, ci: false }),
     decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done, deployed' = deployed, g' = g,
     conf_step' = if (REC) variant("Crash", { i: i }) else conf_step,
   }
@@ -186,7 +192,7 @@ module restart_authority {
   // a clean exit: Terminated, Stopped Process
   action CleanExit(i: int): bool = all {
     at.get(i).row == "running", at.get(i).vm,
-    at' = at.set(i, { ...at.get(i), row: "t_clean", sup: false, vm: false }),
+    at' = at.set(i, { ...at.get(i), row: "t_clean", sup: false, vm: false, ci: false }),
     decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done, deployed' = deployed, g' = g,
     conf_step' = if (REC) variant("CleanExit", { i: i }) else conf_step,
   }
@@ -194,7 +200,7 @@ module restart_authority {
   // an operator stop: the intentional-stop set, never restarted
   action OperatorStop(i: int): bool = all {
     at.get(i).row == "running",
-    at' = at.set(i, { ...at.get(i), row: "t_operator", sup: false, vm: false }),
+    at' = at.set(i, { ...at.get(i), row: "t_operator", sup: false, vm: false, ci: false }),
     decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done, deployed' = deployed, g' = g,
     conf_step' = if (REC) variant("OperatorStop", { i: i }) else conf_step,
   }
@@ -240,15 +246,19 @@ module restart_authority {
 
   // Stable: Running, and (a startup probe passed, or the opt-out first Running). D8 item 3: an announced id whose latest
   // startup row is Pass is evaluated by the Stable branch and leaves terminal_announced.
+  // D20 (ADR-0446): never over a committed stop intent (ServiceLifecycle owes such an allocation nothing; WorkloadLifecycle completes
+  // the stop)
+  def stableEnabled(i: int): bool = {
+    val a = at.get(i)
+    IDS.forall(j => not(startupStopEnabled(at.get(j)))) and a.row == "running" and not(a.stable) and not(a.ci)
+    and (if (decl) a.srow == "pass" else true) and (a.ann implies (a.srow == "pass"))
+  }
   action SLStable(i: int): bool = {
     val a = at.get(i)
     all {
-      IDS.forall(j => not(startupStopEnabled(at.get(j)))),   // the tick scans every allocation and takes a pending startup stop in the same tick
-      a.row == "running", not(a.stable),
-      if (decl) a.srow == "pass" else true,
-      (a.ann implies (a.srow == "pass")),
+      stableEnabled(i),   // the tick scans every allocation and takes a pending startup stop in the same tick
       at' = serviceLifecycleFacts(at, decl).set(i, { ...a, stable: true, ann: false }),
-      g' = { ...g, stableOverAnn: g.stableOverAnn or (a.ann and a.srow != "pass") },
+      g' = { ...g, stableOverAnn: g.stableOverAnn or (a.ann and a.srow != "pass"), savedCommitted: g.savedCommitted or a.ci },
       deployed' = deployed, decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done,
       conf_step' = if (REC) variant("SLStable", { i: i }) else conf_step,
     }
@@ -264,26 +274,32 @@ module restart_authority {
     val a = at.get(i)
     decl and a.row == "running" and a.sup and not(a.stable) and a.sseq < SMAX and (res == "pass" or not(gl) or a.dl) and (res == "fail" or a.vm)   // PR-3: a gl workload writes no Fail before the deadline; RA-4: a dead guest cannot produce a Pass
   }
+  // D20 (ADR-0446): a committed startup-stop intent is completed whatever the gates read next (a late Pass included): the landing
+  // action then models WorkloadLifecycle's completion of the owed stop
   def startupStopEnabled(a: Att): bool =
-    startupGates(a) and startupGuard(a) and
-    (if (BUG_GATE_ON_ANN) not(a.ann) else true) and not(BUG_SLSTART)
+    ((startupGates(a) and startupGuard(a) and (if (BUG_GATE_ON_ANN) not(a.ann) else true))
+     or (a.ci and a.row == "running" and not(a.stable))) and not(BUG_SLSTART)
 
-  // The post-stop slice of an attempt for a stop stage (B2): landed = Terminated row (t), VM stopped, supervisor removed;
-  // pre_hook = unchanged; row_write = VM stopped, row stays Running, supervisor stays (the hook runs after the row write,
-  // ADR-0266's order, checked in hook_ownership.qnt)
+  // The post-stop slice of an attempt for a stop stage: landed = Terminated row (t), VM stopped, supervisor removed, the intent
+  // cleared by the writer of the ended row; pre_commit = unchanged (the stop failed before its intent was committed: nothing was
+  // destroyed); post_commit = the intent is committed, nothing is destroyed yet, the VM still runs; row_write = the VM is stopped,
+  // the supervisor is released at the exit event (the hook fires there, ADR-0439, checked in hook_ownership.qnt), the row stays
+  // Running while the observer's write is retried (R27) and the intent stands
   pure def afterStop(a: Att, stage: str, t: str): Att =
-    if (stage == "landed") { ...a, row: t, vm: false, sup: false }
-    else if (stage == "row_write") { ...a, vm: false }
+    if (stage == "landed") { ...a, row: t, vm: false, sup: false, ci: false }
+    else if (stage == "row_write") { ...a, vm: false, sup: false, ci: true }
+    else if (stage == "post_commit") { ...a, ci: true }
     else a
 
   // D7 item 2 and D8 / D12: the startup stop. Owed while the gates hold and the row is Running (no marker gates it); emission
   // joins terminal_announced; the stop lands
-  // (the row becomes Terminated / Stopped StartupProbe, the VM stops, the hook runs after the row write) or fails at a stage
+  // (the row becomes Terminated / Stopped StartupProbe, the VM stops, the hook fired at the exit event) or fails at a stage
   // (the row stays Running).
   action SLStartupStop(i: int, stage: str): bool = {
     val a = at.get(i)
     all {
       startupStopEnabled(a),
+      a.ci implies (stage == "landed"),   // D20: over a committed intent only WorkloadLifecycle's completion remains
       at' = serviceLifecycleFacts(at, decl).set(i, { ...afterStop(a, stage, "t_startup"), ann: true,
                         stopped: if (stage == "landed") "landed" else "failed" }),
       g' = { ...g, startupOverTerm: g.startupOverTerm or a.row != "running" },
@@ -300,6 +316,8 @@ module restart_authority {
     all {
       IDS.forall(j => not(startupStopEnabled(at.get(j)))),   // the tick scans every allocation and takes a pending startup stop in the same tick
       a.row == "running", a.stable,
+      // D20: over a committed intent only the completion (landed, WorkloadLifecycle's) remains; ServiceLifecycle's own stages do not
+      a.ci implies (stage == "landed"),
       at' = serviceLifecycleFacts(at, decl).set(i, afterStop(a, stage, "t_liveness")),
       deployed' = deployed, decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done, g' = g,
       conf_step' = if (REC) variant("SLLivenessStop", { i: i, stage: stage }) else conf_step,
@@ -312,7 +330,7 @@ module restart_authority {
     val a = at.get(i)
     all {
       IDS.forall(j => not(startupStopEnabled(at.get(j)))),   // the tick scans every allocation and takes a pending startup stop in the same tick
-      a.row != "none", a.row != "running", not(a.ann),
+      a.row != "none", a.row != "running", not(a.ann), not(a.ci),
       at' = serviceLifecycleFacts(at, decl),
       deployed' = deployed, decl' = decl, gl' = gl, cur' = cur, used' = used, done' = done, g' = g,
       conf_step' = if (REC) variant("SLAnnounceTerminal", { i: i }) else conf_step,
@@ -384,7 +402,7 @@ module restart_authority {
     nondet gd = Set(true, false).oneOf()
     nondet ok = Set(true, false).oneOf()
     nondet res = Set("fail", "pass").oneOf()
-    nondet stage = Set("landed", "pre_hook", "row_write").oneOf()
+    nondet stage = Set("landed", "pre_commit", "post_commit", "row_write").oneOf()
     any {
       Deploy(d, gd, ok), Crash(i), CleanExit(i), OperatorStop(i), StartupRow(i, res), Deadline(i),
       SLStable(i), SLStartupStop(i, stage), SLLivenessStop(i, stage), SLFinalizeCrash(i), SLFinalizeStartup(i), SLAnnounceTerminal(i),
@@ -410,13 +428,18 @@ module restart_authority {
     IDS.forall(i => (at.get(i).row == "running") implies not(at.get(i).ann and at.get(i).stable)),
   }
 
+  // D20 (ADR-0446): a committed stop is not saved: Stable is never announced for an allocation whose committed stop intent stands
+  // (ServiceLifecycle owes it nothing, WorkloadLifecycle completes the stop). Read as a ghost because a liveness stop commits
+  // over an already Stable allocation, which is not a save
+  val CommittedStopIsNotSaved: bool = not(g.savedCommitted)
+
   val Safety: bool = and {
-    NoStartupVerdictOverCrash, OneAuthorPerEnding, StartupFailureNamedOnlyAtGiveUp, NoStableOverPendingStop,
+    NoStartupVerdictOverCrash, OneAuthorPerEnding, StartupFailureNamedOnlyAtGiveUp, NoStableOverPendingStop, CommittedStopIsNotSaved,
   }
 
   // ------------------------------------------------------------------ progress (TLC, under fairness)
   temporal fairWL = and { weakFair(WLRestart(true), (at, cur, used, done)), weakFair(WLGiveUp, (at, cur, used, done)) }
-  action stopAny(i: int): bool = any { SLStartupStop(i, "landed"), SLStartupStop(i, "pre_hook"), SLStartupStop(i, "row_write") }
+  action stopAny(i: int): bool = any { SLStartupStop(i, "landed"), SLStartupStop(i, "pre_commit"), SLStartupStop(i, "post_commit"), SLStartupStop(i, "row_write") }
 
   // D5 CrashedAllocEventuallyDecidedByRestartAuthority: a failed allocation is eventually restarted or given up on by
   // WorkloadLifecycle, never decided by the startup verdict
@@ -437,7 +460,7 @@ module restart_authority {
   // D8 LatePassUnstrandsTheInstance: a Pass recorded after a stop that did not land lets the id reach Stable
   def stranded(i: int): bool = {
     val a = at.get(i)
-    a.row == "running" and a.ann and a.srow == "pass" and not(a.stable)
+    a.row == "running" and a.ann and a.srow == "pass" and not(a.stable) and not(a.ci)
   }
   temporal LatePassUnstrandsTheInstance =
     IDS.forall(i => weakFair(SLStable(i), (at, g))).implies(
@@ -572,8 +595,8 @@ module restart_authority {
     .then(WLRestart(false)).then(SLAnnounceTerminal(1))
     .expect(at.get(1).row == "failed_other" and at.get(1).ann and not(at.get(1).stable) and NoStableOverPendingStop and Safety)
 
-  // D7: a startup-stopped row is restarted; an operator-stopped row beside it is not
-  run startup_stop_is_not_intentional_stop = init
+  // D7: a startup-stopped row is restarted; an operator-stopped row beside it is not (no intentional-stop flag exists after D13)
+  run startup_stopped_row_restarts_operator_stopped_row_does_not = init
     .then(Deploy(true, false, true))
     .then(StartupRow(0, "fail")).then(StartupRow(0, "fail")).then(Deadline(0)).then(SLStartupStop(0, "landed"))
     .expect(restartEnabled and Safety)
@@ -592,7 +615,7 @@ module restart_authority {
     .expect(at.get(0).srow == "absent" and at.get(0).sseq == 0 and not(startupStopEnabled(at.get(0))) and startupRowEnabled(0, "fail"))
     .then(StartupRow(0, "fail"))
     .expect(at.get(0).sseq == 1 and at.get(0).sstreak == 1 and startupStopEnabled(at.get(0)) and Safety)
-    .then(SLStartupStop(0, "pre_hook"))
+    .then(SLStartupStop(0, "pre_commit"))
     .expect(at.get(0).row == "running" and at.get(0).stopped == "failed" and startupStopEnabled(at.get(0)) and retryDue(0))
     .then(SLStartupStop(0, "landed"))
     .expect(at.get(0).row == "t_startup" and at.get(0).sseq == 1 and Safety)
@@ -612,32 +635,45 @@ module restart_authority {
     .then(StartupRow(0, "fail"))
     .expect(at.get(0).sseq == 2 and at.get(0).sstreak == MAXA and startupStopEnabled(at.get(0)) and Safety)
 
-  // D8: the stop fails, a Pass row arrives: no further stop; the id reaches Stable and leaves terminal_announced
-  run late_pass_after_failed_stop_reaches_stable = init
+  // D8: the stop fails before its intent was committed (nothing was destroyed), a Pass row arrives: no further stop; the id reaches
+  // Stable and leaves terminal_announced
+  run late_pass_before_commit_ends_the_owed_stop = init
     .then(Deploy(true, false, true))
     .then(StartupRow(0, "fail")).then(StartupRow(0, "fail")).then(Deadline(0))
-    .then(SLStartupStop(0, "pre_hook"))
+    .then(SLStartupStop(0, "pre_commit"))
     .then(StartupRow(0, "pass"))
     .expect(not(startupStopEnabled(at.get(0))) and stranded(0))
     .then(SLStable(0))
     .expect(at.get(0).stable and not(at.get(0).ann) and at.get(0).row == "running" and Safety)
 
-  // B2 (ADR-0266): the stop's row write fails after the effects ran: the VM is stopped, the row stays Running, the supervisor
-  // stays registered (the hook has not run), the stop stays owed and its re-emission lands. The same for a
-  // liveness stop.
+  // D13, R27 (ADR-0439, ADR-0266's order replaced): the stop's effects ran, the VM is stopped and the supervisor is released at the
+  // exit event; the row stays Running while the observer's write is retried (the intent stands), the stop stays owed and the
+  // observer's retry lands it (the landing action). The same for a liveness stop
   run stop_row_write_failure_is_retried = init
     .then(Deploy(true, false, true))
     .then(StartupRow(0, "fail")).then(StartupRow(0, "fail")).then(Deadline(0))
     .then(SLStartupStop(0, "row_write"))
-    .expect(at.get(0).row == "running" and not(at.get(0).vm) and at.get(0).sup and at.get(0).stopped == "failed"
+    .expect(at.get(0).row == "running" and not(at.get(0).vm) and not(at.get(0).sup) and at.get(0).ci and at.get(0).stopped == "failed"
             and startupStopEnabled(at.get(0)) and retryDue(0) and Safety)
     .then(SLStartupStop(0, "landed"))
-    .expect(at.get(0).row == "t_startup" and not(at.get(0).vm) and not(at.get(0).sup) and Safety)
+    .expect(at.get(0).row == "t_startup" and not(at.get(0).vm) and not(at.get(0).sup) and not(at.get(0).ci) and Safety)
     .then(WLRestart(true)).then(StartupRow(1, "pass")).then(SLStable(1))
     .then(SLLivenessStop(1, "row_write"))
-    .expect(at.get(1).row == "running" and not(at.get(1).vm) and at.get(1).sup and at.get(1).stable and Safety)
+    .expect(at.get(1).row == "running" and not(at.get(1).vm) and not(at.get(1).sup) and at.get(1).stable and at.get(1).ci and Safety)
     .then(SLLivenessStop(1, "landed"))
-    .expect(at.get(1).row == "t_liveness" and not(at.get(1).vm) and not(at.get(1).sup) and Safety)
+    .expect(at.get(1).row == "t_liveness" and not(at.get(1).vm) and not(at.get(1).sup) and not(at.get(1).ci) and Safety)
+
+  // D20 (ADR-0446): a committed probe-kill intent is completed though the verdict lapses: the stop committed, nothing destroyed yet
+  // (the VM still runs), a late Pass arrives; ServiceLifecycle does not save the allocation (Stable is not enabled) and the landing
+  // (WorkloadLifecycle's completion) ends it Terminated, restartable
+  run committed_probe_kill_completes_though_the_verdict_lapses = init
+    .then(Deploy(true, false, true))
+    .then(StartupRow(0, "fail")).then(StartupRow(0, "fail")).then(Deadline(0))
+    .then(SLStartupStop(0, "post_commit"))
+    .then(StartupRow(0, "pass"))
+    .expect(at.get(0).ci and at.get(0).row == "running" and at.get(0).vm and at.get(0).srow == "pass" and not(stableEnabled(0)) and Safety)
+    .then(SLStartupStop(0, "landed"))
+    .expect(at.get(0).row == "t_startup" and not(at.get(0).ci) and restartEnabled and Safety)
 }
 
 // Main instance for the checks: two attempts (CEIL = 1): the restart, the give-up and a successor are all reached.

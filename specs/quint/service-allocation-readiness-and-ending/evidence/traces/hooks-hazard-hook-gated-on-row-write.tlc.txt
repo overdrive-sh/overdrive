@@ -11,7 +11,7 @@ State 1: <Initial predicate>
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -25,7 +25,7 @@ State 1: <Initial predicate>
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
@@ -42,7 +42,7 @@ State 2: <hooks_bugHookGatedOnRowWrite_hook_ownership_Start line 76, col 3 to li
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -56,24 +56,24 @@ State 2: <hooks_bugHookGatedOnRowWrite_hook_ownership_Start line 76, col 3 to li
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 3: <hooks_bugHookGatedOnRowWrite_hook_ownership_Register line 286, col 3 to line 312, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 3: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 372, col 3 to line 386, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
-     regd |-> TRUE,
+     regd |-> FALSE,
      rel |-> FALSE,
-     dead |-> FALSE,
+     dead |-> TRUE,
      ev |-> "none",
      vmstop |-> FALSE,
      stopped |-> FALSE,
      fin |-> FALSE,
-     sup |-> TRUE,
+     sup |-> FALSE,
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -87,11 +87,11 @@ State 3: <hooks_bugHookGatedOnRowWrite_hook_ownership_Register line 286, col 3 t
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 344, col 3 to line 358, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 4: <hooks_bugHookGatedOnRowWrite_hook_ownership_Register line 314, col 3 to line 340, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> FALSE,
@@ -104,7 +104,7 @@ State 4: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 344, col 3 to lin
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -118,11 +118,11 @@ State 4: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 344, col 3 to lin
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 534, col 3 to line 548, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 5: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 572, col 3 to line 586, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
@@ -135,7 +135,7 @@ State 5: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 534, col 3 to
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -149,11 +149,11 @@ State 5: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 534, col 3 to
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 6: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 372, col 3 to line 386, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 6: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 400, col 3 to line 414, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
@@ -166,7 +166,7 @@ State 6: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 372, col 3 to li
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -180,11 +180,11 @@ State 6: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 372, col 3 to li
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 7: <hooks_bugHookGatedOnRowWrite_hook_ownership_Finalize line 235, col 3 to line 256, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 7: <hooks_bugHookGatedOnRowWrite_hook_ownership_Finalize line 263, col 3 to line 284, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
@@ -197,7 +197,7 @@ State 7: <hooks_bugHookGatedOnRowWrite_hook_ownership_Finalize line 235, col 3 t
      row |-> TRUE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -211,7 +211,7 @@ State 7: <hooks_bugHookGatedOnRowWrite_hook_ownership_Finalize line 235, col 3 t
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
@@ -228,7 +228,7 @@ State 8: <hooks_bugHookGatedOnRowWrite_hook_ownership_Start line 76, col 3 to li
      row |-> TRUE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> TRUE,
      regd |-> FALSE,
@@ -242,16 +242,16 @@ State 8: <hooks_bugHookGatedOnRowWrite_hook_ownership_Start line 76, col 3 to li
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 9: <hooks_bugHookGatedOnRowWrite_hook_ownership_Consume line 408, col 3 to line 452, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 9: <hooks_bugHookGatedOnRowWrite_hook_ownership_Register line 314, col 3 to line 340, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
      dead |-> TRUE,
-     ev |-> "consumed",
+     ev |-> "queued",
      vmstop |-> FALSE,
      stopped |-> FALSE,
      fin |-> TRUE,
@@ -259,38 +259,7 @@ State 9: <hooks_bugHookGatedOnRowWrite_hook_ownership_Consume line 408, col 3 to
      row |-> TRUE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
-     rlr |-> FALSE ],
-   [ started |-> TRUE,
-     regd |-> FALSE,
-     rel |-> FALSE,
-     dead |-> FALSE,
-     ev |-> "none",
-     vmstop |-> FALSE,
-     stopped |-> FALSE,
-     fin |-> FALSE,
-     sup |-> FALSE,
-     row |-> FALSE,
-     late |-> FALSE,
-     claim |-> FALSE,
-     obsf |-> FALSE,
-     rlr |-> FALSE ] >>
-/\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
-
-State 10: <hooks_bugHookGatedOnRowWrite_hook_ownership_Register line 286, col 3 to line 312, col 65 of module hooks_bugHookGatedOnRowWrite>
-/\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
-     regd |-> TRUE,
-     rel |-> TRUE,
-     dead |-> TRUE,
-     ev |-> "consumed",
-     vmstop |-> FALSE,
-     stopped |-> FALSE,
-     fin |-> TRUE,
-     sup |-> FALSE,
-     row |-> TRUE,
-     late |-> FALSE,
-     claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> TRUE,
      regd |-> TRUE,
@@ -304,16 +273,16 @@ State 10: <hooks_bugHookGatedOnRowWrite_hook_ownership_Register line 286, col 3 
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 11: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 534, col 3 to line 548, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 10: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 572, col 3 to line 586, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
      dead |-> TRUE,
-     ev |-> "consumed",
+     ev |-> "queued",
      vmstop |-> FALSE,
      stopped |-> FALSE,
      fin |-> TRUE,
@@ -321,7 +290,7 @@ State 11: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 534, col 3 t
      row |-> TRUE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> TRUE,
      regd |-> TRUE,
@@ -335,16 +304,16 @@ State 11: <hooks_bugHookGatedOnRowWrite_hook_ownership_Release line 534, col 3 t
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 12: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 344, col 3 to line 358, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 11: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 372, col 3 to line 386, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
      dead |-> TRUE,
-     ev |-> "consumed",
+     ev |-> "queued",
      vmstop |-> FALSE,
      stopped |-> FALSE,
      fin |-> TRUE,
@@ -352,7 +321,7 @@ State 12: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 344, col 3 to li
      row |-> TRUE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> TRUE,
      regd |-> TRUE,
@@ -366,16 +335,16 @@ State 12: <hooks_bugHookGatedOnRowWrite_hook_ownership_Die line 344, col 3 to li
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 13: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 372, col 3 to line 386, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 12: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 400, col 3 to line 414, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
      dead |-> TRUE,
-     ev |-> "consumed",
+     ev |-> "queued",
      vmstop |-> FALSE,
      stopped |-> FALSE,
      fin |-> TRUE,
@@ -383,7 +352,7 @@ State 13: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 372, col 3 to l
      row |-> TRUE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> TRUE,
      regd |-> TRUE,
@@ -397,16 +366,16 @@ State 13: <hooks_bugHookGatedOnRowWrite_hook_ownership_Emit line 372, col 3 to l
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 14: <hooks_bugHookGatedOnRowWrite_hook_ownership_Consume line 408, col 3 to line 452, col 65 of module hooks_bugHookGatedOnRowWrite>
+State 13: <hooks_bugHookGatedOnRowWrite_hook_ownership_Consume line 436, col 3 to line 490, col 65 of module hooks_bugHookGatedOnRowWrite>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
      rel |-> TRUE,
      dead |-> TRUE,
-     ev |-> "consumed",
+     ev |-> "queued",
      vmstop |-> FALSE,
      stopped |-> FALSE,
      fin |-> TRUE,
@@ -414,7 +383,7 @@ State 14: <hooks_bugHookGatedOnRowWrite_hook_ownership_Consume line 408, col 3 t
      row |-> TRUE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> TRUE,
      regd |-> TRUE,
@@ -428,8 +397,70 @@ State 14: <hooks_bugHookGatedOnRowWrite_hook_ownership_Consume line 408, col 3 t
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> TRUE,
      rlr |-> FALSE ] >>
 /\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 15: Stuttering
+State 14: <hooks_bugHookGatedOnRowWrite_hook_ownership_Consume line 436, col 3 to line 490, col 65 of module hooks_bugHookGatedOnRowWrite>
+/\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
+     regd |-> TRUE,
+     rel |-> TRUE,
+     dead |-> TRUE,
+     ev |-> "consumed",
+     vmstop |-> FALSE,
+     stopped |-> FALSE,
+     fin |-> TRUE,
+     sup |-> FALSE,
+     row |-> TRUE,
+     late |-> FALSE,
+     claim |-> FALSE,
+     ret |-> FALSE,
+     rlr |-> FALSE ],
+   [ started |-> TRUE,
+     regd |-> TRUE,
+     rel |-> TRUE,
+     dead |-> TRUE,
+     ev |-> "consumed",
+     vmstop |-> FALSE,
+     stopped |-> FALSE,
+     fin |-> FALSE,
+     sup |-> TRUE,
+     row |-> FALSE,
+     late |-> FALSE,
+     claim |-> FALSE,
+     ret |-> TRUE,
+     rlr |-> FALSE ] >>
+/\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 15: <hooks_bugHookGatedOnRowWrite_hook_ownership_Retry line 178, col 3 to line 198, col 65 of module hooks_bugHookGatedOnRowWrite>
+/\ hooks_bugHookGatedOnRowWrite_hook_ownership_al = << [ started |-> TRUE,
+     regd |-> TRUE,
+     rel |-> TRUE,
+     dead |-> TRUE,
+     ev |-> "consumed",
+     vmstop |-> FALSE,
+     stopped |-> FALSE,
+     fin |-> TRUE,
+     sup |-> FALSE,
+     row |-> TRUE,
+     late |-> FALSE,
+     claim |-> FALSE,
+     ret |-> FALSE,
+     rlr |-> FALSE ],
+   [ started |-> TRUE,
+     regd |-> TRUE,
+     rel |-> TRUE,
+     dead |-> TRUE,
+     ev |-> "consumed",
+     vmstop |-> FALSE,
+     stopped |-> FALSE,
+     fin |-> FALSE,
+     sup |-> TRUE,
+     row |-> TRUE,
+     late |-> FALSE,
+     claim |-> FALSE,
+     ret |-> FALSE,
+     rlr |-> FALSE ] >>
+/\ hooks_bugHookGatedOnRowWrite_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 16: Stuttering

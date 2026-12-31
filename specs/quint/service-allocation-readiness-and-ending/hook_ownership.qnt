@@ -21,14 +21,16 @@
  *   row                    a terminal row exists (the observer wrote it, or the reclamation executor / finalize arm did)
  *   late                   ghost: on_alloc_running registered a supervisor for an id whose end was already claimed
  *   claim                  the stopper's supervision claim (the VM supervision slot): taken by StopEffects (Driver::stop), released
- *                          by the observer after its row write for every outcome (ADR-0443), or by an observer failure
- *   obsf                   ghost: the observer's consumption of the stop's exit failed (ObserverFails)
+ *                          by the observer once its row write has landed (ADR-0443), or by a process death
+ *   ret                    R27 (ADR-0439): the observer retains the consumed event because its row write failed; the claim is
+ *                          held and the write is retried until it lands or the process dies
  *   rlr                    D16 (ADR-0442): VmReclamation's executor wrote the row for an allocation whose execution is gone
  *
- * Actors: shim start (Start, Register, Release), the watcher (Die, Emit), the observer (Consume, whose order is hook, row write,
- * release), the stop arm (StopEffects), the environment (ObserverFails), the VmReclamation executor (ReclaimLost: the executor's
- * one atomic step, hook then row), shim finalize (Finalize). The observation write outcome is the
- * parameter `wrote` of Consume (ok | exhausted/NoWrite).
+ * Actors: shim start (Start, Register, Release), the watcher (Die, Emit), the observer (Consume, which fires the hook at the exit
+ * event and attempts the row write; Retry, its next round), the stop arm (StopEffects), the environment (ProcessDies), the
+ * VmReclamation executor (ReclaimLost: the executor's one atomic step, hook then row), shim finalize (Finalize). The observation
+ * write outcome is the parameter `wrote` of Consume (landed | failed). A failed write is retained and retried (R27): the row stays
+ * Running and the claim stays held while the observer retains; only a process death drops the retained event and the claim.
  *
  * OFF names the rules switched off (hazards):
  *   hookGatedOnRowWrite    D1:  the observer fires the hook only when the row write succeeded
@@ -43,20 +45,23 @@
  *         stop's event and the seeded SimDriver stop cases of § 3.4c.
  *   HO-3  The hook is infallible, synchronous, idempotent and a no-op for an unknown id (D2, V2). Discharged by: V2, S-7.
  *   HO-4  A registered supervisor implies a held VM slot. The observer fires the hook on consuming the event, before its row
- *         write, and releases the slot after it, so an exhausted write leaves the row Running with the supervisor already
- *         released and the slot free; the lost-execution rule (ADR-0442) ends that row. The state 'slot released, row Running,
- *         supervisor registered' has no producer: a process death clears the slot and the supervisor together (both are
- *         process-local). The stopper's slot is held from the stop until the observer's release (ADR-0443). Discharged by: V7,
- *         the observer acceptance for an exhausted write (hook fired, no row, claim released) and the D16 executor test.
+ *         write (ADR-0439, ADR-0266's order replaced), and keeps the slot until the row write has landed. A failed write
+ *         retains the event and the claim and is retried, the row stays Running (R27); the environment assumption is that a
+ *         store that fails for every writer for as long as it fails holds the row Running. A process death clears the slot, the
+ *         supervisor and the retained event together (all process-local); the row then stays Running and the lost-execution rule
+ *         (ADR-0442) ends it. The state 'slot released, row Running, supervisor registered' has no producer. The stopper's slot
+ *         is held from the stop until the observer's release (ADR-0443). Discharged by: V7, the observer acceptance for a failed
+ *         write (hook fired, event and claim retained, rounds retried) and the D16 executor test.
  *   HO-5  The weak upgrade of the observer's driver succeeds while the process runs; at shutdown the runner is gone with
  *         the driver. Discharged by: exit_observer.rs:262-265 (D1 Q2).
  *
  * D-UP-1 (conformance step record): `conf_step` records the action that produced each state, a variant of
  * `hook_ownership_conf::ConfStep` whose tag is the action name and whose value is the record of its parameters.
  * Model-only and write-only. Conformance projection: sup (per id) is `ProbeRunner::active_alloc_count()` /
- * `is_role_live`; row is `ObservationStore::alloc_status_row(alloc)`; started/regd/rel/dead/ev/stopped/fin/late/obsf are
+ * `is_role_live`; row is `ObservationStore::alloc_status_row(alloc)`; started/regd/rel/dead/ev/stopped/fin/late are
  * model-only ghosts the driver drives through Driver::on_alloc_running, release_for_exit_emission, on_alloc_terminal and
- * the ExitEvent receiver; claim is the VM supervision slot of the driver under test (the driver's own accessor, as for sup).
+ * the ExitEvent receiver (`ret` too: the retained event); claim is the VM supervision slot of the driver under test (the driver's
+ * own accessor, as for sup).
  */
 module hook_ownership_conf {
   type ConfStep =
@@ -68,7 +73,8 @@ module hook_ownership_conf {
     | Emit({ a: int })
     | Consume({ a: int, wrote: bool })
     | StopEffects({ a: int })
-    | ObserverFails({ a: int })
+    | Retry({ a: int })
+    | ProcessDies({ a: int })
     | ReclaimLost({ a: int })
     | Finalize({ a: int })
     | Idle
@@ -86,7 +92,7 @@ module hook_ownership {
 
   type Alloc = {
     started: bool, regd: bool, rel: bool, dead: bool, ev: str, vmstop: bool, stopped: bool, fin: bool,
-    sup: bool, row: bool, late: bool, claim: bool, obsf: bool, rlr: bool,
+    sup: bool, row: bool, late: bool, claim: bool, ret: bool, rlr: bool,
   }
 
   var al: int -> Alloc
@@ -94,7 +100,7 @@ module hook_ownership {
 
   val blank: Alloc = {
     started: false, regd: false, rel: false, dead: false, ev: "none", vmstop: false, stopped: false, fin: false,
-    sup: false, row: false, late: false, claim: false, obsf: false, rlr: false,
+    sup: false, row: false, late: false, claim: false, ret: false, rlr: false,
   }
 
   pure def ended(r: Alloc): bool = r.ev == "consumed" or r.stopped or r.fin
@@ -168,9 +174,11 @@ module hook_ownership {
     }
   }
 
-  // the exit observer consumes the event, whoever caused the exit. D1: its order is the hook first, whatever the write outcome
-  // (`wrote`: the row write succeeded; false = retries exhausted or NoWrite), then the row write, then release_supervision (the
-  // slot, for every outcome: ADR-0443). D13 hazard: the event of a stop is consumed with no effect.
+  // the exit observer consumes the event, whoever caused the exit. D1/D13: its order is the hook first, whatever the write outcome
+  // (`wrote`: the row write landed; false = the attempt failed), then the row write. R27 (ADR-0439): a landed write releases the
+  // slot (release_supervision). A failed write retains the event (`ret`) and KEEPS the claim, the hook has fired (`sup` false) and
+  // the row stays Running; a later round (Retry) writes the row from the retained facts. D13 hazard: the event of a stop is
+  // consumed with no effect.
   action Consume(a: int, wrote: bool): bool = {
     val r = al.get(a)
     val drop = BUG_DROPS and r.vmstop
@@ -178,9 +186,31 @@ module hook_ownership {
       r.ev == "queued",
       al' = al.set(a, { ...r, ev: "consumed",
                         row: if (drop) r.row else r.row or wrote,
-                        claim: if (drop) r.claim else false,
+                        claim: if (drop) r.claim else if (wrote) false else r.claim,
+                        ret: if (drop) r.ret else not(wrote),
                         sup: if (drop) r.sup else if (BUG_GATED) (if (wrote) false else r.sup) else false }),
       conf_step' = if (REC) variant("Consume", { a: a, wrote: wrote }) else conf_step,
+    }
+  }
+
+  // R27: the observer's next round over the retained event (Overdrive's own, fair): the row write lands and the slot is released
+  action Retry(a: int): bool = {
+    val r = al.get(a)
+    all {
+      r.ret,
+      al' = al.set(a, { ...r, row: true, claim: false, ret: false }),
+      conf_step' = if (REC) variant("Retry", { a: a }) else conf_step,
+    }
+  }
+
+  // environment: the process dies while the observer retains the event: the retained event, the claim and the supervisor are
+  // process-local and are lost together; the row stays Running (HO-4)
+  action ProcessDies(a: int): bool = {
+    val r = al.get(a)
+    all {
+      r.ret,
+      al' = al.set(a, { ...r, ret: false, claim: false, sup: false }),
+      conf_step' = if (REC) variant("ProcessDies", { a: a }) else conf_step,
     }
   }
 
@@ -202,19 +232,6 @@ module hook_ownership {
       conf_step' = if (REC) variant("StopEffects", { a: a }) else conf_step,
     }
   }
-  // environment: the observer's Consume of the stop's event with its row write exhausted (an environment fault charged to the
-  // budget, HO-4). The observer's order is hook, row write, release: the hook fires on consuming the event (the supervisor is
-  // released), the write exhausts, no row is written, the slot is released. The exit event is spent: nothing else ends the row
-  // but the lost-execution rule
-  action ObserverFails(a: int): bool = {
-    val r = al.get(a)
-    all {
-      r.vmstop, r.claim, not(r.row), r.ev == "queued",
-      al' = al.set(a, { ...r, ev: "consumed", claim: false, sup: false, obsf: true }),
-      conf_step' = if (REC) variant("ObserverFails", { a: a }) else conf_step,
-    }
-  }
-
   // D16 (ADR-0442): VmReclamation's executor over a row whose execution is gone, ONE atomic step of the executor (two actions would
   // split one production step): the VM slot is not live (the guest was stopped and no stopper or observer holds the slot), the row
   // is not terminal. Its order inside the step is: the hook (on_alloc_terminal, so a registered supervisor is released), then the
@@ -248,7 +265,7 @@ module hook_ownership {
     nondet a = IDS.oneOf()
     nondet wrote = Set(true, false).oneOf()
     any {
-      Start(a), Register(a), Release(a), Die(a), Emit(a), Consume(a, wrote), StopEffects(a), ObserverFails(a),
+      Start(a), Register(a), Release(a), Die(a), Emit(a), Consume(a, wrote), StopEffects(a), Retry(a), ProcessDies(a),
       ReclaimLost(a), Finalize(a), Idle,
     }
   }
@@ -259,21 +276,26 @@ module hook_ownership {
   val NoRegisterAfterEnd: bool = IDS.forall(a => not(al.get(a).late))
   // D13 ClaimHeldUntilRow (ADR-0439, ADR-0443): the stopper's slot is held from Driver::stop until the observer's consumption of
   // the stop's event writes the row (or finds it written) and releases it: a held slot implies a stop whose event is not yet
-  // consumed, and a consumed event never leaves the slot held
+  // consumed or is retained by the observer, and a consumed, written event never leaves the slot held
   val ClaimHeldUntilRow: bool =
-    IDS.forall(a => not(al.get(a).claim) or (al.get(a).vmstop and al.get(a).ev != "consumed"))
-  val Safety: bool = NoRegisterAfterEnd and ClaimHeldUntilRow
+    IDS.forall(a => not(al.get(a).claim) or (al.get(a).vmstop and (al.get(a).ev != "consumed" or al.get(a).ret)))
+  // R27 (ADR-0439): an observer that retains the exit event of a stop keeps the claim (no reclamation meanwhile)
+  val RetainedEventHoldsClaim: bool =
+    IDS.forall(a => not(al.get(a).ret) or al.get(a).claim or not(al.get(a).vmstop))
+  val Safety: bool = NoRegisterAfterEnd and ClaimHeldUntilRow and RetainedEventHoldsClaim
 
   // D1 EndedImpliesEventuallyUnsupervised (progress under fairness): an id whose guest ended and whose event is out
-  // (or consumed) is eventually unsupervised, whatever the write outcome: by the observer's hook, or, when the observer's
-  // consumption failed (ObserverFails: the hook already fired, HO-4), the row by the lost-execution executor (D16). Fairness: the shim, the watcher, the
-  // observer and VmReclamation's executor take their enabled steps (all Overdrive's own); the failure is the environment's.
+  // (or consumed) is eventually unsupervised, whatever the write outcome: by the observer's hook, which fires at the exit event
+  // (HO-4), and the row by the observer's retry or, after a process death, by the lost-execution executor (D16). Fairness: the
+  // shim, the watcher, the observer (its rounds included) and VmReclamation's executor take their enabled steps (all Overdrive's
+  // own); the process death is the environment's.
   temporal EndedImpliesEventuallyUnsupervised =
     and {
       IDS.forall(a => weakFair(Register(a), (al, conf_step))),
       IDS.forall(a => weakFair(Release(a), (al, conf_step))),
       IDS.forall(a => weakFair(Emit(a), (al, conf_step))),
       IDS.forall(a => Set(true, false).forall(w => weakFair(Consume(a, w), (al, conf_step)))),
+      IDS.forall(a => weakFair(Retry(a), (al, conf_step))),
       IDS.forall(a => weakFair(ReclaimLost(a), (al, conf_step))),
     }.implies(IDS.forall(a => always((al.get(a).ev != "none").implies(eventually(not(al.get(a).sup))))))
 
@@ -316,17 +338,30 @@ module hook_ownership {
     .then(Consume(1, true))
     .expect(not(al.get(1).sup) and al.get(1).row and al.get(1).ev == "consumed" and not(al.get(1).claim) and Safety)
 
-  // D16 (ADR-0442): the stop destroyed the execution; the observer consumed its event, fired the hook (the supervisor is released)
-  // and its row write exhausted: the slot is free, no row, the row stays non-terminal (HO-4). VmReclamation's executor then ends
-  // the row in one step (hook, then row write), whose hook over the released supervisor is a no-op (D2)
-  run exhausted_observer_write_is_ended_by_reclamation = init
+  // R27 (ADR-0439): the stop destroyed the execution; the observer consumed its event, fired the hook (the supervisor is released)
+  // and its row write failed: it retains the event and keeps the claim, so reclamation cannot end the row under it; the retry
+  // writes the row and releases the slot
+  run failed_observer_write_is_retried_holding_the_claim = init
     .then(Start(1)).then(Register(1)).then(Release(1))
     .then(StopEffects(1))
     .then(Die(1)).then(Emit(1))
-    .expect(al.get(1).sup and al.get(1).claim and not(al.get(1).row) and not(canReclaimLost(1)) and Safety)
-    .then(ObserverFails(1))
-    .expect(not(al.get(1).sup) and not(al.get(1).claim) and not(al.get(1).row) and al.get(1).ev == "consumed"
-            and canReclaimLost(1) and Safety)
+    .then(Consume(1, false))
+    .expect(not(al.get(1).sup) and al.get(1).claim and al.get(1).ret and not(al.get(1).row) and not(canReclaimLost(1)) and Safety)
+    .then(Retry(1))
+    .expect(al.get(1).row and not(al.get(1).claim) and not(al.get(1).ret) and not(al.get(1).sup) and Safety)
+    .then(ReclaimLost(1))
+    .fail()
+
+  // D16, R27 (ADR-0442): the process dies while the observer retains the event: the claim, the retained event and the supervisor are
+  // lost together, the row stays Running, and VmReclamation's executor ends it in one step (hook, then row), whose hook over the
+  // released supervisor is a no-op (D2)
+  run observer_death_with_retained_event_is_ended_by_reclamation = init
+    .then(Start(1)).then(Register(1)).then(Release(1))
+    .then(StopEffects(1))
+    .then(Die(1)).then(Emit(1))
+    .then(Consume(1, false))
+    .then(ProcessDies(1))
+    .expect(not(al.get(1).sup) and not(al.get(1).claim) and not(al.get(1).ret) and not(al.get(1).row) and canReclaimLost(1) and Safety)
     .then(ReclaimLost(1))
     .expect(al.get(1).row and not(al.get(1).sup) and al.get(1).stopped and Safety)
 

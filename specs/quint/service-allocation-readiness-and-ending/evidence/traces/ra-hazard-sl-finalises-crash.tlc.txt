@@ -1,5 +1,5 @@
 State 1: <Initial predicate>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0
@@ -20,7 +20,8 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -34,10 +35,11 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 
-State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 169, col 3 to line 201, col 62 of module ra_bugSlFinalisesCrash>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 179, col 3 to line 211, col 62 of module ra_bugSlFinalisesCrash>
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0
@@ -58,7 +60,8 @@ State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 169, col 3 to lin
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -72,10 +75,11 @@ State 2: <ra_bugSlFinalisesCrash_restart_authority_Deploy line 169, col 3 to lin
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 
-State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 207, col 3 to line 256, col 62 of module ra_bugSlFinalisesCrash>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 217, col 3 to line 269, col 62 of module ra_bugSlFinalisesCrash>
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0
@@ -96,7 +100,8 @@ State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 207, col 3 to line
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> TRUE ] @@
+        crashed |-> TRUE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -110,10 +115,11 @@ State 3: <ra_bugSlFinalisesCrash_restart_authority_Crash line 207, col 3 to line
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 
-State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 685, col 3 to line 721, col 62 of module ra_bugSlFinalisesCrash>
-/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 706, col 3 to line 742, col 62 of module ra_bugSlFinalisesCrash>
+/\ ra_bugSlFinalisesCrash_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesCrash_restart_authority_cur = 0
 /\ ra_bugSlFinalisesCrash_restart_authority_gl = FALSE
 /\ ra_bugSlFinalisesCrash_restart_authority_used = 0
@@ -134,7 +140,8 @@ State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 685, col
         vm |-> FALSE,
         claim |-> "early_exit",
         author |-> "service_lifecycle",
-        crashed |-> TRUE ] @@
+        crashed |-> TRUE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -148,4 +155,5 @@ State 4: <ra_bugSlFinalisesCrash_restart_authority_SLFinalizeCrash line 685, col
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )

@@ -16,7 +16,8 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -30,13 +31,14 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 /\ ra_bugSlFinalisesStartup_restart_authority_deployed = FALSE
 /\ ra_bugSlFinalisesStartup_restart_authority_used = 0
-/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 169, col 3 to line 201, col 64 of module ra_bugSlFinalisesStartup>
+State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 184, col 3 to line 216, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -54,7 +56,8 @@ State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 169, col 3 to l
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -68,13 +71,14 @@ State 2: <ra_bugSlFinalisesStartup_restart_authority_Deploy line 169, col 3 to l
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 /\ ra_bugSlFinalisesStartup_restart_authority_deployed = TRUE
 /\ ra_bugSlFinalisesStartup_restart_authority_used = 0
-/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 3: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 395, col 3 to line 425, col 64 of module ra_bugSlFinalisesStartup>
+State 3: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 419, col 3 to line 449, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -92,7 +96,8 @@ State 3: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 395, col 3 to
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -106,13 +111,14 @@ State 3: <ra_bugSlFinalisesStartup_restart_authority_Deadline line 395, col 3 to
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 /\ ra_bugSlFinalisesStartup_restart_authority_deployed = TRUE
 /\ ra_bugSlFinalisesStartup_restart_authority_used = 0
-/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 4: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 568, col 3 to line 614, col 64 of module ra_bugSlFinalisesStartup>
+State 4: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 594, col 3 to line 640, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -130,7 +136,8 @@ State 4: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 568, col 3 
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -144,13 +151,14 @@ State 4: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 568, col 3 
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 /\ ra_bugSlFinalisesStartup_restart_authority_deployed = TRUE
 /\ ra_bugSlFinalisesStartup_restart_authority_used = 0
-/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 568, col 3 to line 614, col 64 of module ra_bugSlFinalisesStartup>
+State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 594, col 3 to line 640, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -168,7 +176,8 @@ State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 568, col 3 
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -182,13 +191,14 @@ State 5: <ra_bugSlFinalisesStartup_restart_authority_StartupRow line 568, col 3 
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 /\ ra_bugSlFinalisesStartup_restart_authority_deployed = TRUE
 /\ ra_bugSlFinalisesStartup_restart_authority_used = 0
-/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE
 
-State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 737, col 3 to line 780, col 64 of module ra_bugSlFinalisesStartup>
+State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 763, col 3 to line 806, col 64 of module ra_bugSlFinalisesStartup>
 /\ ra_bugSlFinalisesStartup_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugSlFinalisesStartup_restart_authority_cur = 0
 /\ ra_bugSlFinalisesStartup_restart_authority_done = FALSE
@@ -206,7 +216,8 @@ State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 737,
         vm |-> TRUE,
         claim |-> "startup_probe_failed",
         author |-> "service_lifecycle",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -220,8 +231,9 @@ State 6: <ra_bugSlFinalisesStartup_restart_authority_SLFinalizeStartup line 737,
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 /\ ra_bugSlFinalisesStartup_restart_authority_deployed = TRUE
 /\ ra_bugSlFinalisesStartup_restart_authority_used = 0
-/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugSlFinalisesStartup_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugSlFinalisesStartup_restart_authority_gl = FALSE

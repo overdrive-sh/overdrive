@@ -26,6 +26,15 @@ expect = "holds"
 ci = true
 
 [[check]]
+name = "hooks-retained-event-holds-claim"
+spec = "hook_ownership.qnt"
+main = "hooks_ok"
+invariant = "RetainedEventHoldsClaim"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
 name = "hooks-hazard-observer-drops-stop-event"
 spec = "hazard/hook_ownership_hazards.qnt"
 main = "hooks_bugObserverDropsStopEvent"
@@ -116,10 +125,19 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "hooks-run-exhausted-observer-write-is-ended-by-reclamation"
+name = "hooks-run-failed-observer-write-is-retried-holding-the-claim"
 spec = "hook_ownership.qnt"
 main = "hooks_conf"
-run = "exhausted_observer_write_is_ended_by_reclamation"
+run = "failed_observer_write_is_retried_holding_the_claim"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "hooks-run-observer-death-with-retained-event-is-ended-by-reclamation"
+spec = "hook_ownership.qnt"
+main = "hooks_conf"
+run = "observer_death_with_retained_event_is_ended_by_reclamation"
 backend = "evaluator"
 expect = "holds"
 ci = true
@@ -156,6 +174,15 @@ name = "ra-no-stable-over-pending-stop"
 spec = "restart_authority.qnt"
 main = "ra_ok"
 invariant = "NoStableOverPendingStop"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "ra-committed-stop-is-not-saved"
+spec = "restart_authority.qnt"
+main = "ra_ok"
+invariant = "CommittedStopIsNotSaved"
 backend = "tlc"
 expect = "holds"
 ci = true
@@ -332,19 +359,19 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "ra-run-startup-stop-is-not-intentional-stop"
+name = "ra-run-startup-stopped-row-restarts-operator-stopped-row-does-not"
 spec = "restart_authority.qnt"
 main = "ra_conf"
-run = "startup_stop_is_not_intentional_stop"
+run = "startup_stopped_row_restarts_operator_stopped_row_does_not"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
 [[check]]
-name = "ra-run-late-pass-after-failed-stop-reaches-stable"
+name = "ra-run-late-pass-before-commit-ends-the-owed-stop"
 spec = "restart_authority.qnt"
 main = "ra_conf"
-run = "late_pass_after_failed_stop_reaches_stable"
+run = "late_pass_before_commit_ends_the_owed_stop"
 backend = "evaluator"
 expect = "holds"
 ci = true
@@ -624,6 +651,15 @@ name = "ra-run-stop-row-write-failure-is-retried"
 spec = "restart_authority.qnt"
 main = "ra_conf"
 run = "stop_row_write_failure_is_retried"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "ra-run-committed-probe-kill-completes-though-the-verdict-lapses"
+spec = "restart_authority.qnt"
+main = "ra_conf"
+run = "committed_probe_kill_completes_though_the_verdict_lapses"
 backend = "evaluator"
 expect = "holds"
 ci = true

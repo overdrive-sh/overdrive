@@ -14,7 +14,8 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -28,15 +29,16 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGuardAcceptsFailed_restart_authority_done = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_decl = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_cur = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_gl = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 2: <ra_bugGuardAcceptsFailed_restart_authority_Deploy line 169, col 3 to line 201, col 64 of module ra_bugGuardAcceptsFailed>
+State 2: <ra_bugGuardAcceptsFailed_restart_authority_Deploy line 184, col 3 to line 216, col 64 of module ra_bugGuardAcceptsFailed>
 /\ ra_bugGuardAcceptsFailed_restart_authority_used = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_deployed = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_at = ( 0 :>
@@ -52,7 +54,8 @@ State 2: <ra_bugGuardAcceptsFailed_restart_authority_Deploy line 169, col 3 to l
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -66,15 +69,16 @@ State 2: <ra_bugGuardAcceptsFailed_restart_authority_Deploy line 169, col 3 to l
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGuardAcceptsFailed_restart_authority_done = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_decl = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_cur = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_gl = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 3: <ra_bugGuardAcceptsFailed_restart_authority_Deadline line 395, col 3 to line 425, col 64 of module ra_bugGuardAcceptsFailed>
+State 3: <ra_bugGuardAcceptsFailed_restart_authority_Deadline line 419, col 3 to line 449, col 64 of module ra_bugGuardAcceptsFailed>
 /\ ra_bugGuardAcceptsFailed_restart_authority_used = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_deployed = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_at = ( 0 :>
@@ -90,7 +94,8 @@ State 3: <ra_bugGuardAcceptsFailed_restart_authority_Deadline line 395, col 3 to
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -104,15 +109,16 @@ State 3: <ra_bugGuardAcceptsFailed_restart_authority_Deadline line 395, col 3 to
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGuardAcceptsFailed_restart_authority_done = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_decl = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_cur = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_gl = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 574, col 3 to line 620, col 64 of module ra_bugGuardAcceptsFailed>
+State 4: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 600, col 3 to line 646, col 64 of module ra_bugGuardAcceptsFailed>
 /\ ra_bugGuardAcceptsFailed_restart_authority_used = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_deployed = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_at = ( 0 :>
@@ -128,7 +134,8 @@ State 4: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 574, col 3 
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -142,15 +149,16 @@ State 4: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 574, col 3 
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGuardAcceptsFailed_restart_authority_done = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_decl = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_cur = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_gl = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 574, col 3 to line 620, col 64 of module ra_bugGuardAcceptsFailed>
+State 5: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 600, col 3 to line 646, col 64 of module ra_bugGuardAcceptsFailed>
 /\ ra_bugGuardAcceptsFailed_restart_authority_used = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_deployed = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_at = ( 0 :>
@@ -166,7 +174,8 @@ State 5: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 574, col 3 
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -180,15 +189,16 @@ State 5: <ra_bugGuardAcceptsFailed_restart_authority_StartupRow line 574, col 3 
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGuardAcceptsFailed_restart_authority_done = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_decl = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_cur = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_gl = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 6: <ra_bugGuardAcceptsFailed_restart_authority_Crash line 207, col 3 to line 256, col 64 of module ra_bugGuardAcceptsFailed>
+State 6: <ra_bugGuardAcceptsFailed_restart_authority_Crash line 222, col 3 to line 274, col 64 of module ra_bugGuardAcceptsFailed>
 /\ ra_bugGuardAcceptsFailed_restart_authority_used = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_deployed = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_at = ( 0 :>
@@ -204,7 +214,8 @@ State 6: <ra_bugGuardAcceptsFailed_restart_authority_Crash line 207, col 3 to li
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> TRUE ] @@
+        crashed |-> TRUE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -218,15 +229,16 @@ State 6: <ra_bugGuardAcceptsFailed_restart_authority_Crash line 207, col 3 to li
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGuardAcceptsFailed_restart_authority_done = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_decl = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_cur = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_gl = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 7: <ra_bugGuardAcceptsFailed_restart_authority_SLStartupStop line 969, col 3 to line 1014, col 64 of module ra_bugGuardAcceptsFailed>
+State 7: <ra_bugGuardAcceptsFailed_restart_authority_SLStartupStop line 961, col 3 to line 1008, col 64 of module ra_bugGuardAcceptsFailed>
 /\ ra_bugGuardAcceptsFailed_restart_authority_used = 0
 /\ ra_bugGuardAcceptsFailed_restart_authority_deployed = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_at = ( 0 :>
@@ -242,7 +254,8 @@ State 7: <ra_bugGuardAcceptsFailed_restart_authority_SLStartupStop line 969, col
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> TRUE ] @@
+        crashed |-> TRUE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -256,8 +269,9 @@ State 7: <ra_bugGuardAcceptsFailed_restart_authority_SLStartupStop line 969, col
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> TRUE, stableOverAnn |-> FALSE]
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+/\ ra_bugGuardAcceptsFailed_restart_authority_g = [startupOverTerm |-> TRUE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGuardAcceptsFailed_restart_authority_done = FALSE
 /\ ra_bugGuardAcceptsFailed_restart_authority_decl = TRUE
 /\ ra_bugGuardAcceptsFailed_restart_authority_cur = 0

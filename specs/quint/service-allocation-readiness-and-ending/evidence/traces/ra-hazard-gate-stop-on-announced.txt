@@ -1,36 +1,57 @@
-# ra-hazard-gate-stop-on-announced: counterexample, 7 state(s) (from the TLC trace)
+# ra-hazard-gate-stop-on-announced: counterexample, 14 state(s) (from the TLC trace)
 
 State 1
   used = 0
   gl = FALSE
-  g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+  g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
   done = FALSE
   deployed = FALSE
   decl = FALSE
   cur = 0
   conf_step = [init |-> [tag |-> "UNIT"]]
-  at = ( 0 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
 State 2 [Deploy]
   deployed = TRUE
   decl = TRUE
-  at = ( 0 :> [ row |-> "failed_other", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
-State 3 [WLRestart]
-  used = 1
-  cur = 1
-  at = ( 0 :> [ row |-> "failed_other", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+State 3 [Deadline]
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
-State 4 [Deadline]
-  at = ( 0 :> [ row |-> "failed_other", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+State 4 [StartupRow]
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "pass", sseq |-> 1, sstreak |-> 0, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
 State 5 [StartupRow]
-  at = ( 0 :> [ row |-> "failed_other", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 1, sstreak |-> 1, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 2, sstreak |-> 1, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
 State 6 [StartupRow]
-  at = ( 0 :> [ row |-> "failed_other", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 2, sstreak |-> 2, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
-State 7 [SLStartupStop]
-  at = ( 0 :> [ row |-> "failed_other", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> TRUE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 2, sstreak |-> 2, dl |-> TRUE, stable |-> FALSE, ann |-> TRUE, stopped |-> "failed", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+State 7 [SLStable]
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
--> stutters forever in State 7
+State 8 [SLLivenessStop]
+  at = ( 0 :> [ row |-> "t_liveness", sup |-> FALSE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+
+State 9 [WLRestart]
+  used = 1
+  cur = 1
+  at = ( 0 :> [ row |-> "t_liveness", sup |-> FALSE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+
+State 10 [StartupRow]
+  at = ( 0 :> [ row |-> "t_liveness", sup |-> FALSE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 1, sstreak |-> 1, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+
+State 11 [Deadline]
+  at = ( 0 :> [ row |-> "t_liveness", sup |-> FALSE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 1, sstreak |-> 1, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+
+State 12 [StartupRow]
+  at = ( 0 :> [ row |-> "t_liveness", sup |-> FALSE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 2, sstreak |-> 2, dl |-> TRUE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+
+State 13 [SLStartupStop]
+  at = ( 0 :> [ row |-> "t_liveness", sup |-> FALSE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> TRUE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 2, sstreak |-> 2, dl |-> TRUE, stable |-> FALSE, ann |-> TRUE, stopped |-> "failed", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+
+State 14 [StartupRow]
+  at = ( 0 :> [ row |-> "t_liveness", sup |-> FALSE, srow |-> "pass", sseq |-> 3, sstreak |-> 0, dl |-> TRUE, stable |-> TRUE, ann |-> TRUE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "running", sup |-> TRUE, srow |-> "fail", sseq |-> 3, sstreak |-> 2, dl |-> TRUE, stable |-> FALSE, ann |-> TRUE, stopped |-> "failed", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
+
+-> stutters forever in State 14

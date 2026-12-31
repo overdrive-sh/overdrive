@@ -1,7 +1,7 @@
 State 1: <Initial predicate>
 /\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
 /\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
 /\ ra_bugGateStopOnAnnounced_restart_authority_deployed = FALSE
 /\ ra_bugGateStopOnAnnounced_restart_authority_decl = FALSE
@@ -20,7 +20,8 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "none",
         sup |-> FALSE,
@@ -34,70 +35,19 @@ State 1: <Initial predicate>
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 
-State 2: <ra_bugGateStopOnAnnounced_restart_authority_Deploy line 169, col 3 to line 201, col 65 of module ra_bugGateStopOnAnnounced>
+State 2: <ra_bugGateStopOnAnnounced_restart_authority_Deploy line 184, col 3 to line 216, col 65 of module ra_bugGateStopOnAnnounced>
 /\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
 /\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
 /\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
 /\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
 /\ ra_bugGateStopOnAnnounced_restart_authority_cur = 0
 /\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
-      [ row |-> "failed_other",
-        sup |-> FALSE,
-        srow |-> "absent",
-        sseq |-> 0,
-        sstreak |-> 0,
-        dl |-> FALSE,
-        stable |-> FALSE,
-        ann |-> FALSE,
-        stopped |-> "none",
-        vm |-> FALSE,
-        claim |-> "",
-        author |-> "",
-        crashed |-> FALSE ] @@
-  1 :>
-      [ row |-> "none",
-        sup |-> FALSE,
-        srow |-> "absent",
-        sseq |-> 0,
-        sstreak |-> 0,
-        dl |-> FALSE,
-        stable |-> FALSE,
-        ann |-> FALSE,
-        stopped |-> "none",
-        vm |-> FALSE,
-        claim |-> "",
-        author |-> "",
-        crashed |-> FALSE ] )
-
-State 3: <ra_bugGateStopOnAnnounced_restart_authority_WLRestart line 792, col 3 to line 819, col 65 of module ra_bugGateStopOnAnnounced>
-/\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
-/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
-/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
-/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
-/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
-/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
-      [ row |-> "failed_other",
-        sup |-> FALSE,
-        srow |-> "absent",
-        sseq |-> 0,
-        sstreak |-> 0,
-        dl |-> FALSE,
-        stable |-> FALSE,
-        ann |-> FALSE,
-        stopped |-> "none",
-        vm |-> FALSE,
-        claim |-> "",
-        author |-> "",
-        crashed |-> FALSE ] @@
-  1 :>
       [ row |-> "running",
         sup |-> TRUE,
         srow |-> "absent",
@@ -110,19 +60,10 @@ State 3: <ra_bugGateStopOnAnnounced_restart_authority_WLRestart line 792, col 3 
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-
-State 4: <ra_bugGateStopOnAnnounced_restart_authority_Deadline line 395, col 3 to line 425, col 65 of module ra_bugGateStopOnAnnounced>
-/\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
-/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
-/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
-/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
-/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
-/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
-      [ row |-> "failed_other",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "none",
         sup |-> FALSE,
         srow |-> "absent",
         sseq |-> 0,
@@ -134,8 +75,19 @@ State 4: <ra_bugGateStopOnAnnounced_restart_authority_Deadline line 395, col 3 t
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
-  1 :>
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 3: <ra_bugGateStopOnAnnounced_restart_authority_Deadline line 419, col 3 to line 449, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
       [ row |-> "running",
         sup |-> TRUE,
         srow |-> "absent",
@@ -148,19 +100,10 @@ State 4: <ra_bugGateStopOnAnnounced_restart_authority_Deadline line 395, col 3 t
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
-
-State 5: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 568, col 3 to line 619, col 65 of module ra_bugGateStopOnAnnounced>
-/\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
-/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
-/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
-/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
-/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
-/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
-      [ row |-> "failed_other",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "none",
         sup |-> FALSE,
         srow |-> "absent",
         sseq |-> 0,
@@ -172,7 +115,313 @@ State 5: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 568, col 3
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 4: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 594, col 3 to line 645, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "running",
+        sup |-> TRUE,
+        srow |-> "pass",
+        sseq |-> 1,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> TRUE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "none",
+        sup |-> FALSE,
+        srow |-> "absent",
+        sseq |-> 0,
+        sstreak |-> 0,
+        dl |-> FALSE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 5: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 594, col 3 to line 645, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "running",
+        sup |-> TRUE,
+        srow |-> "fail",
+        sseq |-> 2,
+        sstreak |-> 1,
+        dl |-> TRUE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> TRUE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "none",
+        sup |-> FALSE,
+        srow |-> "absent",
+        sseq |-> 0,
+        sstreak |-> 0,
+        dl |-> FALSE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 6: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 594, col 3 to line 645, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "running",
+        sup |-> TRUE,
+        srow |-> "pass",
+        sseq |-> 3,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> TRUE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "none",
+        sup |-> FALSE,
+        srow |-> "absent",
+        sseq |-> 0,
+        sstreak |-> 0,
+        dl |-> FALSE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 7: <ra_bugGateStopOnAnnounced_restart_authority_SLStable line 1127, col 3 to line 1171, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "running",
+        sup |-> TRUE,
+        srow |-> "pass",
+        sseq |-> 3,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> TRUE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> TRUE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "none",
+        sup |-> FALSE,
+        srow |-> "absent",
+        sseq |-> 0,
+        sstreak |-> 0,
+        dl |-> FALSE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 8: <ra_bugGateStopOnAnnounced_restart_authority_SLLivenessStop line 1035, col 3 to line 1070, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 0
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "t_liveness",
+        sup |-> FALSE,
+        srow |-> "pass",
+        sseq |-> 3,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> TRUE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "none",
+        sup |-> FALSE,
+        srow |-> "absent",
+        sseq |-> 0,
+        sstreak |-> 0,
+        dl |-> FALSE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 9: <ra_bugGateStopOnAnnounced_restart_authority_WLRestart line 818, col 3 to line 845, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "t_liveness",
+        sup |-> FALSE,
+        srow |-> "pass",
+        sseq |-> 3,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> TRUE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "running",
+        sup |-> TRUE,
+        srow |-> "absent",
+        sseq |-> 0,
+        sstreak |-> 0,
+        dl |-> FALSE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> TRUE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 10: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 594, col 3 to line 645, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "t_liveness",
+        sup |-> FALSE,
+        srow |-> "pass",
+        sseq |-> 3,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> TRUE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "running",
+        sup |-> TRUE,
+        srow |-> "fail",
+        sseq |-> 1,
+        sstreak |-> 1,
+        dl |-> FALSE,
+        stable |-> FALSE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> TRUE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 11: <ra_bugGateStopOnAnnounced_restart_authority_Deadline line 419, col 3 to line 449, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "t_liveness",
+        sup |-> FALSE,
+        srow |-> "pass",
+        sseq |-> 3,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> TRUE,
+        ann |-> FALSE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "running",
         sup |-> TRUE,
@@ -186,31 +435,33 @@ State 5: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 568, col 3
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 
-State 6: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 568, col 3 to line 619, col 65 of module ra_bugGateStopOnAnnounced>
+State 12: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 594, col 3 to line 645, col 65 of module ra_bugGateStopOnAnnounced>
 /\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
 /\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
 /\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
 /\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
 /\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
 /\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
-      [ row |-> "failed_other",
+      [ row |-> "t_liveness",
         sup |-> FALSE,
-        srow |-> "absent",
-        sseq |-> 0,
+        srow |-> "pass",
+        sseq |-> 3,
         sstreak |-> 0,
-        dl |-> FALSE,
-        stable |-> FALSE,
+        dl |-> TRUE,
+        stable |-> TRUE,
         ann |-> FALSE,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "running",
         sup |-> TRUE,
@@ -224,31 +475,33 @@ State 6: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 568, col 3
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 
-State 7: <ra_bugGateStopOnAnnounced_restart_authority_SLStartupStop line 980, col 3 to line 1025, col 65 of module ra_bugGateStopOnAnnounced>
+State 13: <ra_bugGateStopOnAnnounced_restart_authority_SLStartupStop line 973, col 3 to line 1020, col 65 of module ra_bugGateStopOnAnnounced>
 /\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
 /\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
-/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
 /\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
 /\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
 /\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
 /\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
 /\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
-      [ row |-> "failed_other",
+      [ row |-> "t_liveness",
         sup |-> FALSE,
-        srow |-> "absent",
-        sseq |-> 0,
+        srow |-> "pass",
+        sseq |-> 3,
         sstreak |-> 0,
-        dl |-> FALSE,
-        stable |-> FALSE,
+        dl |-> TRUE,
+        stable |-> TRUE,
         ann |-> TRUE,
         stopped |-> "none",
         vm |-> FALSE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] @@
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
   1 :>
       [ row |-> "running",
         sup |-> TRUE,
@@ -262,6 +515,47 @@ State 7: <ra_bugGateStopOnAnnounced_restart_authority_SLStartupStop line 980, co
         vm |-> TRUE,
         claim |-> "",
         author |-> "",
-        crashed |-> FALSE ] )
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
 
-State 8: Stuttering
+State 14: <ra_bugGateStopOnAnnounced_restart_authority_StartupRow line 594, col 3 to line 645, col 65 of module ra_bugGateStopOnAnnounced>
+/\ ra_bugGateStopOnAnnounced_restart_authority_used = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_gl = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
+/\ ra_bugGateStopOnAnnounced_restart_authority_done = FALSE
+/\ ra_bugGateStopOnAnnounced_restart_authority_deployed = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_decl = TRUE
+/\ ra_bugGateStopOnAnnounced_restart_authority_cur = 1
+/\ ra_bugGateStopOnAnnounced_restart_authority_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ ra_bugGateStopOnAnnounced_restart_authority_at = ( 0 :>
+      [ row |-> "t_liveness",
+        sup |-> FALSE,
+        srow |-> "pass",
+        sseq |-> 3,
+        sstreak |-> 0,
+        dl |-> TRUE,
+        stable |-> TRUE,
+        ann |-> TRUE,
+        stopped |-> "none",
+        vm |-> FALSE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] @@
+  1 :>
+      [ row |-> "running",
+        sup |-> TRUE,
+        srow |-> "fail",
+        sseq |-> 3,
+        sstreak |-> 2,
+        dl |-> TRUE,
+        stable |-> FALSE,
+        ann |-> TRUE,
+        stopped |-> "failed",
+        vm |-> TRUE,
+        claim |-> "",
+        author |-> "",
+        crashed |-> FALSE,
+        ci |-> FALSE ] )
+
+State 15: Stuttering

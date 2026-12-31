@@ -1,7 +1,7 @@
 # ra-hazard-sl-finalises-crash: counterexample, 4 state(s) (from the TLC trace)
 
 State 1
-  g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE]
+  g = [startupOverTerm |-> FALSE, stableOverAnn |-> FALSE, savedCommitted |-> FALSE]
   cur = 0
   gl = FALSE
   used = 0
@@ -9,15 +9,15 @@ State 1
   done = FALSE
   decl = FALSE
   deployed = FALSE
-  at = ( 0 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
 State 2 [Deploy]
   decl = TRUE
   deployed = TRUE
-  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "running", sup |-> TRUE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> TRUE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
 State 3 [Crash]
-  at = ( 0 :> [ row |-> "failed_crash", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> TRUE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "failed_crash", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> TRUE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )
 
 State 4 [SLFinalizeCrash]
-  at = ( 0 :> [ row |-> "failed_crash", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "early_exit", author |-> "service_lifecycle", crashed |-> TRUE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE ] )
+  at = ( 0 :> [ row |-> "failed_crash", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "early_exit", author |-> "service_lifecycle", crashed |-> TRUE, ci |-> FALSE ] @@ 1 :> [ row |-> "none", sup |-> FALSE, srow |-> "absent", sseq |-> 0, sstreak |-> 0, dl |-> FALSE, stable |-> FALSE, ann |-> FALSE, stopped |-> "none", vm |-> FALSE, claim |-> "", author |-> "", crashed |-> FALSE, ci |-> FALSE ] )

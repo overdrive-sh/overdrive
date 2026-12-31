@@ -12,7 +12,7 @@ State 1: <Initial predicate>
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -26,7 +26,7 @@ State 1: <Initial predicate>
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 
 State 2: <hooks_bugObserverDropsStopEvent_hook_ownership_Start line 76, col 3 to line 98, col 68 of module hooks_bugObserverDropsStopEvent>
@@ -43,7 +43,7 @@ State 2: <hooks_bugObserverDropsStopEvent_hook_ownership_Start line 76, col 3 to
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -57,10 +57,10 @@ State 2: <hooks_bugObserverDropsStopEvent_hook_ownership_Start line 76, col 3 to
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 
-State 3: <hooks_bugObserverDropsStopEvent_hook_ownership_Register line 310, col 3 to line 336, col 68 of module hooks_bugObserverDropsStopEvent>
+State 3: <hooks_bugObserverDropsStopEvent_hook_ownership_Register line 343, col 3 to line 369, col 68 of module hooks_bugObserverDropsStopEvent>
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
@@ -74,7 +74,7 @@ State 3: <hooks_bugObserverDropsStopEvent_hook_ownership_Register line 310, col 
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -88,10 +88,10 @@ State 3: <hooks_bugObserverDropsStopEvent_hook_ownership_Register line 310, col 
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 
-State 4: <hooks_bugObserverDropsStopEvent_hook_ownership_Release line 563, col 3 to line 577, col 68 of module hooks_bugObserverDropsStopEvent>
+State 4: <hooks_bugObserverDropsStopEvent_hook_ownership_Release line 608, col 3 to line 622, col 68 of module hooks_bugObserverDropsStopEvent>
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
@@ -105,7 +105,7 @@ State 4: <hooks_bugObserverDropsStopEvent_hook_ownership_Release line 563, col 3
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -119,10 +119,10 @@ State 4: <hooks_bugObserverDropsStopEvent_hook_ownership_Release line 563, col 3
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 
-State 5: <hooks_bugObserverDropsStopEvent_hook_ownership_StopEffects line 490, col 3 to line 507, col 68 of module hooks_bugObserverDropsStopEvent>
+State 5: <hooks_bugObserverDropsStopEvent_hook_ownership_StopEffects line 535, col 3 to line 552, col 68 of module hooks_bugObserverDropsStopEvent>
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
@@ -136,7 +136,7 @@ State 5: <hooks_bugObserverDropsStopEvent_hook_ownership_StopEffects line 490, c
      row |-> FALSE,
      late |-> FALSE,
      claim |-> TRUE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -150,10 +150,10 @@ State 5: <hooks_bugObserverDropsStopEvent_hook_ownership_StopEffects line 490, c
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 
-State 6: <hooks_bugObserverDropsStopEvent_hook_ownership_Die line 368, col 3 to line 382, col 68 of module hooks_bugObserverDropsStopEvent>
+State 6: <hooks_bugObserverDropsStopEvent_hook_ownership_Die line 401, col 3 to line 415, col 68 of module hooks_bugObserverDropsStopEvent>
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
@@ -167,7 +167,7 @@ State 6: <hooks_bugObserverDropsStopEvent_hook_ownership_Die line 368, col 3 to 
      row |-> FALSE,
      late |-> FALSE,
      claim |-> TRUE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -181,10 +181,10 @@ State 6: <hooks_bugObserverDropsStopEvent_hook_ownership_Die line 368, col 3 to 
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 
-State 7: <hooks_bugObserverDropsStopEvent_hook_ownership_Emit line 396, col 3 to line 410, col 68 of module hooks_bugObserverDropsStopEvent>
+State 7: <hooks_bugObserverDropsStopEvent_hook_ownership_Emit line 429, col 3 to line 443, col 68 of module hooks_bugObserverDropsStopEvent>
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
@@ -198,7 +198,7 @@ State 7: <hooks_bugObserverDropsStopEvent_hook_ownership_Emit line 396, col 3 to
      row |-> FALSE,
      late |-> FALSE,
      claim |-> TRUE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -212,10 +212,10 @@ State 7: <hooks_bugObserverDropsStopEvent_hook_ownership_Emit line 396, col 3 to
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
 
-State 8: <hooks_bugObserverDropsStopEvent_hook_ownership_Consume line 432, col 3 to line 476, col 68 of module hooks_bugObserverDropsStopEvent>
+State 8: <hooks_bugObserverDropsStopEvent_hook_ownership_Consume line 465, col 3 to line 521, col 68 of module hooks_bugObserverDropsStopEvent>
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ hooks_bugObserverDropsStopEvent_hook_ownership_al = << [ started |-> TRUE,
      regd |-> TRUE,
@@ -229,7 +229,7 @@ State 8: <hooks_bugObserverDropsStopEvent_hook_ownership_Consume line 432, col 3
      row |-> FALSE,
      late |-> FALSE,
      claim |-> TRUE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ],
    [ started |-> FALSE,
      regd |-> FALSE,
@@ -243,5 +243,5 @@ State 8: <hooks_bugObserverDropsStopEvent_hook_ownership_Consume line 432, col 3
      row |-> FALSE,
      late |-> FALSE,
      claim |-> FALSE,
-     obsf |-> FALSE,
+     ret |-> FALSE,
      rlr |-> FALSE ] >>
