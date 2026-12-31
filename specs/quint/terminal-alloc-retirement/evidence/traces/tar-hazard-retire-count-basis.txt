@@ -1,0 +1,50 @@
+# tar-hazard-retire-count-basis: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  rs = <<"None", "None", "None">>
+  nextId = 1
+  retired = <<"", "", "">>
+  sl = <<0, 0, 0>>
+  gh = {}
+  incStart = 1
+  lease = <<FALSE, FALSE, FALSE>>
+  probe = <<FALSE, FALSE, FALSE>>
+  obs = 0
+  wl = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  art = <<FALSE, FALSE, FALSE>>
+  ord = <<0, 0, 0>>
+  maxOrd = 0
+  phase = "Declared"
+  down = FALSE
+
+State 2 [EvaluateWL]
+  rs = <<"Pending", "None", "None">>
+  nextId = 2
+  lease = <<TRUE, FALSE, FALSE>>
+  wl = {1}
+  art = <<TRUE, FALSE, FALSE>>
+  ord = <<1, 0, 0>>
+  maxOrd = 1
+
+State 3 [LaunchOutcome]
+  rs = <<"Failed", "None", "None">>
+
+State 4 [HostArtifactRemoval]
+  art = <<FALSE, FALSE, FALSE>>
+
+State 5 [EvaluateWL]
+  rs = <<"Failed", "Pending", "None">>
+  nextId = 3
+  lease = <<FALSE, TRUE, FALSE>>
+  wl = {1, 2}
+  art = <<FALSE, TRUE, FALSE>>
+  ord = <<1, 2, 0>>
+  maxOrd = 2
+
+State 6 [EvaluateWL]
+  rs = <<"None", "Pending", "None">>
+  retired = <<"Failed", "", "">>
+
+State 7 [Boot]
+  rs = <<"None", "Abandoned", "None">>

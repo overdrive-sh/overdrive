@@ -1,0 +1,54 @@
+# tar-hazard-supersede-creates-row: counterexample, 10 state(s) (from the TLC trace)
+
+State 1
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  art = <<FALSE, FALSE, FALSE>>
+  nextId = 1
+  down = FALSE
+  ord = <<0, 0, 0>>
+  rs = <<"None", "None", "None">>
+  sl = <<0, 0, 0>>
+  retired = <<"", "", "">>
+  gh = {}
+  lease = <<FALSE, FALSE, FALSE>>
+  probe = <<FALSE, FALSE, FALSE>>
+  wl = {}
+  incStart = 1
+  maxOrd = 0
+  phase = "Declared"
+  obs = 0
+
+State 2 [EvaluateWL]
+  art = <<TRUE, FALSE, FALSE>>
+  nextId = 2
+  ord = <<1, 0, 0>>
+  rs = <<"Pending", "None", "None">>
+  lease = <<TRUE, FALSE, FALSE>>
+  wl = {1}
+  maxOrd = 1
+
+State 3 [LaunchOutcome]
+  rs = <<"Running", "None", "None">>
+
+State 4 [Delete]
+  phase = "Deleting"
+
+State 5 [EvaluateWL]
+  rs = <<"Exited", "None", "None">>
+
+State 6 [ObserverRead]
+  obs = 1
+
+State 7 [HostArtifactRemoval]
+  art = <<FALSE, FALSE, FALSE>>
+
+State 8 [EvaluateWL]
+  lease = <<FALSE, FALSE, FALSE>>
+
+State 9 [EvaluateWL]
+  rs = <<"None", "None", "None">>
+  retired = <<"Exited", "", "">>
+
+State 10 [ObserverWrite]
+  rs = <<"Exited", "None", "None">>
+  obs = 0

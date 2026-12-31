@@ -1,0 +1,37 @@
+# tar-hazard-complete-before-retire: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  rs = <<"None", "None", "None">>
+  down = FALSE
+  sl = <<0, 0, 0>>
+  gh = {}
+  incStart = 1
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  nextId = 1
+  obs = 0
+  phase = "Declared"
+  wl = {}
+  art = <<FALSE, FALSE, FALSE>>
+  ord = <<0, 0, 0>>
+  retired = <<"", "", "">>
+  maxOrd = 0
+  lease = <<FALSE, FALSE, FALSE>>
+  probe = <<FALSE, FALSE, FALSE>>
+
+State 2 [EvaluateWL]
+  rs = <<"Pending", "None", "None">>
+  nextId = 2
+  wl = {1}
+  art = <<TRUE, FALSE, FALSE>>
+  ord = <<1, 0, 0>>
+  maxOrd = 1
+  lease = <<TRUE, FALSE, FALSE>>
+
+State 3 [Boot]
+  rs = <<"Abandoned", "None", "None">>
+
+State 4 [Delete]
+  phase = "Deleting"
+
+State 5 [EvaluateWL]
+  phase = "Deleted"

@@ -1,0 +1,50 @@
+# tar-hazard-late-probe-creates-row: counterexample, 9 state(s) (from the TLC trace)
+
+State 1
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  phase = "Declared"
+  rs = <<"None", "None", "None">>
+  sl = <<0, 0, 0>>
+  obs = 0
+  gh = {}
+  nextId = 1
+  art = <<FALSE, FALSE, FALSE>>
+  ord = <<0, 0, 0>>
+  wl = {}
+  lease = <<FALSE, FALSE, FALSE>>
+  probe = <<FALSE, FALSE, FALSE>>
+  incStart = 1
+  down = FALSE
+  maxOrd = 0
+  retired = <<"", "", "">>
+
+State 2 [EvaluateWL]
+  rs = <<"Pending", "None", "None">>
+  nextId = 2
+  art = <<TRUE, FALSE, FALSE>>
+  ord = <<1, 0, 0>>
+  wl = {1}
+  lease = <<TRUE, FALSE, FALSE>>
+  maxOrd = 1
+
+State 3 [LaunchOutcome]
+  rs = <<"Running", "None", "None">>
+
+State 4 [Delete]
+  phase = "Deleting"
+
+State 5 [EvaluateWL]
+  rs = <<"Exited", "None", "None">>
+
+State 6 [HostArtifactRemoval]
+  art = <<FALSE, FALSE, FALSE>>
+
+State 7 [EvaluateWL]
+  lease = <<FALSE, FALSE, FALSE>>
+
+State 8 [EvaluateWL]
+  rs = <<"None", "None", "None">>
+  retired = <<"Exited", "", "">>
+
+State 9 [ProbeTick]
+  probe = <<TRUE, FALSE, FALSE>>

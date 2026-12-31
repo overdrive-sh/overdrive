@@ -1,241 +1,184 @@
-# Checks the `cargo xtask quint` runner executes for specs/quint/terminal-alloc-retirement/.
-# PROPOSED design D6-D11 (ADR-0415..0420). Mains terminal_retire_store and terminal_retire_views (WIN = 2, the proposed
-# rules); hazard/ instances break one decision each; terminal_retire_conf is the conformance main (records conf_step),
-# the instance every named run executes on.
-
-# ---- main instances: every invariant holds
+# Checks the `cargo xtask quint` runner executes for specs/quint/terminal-alloc-retirement/ (feature `terminal-alloc-retirement`, GH #320).
+# Decisions modelled (PROPOSED): D2 ADR-0417, D3 ADR-0416, D4 ADR-0415, D5 ADR-0434, D6 ADR-0418, D7 ADR-0419 (D8 ADR-0420 rests on D7's hazard).
+# One exhaustive main check of the conjunction Safety, one liveness check, one hazard per decision, one named run per critical
+# scenario. ci = true iff the check takes under two minutes (set from the recorded wall times).
 
 [[check]]
-name = "terminal-alloc-retirement-retire-only-terminal"
+name = "tar-safety"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_store"
-invariant = "RetireOnlyTerminal"
+main = "tar_main"
+invariant = "Safety"
 backend = "tlc"
 expect = "holds"
-ci = true
-timeout_secs = 600
+ci = false
+timeout_secs = 900
 
 [[check]]
-name = "terminal-alloc-retirement-lease-safety"
+name = "tar-live-rows-bounded-eventually"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_store"
-invariant = "LeaseSafety"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 600
-
-[[check]]
-name = "terminal-alloc-retirement-current-always-held"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_store"
-invariant = "CurrentAlwaysHeld"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 600
-
-[[check]]
-name = "terminal-alloc-retirement-bounded"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_store"
-invariant = "Bounded"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 600
-
-[[check]]
-name = "terminal-alloc-retirement-no-resurrection"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_store"
-invariant = "NoResurrection"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 600
-
-[[check]]
-name = "terminal-alloc-retirement-deleted-holds-no-rows"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_store"
-invariant = "DeletedHoldsNoRows"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 600
-
-[[check]]
-name = "terminal-alloc-retirement-no-re-emit"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_views"
-invariant = "NoReEmit"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 600
-
-[[check]]
-name = "terminal-alloc-retirement-view-within-held"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_views"
-invariant = "ViewWithinHeld"
-backend = "tlc"
-expect = "holds"
-ci = true
-timeout_secs = 600
-
-# ---- progress: rows bounded once the resync pass runs (fair only on the resync Evaluate)
-
-[[check]]
-name = "terminal-alloc-retirement-rows-bounded-eventually"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_store"
+main = "tar_live"
 temporal = "rowsBoundedEventually"
 backend = "tlc"
 expect = "holds"
 ci = false
 timeout_secs = 900
 
-# ---- hazards: one per decision, each violates its invariant
-
 [[check]]
-name = "terminal-alloc-retirement-hazard-d6-late-probe-creates-row"
+name = "tar-hazard-late-probe-creates-row"
 spec = "hazard/terminal_alloc_hazards.qnt"
-main = "retire_bugLateProbeCreatesRow"
+main = "tar_bugLateProbeCreatesRow"
 invariant = "NoResurrection"
 backend = "tlc"
 expect = "violation"
 ci = true
-
+timeout_secs = 900
 
 [[check]]
-name = "terminal-alloc-retirement-hazard-d7-retire-ignores-lease"
+name = "tar-hazard-supersede-creates-row"
 spec = "hazard/terminal_alloc_hazards.qnt"
-main = "retire_bugRetireIgnoresLease"
+main = "tar_bugSupersedeCreatesRow"
+invariant = "NoResurrection"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 900
+
+[[check]]
+name = "tar-hazard-retire-ignores-holder"
+spec = "hazard/terminal_alloc_hazards.qnt"
+main = "tar_bugRetireIgnoresHolder"
 invariant = "LeaseSafety"
 backend = "tlc"
 expect = "violation"
 ci = true
-
+timeout_secs = 900
 
 [[check]]
-name = "terminal-alloc-retirement-hazard-d8-window-too-large"
+name = "tar-hazard-retire-count-basis"
 spec = "hazard/terminal_alloc_hazards.qnt"
-main = "retire_bugWindowTooLarge"
-invariant = "Bounded"
+main = "tar_bugRetireCountBasis"
+invariant = "DecisionPreserved"
 backend = "tlc"
 expect = "violation"
 ci = true
-
+timeout_secs = 900
 
 [[check]]
-name = "terminal-alloc-retirement-hazard-d9-prune-ungated"
+name = "tar-hazard-prune-hydrated-key"
 spec = "hazard/terminal_alloc_hazards.qnt"
-main = "retire_bugPruneUngated"
-invariant = "NoReEmit"
+main = "tar_bugPruneHydratedKey"
+invariant = "DedupHeldWhileHydrated"
 backend = "tlc"
 expect = "violation"
 ci = true
-
+timeout_secs = 900
 
 [[check]]
-name = "terminal-alloc-retirement-hazard-d10-complete-before-retire"
+name = "tar-hazard-complete-before-retire"
 spec = "hazard/terminal_alloc_hazards.qnt"
-main = "retire_bugCompleteBeforeRetire"
+main = "tar_bugCompleteBeforeRetire"
 invariant = "DeletedHoldsNoRows"
 backend = "tlc"
 expect = "violation"
 ci = true
-
-
-# ---- named runs on the conformance main terminal_retire_conf
+timeout_secs = 900
 
 [[check]]
-name = "terminal-alloc-retirement-run-retire-oldest-beyond-window"
+name = "tar-run-crash-loop-retires-superseded"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
-run = "RetireOldestBeyondWindow"
+main = "tar_conf_main"
+run = "CrashLoopRetiresSuperseded"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
-
 [[check]]
-name = "terminal-alloc-retirement-run-late-probe-write-dropped"
+name = "tar-run-late-probe-write-dropped"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
+main = "tar_conf_main"
 run = "LateProbeWriteDropped"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
+[[check]]
+name = "tar-run-late-observer-write-dropped"
+spec = "terminal_alloc.qnt"
+main = "tar_conf_main"
+run = "LateObserverWriteDropped"
+backend = "evaluator"
+expect = "holds"
+ci = true
 
 [[check]]
-name = "terminal-alloc-retirement-run-lease-holder-stays-then-retires"
+name = "tar-run-lease-holder-stays-then-retires"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
+main = "tar_conf_main"
 run = "LeaseHolderStaysThenRetires"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
-
 [[check]]
-name = "terminal-alloc-retirement-run-crash-between-retire-and-prune"
+name = "tar-run-host-artifact-holder-stays-then-retires"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
-run = "CrashBetweenRetireAndPrune"
+main = "tar_conf_main"
+run = "HostArtifactHolderStaysThenRetires"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
-
 [[check]]
-name = "terminal-alloc-retirement-run-unread-listing-prunes-nothing"
+name = "tar-run-crash-after-persist-orphan-key-pruned"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
-run = "UnreadListingPrunesNothing"
+main = "tar_conf_main"
+run = "CrashAfterPersistOrphanKeyPruned"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
-
 [[check]]
-name = "terminal-alloc-retirement-run-store-refuses-non-terminal"
+name = "tar-run-service-view-pruned-after-retire"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
-run = "StoreRefusesNonTerminal"
+main = "tar_conf_main"
+run = "ServiceViewPrunedAfterRetire"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
-
 [[check]]
-name = "terminal-alloc-retirement-run-orphan-retired-at-resync"
+name = "tar-run-delete-retires-before-deleted"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
-run = "OrphanRetiredAtResync"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-
-[[check]]
-name = "terminal-alloc-retirement-run-delete-retires-before-deleted"
-spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
+main = "tar_conf_main"
 run = "DeleteRetiresBeforeDeleted"
 backend = "evaluator"
 expect = "holds"
 ci = true
 
-
 [[check]]
-name = "terminal-alloc-retirement-run-redeclare-starts-empty"
+name = "tar-run-delete-waits-for-lease"
 spec = "terminal_alloc.qnt"
-main = "terminal_retire_conf"
-run = "RedeclareStartsEmpty"
+main = "tar_conf_main"
+run = "DeleteWaitsForLease"
 backend = "evaluator"
 expect = "holds"
 ci = true
+
+[[check]]
+name = "tar-run-redeploy-starts-at-ordinal-one"
+spec = "terminal_alloc.qnt"
+main = "tar_conf_main"
+run = "RedeployStartsAtOrdinalOne"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tar-run-count-basis-retained"
+spec = "terminal_alloc.qnt"
+main = "tar_conf_main"
+run = "CountBasisRetained"
+backend = "evaluator"
+expect = "holds"
+ci = true
+

@@ -1,0 +1,44 @@
+# tar-hazard-retire-ignores-holder: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  obs = 0
+  nextId = 1
+  lease = <<FALSE, FALSE, FALSE>>
+  art = <<FALSE, FALSE, FALSE>>
+  rs = <<"None", "None", "None">>
+  probe = <<FALSE, FALSE, FALSE>>
+  sl = <<0, 0, 0>>
+  ord = <<0, 0, 0>>
+  gh = {}
+  retired = <<"", "", "">>
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  incStart = 1
+  wl = {}
+  phase = "Declared"
+  maxOrd = 0
+  down = FALSE
+
+State 2 [EvaluateWL]
+  nextId = 2
+  lease = <<TRUE, FALSE, FALSE>>
+  art = <<TRUE, FALSE, FALSE>>
+  rs = <<"Pending", "None", "None">>
+  ord = <<1, 0, 0>>
+  wl = {1}
+  maxOrd = 1
+
+State 3 [Boot]
+  rs = <<"Abandoned", "None", "None">>
+
+State 4 [EvaluateWL]
+  nextId = 3
+  lease = <<TRUE, TRUE, FALSE>>
+  art = <<TRUE, TRUE, FALSE>>
+  rs = <<"Abandoned", "Pending", "None">>
+  ord = <<1, 2, 0>>
+  wl = {1, 2}
+  maxOrd = 2
+
+State 5 [EvaluateWL]
+  rs = <<"None", "Pending", "None">>
+  retired = <<"Abandoned", "", "">>

@@ -2,27 +2,25 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320). Not accepted until the user approves decision D9. Amends ADR-0101 D2 (it pins `ServiceLifecycleState` to three fields; this adds a fourth) and the issued-id ledger role of ADR-0104 and ADR-0108 (a key no longer reserves an id).
+Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D6). Not accepted until the user approves it. Narrows the issued-id ledger role that ADR-0104 and ADR-0108 gave `restart_counts` keys: with random never-reused ids (ADR-0411) a key no longer reserves an id.
 
 ## Context
 
-Per-allocation View maps are insert-only (`restart_counts`, `last_failure_seen_at`, `issued_generation`, `cleanup_emissions` in `WorkloadLifecycleView`; `observed`, `terminal_announced`, `probe_kill_emissions` in `ServiceLifecycleView`), so they grow with every allocation even once its rows are retired. Pruning to the hydrated set is the prior-art pattern (kubelet pod workers, status manager) and every site gates it on a complete listing (research F11). `ServiceLifecycle`'s hydration returns an empty state for an absent spec or a non-Service workload, indistinguishable from a complete empty listing.
+Per-allocation View collections are insert-only: `restart_counts`, `issued_generation` and (partly) `last_failure_seen_at` in `WorkloadLifecycleView`; `observed`, `terminal_announced`, `startup_last_acted_run` and `liveness_last_acted_run` in `ServiceLifecycleView`. `WorkloadLifecycle` inserts a successor's keys at issuance and the View is fsynced before dispatch, so a dispatch lost after the fsync leaves keys with no row. A View entry dedups an emission for a row that is still hydrated; for a terminal row `ServiceLifecycle` emits nothing and re-inserts its marker, so only the markers of live allocations gate emission. A hydrate failure ends the evaluation with no View write and no dispatch, so a `reconcile` call always holds a complete listing. `ServiceLifecycle` hydrates an empty `allocs` for an absent Service spec, but that state is unreachable with live View entries: a kind change of a declared id is a 409, the body is deleted only in the transaction that sets `Deleted`, and completion needs no live row.
 
 ## Decision
 
-`liveness_last_acted_run` and `startup_last_acted_run` no longer exist: ADR-0438 (accepted 2026-12-30) deletes them and replaces them with `probe_kill_emissions`, and ADR-0433 gives `WorkloadLifecycle` `cleanup_emissions`. The prune list therefore names `cleanup_emissions` and `probe_kill_emissions`, not the two markers.
-
-Each reconciler retains only the per-allocation View keys whose allocation is in the hydrated set, and only when the listing is complete. `WorkloadLifecycle`'s evaluation is complete by construction (a hydration failure ends the evaluation with no View write); it prunes before the tick's own issuance inserts so a successor issued this tick keeps its entries. `ServiceLifecycle` gains `listing: AllocationListing { Complete, Unread }` on its state, set `Complete` only when the spec and every observation read succeeded; on `Unread` it emits nothing new and returns the View unchanged.
+Each reconciler retains, in every collection keyed by `AllocationId`, only the keys whose allocation is in the hydrated set of the tick. `WorkloadLifecycle` prunes at the start of the computation of `next_view`, before the tick's own issuance inserts, so a successor issued this tick keeps its keys and the predecessor, still current, carries the budget under its own key. `ServiceLifecycle` prunes at the end of `reconcile`, after every dedup read. No completeness flag is added to the state. A collection added later that is keyed by `AllocationId` follows the same rule.
 
 ## Alternatives considered
 
-- **Prune on any empty hydration, never on an empty listing.** Rejected: conflates "no rows" with "unknown", and leaves a retired workload's entries forever.
-- **Bound the View alone** (an LRU or a cap). Rejected: inert while rows are held; the next tick re-inserts (RCA section 4.3).
-- **Make an absent spec an error.** Rejected: an absent Service spec is a steady state that must still run `reconcile` (it withdraws backend rows).
-- **Prune `ServiceLifecycle` on `service_dataplane` presence.** Rejected: a heuristic standing in for a fact the state can carry.
+- **Gate the prune on a listing-completeness flag (`Complete` / `Unread`) on `ServiceLifecycleState`.** Violates "no more than correct": it defends an empty listing with live entries, which production does not reach; it adds a public field and a state to every constructor.
+- **Prune on "terminal" rather than on "hydrated".** Violates dedup: a marker of a live allocation that is still hydrated would be dropped and its stop re-emitted.
+- **Bound the View with a cap or an LRU.** Violates the bound's meaning: inert while rows are held, and an LRU can drop a live allocation's marker.
+- **Delete the persisted View of a retired allocation through `ViewStore::delete`.** Not applicable: `delete` is per `(reconciler, target)`, not per entry.
 
 ## Consequences
 
-Positive: View size follows the retained rows. Negative: one new public field on `ServiceLifecycleState` and its constructors; an issued id that never got a row loses its entries at the next evaluation (the predecessor row still carries the budget under its own key).
+Positive: View size follows the retained rows; an orphan key from a lost dispatch is dropped at the next evaluation; a retired allocation's keys follow its retirement by one evaluation. Negative: the Views of a deleted workload keep the entries last written, because the target is no longer evaluated (bounded by the rows retained at the last evaluation; GH proposal in the feature delta section 11, item 3). When `restart-history-across-replacement` lands, `probe_kill_emissions` (rebuilt each evaluation from the planned set) needs no prune and `cleanup_emissions` follows this rule; an evaluation that returns early with the View unchanged must not rebuild them.
 
-Links: `docs/feature/terminal-alloc-retirement/feature-delta.md` sections 3.3, 3.4 and Gate G-2; ADR-0416.
+Links: `docs/feature/terminal-alloc-retirement/feature-delta.md` sections 3.4, 3.5, 4 (G-2); ADR-0411, ADR-0416, ADR-0417; ADR-0433, ADR-0438.

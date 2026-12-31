@@ -1,0 +1,38 @@
+# tar-hazard-prune-hydrated-key: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  wl = {}
+  phase = "Declared"
+  retired = <<"", "", "">>
+  maxOrd = 0
+  incStart = 1
+  obs = 0
+  nextId = 1
+  lease = <<FALSE, FALSE, FALSE>>
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  probe = <<FALSE, FALSE, FALSE>>
+  rs = <<"None", "None", "None">>
+  art = <<FALSE, FALSE, FALSE>>
+  sl = <<0, 0, 0>>
+  gh = {}
+  down = FALSE
+  ord = <<0, 0, 0>>
+
+State 2 [EvaluateWL]
+  wl = {1}
+  maxOrd = 1
+  nextId = 2
+  lease = <<TRUE, FALSE, FALSE>>
+  rs = <<"Pending", "None", "None">>
+  art = <<TRUE, FALSE, FALSE>>
+  ord = <<1, 0, 0>>
+
+State 3 [LaunchOutcome]
+  rs = <<"Running", "None", "None">>
+
+State 4 [EvaluateSL]
+  sl = <<2, 0, 0>>
+
+State 5 [EvaluateSL]
+  sl = <<1, 0, 0>>
+  gh = {"dedup"}

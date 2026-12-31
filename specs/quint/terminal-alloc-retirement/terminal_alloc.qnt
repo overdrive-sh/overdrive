@@ -1,405 +1,613 @@
 // -*- mode: Bluespec; -*-
 /**
- * Terminal allocation retirement (GH #320), PROPOSED design D6-D11 (ADR-0415..0420, feature-delta sections 3, 4, 7).
- * The design is not accepted; this spec states the proposal. Abstraction, execution model, projection and assumptions
- * are in README.md.
+ * Terminal allocation retirement (feature `terminal-alloc-retirement`, GH #320). Decisions modelled (all PROPOSED,
+ * docs/feature/terminal-alloc-retirement/feature-delta.md sections 2-4, 8, 9):
+ *   D2 ADR-0417  retention: a row is retained iff non-terminal, current (greatest ordinal), count basis (greatest ordinal
+ *                that is not an abandoned launch), leased, or held by a host artifact; every other terminal row is named
+ *   D3 ADR-0416  WorkloadLifecycle names rows for retirement only when no lease and no host artifact is held; the retire
+ *                executes inside the awaited dispatch
+ *   D4 ADR-0415  atomic retire_allocations; write_probe_result for an allocation with no alloc row is a no-op
+ *   D5 ADR-0434  write_alloc_lifecycle basis Supersede over an absent row is a no-op (the exit observer's read and write
+ *                are two actions, so an Evaluate that retires can fall between them)
+ *   D6 ADR-0418  every per-allocation View collection is pruned to the hydrated row set (WorkloadLifecycle before the
+ *                tick's own issuance inserts; ServiceLifecycle at the end of reconcile, after every dedup read)
+ *   D7 ADR-0419  teardown stage RetiringAllocations: under a Deleting head, once no row is non-terminal the plan retires
+ *                every held row with no lease and no host artifact; CompleteWorkloadDeletion only when no row remains
+ *   D8 ADR-0420  (floor removed: a redeclared id issues ordinal 1) rests on D7's hazard.
+ * Not modelled: D1 (sequencing), D9 (wire ordinal), Job natural-exit retention (the model is a Service), the address
+ * and volume teardown stages (they do not interact with the retained rows), the SVID-status row and the occurrence rows
+ * (they ride with the alloc row: V-3 serialises every other writer with the retire).
  *
- * ONE workload. Allocation ids are the model's mint sequence 0..MAXI-1; the ORDINAL of a held row is its rank by id
- * among the held rows (production issues highest-held + 1 and never retires the highest while the workload is
- * Declared, so ordinal order and mint order agree among held rows; ordinal 1 after a redeclare = "no old rows").
+ * EXECUTION MODEL (README): one atomic step of the owner is ONE `Evaluate(reconciler, target)` = hydrate + reconcile +
+ * persist View (fsync) + dispatch every action, awaited; the scheduler holds a target from admit through dispatch
+ * completion, so the two reconcilers (modelled as EvaluateWL and EvaluateSL, separate Views, same rows) never overlap.
+ * Everything else is its own action: CrashAfterPersist, Boot, LaunchOutcome, WorkloadExit, ObserverRead/ObserverWrite,
+ * ProbeTick, HostArtifactRemoval, OperatorRestart, Delete, Redeclare. The lease is reclaimed INSIDE EvaluateWL.
  *
- * Owners modelled
- *   ObservationStore `st`: per id the alloc_status row ("Absent" | "Live" | "Terminal"), the guest-network lease flag
- *                     (A2: held while the row is held), the probe-row flag; `nm` ids ever minted and `retired`
- *                     (ids removed by retire_allocations) are model-only.
- *   WorkloadLifecycle `wl`: head phase ("Declared" | "Deleting" | "Deleted"), withdrawn intent, and the View key set
- *                     `keys` (restart_counts and the sibling per-allocation maps).
- *   ServiceLifecycle  `sv`: the listing the next Evaluate sees (complete: Complete | Unread), the View's
- *                     terminal_announced set `ann`, and the model-only `emitted` (ids a FinalizeFailed was dispatched for).
- *   Ghost             `gh`: violation flags set by the step that observes them.
+ * Ids are tokens 1..NI issued in increasing order (the production id is opaque and random; the token order is a model
+ * artifact: "current" is always picked by ORDINAL, never by token). A row at ordinal k exists only once its Pending row
+ * was written; an issue whose dispatch was lost (CrashAfterPersist) leaves a View key and no row (the orphan key).
  *
- * Units of work (README "Execution model"):
- *   EvalWL(issue, dispatch)  one Evaluate of WorkloadLifecycle: hydrate held rows + leases, plan (retire planner or
- *                    teardown stage; View prune BEFORE the issuance), persist the View, dispatch every action at once
- *                    (RetireAllocations calls the store; the successor row is issued). dispatch = false is a control-plane
- *                    crash between the View persist and the dispatch: the View is written, the actions are lost.
- *   EvalSL(dispatch) one Evaluate of ServiceLifecycle: Complete listing -> emit FinalizeFailed once per terminal row
- *                    not in `ann`, prune `ann` to the held set; Unread -> nothing emitted, View unchanged.
- *   Environment      Terminate, Acquire, Release, LateProbe, UnsafeRetire (planner/store disagreement), FlipListing,
- *                    Withdraw, Delete, Redeclare. No fairness on any of them.
- *   A failed hydration is not an action: no tick runs, nothing changes.
- *
- * OFF names the rules switched off (hazards), one per decision:
- *   probeUpsert         D6   write_probe_result upserts: a late probe write recreates a probe row for a retired id
- *   ignoreLease         D7   the planner ignores the lease when it chooses what to retire
- *   windowTooLarge      D8   the planner keeps WIN+2 rows instead of WIN+1
- *   pruneUngated        D9   ServiceLifecycle prunes its View even when the listing is Unread
- *   completeBeforeRetire D10 teardown has no RetiringAllocations stage: CompleteWorkloadDeletion is emitted once the
- *                            earlier stages are done, rows or not (D11 rests on D10's hazard)
- *
- * WIN is the number of superseded rows kept beside the current one: production TERMINAL_ALLOC_RETENTION = 5 (window
- * 1 + 5 = 6); the model proves the window logic at WIN = 2 (window 3).
+ * Projection for conformance (feature-delta section 8, pinned accessors): phase, rs (state class, ordinal), probe, lease,
+ * art, wl, sl. Model-only (ghosts, not projected): retired, gh, maxOrd, incStart, nextId, obs, down, conf_step.
  */
-module terminal_alloc_conf {
+module tar_conf {
   type ConfStep =
     | init
-    | EvalWL({ issue: bool, dispatch: bool })
-    | EvalSL({ dispatch: bool })
-    | Terminate({ i: int })
-    | Acquire({ i: int })
-    | Release({ i: int })
-    | LateProbe({ i: int })
-    | UnsafeRetire({ a: int, b: int })
-    | FlipListing
-    | Withdraw
+    | EvaluateWL
+    | EvaluateSL({ fire: bool })
+    | CrashAfterPersist
+    | Boot
+    | LaunchOutcome({ id: int, ok: bool })
+    | WorkloadExit({ id: int })
+    | ObserverRead({ id: int })
+    | ObserverWrite
+    | ProbeTick({ id: int })
+    | HostArtifactRemoval({ id: int })
+    | OperatorRestart
     | Delete
     | Redeclare
     | Idle
 }
 
-
 module terminal_alloc {
-  import terminal_alloc_conf.ConfStep from "./terminal_alloc"
+  import tar_conf.ConfStep from "./terminal_alloc"
+
   const OFF: Set[str]
   const REC: bool
-  const WIN: int
-  const SL: str
+  const NI: int          // allocation ids ever issued across the run (tokens 1..NI)
+  const MAXORD: int      // ordinals 1..MAXORD within an incarnation
+  val IDS: Set[int] = 1.to(NI)
 
-  val MAXI: int = 5
-  val ATT: Set[int] = 0.to(MAXI - 1)
-  // SL selects the action families a check explores (cone of influence): "store" drops the Service families,
-  // "views" drops the lease, probe and teardown families, "full" keeps every family.
-  val ST: bool = SL != "views"
-  val VW: bool = SL != "store"
-  val BUG_UPSERT: bool = OFF.contains("probeUpsert")
-  val BUG_LEASE: bool = OFF.contains("ignoreLease")
-  val BUG_WIN: bool = OFF.contains("windowTooLarge")
-  val BUG_PRUNE: bool = OFF.contains("pruneUngated")
-  val BUG_COMPLETE: bool = OFF.contains("completeBeforeRetire")
+  // hazards: one weakened rule per decision
+  val BUGPROBE: bool = OFF.contains("lateProbeCreatesRow")     // D4: a probe write for an absent row creates a probe row
+  val BUGSUP: bool = OFF.contains("supersedeCreatesRow")       // D5: a Supersede write over an absent row creates the row
+  val BUGHOLD: bool = OFF.contains("retireIgnoresHolder")      // D3: the planner ignores lease and host artifact
+  val BUGBASIS: bool = OFF.contains("retireCountBasis")        // D2: the count basis is not retained
+  val BUGPRUNE: bool = OFF.contains("pruneHydratedKey")        // D6: the SL prune drops the dedup key of a hydrated live allocation
+  val BUGCOMP: bool = OFF.contains("completeBeforeRetire")     // D7: no RetiringAllocations stage
 
-  type Store = { row: int -> str, lease: int -> bool, probe: int -> bool, nm: int, retired: Set[int] }
-  type Wl = { head: str, withdrawn: bool, keys: Set[int] }
-  type Sv = { complete: bool, ann: Set[int], emitted: Set[int] }
-  type Gh = { removedLive: bool, curBad: bool, bndBad: bool, dup: bool, vwhBad: bool }
-
-  var st: Store
-  var wl: Wl
-  var sv: Sv
-  var gh: Gh
+  var phase: str                  // workload phase: Declared | Deleting | Deleted
+  var rs: int -> str             // held alloc row by id: None | Pending | Running | Exited | Failed | Abandoned
+  var ord: int -> int            // ordinal of the row last written for the id (0: no row was ever written)
+  var lease: int -> bool         // guest-network lease held for the id
+  var art: int -> bool           // host artifact (scope / run dir / clone) held for the id
+  var probe: int -> bool         // a probe-result row is held for the id
+  var wl: Set[int]               // WorkloadLifecycleView per-allocation keys (restart_counts, issued_generation, ...)
+  var sl: int -> int             // ServiceLifecycleView keys per id: 0 none, 1 observed, 2 observed + stop-dedup marker
+  var retired: int -> str        // ghost: terminal class frozen at retirement ("" never retired)
+  var nextId: int                // ghost: next unissued id token
+  var incStart: int              // ghost: first id of the current incarnation
+  var maxOrd: int                // ghost: greatest ordinal of a row written in the current incarnation
+  var obs: int                   // in-memory: the id the exit observer read and has not yet written (0 none)
+  var down: bool                 // control plane crashed and has not rebooted
+  var gh: Set[str]               // ghost flags: regress | retNT | bnd | vwh
   var conf_step: ConfStep
 
-  pure def maxOf(s: Set[int]): int = s.fold(-1, (m, x) => if (x > m) x else m)
-  pure def heldOf(s: Store): Set[int] = 0.to(MAXI - 1).filter(a => s.row.get(a) != "Absent")
-  // rank 0 = the highest ordinal (the current allocation)
-  pure def rankIn(h: Set[int], i: int): int = h.filter(j => j > i).size()
+  pure def terminal(s: str): bool = s == "Exited" or s == "Failed" or s == "Abandoned"
+  pure def max2(a: int, b: int): int = if (a > b) a else b
+  // greatest-ordinal id of a set (0 when empty); ordinals are unique among the ids of one incarnation
+  pure def pickMax(om: int -> int, ids: Set[int]): int =
+    ids.fold(0, (b, i) => if (b == 0 or om.get(i) > om.get(b)) i else b)
 
-  val held: Set[int] = heldOf(st)
+  // ---------------------------------------------------------------------------------------- hydrated view of WorkloadLifecycle
+  val HS: Set[int] = IDS.filter(i => rs.get(i) != "None")                  // held rows
+  val CUR: int = pickMax(ord, HS)                                           // current_alloc
+  val BASIS: int = pickMax(ord, HS.filter(i => rs.get(i) != "Abandoned"))   // last_ran_alloc (count basis; a Pending row counts)
+  // PROPOSED REVISION R1 of ADR-0417 rule (c): the retained count basis is the SETTLED basis, the greatest-ordinal row that is
+  // neither an abandoned launch nor Pending. A Pending successor is the production count basis (`last_ran_alloc`), but a control-plane
+  // restart abandons it (`close_lost_launches`), and the basis then falls back to the predecessor, which must still be held.
+  val SETTLED: int = pickMax(ord, HS.filter(i => rs.get(i) != "Abandoned" and rs.get(i) != "Pending"))
+  val NONTERM: Set[int] = HS.filter(i => not(terminal(rs.get(i))))
+  val NXT: int = if (CUR == 0) 1 else ord.get(CUR) + 1
+  val ISSUES: bool = phase == "Declared" and (CUR == 0 or terminal(rs.get(CUR))) and NXT <= MAXORD and nextId <= NI
+  val UNHELD: Set[int] = HS.filter(i => not(lease.get(i)) and not(art.get(i)))
+  // D2 + D3 (Declared): terminal, not current, not count basis, no holder. D7 (Deleting, once no row is non-terminal): every unheld row.
+  val NAMED: Set[int] =
+    if (phase == "Declared")
+      HS.filter(i => terminal(rs.get(i)) and i != CUR and (BUGBASIS or i != SETTLED) and (BUGHOLD or UNHELD.contains(i)))
+    else if (phase == "Deleting" and NONTERM.size() == 0 and not(BUGCOMP))
+      HS.filter(i => BUGHOLD or UNHELD.contains(i))
+    else Set()
+  // the lease reclaim (append_reclaim_actions): a finished row's lease is released once its scope is gone (V-8)
+  val RECL: Set[int] = HS.filter(i => terminal(rs.get(i)) and lease.get(i) and not(art.get(i)))
+  // EndingAllocations under Deleting: StopAllocation per Running row, awaited in the tick
+  val STOPS: Set[int] = if (phase == "Deleting") HS.filter(i => rs.get(i) == "Running") else Set()
+  val COMPLETES: bool = phase == "Deleting" and NONTERM.size() == 0 and (HS.size() == 0 or BUGCOMP)
+  // D6: the View is pruned to the hydrated set BEFORE the tick's own issuance inserts the successor key
+  val WLNEXT: Set[int] = wl.filter(i => HS.contains(i)).union(if (ISSUES) Set(nextId) else Set())
 
-  // ---------------------------------------------------------------- store (D6): retire_allocations(ids)
-  // Atomic: any named held row that is not terminal refuses the whole call and nothing changes; an id with no row is
-  // skipped; a retired id loses its row, its probe row and (not modelled separately) its occurrences.
-  pure def retireIn(s: Store, ids: Set[int]): { st: Store, refused: bool } = {
-    val named = ids.filter(i => s.row.get(i) != "Absent")
-    val bad = named.filter(i => s.row.get(i) != "Terminal")
-    if (bad.size() > 0) { st: s, refused: true }
-    else {
-      st: { ...s,
-            row: 0.to(MAXI - 1).mapBy(a => if (named.contains(a)) "Absent" else s.row.get(a)),
-            probe: 0.to(MAXI - 1).mapBy(a => if (named.contains(a)) false else s.probe.get(a)),
-            retired: s.retired.union(named) },
-      refused: false,
-    }
-  }
+  def gcl(i: int): str = if (rs.get(i) != "None") rs.get(i) else retired.get(i)   // ghost "all rows ever issued" class
+  def ranBy(i: int): bool = gcl(i) == "Running" or gcl(i) == "Exited"
 
   action init = all {
-    st' = { row: ATT.mapBy(a => "Absent"), lease: ATT.mapBy(a => false), probe: ATT.mapBy(a => false),
-            nm: 0, retired: Set() },
-    wl' = { head: "Declared", withdrawn: false, keys: Set() },
-    sv' = { complete: true, ann: Set(), emitted: Set() },
-    gh' = { removedLive: false, curBad: false, bndBad: false, dup: false, vwhBad: false },
+    phase' = "Declared",
+    rs' = IDS.mapBy(i => "None"),
+    ord' = IDS.mapBy(i => 0),
+    lease' = IDS.mapBy(i => false),
+    art' = IDS.mapBy(i => false),
+    probe' = IDS.mapBy(i => false),
+    wl' = Set(),
+    sl' = IDS.mapBy(i => 0),
+    retired' = IDS.mapBy(i => ""),
+        nextId' = 1,
+    incStart' = 1,
+    maxOrd' = 0,
+    obs' = 0,
+    down' = false,
+    gh' = Set(),
     conf_step' = variant("init", ()),
   }
 
-  // ---------------------------------------------------------------- WorkloadLifecycle: one Evaluate
-  action EvalWL(issue: bool, dispatch: bool): bool = {
-    val h = held
-    val hi = maxOf(h)
-    val pw = if (BUG_WIN) WIN + 1 else WIN
-    // D7/D8: terminal, lease-free rows beyond the window; an ineligible old row does not block newer rows
-    val eligible = h.filter(i => rankIn(h, i) > pw and st.row.get(i) == "Terminal"
-                                 and (BUG_LEASE or not(st.lease.get(i))))
-    val deleting = wl.head == "Deleting"
-    // teardown stages EndingAllocations (a non-terminal row) and ReleasingAddresses (a lease) come before D10's stage
-    val earlier = h.exists(i => st.row.get(i) == "Live") or h.exists(i => st.lease.get(i))
-    val retireAll = deleting and not(earlier) and not(BUG_COMPLETE)
-    val plan = if (retireAll) h else eligible
-    val completeNow = deleting and not(earlier) and (BUG_COMPLETE or h.size() == 0)
-    val sr = retireIn(st, if (dispatch) plan else Set())
-    val n = st.nm
-    val st1 = sr.st
-    val st2 =
-      if (issue) { ...st1,
-                   row: st1.row.set(n, "Live"), lease: st1.lease.set(n, false), probe: st1.probe.set(n, false),
-                   nm: st1.nm + 1 }
-      else st1
-    // D9: prune to the hydrated set BEFORE the issuance, then record failure memory, then the successor's key
-    val keys1 = wl.keys.filter(i => h.contains(i))
-    val keys2 = keys1.union(h.filter(i => st.row.get(i) == "Terminal"))
-    val keys3 = if (issue) keys2.union(Set(n)) else keys2
+  // One Evaluate of the workload-lifecycle target: hydrate, plan, persist the View, dispatch everything, awaited.
+  action EvaluateWL = {
+    val newId = nextId
+    val rs2 = IDS.mapBy(i =>
+      if (NAMED.contains(i)) "None"
+      else if (STOPS.contains(i)) "Exited"
+      else if (ISSUES and i == newId) "Pending"
+      else rs.get(i))
+    val postHeld = IDS.filter(i => rs2.get(i) != "None")
+    val retainedPlan = NONTERM.union(Set(CUR, SETTLED).filter(i => i != 0))
+    val holderStood = HS.exists(i => lease.get(i) or art.get(i))
     all {
-      wl.head != "Deleted",
-      not(issue) or (dispatch and wl.head == "Declared" and not(wl.withdrawn) and n < MAXI),
-      st' = st2,
-      wl' = { ...wl, keys: keys3, head: if (dispatch and completeNow) "Deleted" else wl.head },
-      sv' = sv,
-      gh' = { ...gh,
-              removedLive: gh.removedLive or ATT.exists(i => st.row.get(i) == "Live" and st1.row.get(i) == "Absent"),
-              curBad: gh.curBad or (wl.head == "Declared" and h.size() > 0
-                                    and st.row.get(hi) != "Absent" and st1.row.get(hi) == "Absent"),
-              // D8: after planning, no eligible row beyond the model's window (WIN) is left unnamed
-              bndBad: gh.bndBad or h.exists(i => rankIn(h, i) > WIN and st.row.get(i) == "Terminal"
-                                                  and not(st.lease.get(i)) and not(plan.contains(i))),
-              vwhBad: gh.vwhBad or not(keys3.subseteq(if (issue) h.union(Set(n)) else h)) },
-      conf_step' = if (REC) variant("EvalWL", { issue: issue, dispatch: dispatch }) else conf_step,
-    }
-  }
-  action Iss = EvalWL(true, true)
-  action Plain = EvalWL(false, true)
-  action WlCrash = EvalWL(false, false)
-
-  // ---------------------------------------------------------------- ServiceLifecycle: one Evaluate
-  action EvalSL(dispatch: bool): bool = {
-    val h = held
-    val unread = not(sv.complete)
-    val newT = h.filter(i => st.row.get(i) == "Terminal" and not(sv.ann.contains(i)))
-    val emit = if (unread) Set() else newT
-    val keep = if (BUG_PRUNE and unread) Set() else h
-    val ann2 = if (unread and not(BUG_PRUNE)) sv.ann else sv.ann.union(newT).filter(i => keep.contains(i))
-    all {
-      sv' = { ...sv, ann: ann2, emitted: if (dispatch) sv.emitted.union(emit) else sv.emitted },
-      gh' = { ...gh,
-              dup: gh.dup or (dispatch and emit.exists(i => sv.emitted.contains(i))),
-              vwhBad: gh.vwhBad or (not(unread) and not(ann2.subseteq(h))) },
-      st' = st, wl' = wl,
-      conf_step' = if (REC) variant("EvalSL", { dispatch: dispatch }) else conf_step,
-    }
-  }
-  action SlOk = EvalSL(true)
-  action SlCrash = EvalSL(false)
-
-  // ---------------------------------------------------------------- environment
-  // an allocation exits (A3: a terminal row never returns to non-terminal)
-  action Terminate(i: int): bool = all {
-    st.row.get(i) == "Live",
-    st' = { ...st, row: st.row.set(i, "Terminal") },
-    wl' = wl, sv' = sv, gh' = gh,
-    conf_step' = if (REC) variant("Terminate", { i: i }) else conf_step,
-  }
-
-  action Acquire(i: int): bool = all {
-    st.row.get(i) == "Live", not(st.lease.get(i)),
-    st' = { ...st, lease: st.lease.set(i, true) },
-    wl' = wl, sv' = sv, gh' = gh,
-    conf_step' = if (REC) variant("Acquire", { i: i }) else conf_step,
-  }
-
-  // ReclaimAllocationNetwork: reads the finished row, releases the lease
-  action Release(i: int): bool = all {
-    st.lease.get(i), st.row.get(i) == "Terminal",
-    st' = { ...st, lease: st.lease.set(i, false) },
-    wl' = wl, sv' = sv, gh' = gh,
-    conf_step' = if (REC) variant("Release", { i: i }) else conf_step,
-  }
-
-  // A1: a probe task writes after the terminal row; update-only (D6): dropped when no row is held for the id
-  action LateProbe(i: int): bool = all {
-    i < st.nm,
-    st' = if (BUG_UPSERT or st.row.get(i) != "Absent") { ...st, probe: st.probe.set(i, true) } else st,
-    wl' = wl, sv' = sv, gh' = gh,
-    conf_step' = if (REC) variant("LateProbe", { i: i }) else conf_step,
-  }
-
-  // a request that violates the store precondition (planner/store disagreement): it names a live row and a terminal
-  // one; the store must refuse the whole call and change nothing
-  action UnsafeRetire(a: int, b: int): bool = {
-    val sr = retireIn(st, Set(a, b))
-    all {
-      st.row.get(a) == "Live", st.row.get(b) == "Terminal",
-      st' = sr.st,
-      wl' = wl, sv' = sv,
-      gh' = { ...gh, removedLive: gh.removedLive or ATT.exists(i => st.row.get(i) == "Live" and sr.st.row.get(i) == "Absent") },
-      conf_step' = if (REC) variant("UnsafeRetire", { a: a, b: b }) else conf_step,
+      not(down),
+      phase != "Deleted",
+      phase' = if (COMPLETES) "Deleted" else phase,
+      rs' = rs2,
+      ord' = if (ISSUES) ord.put(newId, NXT) else ord,
+      lease' = IDS.mapBy(i => if (RECL.contains(i)) false else if (ISSUES and i == newId) true else lease.get(i)),
+      art' = IDS.mapBy(i => if (ISSUES and i == newId) true else art.get(i)),
+      probe' = IDS.mapBy(i => if (NAMED.contains(i)) false else probe.get(i)),
+      wl' = WLNEXT,
+      sl' = sl,
+      retired' = IDS.mapBy(i => if (NAMED.contains(i)) rs.get(i) else retired.get(i)),
+            nextId' = if (ISSUES) nextId + 1 else nextId,
+      incStart' = incStart,
+      maxOrd' = if (ISSUES) NXT else maxOrd,
+      obs' = obs,
+      down' = down,
+      gh' = gh
+        .union(if (ISSUES and NXT <= maxOrd) Set("regress") else Set())
+        .union(if (NAMED.exists(i => not(terminal(rs.get(i))))) Set("retNT") else Set())
+        .union(if (phase == "Declared" and not(holderStood) and not(postHeld.subseteq(retainedPlan.union(if (ISSUES) Set(newId) else Set())))) Set("bnd") else Set())
+        .union(if (not(WLNEXT.subseteq(HS.union(if (ISSUES) Set(newId) else Set())))) Set("vwh") else Set()),
+      conf_step' = if (REC) variant("EvaluateWL", ()) else conf_step,
     }
   }
 
-  // the listing the next ServiceLifecycle Evaluate sees flips between Complete (true) and Unread (false)
-  action FlipListing = all {
-    sv' = { ...sv, complete: not(sv.complete) },
-    st' = st, wl' = wl, gh' = gh,
-    conf_step' = if (REC) variant("FlipListing", ()) else conf_step,
+  // One Evaluate of the service-lifecycle target. `fire`: a startup or liveness probe failed this tick, so a stop is
+  // emitted for every live (Running) allocation that has no dedup marker. The View is pruned to the hydrated set at the
+  // end of reconcile, after the dedup reads.
+  action EvaluateSL(fire: bool): bool = {
+    val stops = if (fire) HS.filter(i => rs.get(i) == "Running" and sl.get(i) < 2) else Set()
+    val sl2 = IDS.mapBy(i =>
+      if (not(HS.contains(i))) 0
+      else if (stops.contains(i)) 2
+      else if (BUGPRUNE) 1
+      else max2(1, sl.get(i)))
+    all {
+      not(down),
+      phase != "Deleted",
+      phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl,
+      sl' = sl2,
+      retired' = retired,
+      nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down,
+      gh' = gh
+        .union(if (IDS.exists(i => sl2.get(i) > 0 and not(HS.contains(i)))) Set("vwh") else Set())
+        .union(if (HS.exists(i => sl.get(i) == 2 and (rs.get(i) == "Running" or rs.get(i) == "Pending") and sl2.get(i) < 2)) Set("dedup") else Set()),
+      conf_step' = if (REC) variant("EvaluateSL", { fire: fire }) else conf_step,
+    }
   }
 
-  action Withdraw = all {
-    wl.head == "Declared", not(wl.withdrawn),
-    wl' = { ...wl, withdrawn: true },
-    st' = st, sv' = sv, gh' = gh,
-    conf_step' = if (REC) variant("Withdraw", ()) else conf_step,
+  // An Evaluate of workload-lifecycle that persisted its View (prune + the successor key) and crashed before dispatching
+  // anything: an issued id keeps its key and never gets a row.
+  action CrashAfterPersist = all {
+    not(down),
+    phase != "Deleted",
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe,
+    wl' = WLNEXT,
+    sl' = sl, retired' = retired,
+    nextId' = if (ISSUES) nextId + 1 else nextId,
+    incStart' = incStart, maxOrd' = maxOrd, obs' = obs,
+    down' = true,
+    gh' = gh,
+    conf_step' = if (REC) variant("CrashAfterPersist", ()) else conf_step,
   }
 
-  // workload delete: the head enters Deleting and the intent is gone
+  // control-plane restart: close_lost_launches ends every Pending row terminal (never ran); in-memory state resets
+  action Boot = all {
+    phase' = phase,
+    rs' = IDS.mapBy(i => if (rs.get(i) == "Pending") "Abandoned" else rs.get(i)),
+    ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd,
+    obs' = 0,
+    down' = false,
+    gh' = gh,
+    conf_step' = if (REC) variant("Boot", ()) else conf_step,
+  }
+
+  // the completion of the issuing evaluation's parked launch (Pending -> Running | Failed); abandoned under a Deleting phase
+  action LaunchOutcome(i: int, ok: bool): bool = all {
+    not(down),
+    rs.get(i) == "Pending",
+    rs' = rs.put(i, if (phase == "Deleting") "Abandoned" else if (ok) "Running" else "Failed"),
+    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("LaunchOutcome", { id: i, ok: ok }) else conf_step,
+  }
+
+  // a Running workload exits (the exit observer writes the terminal row)
+  action WorkloadExit(i: int): bool = all {
+    not(down),
+    rs.get(i) == "Running",
+    rs' = rs.put(i, "Exited"),
+    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("WorkloadExit", { id: i }) else conf_step,
+  }
+
+  // the exit observer reads the terminal Service row it is about to apply a late exit over (read half)
+  action ObserverRead(i: int): bool = all {
+    not(down),
+    obs == 0,
+    rs.get(i) == "Exited",
+    obs' = i,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("ObserverRead", { id: i }) else conf_step,
+  }
+
+  // write half: a Supersede write over the row it read. D5: over an absent row it changes nothing.
+  action ObserverWrite = all {
+    not(down),
+    obs != 0,
+    rs' = if (rs.get(obs) == "None" and BUGSUP) rs.put(obs, "Exited") else rs,
+    obs' = 0,
+    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("ObserverWrite", ()) else conf_step,
+  }
+
+  // a probe tick already in flight (started while the allocation ran) writes its probe row. D4: no alloc row, no write.
+  action ProbeTick(i: int): bool = all {
+    not(down),
+    ranBy(i),
+    probe' = probe.put(i, if (rs.get(i) != "None" or BUGPROBE) true else probe.get(i)),
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("ProbeTick", { id: i }) else conf_step,
+  }
+
+  // vm-reclamation removes the host artifact of a terminal allocation (a separate reconciler, outside the Evaluate)
+  action HostArtifactRemoval(i: int): bool = all {
+    not(down),
+    rs.get(i) != "None",
+    terminal(rs.get(i)),
+    art.get(i),
+    art' = art.put(i, false),
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("HostArtifactRemoval", { id: i }) else conf_step,
+  }
+
+  // `overdrive workload restart`: generation replacement ends a Running current; the next Evaluate issues the successor
+  action OperatorRestart = all {
+    not(down),
+    phase == "Declared",
+    CUR != 0,
+    rs.get(CUR) == "Running",
+    rs' = rs.put(CUR, "Exited"),
+    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
+    conf_step' = if (REC) variant("OperatorRestart", ()) else conf_step,
+  }
+
   action Delete = all {
-    wl.head == "Declared",
-    wl' = { ...wl, head: "Deleting", withdrawn: true },
-    st' = st, sv' = sv, gh' = gh,
+    not(down),
+    phase == "Declared",
+    phase' = "Deleting",
+    rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Delete", ()) else conf_step,
   }
 
-  // a same-id redeclare after Deleted
+  // a new incarnation: no floor, ordinals restart at 1 (D8)
   action Redeclare = all {
-    wl.head == "Deleted",
-    wl' = { ...wl, head: "Declared", withdrawn: false },
-    st' = st, sv' = sv, gh' = gh,
+    not(down),
+    phase == "Deleted",
+    phase' = "Declared",
+    incStart' = nextId,
+    maxOrd' = 0,
+    rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Redeclare", ()) else conf_step,
   }
 
   action Idle = all {
-    st' = st, wl' = wl, sv' = sv, gh' = gh,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Idle", ()) else conf_step,
   }
 
-  action StepTerminate = { nondet i = ATT.oneOf() Terminate(i) }
-  action StepAcquire = all { ST, nondet i = ATT.oneOf(); Acquire(i) }
-  action StepRelease = all { ST, nondet i = ATT.oneOf(); Release(i) }
-  action StepLateProbe = all { ST, nondet i = ATT.oneOf(); LateProbe(i) }
-  action StepUnsafeRetire = all { ST, nondet a = ATT.oneOf(); nondet b = ATT.oneOf(); UnsafeRetire(a, b) }
-
+  // each nondet is scoped to its own disjunct, so a disjunct is enumerated once per value of the parameters it uses
   action step = any {
-    Iss, Plain, WlCrash, StepTerminate,
-    StepAcquire, StepRelease, StepLateProbe, StepUnsafeRetire,
-    all { ST, Withdraw }, all { ST, Delete }, all { ST, Redeclare },
-    all { VW, SlOk }, all { VW, SlCrash }, all { VW, FlipListing },
+    EvaluateWL,
+    { nondet fire = Set(true, false).oneOf()
+      EvaluateSL(fire) },
+    CrashAfterPersist,
+    Boot,
+    { nondet i = IDS.oneOf()
+      nondet ok = Set(true, false).oneOf()
+      LaunchOutcome(i, ok) },
+    { nondet i = IDS.oneOf()
+      WorkloadExit(i) },
+    { nondet i = IDS.oneOf()
+      ObserverRead(i) },
+    ObserverWrite,
+    { nondet i = IDS.oneOf()
+      ProbeTick(i) },
+    { nondet i = IDS.oneOf()
+      HostArtifactRemoval(i) },
+    OperatorRestart,
+    Delete,
+    Redeclare,
     Idle,
   }
 
-  // ---------------------------------------------------------------- invariants (named after the decision they defend)
-  // D6/D7: the store never removes a non-terminal row (it refuses the call)
-  val RetireOnlyTerminal: bool = not(gh.removedLive)
-  // D7: no row is removed while leased: a lease never outlives its row (A2)
-  val LeaseSafety: bool = ATT.forall(i => st.lease.get(i) implies st.row.get(i) != "Absent")
-  // D7/D8: the highest-ordinal row is never removed while the workload is Declared
-  val CurrentAlwaysHeld: bool = not(gh.curBad)
-  // D8: after each plan no terminal lease-free row beyond the window of WIN+1 is left unnamed
-  val Bounded: bool = not(gh.bndBad)
-  // D6: a retired id never has a row or a probe row again
-  val NoResurrection: bool = st.retired.forall(i => st.row.get(i) == "Absent" and not(st.probe.get(i)))
-  // D9: FinalizeFailed is emitted at most once per terminal allocation id
-  val NoReEmit: bool = not(gh.dup)
-  // D9: after an Evaluate the View keys are within the hydrated set (plus ids issued in that Evaluate)
-  val ViewWithinHeld: bool = not(gh.vwhBad)
-  // D10: a Deleted workload holds no allocation row and no probe row
-  val DeletedHoldsNoRows: bool = wl.head == "Deleted" implies ATT.forall(i => st.row.get(i) == "Absent" and not(st.probe.get(i)))
-  val Safety: bool = and { RetireOnlyTerminal, LeaseSafety, CurrentAlwaysHeld, Bounded, NoResurrection, NoReEmit,
-                           ViewWithinHeld, DeletedHoldsNoRows }
+  // ------------------------------------------------------------------ ghost "all rows ever issued" of this incarnation
+  val GS: Set[int] = IDS.filter(i => i >= incStart and gcl(i) != "")
+  val CURG: int = pickMax(ord, GS)
+  val BASISG: int = pickMax(ord, GS.filter(i => gcl(i) != "Abandoned"))
+  val ISSUEG: bool = phase == "Declared" and (CURG == 0 or terminal(gcl(CURG)))
+  val NXTG: int = if (CURG == 0) 1 else ord.get(CURG) + 1
 
-  // ---------------------------------------------------------------- progress (D8): rows bounded once the resync pass runs
-  // Fairness only on Overdrive's own action: the resync pass's Evaluate of the WorkloadLifecycle target (a plain,
-  // dispatching Evaluate). Not fair: issuance, exits, leases, probe writes, crashes, delete, listing flips.
-  val noDebt: bool = held.forall(i => not(rankIn(held, i) > WIN and st.row.get(i) == "Terminal" and not(st.lease.get(i))))
-  action fResync = Plain
-  temporal FairResync = weakFair(fResync, (st, wl, sv, gh, conf_step))
-  temporal rowsBoundedEventually = FairResync.implies(always(eventually(noDebt)))
+  // ------------------------------------------------------------------ invariants (named after the decision they defend)
+  // D4: the store removes only terminal rows (the planner names only terminal rows; the store would refuse otherwise)
+  val RetireOnlyTerminal: bool = not(gh.contains("retNT"))
+  // D3: a lease never outlives its row: no row is retired while leased
+  val LeaseSafety: bool = IDS.forall(i => lease.get(i) implies rs.get(i) != "None")
+  // D3: a host artifact never outlives its row (no row plus scope only is never reclaimed)
+  val ArtifactSafety: bool = IDS.forall(i => art.get(i) implies rs.get(i) != "None")
+  // D2: the start/restart decision computed over the held rows equals the one over all rows ever issued in the incarnation
+  val DecisionPreserved: bool = phase == "Declared" implies and {
+    ISSUEG == (phase == "Declared" and (CUR == 0 or terminal(rs.get(CUR)))),
+    ISSUEG implies NXTG == NXT,
+    BASISG == 0 or BASIS == BASISG,
+  }
+  // D2/D3: while the phase is Declared the greatest-ordinal row of the incarnation is never retired
+  val CurrentAlwaysHeld: bool = phase == "Declared" implies (CURG == 0 or rs.get(CURG) != "None")
+  // D8: ordinals ascend within an incarnation and a redeclared workload sees no row of an earlier incarnation
+  val OrdinalNeverRegresses: bool = not(gh.contains("regress")) and HS.forall(i => i >= incStart)
+  // D4, D5: a retired allocation never has an alloc row or a probe row again
+  val NoResurrection: bool = IDS.forall(i => retired.get(i) != "" implies (rs.get(i) == "None" and not(probe.get(i))))
+  // D6: after an Evaluate completes, every per-allocation View key is a hydrated row or the successor issued in it
+  val ViewWithinHeld: bool = not(gh.contains("vwh"))
+  // D6: a dedup marker is never dropped while its allocation is hydrated and live (flag `dedup`, set by the SL transition that drops it): no stop is re-emitted
+  val DedupHeldWhileHydrated: bool = not(gh.contains("dedup"))
+  // D7: a Deleted workload holds no allocation row and no probe row
+  val DeletedHoldsNoRows: bool = phase == "Deleted" implies IDS.forall(i => rs.get(i) == "None" and not(probe.get(i)))
+  // D2/D3: after an Evaluate completes with no holder standing, the held rows are within the plan-time retained set
+  val BoundedRows: bool = not(gh.contains("bnd"))
 
-  // ---------------------------------------------------------------- named runs (window = current + WIN = 2 superseded, so 3 rows kept)
-  // D8: a crash loop past the window retires the oldest terminal row each time; the View keys follow one Evaluate later
-  run RetireOldestBeyondWindow = init
-    .then(Iss).then(Terminate(0)).then(Iss).then(Terminate(1)).then(Iss).then(Terminate(2))
-    .then(Iss).then(Terminate(3))
-    .expect(held == Set(0, 1, 2, 3))
-    .then(Plain).expect(held == Set(1, 2, 3) and st.retired == Set(0) and Safety)
-    .then(Iss).then(Terminate(4)).then(Plain)
-    .expect(held == Set(2, 3, 4) and st.retired == Set(0, 1) and wl.keys == Set(1, 2, 3, 4) and Safety)
-    .then(Plain).expect(wl.keys == Set(2, 3, 4) and Bounded and CurrentAlwaysHeld and Safety)
+  val Safety: bool = and {
+    RetireOnlyTerminal, LeaseSafety, ArtifactSafety, DecisionPreserved, CurrentAlwaysHeld, OrdinalNeverRegresses,
+    NoResurrection, ViewWithinHeld, DedupHeldWhileHydrated, DeletedHoldsNoRows, BoundedRows,
+  }
 
-  // D6: a late probe write for a retired id leaves no row; one for a held id is accepted
+  // ------------------------------------------------------------------ progress
+  // rowsBoundedEventually: a held terminal row that is not retained and whose host artifact is gone is eventually retired.
+  // Fairness only on Overdrive's own Evaluate (resync pass, which carries the lease reclaim). The artifact removal,
+  // launch outcome, exit, probe, observer, crash/boot, delete and redeclare are not fair; "no environment fault stands" is
+  // the antecedent `eventually(always(up))`. A row whose artifact still stands is not a debt: only the environment's
+  // cleanup (vm-reclamation) releases it.
+  val up: bool = not(down)
+  val noDebt: bool =
+    if (phase == "Declared")
+      HS.forall(i => not(terminal(rs.get(i)) and i != CUR and i != SETTLED and not(art.get(i))))
+    else if (phase == "Deleting")
+      NONTERM.size() > 0 or HS.forall(i => art.get(i))
+    else true
+  action fEvalWL = EvaluateWL
+  temporal FairEval = and {
+    weakFair(fEvalWL, (phase, rs, ord, lease, art, probe, wl, sl, retired, nextId, incStart, maxOrd, obs, down, gh, conf_step)),
+    eventually(always(up)),
+  }
+  temporal rowsBoundedEventually = FairEval.implies(always(eventually(noDebt)))
+
+  // ------------------------------------------------------------------ named runs (critical scenarios, feature-delta section 5)
+  // 1: a crash loop; every superseded terminal row is retired once its holders release and its successor has settled;
+  // View keys follow one Evaluate later
+  run CrashLoopRetiresSuperseded = init
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Pending" and ord.get(1) == 1 and wl == Set(1) and lease.get(1) and art.get(1))
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(EvaluateWL)
+    .expect(rs.get(2) == "Pending" and ord.get(2) == 2 and rs.get(1) == "Exited" and lease.get(1) and art.get(1))
+    .then(HostArtifactRemoval(1))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Exited" and not(lease.get(1)) and not(art.get(1)))
+    .then(LaunchOutcome(2, false))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "None" and retired.get(1) == "Exited" and rs.get(3) == "Pending" and ord.get(3) == 3 and HS == Set(2, 3) and wl == Set(1, 2, 3))
+    .then(HostArtifactRemoval(2))
+    .then(EvaluateWL)
+    .expect(rs.get(2) == "Failed" and not(lease.get(2)) and wl == Set(2, 3))
+    .then(LaunchOutcome(3, false))
+    .then(EvaluateWL)
+    .expect(HS == Set(3) and retired.get(2) == "Failed" and wl == Set(2, 3) and Safety)
+    .then(EvaluateWL)
+    .expect(wl == Set(3) and Safety)
+
+  // 4: a probe tick already in flight writes after the terminal row and after retirement: dropped
   run LateProbeWriteDropped = init
-    .then(Iss).then(Terminate(0)).then(Iss).then(Terminate(1)).then(Iss).then(Terminate(2))
-    .then(Iss).then(Terminate(3))
-    .then(LateProbe(0)).expect(st.probe.get(0))
-    .then(Plain).expect(st.row.get(0) == "Absent" and not(st.probe.get(0)) and st.retired == Set(0))
-    .then(LateProbe(0)).expect(not(st.probe.get(0)) and st.row.get(0) == "Absent" and NoResurrection)
-    .then(LateProbe(1)).expect(st.probe.get(1) and Safety)
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(ProbeTick(1))
+    .expect(probe.get(1))
+    .then(WorkloadExit(1))
+    .then(HostArtifactRemoval(1))
+    .then(EvaluateWL)
+    .then(LaunchOutcome(2, true))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "None" and not(probe.get(1)) and retired.get(1) == "Exited")
+    .then(ProbeTick(1))
+    .expect(rs.get(1) == "None" and not(probe.get(1)) and NoResurrection and Safety)
 
-  // D7: a leased old row stays, a newer eligible row still retires, the leased row retires once released
+  // 4: the exit observer reads a terminal Service row, an Evaluate retires it, the observer's write lands over nothing
+  run LateObserverWriteDropped = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(HostArtifactRemoval(1))
+    .then(ObserverRead(1))
+    .expect(obs == 1)
+    .then(EvaluateWL)
+    .then(LaunchOutcome(2, true))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "None" and retired.get(1) == "Exited")
+    .then(ObserverWrite)
+    .expect(rs.get(1) == "None" and obs == 0 and NoResurrection and Safety)
+
+  // 3: a leased row (its scope already removed) stays through the Evaluate that reclaims the lease, then retires
   run LeaseHolderStaysThenRetires = init
-    .then(Iss).then(Acquire(0)).then(Terminate(0))
-    .then(Iss).then(Terminate(1)).then(Iss).then(Terminate(2)).then(Iss).then(Terminate(3))
-    .then(Iss).then(Terminate(4))
-    .then(Plain)
-    .expect(held == Set(0, 2, 3, 4) and st.lease.get(0) and st.retired == Set(1) and LeaseSafety and Safety)
-    .then(Release(0)).then(Plain)
-    .expect(held == Set(2, 3, 4) and st.retired == Set(0, 1) and LeaseSafety and Safety)
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(EvaluateWL)
+    .expect(rs.get(2) == "Pending" and rs.get(1) == "Exited" and lease.get(1) and art.get(1))
+    .then(HostArtifactRemoval(1))
+    .expect(lease.get(1) and not(art.get(1)))
+    .then(LaunchOutcome(2, true))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Exited" and not(lease.get(1)) and LeaseSafety)
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "None" and retired.get(1) == "Exited" and HS == Set(2) and Safety)
 
-  // D9: a retire, then a crash before the next View write, then the prune: no FinalizeFailed twice; a plan lost to a
-  // crash is recomputed
-  run CrashBetweenRetireAndPrune = init
-    .then(Iss).then(Terminate(0)).then(Iss).then(Terminate(1)).then(Iss).then(Terminate(2))
-    .then(Iss).then(Terminate(3))
-    .then(SlOk).expect(sv.ann == Set(0, 1, 2, 3) and sv.emitted == Set(0, 1, 2, 3))
-    .then(WlCrash).expect(held == Set(0, 1, 2, 3))
-    .then(Plain).expect(held == Set(1, 2, 3))
-    .then(SlCrash).expect(sv.ann == Set(1, 2, 3) and not(gh.dup))
-    .then(Iss).then(Terminate(4)).then(SlOk)
-    .expect(sv.ann == Set(1, 2, 3, 4) and sv.emitted == Set(0, 1, 2, 3, 4) and NoReEmit and Safety)
+  // 3: a row whose host artifact stands is never named, however many Evaluates run; it retires after cleanup and the lease reclaim
+  run HostArtifactHolderStaysThenRetires = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(EvaluateWL)
+    .then(LaunchOutcome(2, true))
+    .then(EvaluateWL)
+    .then(EvaluateWL)
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Exited" and art.get(1) and lease.get(1) and ArtifactSafety and LeaseSafety)
+    .then(HostArtifactRemoval(1))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Exited" and not(lease.get(1)))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "None" and not(art.get(1)) and Safety)
 
-  // D9: an Unread listing emits nothing and prunes nothing; the next Complete listing emits no duplicate
-  run UnreadListingPrunesNothing = init
-    .then(Iss).then(Terminate(0)).then(Iss).then(Terminate(1)).then(Iss).then(Terminate(2))
-    .then(Iss).then(Terminate(3))
-    .then(SlOk).expect(sv.ann == Set(0, 1, 2, 3))
-    .then(FlipListing).then(Plain).then(SlOk)
-    .expect(held == Set(1, 2, 3) and sv.ann == Set(0, 1, 2, 3) and sv.emitted == Set(0, 1, 2, 3) and not(gh.dup) and Safety)
-    .then(FlipListing).then(SlOk)
-    .expect(sv.ann == Set(1, 2, 3) and sv.emitted == Set(0, 1, 2, 3) and NoReEmit and ViewWithinHeld and Safety)
+  // 5: a crash after the View persist and before the first row leaves an orphan key; the next Evaluate prunes it
+  run CrashAfterPersistOrphanKeyPruned = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, false))
+    .then(HostArtifactRemoval(1))
+    .then(CrashAfterPersist)
+    .expect(down and wl == Set(1, 2) and rs.get(2) == "None" and nextId == 3)
+    .then(Boot)
+    .then(EvaluateWL)
+    .expect(wl == Set(1, 3) and rs.get(3) == "Pending" and ord.get(3) == 2 and not(wl.contains(2)) and OrdinalNeverRegresses and Safety)
+    .then(EvaluateWL)
+    .expect(wl == Set(1, 3) and rs.get(1) == "Failed" and Safety)
 
-  // D6: the store refuses a retire naming a live row beside a terminal one, and changes nothing
-  run StoreRefusesNonTerminal = init
-    .then(Iss).then(Iss).then(Terminate(1))
-    .then(UnsafeRetire(0, 1))
-    .expect(held == Set(0, 1) and st.row.get(0) == "Live" and st.row.get(1) == "Terminal"
-            and st.retired == Set() and RetireOnlyTerminal and Safety)
+  // 5 and 4: a retire lands between ServiceLifecycle evaluations, a crash intervenes; the live allocation's stop is not re-emitted
+  run ServiceViewPrunedAfterRetire = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(EvaluateSL(false))
+    .expect(sl.get(1) == 1)
+    .then(WorkloadExit(1))
+    .then(HostArtifactRemoval(1))
+    .then(EvaluateWL)
+    .then(LaunchOutcome(2, true))
+    .then(EvaluateSL(true))
+    .expect(sl.get(1) == 1 and sl.get(2) == 2)
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "None")
+    .then(Boot)
+    .then(EvaluateSL(true))
+    .expect(sl.get(1) == 0 and sl.get(2) == 2 and DedupHeldWhileHydrated and ViewWithinHeld and Safety)
 
-  // D7: a withdrawn workload (no intent) is retired beyond its window by a resync Evaluate; the current row stays
-  run OrphanRetiredAtResync = init
-    .then(Iss).then(Terminate(0)).then(Iss).then(Terminate(1)).then(Iss).then(Terminate(2))
-    .then(Iss).then(Terminate(3))
-    .then(Withdraw).then(Plain)
-    .expect(held == Set(1, 2, 3) and wl.withdrawn and wl.head == "Declared" and CurrentAlwaysHeld and Safety)
-
-  // D10: teardown waits for the earlier stages, retires every row, and only then completes the deletion
+  // 9: delete retires every row before the phase is Deleted
   run DeleteRetiresBeforeDeleted = init
-    .then(Iss).then(Acquire(0)).then(Terminate(0)).then(Iss)
-    .then(Delete).then(Plain)
-    .expect(wl.head == "Deleting" and held == Set(0, 1))
-    .then(Terminate(1)).then(Plain)
-    .expect(wl.head == "Deleting" and held == Set(0, 1))
-    .then(Release(0)).then(Plain)
-    .expect(wl.head == "Deleting" and held == Set() and st.retired == Set(0, 1))
-    .then(Plain)
-    .expect(wl.head == "Deleted" and wl.keys == Set() and DeletedHoldsNoRows and Safety)
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(HostArtifactRemoval(1))
+    .then(Delete)
+    .then(EvaluateWL)
+    .expect(phase == "Deleting" and rs.get(1) == "Exited" and not(lease.get(1)))
+    .then(EvaluateWL)
+    .expect(phase == "Deleting" and HS.size() == 0 and retired.get(1) == "Exited")
+    .then(EvaluateWL)
+    .expect(phase == "Deleted" and wl == Set() and DeletedHoldsNoRows and Safety)
 
-  // D10/D11: after Deleted a redeclare starts with no old rows, so the first issue is ordinal 1 (rank 1 among held)
-  run RedeclareStartsEmpty = init
-    .then(Iss).then(Terminate(0)).then(Delete).then(Plain).then(Plain)
-    .expect(wl.head == "Deleted" and held == Set() and DeletedHoldsNoRows)
-    .then(Redeclare).then(Iss)
-    .expect(wl.head == "Declared" and held == Set(1) and held.filter(j => j <= 1).size() == 1
-            and st.retired == Set(0) and Safety)
+  // 9: a leased and artifact-held terminal row delays completion until its holders release
+  run DeleteWaitsForLease = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(Delete)
+    .then(EvaluateWL)
+    .then(EvaluateWL)
+    .expect(phase == "Deleting" and rs.get(1) == "Exited" and lease.get(1) and art.get(1))
+    .then(HostArtifactRemoval(1))
+    .then(EvaluateWL)
+    .expect(phase == "Deleting" and rs.get(1) == "Exited" and not(lease.get(1)))
+    .then(EvaluateWL)
+    .expect(phase == "Deleting" and HS.size() == 0)
+    .then(EvaluateWL)
+    .expect(phase == "Deleted" and DeletedHoldsNoRows and Safety)
+
+  // 9, 10 (D8): a same-id redeploy starts at ordinal 1 with no rows
+  run RedeployStartsAtOrdinalOne = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(EvaluateWL)
+    .then(LaunchOutcome(2, true))
+    .then(WorkloadExit(2))
+    .expect(ord.get(2) == 2)
+    .then(HostArtifactRemoval(1))
+    .then(HostArtifactRemoval(2))
+    .then(Delete)
+    .then(EvaluateWL)
+    .then(EvaluateWL)
+    .then(EvaluateWL)
+    .expect(phase == "Deleted" and HS.size() == 0 and DeletedHoldsNoRows)
+    .then(Redeclare)
+    .expect(phase == "Declared" and incStart == 3 and HS.size() == 0 and maxOrd == 0)
+    .then(EvaluateWL)
+    .expect(rs.get(3) == "Pending" and ord.get(3) == 1 and OrdinalNeverRegresses and CurrentAlwaysHeld and Safety)
+
+  // 2: the count basis (greatest ordinal that is not an abandoned launch) stays while an abandoned launch is current
+  run CountBasisRetained = init
+    .then(EvaluateWL)
+    .then(LaunchOutcome(1, true))
+    .then(WorkloadExit(1))
+    .then(HostArtifactRemoval(1))
+    .then(EvaluateWL)
+    .expect(rs.get(2) == "Pending" and not(lease.get(1)) and not(art.get(1)))
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Exited" and rs.get(2) == "Pending")
+    .then(Boot)
+    .expect(rs.get(2) == "Abandoned" and CUR == 2 and BASIS == 1)
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Exited" and rs.get(2) == "Abandoned" and rs.get(3) == "Pending" and DecisionPreserved and Safety)
+    .then(Boot)
+    .expect(CUR == 3 and BASIS == 1 and rs.get(3) == "Abandoned")
+    .then(EvaluateWL)
+    .expect(rs.get(1) == "Exited" and BASIS == 1 and DecisionPreserved and Safety)
 }
 
-// Main instances: the proposed rules, window WIN = 2. Every invariant holds. The store instance explores the store,
-// planner, lease, probe and teardown families, the views instance the Service and Workload View families; each invariant
-// reads only variables its instance's families write.
-module terminal_retire_store { import terminal_alloc(OFF = Set(), REC = false, WIN = 2, SL = "store").* from "./terminal_alloc" }
-module terminal_retire_views { import terminal_alloc(OFF = Set(), REC = false, WIN = 2, SL = "views").* from "./terminal_alloc" }
-// Conformance main: every family, records conf_step; only the named runs are checked on it.
-module terminal_retire_conf { import terminal_alloc(OFF = Set(), REC = true, WIN = 2, SL = "full").* from "./terminal_alloc" }
+// main instance: the proposed rules
+module tar_main { import terminal_alloc(OFF = Set(), REC = false, NI = 3, MAXORD = 3).* from "./terminal_alloc" }
+// liveness instance: two ids and two ordinals (a superseded row, its settled successor, lease reclaim, deletion); the
+// larger instance's fairness graph exceeds the validation ceiling
+module tar_live { import terminal_alloc(OFF = Set(), REC = false, NI = 2, MAXORD = 2).* from "./terminal_alloc" }
+// conformance main: records conf_step; only the named runs are checked on it
+module tar_conf_main { import terminal_alloc(OFF = Set(), REC = true, NI = 3, MAXORD = 3).* from "./terminal_alloc" }

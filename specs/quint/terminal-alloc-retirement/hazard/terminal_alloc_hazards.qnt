@@ -1,14 +1,15 @@
 // -*- mode: Bluespec; -*-
-// Teeth for terminal allocation retirement (../terminal_alloc.qnt): one hazard per decision D6-D10 (D11 rests on D10's).
-// Expected verdicts are in ../checks.toml.
-
-// D6: write_probe_result upserts, so a late probe write recreates a probe row for a retired id
-module retire_bugLateProbeCreatesRow { import terminal_alloc(OFF = Set("probeUpsert"), REC = false, WIN = 2, SL = "store").* from "../terminal_alloc" }
-// D7: the planner ignores the lease when choosing what to retire
-module retire_bugRetireIgnoresLease { import terminal_alloc(OFF = Set("ignoreLease"), REC = false, WIN = 2, SL = "store").* from "../terminal_alloc" }
-// D8: the planner keeps one row more than the retention window
-module retire_bugWindowTooLarge { import terminal_alloc(OFF = Set("windowTooLarge"), REC = false, WIN = 2, SL = "store").* from "../terminal_alloc" }
-// D9: ServiceLifecycle prunes its View against an Unread listing
-module retire_bugPruneUngated { import terminal_alloc(OFF = Set("pruneUngated"), REC = false, WIN = 2, SL = "views").* from "../terminal_alloc" }
-// D10: no RetiringAllocations stage; CompleteWorkloadDeletion is emitted before the rows are retired
-module retire_bugCompleteBeforeRetire { import terminal_alloc(OFF = Set("completeBeforeRetire"), REC = false, WIN = 2, SL = "store").* from "../terminal_alloc" }
+// One weakened rule per decision of terminal_alloc.qnt (../terminal_alloc.qnt), each its own instance; the expected
+// verdicts are in ../checks.toml. D8 (floor removed) has no hazard of its own: it rests on D7's.
+//   D4 ADR-0415 (lateProbeCreatesRow):   write_probe_result upserts: a probe write for an absent alloc row creates a probe row
+//   D5 ADR-0434 (supersedeCreatesRow):   a Supersede write over an absent row creates the row
+//   D3 ADR-0416 (retireIgnoresHolder):   the planner names rows that hold a lease or a host artifact
+//   D2 ADR-0417 (retireCountBasis):      the settled count basis (proposed revision R1, README) is not retained
+//   D6 ADR-0418 (pruneHydratedKey):      ServiceLifecycle drops the dedup marker of an allocation that is still hydrated and live
+//   D7 ADR-0419 (completeBeforeRetire):  no RetiringAllocations stage: CompleteWorkloadDeletion before the rows are retired
+module tar_bugLateProbeCreatesRow { import terminal_alloc(OFF = Set("lateProbeCreatesRow"), REC = false, NI = 3, MAXORD = 3).* from "../terminal_alloc" }
+module tar_bugSupersedeCreatesRow { import terminal_alloc(OFF = Set("supersedeCreatesRow"), REC = false, NI = 3, MAXORD = 3).* from "../terminal_alloc" }
+module tar_bugRetireIgnoresHolder { import terminal_alloc(OFF = Set("retireIgnoresHolder"), REC = false, NI = 3, MAXORD = 3).* from "../terminal_alloc" }
+module tar_bugRetireCountBasis { import terminal_alloc(OFF = Set("retireCountBasis"), REC = false, NI = 3, MAXORD = 3).* from "../terminal_alloc" }
+module tar_bugPruneHydratedKey { import terminal_alloc(OFF = Set("pruneHydratedKey"), REC = false, NI = 3, MAXORD = 3).* from "../terminal_alloc" }
+module tar_bugCompleteBeforeRetire { import terminal_alloc(OFF = Set("completeBeforeRetire"), REC = false, NI = 3, MAXORD = 3).* from "../terminal_alloc" }
