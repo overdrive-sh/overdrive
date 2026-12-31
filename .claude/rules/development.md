@@ -1859,6 +1859,23 @@ progress files left out of the step commit; a conflict resolved and
 pushed with no test run on metal; a merge commit on `main` instead of a
 rebase.
 
+## Name a feature by its behaviour — never by its issue number
+
+**A feature id names what the feature does, not the issue that asked for
+it.** The id is the slug in `docs/feature/{feature-id}/`, the DES project
+id, the evolution record name, and the scope in commit messages. Write
+`random-allocation-identity`, `terminal-alloc-retirement`. Never write
+`gh-320`, `issue-320`, `320-fix`, or an issue number glued onto a slug
+(`netns-density-295`).
+
+**Why:** an issue number says nothing to a reader of `docs/feature/`,
+`git log` or the evolution records, and one issue often spans several
+features (#320 is two). Keep the number where it belongs: the
+feature-delta's first lines, the ADRs, and the commit body.
+
+**Symptoms during review:** a `docs/feature/` directory, DES project id
+or commit scope that contains an issue number or consists of one.
+
 ## Commit message hygiene
 
 **A commit message describes the change, not the session that produced
