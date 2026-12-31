@@ -3,8 +3,8 @@
  * Terminal allocation retirement (feature `terminal-alloc-retirement`, GH #320). Decisions modelled (all PROPOSED,
  * docs/feature/terminal-alloc-retirement/feature-delta.md sections 2-4, 8, 9):
  *   D2 ADR-0417  retention: a row is retained iff non-terminal, current (greatest ordinal), count basis (greatest ordinal
- *                that is not an abandoned launch), leased, or its cgroup scope still stands; every other terminal row is named
- *   D3 ADR-0416  WorkloadLifecycle names rows for retirement only when no lease is held and no scope stands; the retire
+ *                that is not an abandoned launch), or leased; every other terminal row is named
+ *   D3 ADR-0416  WorkloadLifecycle names rows for retirement only when no lease is held (a scope stands only while its lease is held, A5); the retire
  *                executes inside the awaited dispatch
  *   D4 ADR-0415  atomic retire_allocations; write_probe_result for an allocation with no alloc row is a no-op
  *   D5 ADR-0434  write_alloc_lifecycle basis Supersede over an absent row is a no-op (the exit observer's read and write
@@ -12,8 +12,10 @@
  *   D6 ADR-0418  every per-allocation View collection is pruned to the hydrated row set (WorkloadLifecycle before the
  *                tick's own issuance inserts; ServiceLifecycle at the end of reconcile, after every dedup read)
  *   D7 ADR-0419  teardown stage RetiringAllocations: under a Deleting head, once no row is non-terminal the plan retires
- *                every held row with no lease and no scope; CompleteWorkloadDeletion only when no row remains
- *   D8 ADR-0420  (floor removed: a redeclared id issues ordinal 1) rests on D7's hazard.
+ *                every held row with no lease; CompleteWorkloadDeletion only when no row remains
+ *   D8 ADR-0420  (no incarnation floor: ordinals derive from held rows only, a redeclared id issues ordinal 1). D8 has no rule of
+ *                its own to weaken: its safety rests on D2 (the current row is retained) and D7 (a deleted workload holds no rows);
+ *                OrdinalNeverRegresses is checked in Safety and defended by their hazards.
  * Not modelled: D1 (sequencing), D9 (wire ordinal), Job natural-exit retention (the model is a Service), the address
  * and volume teardown stages (they do not interact with the retained rows), the SVID-status row and the occurrence rows
  * (they ride with the alloc row: V-3 serialises every other writer with the retire).
@@ -28,7 +30,9 @@
  * artifact: "current" is always picked by ORDINAL, never by token). A row at ordinal k exists only once its Pending row
  * was written; an issue whose dispatch was lost (CrashAfterPersist) leaves a View key and no row (the orphan key).
  *
- * Projection for conformance (README table): phase, rs (state class, ordinal), probe, lease, scope, wl, sl. Model-only
+ * Projection for conformance (README table): phase, rs (state class, ordinal), probe, lease, scope, wl, sl. The scope bit is the
+ * environment's (vm-reclamation); assumption A5 couples it to the lease: a lease is released only once its scope is absent, and
+ * a scope is created only together with its lease, so a row whose scope stands is leased and the planner's only guard is the lease. Model-only
  * (ghosts, not projected): retired, gh, maxOrd, incStart, nextId, obs, down, conf_step. Model-only ACTIONS (no pinned driving
  * port; enabled only when REC is false, so the conformance main excludes them): ObserverRead, ObserverWrite, CrashAfterPersist.
  */
@@ -63,7 +67,7 @@ module terminal_alloc {
   // hazards: one weakened rule per decision
   val BUGPROBE: bool = OFF.contains("lateProbeCreatesRow")     // D4: a probe write for an absent row creates a probe row
   val BUGSUP: bool = OFF.contains("supersedeCreatesRow")       // D5: a Supersede write over an absent row creates the row
-  val BUGHOLD: bool = OFF.contains("retireIgnoresHolder")      // D3: the planner ignores lease and scope
+  val BUGHOLD: bool = OFF.contains("retireIgnoresHolder")      // D3: the planner ignores the lease
   val BUGBASIS: bool = OFF.contains("retireCountBasis")        // D2: the count basis is not retained
   val BUGPRUNE: bool = OFF.contains("pruneHydratedKey")        // D6: the SL prune drops the dedup key of a hydrated live allocation
   val BUGCOMP: bool = OFF.contains("completeBeforeRetire")     // D7: no RetiringAllocations stage
@@ -102,15 +106,15 @@ module terminal_alloc {
   val NONTERM: Set[int] = HS.filter(i => not(terminal(rs.get(i))))
   val NXT: int = if (CUR == 0) 1 else ord.get(CUR) + 1
   val ISSUES: bool = phase == "Declared" and (CUR == 0 or terminal(rs.get(CUR))) and NXT <= MAXORD and nextId <= NI
-  val UNHELD: Set[int] = HS.filter(i => not(lease.get(i)) and not(scope.get(i)))
-  // D2 + D3 (Declared): terminal, not current, not count basis, no holder. D7 (Deleting, once no row is non-terminal): every unheld row.
+  val UNHELD: Set[int] = HS.filter(i => not(lease.get(i)))
+  // D2 + D3 (Declared): terminal, not current, not count basis, no lease. D7 (Deleting, once no row is non-terminal): every unheld row.
   val NAMED: Set[int] =
     if (phase == "Declared")
       HS.filter(i => terminal(rs.get(i)) and i != CUR and (BUGBASIS or i != SETTLED) and (BUGHOLD or UNHELD.contains(i)))
     else if (phase == "Deleting" and NONTERM.size() == 0 and not(BUGCOMP))
       HS.filter(i => BUGHOLD or UNHELD.contains(i))
     else Set()
-  // the lease reclaim (append_reclaim_actions): a finished row's lease is released once its scope is gone (V-8)
+  // the lease reclaim (append_reclaim_actions): a finished row's lease is released once its scope is gone (V-8, V-12; A5)
   val RECL: Set[int] = HS.filter(i => terminal(rs.get(i)) and lease.get(i) and not(scope.get(i)))
   // EndingAllocations under Deleting: StopAllocation per Running row, awaited in the tick
   val STOPS: Set[int] = if (phase == "Deleting") HS.filter(i => rs.get(i) == "Running") else Set()
@@ -150,7 +154,7 @@ module terminal_alloc {
       else rs.get(i))
     val postHeld = IDS.filter(i => rs2.get(i) != "None")
     val retainedPlan = NONTERM.union(Set(CUR, SETTLED).filter(i => i != 0))
-    val holderStood = HS.exists(i => lease.get(i) or scope.get(i))
+    val holderStood = HS.exists(i => lease.get(i))
     all {
       not(down),
       phase != "Deleted",
@@ -281,7 +285,8 @@ module terminal_alloc {
     conf_step' = if (REC) variant("ProbeTick", { id: i }) else conf_step,
   }
 
-  // vm-reclamation removes the cgroup scope of a terminal allocation (a separate reconciler, outside the Evaluate)
+  // vm-reclamation removes the cgroup scope of a terminal allocation (a separate reconciler, outside the Evaluate). The lease is
+  // released only after this action (A5): the coupling lives in RECL.
   action ScopeRemoval(i: int): bool = all {
     not(down),
     rs.get(i) != "None",
@@ -314,7 +319,7 @@ module terminal_alloc {
     conf_step' = if (REC) variant("Delete", ()) else conf_step,
   }
 
-  // a new incarnation: no floor, ordinals restart at 1 (D8)
+  // a new incarnation: no floor, ordinals derive from held rows only and restart at 1 (D8)
   action Redeclare = all {
     not(down),
     phase == "Deleted",
@@ -365,7 +370,7 @@ module terminal_alloc {
   val NXTG: int = if (CURG == 0) 1 else ord.get(CURG) + 1
 
   // ------------------------------------------------------------------ invariants (named after the decision they defend)
-  // D3: a lease never outlives its row: no row is retired while leased
+  // D3: a lease never outlives its row: no row is retired while leased (a scope never outlives its lease, A5, so a row whose scope stands is covered)
   val LeaseSafety: bool = IDS.forall(i => lease.get(i) implies rs.get(i) != "None")
   // D2: the start/restart decision computed over the held rows equals the one over all rows ever issued in the incarnation
   val DecisionPreserved: bool = phase == "Declared" implies and {
@@ -385,7 +390,7 @@ module terminal_alloc {
   val DedupHeldWhileHydrated: bool = not(gh.contains("dedup"))
   // D7: a Deleted workload holds no allocation row and no probe row
   val DeletedHoldsNoRows: bool = phase == "Deleted" implies IDS.forall(i => rs.get(i) == "None" and not(probe.get(i)))
-  // D2/D3: after an Evaluate completes with no holder standing, the held rows are within the plan-time retained set
+  // D2/D3: after an Evaluate completes with no lease standing, the held rows are within the plan-time retained set
   val BoundedRows: bool = not(gh.contains("bnd"))
 
   val Safety: bool = and {
@@ -394,17 +399,17 @@ module terminal_alloc {
   }
 
   // ------------------------------------------------------------------ progress
-  // rowsBoundedEventually: a held terminal row that is not retained and whose scope is gone is eventually retired.
+  // rowsBoundedEventually: a held terminal row that is not retained and holds no lease is eventually retired.
   // Fairness only on Overdrive's own Evaluate (resync pass, which carries the lease reclaim). The scope removal,
   // launch outcome, exit, probe, observer, crash/boot, delete and redeclare are not fair; "no environment fault stands" is
-  // the antecedent `eventually(always(up))`. A row whose scope still stands is not a debt: only the environment's
-  // cleanup (vm-reclamation) releases it.
+  // the antecedent `eventually(always(up))`. A leased row is not a debt: the lease is released
+  // by the reclaim inside a fair Evaluate once vm-reclamation (the environment) has removed the scope, and the row is named after it.
   val up: bool = not(down)
   val noDebt: bool =
     if (phase == "Declared")
-      HS.forall(i => not(terminal(rs.get(i)) and i != CUR and i != SETTLED and not(scope.get(i))))
+      HS.forall(i => not(terminal(rs.get(i)) and i != CUR and i != SETTLED and not(lease.get(i))))
     else if (phase == "Deleting")
-      NONTERM.size() > 0 or HS.forall(i => scope.get(i))
+      NONTERM.size() > 0 or HS.forall(i => lease.get(i))
     else true
   action fEvalWL = EvaluateWL
   temporal FairEval = and {
@@ -528,7 +533,7 @@ module terminal_alloc {
     .then(EvaluateWL)
     .expect(phase == "Deleted" and wl == Set() and DeletedHoldsNoRows and Safety)
 
-  // 9: a leased and scope-held terminal row delays completion until its holders release
+  // 9: a leased terminal row (its scope standing) delays completion until its holders release
   run DeleteWaitsForLease = init
     .then(EvaluateWL)
     .then(LaunchOutcome(1, true))

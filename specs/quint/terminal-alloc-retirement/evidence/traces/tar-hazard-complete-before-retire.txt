@@ -27,11 +27,11 @@ State 2 [EvaluateWL]
   maxOrd = 1
   lease = <<TRUE, FALSE, FALSE>>
 
-State 3 [Delete]
-  phase = "Deleting"
-
-State 4 [Boot]
+State 3 [Boot]
   rs = <<"Abandoned", "None", "None">>
+
+State 4 [Delete]
+  phase = "Deleting"
 
 State 5 [EvaluateWL]
   phase = "Deleted"

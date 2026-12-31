@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D7). Not accepted until the user approves it. Amends the operative workload-deletion contract in two clauses, quoted verbatim in feature-delta section 4 (Changed assumptions): ADR-0384, Consequences, "no row deleted (D15)" and "terminal rows of deleted incarnations remain until #320". Deletion now deletes every row of the workload and completes only after the leases and scopes of its rows are released. ADR-0385's "emit `CompleteWorkloadDeletion` when every applicable stage is satisfied" is unchanged: the stage joins the set it ranges over.
+Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D7). Not accepted until the user approves it. Amends the operative workload-deletion contract in two clauses, quoted verbatim in feature-delta section 4 (Changed assumptions): ADR-0384, Consequences, "no row deleted (D15)" and "terminal rows of deleted incarnations remain until #320". Deletion now deletes every row of the workload and completes only after the leases of its rows are released. ADR-0385's "emit `CompleteWorkloadDeletion` when every applicable stage is satisfied" is unchanged: the stage joins the set it ranges over.
 
 ## Context
 
@@ -10,7 +10,7 @@ Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D7). Not acce
 
 ## Decision
 
-Teardown gains a stage `RetiringAllocations`, last in the decided order. It is remaining while the workload holds any allocation row. Once `EndingAllocations` is satisfied the plan names every held row that holds no lease and no cgroup scope in one `Action::RetireAllocations`; leased rows are reclaimed by the existing reclaim and named by a later evaluation. `CompleteWorkloadDeletion` is emitted only when no stage remains, so at `Deleted` the workload holds no allocation, occurrence, probe or SVID-status row. The stage withholds the completion and parks no action in the deleting evaluation: one evaluation per target runs at a time, so a parked action would stop the lease-reclaim retry of the same target. The stage appears in `remaining` on every surface that lists stages (`Progress`, the 409 body, `describe`).
+Teardown gains a stage `RetiringAllocations`, last in the decided order. It is remaining while the workload holds any allocation row. Once `EndingAllocations` is satisfied the plan names every held row that holds no lease in one `Action::RetireAllocations`; leased rows are reclaimed by the existing reclaim and named by a later evaluation. `CompleteWorkloadDeletion` is emitted only when no stage remains, so at `Deleted` the workload holds no allocation, occurrence, probe or SVID-status row. The stage withholds the completion and parks no action in the deleting evaluation: one evaluation per target runs at a time, so a parked action would stop the lease-reclaim retry of the same target. The stage appears in `remaining` on every surface that lists stages (`Progress`, the 409 body, `describe`).
 
 ## Alternatives considered
 

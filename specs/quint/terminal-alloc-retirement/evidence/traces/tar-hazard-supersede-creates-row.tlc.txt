@@ -16,7 +16,7 @@ State 1: <Initial predicate>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Declared"
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_obs = 0
 
-State 2: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1243, col 3 to line 1363, col 63 of module tar_bugSupersedeCreatesRow>
+State 2: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1237, col 3 to line 1357, col 63 of module tar_bugSupersedeCreatesRow>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_nextId = 2
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_down = FALSE
@@ -52,12 +52,12 @@ State 3: <tar_bugSupersedeCreatesRow_terminal_alloc_LaunchOutcome line 195, col 
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Declared"
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_obs = 0
 
-State 4: <tar_bugSupersedeCreatesRow_terminal_alloc_WorkloadExit line 257, col 3 to line 308, col 63 of module tar_bugSupersedeCreatesRow>
+State 4: <tar_bugSupersedeCreatesRow_terminal_alloc_Delete line 452, col 3 to line 486, col 63 of module tar_bugSupersedeCreatesRow>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_nextId = 2
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_down = FALSE
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_ord = <<1, 0, 0>>
-/\ tar_bugSupersedeCreatesRow_terminal_alloc_rs = <<"Exited", "None", "None">>
+/\ tar_bugSupersedeCreatesRow_terminal_alloc_rs = <<"Running", "None", "None">>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_sl = <<0, 0, 0>>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_retired = <<"", "", "">>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_gh = {}
@@ -67,10 +67,10 @@ State 4: <tar_bugSupersedeCreatesRow_terminal_alloc_WorkloadExit line 257, col 3
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_wl = {1}
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_incStart = 1
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_maxOrd = 1
-/\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Declared"
+/\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Deleting"
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_obs = 0
 
-State 5: <tar_bugSupersedeCreatesRow_terminal_alloc_ObserverRead line 314, col 3 to line 355, col 63 of module tar_bugSupersedeCreatesRow>
+State 5: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1237, col 3 to line 1357, col 63 of module tar_bugSupersedeCreatesRow>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_nextId = 2
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_down = FALSE
@@ -85,10 +85,10 @@ State 5: <tar_bugSupersedeCreatesRow_terminal_alloc_ObserverRead line 314, col 3
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_wl = {1}
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_incStart = 1
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_maxOrd = 1
-/\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Declared"
-/\ tar_bugSupersedeCreatesRow_terminal_alloc_obs = 1
+/\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Deleting"
+/\ tar_bugSupersedeCreatesRow_terminal_alloc_obs = 0
 
-State 6: <tar_bugSupersedeCreatesRow_terminal_alloc_Delete line 452, col 3 to line 486, col 63 of module tar_bugSupersedeCreatesRow>
+State 6: <tar_bugSupersedeCreatesRow_terminal_alloc_ObserverRead line 314, col 3 to line 355, col 63 of module tar_bugSupersedeCreatesRow>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_nextId = 2
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_down = FALSE
@@ -124,7 +124,7 @@ State 7: <tar_bugSupersedeCreatesRow_terminal_alloc_ScopeRemoval line 388, col 3
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Deleting"
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_obs = 1
 
-State 8: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1243, col 3 to line 1363, col 63 of module tar_bugSupersedeCreatesRow>
+State 8: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1237, col 3 to line 1357, col 63 of module tar_bugSupersedeCreatesRow>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_nextId = 2
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_down = FALSE
@@ -142,7 +142,7 @@ State 8: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1243, col 3 
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_phase = "Deleting"
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_obs = 1
 
-State 9: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1243, col 3 to line 1363, col 63 of module tar_bugSupersedeCreatesRow>
+State 9: <tar_bugSupersedeCreatesRow_terminal_alloc_EvaluateWL line 1237, col 3 to line 1357, col 63 of module tar_bugSupersedeCreatesRow>
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_nextId = 2
 /\ tar_bugSupersedeCreatesRow_terminal_alloc_down = FALSE

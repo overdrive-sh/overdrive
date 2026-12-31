@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D4). Not accepted until the user approves it. The probe-write clause it carried in draft 1 is its own decision, ADR-0448.
+Proposed (DESIGN of `terminal-alloc-retirement`, GH #320, decision D4). Not accepted until the user approves it. The probe write that follows the allocation row is its own decision, ADR-0448.
 
 ## Context
 

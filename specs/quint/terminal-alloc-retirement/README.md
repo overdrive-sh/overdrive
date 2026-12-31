@@ -2,9 +2,9 @@
 
 Quint model of the retirement protocol of `docs/feature/terminal-alloc-retirement/feature-delta.md` (sections 2 to 4, 8, 9; GH #320).
 All decisions are PROPOSED, none accepted. Decisions modelled: D2 ADR-0417 (retention rule), D3 ADR-0416 (owner and holder
-guards: lease and cgroup scope), D4 ADR-0415 (atomic `retire_allocations`, probe write follows the row), D5 ADR-0434 (`Supersede` over an absent row is a
-no-op), D6 ADR-0418 (View prune to the hydrated set), D7 ADR-0419 (`RetiringAllocations`). D8 ADR-0420 (floor removed) has one hazard
-check on D7's main, with its own invariant `OrdinalNeverRegresses`. Not modelled: D1 (sequencing), D9 (wire ordinal).
+guard: the guest-network lease), D4 ADR-0415 (atomic `retire_allocations`, probe write follows the row), D5 ADR-0434 (`Supersede` over an absent row is a
+no-op), D6 ADR-0418 (View prune to the hydrated set), D7 ADR-0419 (`RetiringAllocations`). D8 ADR-0420 (no incarnation floor) is modelled by `Redeclare` and the ordinal
+derivation over held rows; it has no rule of its own the model can weaken, so it has no hazard (see "Hazards"). Not modelled: D1 (sequencing), D9 (wire ordinal).
 
 Spec: `terminal_alloc.qnt` (modules `tar_conf`, `terminal_alloc`, `tar_main`, `tar_live`, `tar_conf_main`). The conformance main
 `tar_conf_main` (`REC = true`) contains only actions with a pinned driving port; `ObserverRead`, `ObserverWrite` and
@@ -72,11 +72,12 @@ every other writer with the retire); only the probe row has an independent write
   is `:2750`, after `cleanup_driver_artifacts`), so the model's `ObserverRead`/`ObserverWrite` over-approximate a natural exit
   racing a delete. Under restart-history D13/R27 (the observer retains the exit and retries until durable) the window is the
   store-failure duration. The model keeps the over-approximation.
-- **Retention guard is the cgroup scope only.** Run dirs and rootfs clones are discarded by vm-reclamation without a row
-  (`plan_reclamation`, `vm_reclamation.rs:182-192`), so only a scope needs its row. In the model, and on the production path, a scope
-  is present only while its lease is held (the lease is released only once the scope is absent), so "scope held, no lease" is
-  unreachable and the scope guard in the plan is defence in depth outside the model's reach. `bugRetireIgnoresHolder` ignores
-  lease and scope together. `HostArtifactHolderStaysThenRetires` was deleted: its trace equals `LeaseHolderStaysThenRetires`.
+- **Retention guard is the lease only (A5).** The planner holds a terminal row back by retention (a) to (d) and by its guest-network
+  lease; there is no scope guard. The model keeps `scope` and `ScopeRemoval` because vm-reclamation (environment) removes a scope
+  and the lease is released only once its scope is absent: `RECL` requires `not(scope)`, and a scope is created only together with
+  its lease (the issue in `EvaluateWL`). So a row whose scope stands is leased and is never retired. This coupling is the sole
+  reason such a row is never retired; it is an environment assumption (A5 below), not a second guard. `bugRetireIgnoresHolder`
+  makes the planner ignore the lease.
 
 ## Conformance: actions, driving ports and projection
 
@@ -99,8 +100,8 @@ Conformance-mapped actions (in `tar_conf_main`) and the driving port each reache
 
 Projected state (accessors pinned in the feature-delta): `phase` = `handlers::read_head`; `rs` (class, ordinal) =
 `alloc_status_rows()` filtered to the workload; `probe` = `list_probe_results_for_alloc`; `lease` = `GuestAttachmentView::observe`;
-`scope` = `VmHostState::scopes_present(&BTreeSet<AllocationId>)` (new method proposed in the design; `SimVmHostState` is the
-arbiter; fallback `VmHostState::observe()` if the design keeps the existing method); `wl`, `sl` = `ViewStoreExt::bulk_load` of the
+`scope` = `VmHostState::observe().scopes` (the existing method; `SimVmHostState` is the named arbiter of the fact, paired with
+the Tier-3 `vm_host_state_equivalence` case that proves the real adapter reports the same scopes); `wl`, `sl` = `ViewStoreExt::bulk_load` of the
 two Views. Retirement is observed through its postcondition on `alloc_status_rows()`; there is no "retire request" projection.
 **Model-only (ghosts, not projected):** `retired` (terminal class frozen at retirement), `gh` (flags `regress bnd vwh dedup`),
 `maxOrd`, `incStart`, `nextId`, `obs` (in-memory observer read), `down`, `conf_step`. The ghost "all rows ever issued" is `gcl(i)`
@@ -112,10 +113,10 @@ two Views. Retirement is observed through its postcondition on `alloc_status_row
 
 | Invariant | Decision | Meaning |
 |---|---|---|
-| `LeaseSafety` | D3 | a lease never outlives its row (a scope never outlives its lease in the model, so a scope-only row is covered) |
+| `LeaseSafety` | D3 | a lease never outlives its row (a scope never outlives its lease, A5, so a row whose scope stands is covered) |
 | `DecisionPreserved` | D2 | while Declared, the start/restart decision over the held rows equals the one over the ghost set of all rows issued in the incarnation: issue-a-successor, next ordinal, and the production count basis (budget carrier) |
 | `CurrentAlwaysHeld` | D2/D3 | while Declared, the greatest-ordinal row of the incarnation is never retired |
-| `OrdinalNeverRegresses` | D8 | every first row of an incarnation has an ordinal above every earlier row of it, and a redeclared workload sees no row of an earlier incarnation |
+| `OrdinalNeverRegresses` | D8 (rests on D2, D7) | every first row of an incarnation has an ordinal above every earlier row of it, and a redeclared workload sees no row of an earlier incarnation |
 | `NoResurrection` | D4, D5 | a retired allocation never has an alloc row or a probe row again |
 | `ViewWithinHeld` | D6 | after an Evaluate completes, every per-allocation View key of that reconciler is a row hydrated by that Evaluate or the successor it issued (a retired row's key follows one Evaluate later, an orphan key is pruned) |
 | `DedupHeldWhileHydrated` | D6 | `ServiceLifecycle` never drops the dedup marker of an allocation that is still hydrated and live, so no stop is re-emitted |
@@ -123,23 +124,31 @@ two Views. Retirement is observed through its postcondition on `alloc_status_row
 | `BoundedRows` | D2/D3 | after an Evaluate with no holder standing, the held rows are within the plan-time retained set |
 
 Liveness `rowsBoundedEventually` (D2/D3/D7): under `weakFair(EvaluateWL)` and `eventually(always(up))`, always eventually no
-held terminal row is un-retained (not current, not the settled basis) with its scope gone; under `Deleting`, once no row
-is non-terminal, always eventually every row without a scope is retired. A row whose scope stands is not a debt: only
-vm-reclamation (the environment here) releases it. Checked on `tar_live`.
+held terminal row is un-retained (not current, not the settled basis) and holds no lease; under `Deleting`, once no row
+is non-terminal, always eventually every row without a lease is retired. A leased row is not a debt: its lease is released by the
+reclaim inside a fair Evaluate once vm-reclamation (the environment) has removed the scope, and the row is named after it. Checked
+on `tar_live`.
 
 ## Hazards (one per decision, `expect = "violation"`)
 
-D8 has one check, on D7's hazard main (below). No witnesses, no `*-alt-*` checks, no bounded copy of an exhaustive check.
+D8 has no hazard: it has no rule of its own to weaken (below). No witnesses, no `*-alt-*` checks, no bounded copy of an exhaustive check.
 
 | Check | Decision | Rule weakened | Invariant |
 |---|---|---|---|
 | `tar-hazard-late-probe-creates-row` (`bugLateProbeCreatesRow`) | D4 | a probe write for an absent alloc row creates a probe row | `NoResurrection` |
 | `tar-hazard-supersede-creates-row` (`bugSupersedeCreatesRow`) | D5 | a `Supersede` write over an absent row creates the row | `NoResurrection` |
-| `tar-hazard-retire-ignores-holder` (`bugRetireIgnoresHolder`) | D3 | the planner ignores lease and scope | `LeaseSafety` |
+| `tar-hazard-retire-ignores-holder` (`bugRetireIgnoresHolder`) | D3 | the planner ignores the lease | `LeaseSafety` |
 | `tar-hazard-retire-count-basis` (`bugRetireCountBasis`) | D2 | the settled count basis is not retained | `DecisionPreserved` |
 | `tar-hazard-prune-hydrated-key` (`bugPruneHydratedKey`) | D6 | the `ServiceLifecycle` prune keeps only this tick's emissions, dropping the marker of a hydrated live allocation | `DedupHeldWhileHydrated` |
 | `tar-hazard-complete-before-retire` (`bugCompleteBeforeRetire`) | D7 | no `RetiringAllocations` stage: `CompleteWorkloadDeletion` once no row is non-terminal | `DeletedHoldsNoRows` |
-| `tar-hazard-incarnation-floor-removed` (`bugCompleteBeforeRetire`) | D8 | no completion stage, so rows of the deleted incarnation survive and a redeployed workload sees them | `OrdinalNeverRegresses` |
+
+**D8 has no hazard.** D8 removes the incarnation floor; ordinals derive from held rows only, so a redeclared id issues ordinal 1
+because a deleted workload holds no rows. Each candidate weakening against `OrdinalNeverRegresses` belongs to another decision. (w1) the derivation ignores
+the held rows of the current incarnation after a retirement: that is the retirement of the current row, D2's rule (`CurrentAlwaysHeld`),
+not a rule of D8's. (w2) a redeclared workload sees the rows of the earlier incarnation: that is D7's rule (the `RetiringAllocations`
+stage; `tar-hazard-complete-before-retire`), not D8's. No other rule of D8's exists in the spec: keeping a floor is equally correct, so removing it is a
+simplification whose only safety dependencies are D2 and D7. `OrdinalNeverRegresses` stays in `Safety` and is exercised by
+`RedeployStartsAtOrdinalOne`.
 
 ## Critical scenario to named run (`backend = "evaluator"`; on `tar_conf_main` except the two model-only runs on `tar_main`)
 
@@ -168,9 +177,9 @@ behaviour with no protocol interleaving; 6 is a display; 8 (orphan with withdraw
 | A probe write can follow the terminal row, cancellation and retirement | V-2 (reachable by code, not observed in 54 stops, P-2, kernel 7.0.0-48); the model keeps the over-approximation |
 | The exit observer can write over a terminal Service row | V-4 (reachable by code, not observed in 54 stops, P-2); `ObserverRead`/`ObserverWrite` (model-only) stay while D5 awaits the user's ruling (feature-delta section 2a) |
 | Every writer of an allocation-keyed row other than the observer, the probe runner and vm-reclamation runs inside an awaited dispatch of the workload target (so the SVID-status and occurrence rows need no interleaving of their own) | V-3 (**Held**) |
-| A lease is reclaimed once the row is terminal and its scope is absent (`teardown_guest_network` releases a lease only after the scope is observed absent); the reclaim runs under `Deleting` | V-8 (**Held**, P-1, native metal, kernel 7.0.0-48: scope removed by `vm-reclamation`, lease released by the reclaim retry, head stayed `Deleting`). The model's `scope` bit is the cgroup scope only (run dirs and clones are discarded without a row, S-1); the model therefore never reaches "scope held, lease released" |
+| A lease is reclaimed once the row is terminal and its scope is absent (`teardown_guest_network` releases a lease only after the scope is observed absent); the reclaim runs under `Deleting` | V-8 (**Held**, P-1, native metal, kernel 7.0.0-48: scope removed by `vm-reclamation`, lease released by the reclaim retry, head stayed `Deleting`) |
+| A5: on the production composition a cgroup scope exists only while its guest-network lease is held (the only scope creator is `VmDriver`; the lease is assigned before any VMM; the lease is released only once the scope is observed absent; boot reserves a lease for a busy scope). The model's `scope` bit is the cgroup scope only (run dirs and clones are discarded without a row, S-1); it never reaches "scope held, no lease". This is the sole reason a row whose scope stands is never retired | V-12 (verified at HEAD) |
 | After a reclaim tick the target is re-evaluated at once; after an artifact-only release only the resync pass wakes it | feature-delta section 3.4 wakeup table. The model's only fairness is `weakFair(EvaluateWL)` (the resync pass), the weaker wake, so no action or property changes |
-| `VmHostState::scopes_present` reports whether a scope stands for each queried id (arbiter `SimVmHostState`) | Tier-3 `vm_host_state_equivalence` (A5), extended to the new method |
 | Vm-reclamation discards run dirs and rootfs clones without a row | `plan_reclamation` (`vm_reclamation.rs:182-192`), `action_shim/reclamation.rs:426-444` |
 | A launch parked when the head enters `Deleting` is abandoned before Running | `random-allocation-identity` assumption (`LaunchSuperseded`) |
 | `close_lost_launches` ends every `Pending` row terminal at boot | `vm_reclamation_boot.rs`; feature-delta 3.2 of `random-allocation-identity` |
@@ -179,7 +188,7 @@ behaviour with no protocol interleaving; 6 is a display; 8 (orphan with withdraw
 
 ## Validation cost (budget line)
 
-Recorded on the metal host (4 TLC workers, 2 GiB heap, run `327183-1798734810.315`): `tar-safety` 584,456 distinct states, 40.5 s;
-liveness on `tar_live` 14,964 distinct states, 16.6 s; seven hazards 113 to 12,916 distinct states (`tar-hazard-incarnation-floor-removed`
-296), 15.6 to 16.9 s each; ten named runs 3.4 to 4.2 s each; serial sum about 210 s (3.5 minutes). Each `nondet` is scoped to its own
-disjunct of `step`: with the nondets outside the `any`, the same model generated 40M successors and took 270 s.
+Recorded on the metal host (4 TLC workers, 2 GiB heap, run `342281-1798737503.961`): `tar-safety` 37.9 s; liveness on `tar_live`
+16.3 s; six hazards 15.3 to 16.9 s each; ten named runs 3.6 to 3.9 s each; 18 checks, serial sum about 183 s (3.1 minutes), wall clock
+37.9 s. Each `nondet` is scoped to its own disjunct of `step`: with the nondets outside the `any`, the same model generated 40M
+successors and took 270 s.

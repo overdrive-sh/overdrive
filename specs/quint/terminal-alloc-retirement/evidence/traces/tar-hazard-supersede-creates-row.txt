@@ -30,14 +30,14 @@ State 2 [EvaluateWL]
 State 3 [LaunchOutcome]
   rs = <<"Running", "None", "None">>
 
-State 4 [WorkloadExit]
+State 4 [Delete]
+  phase = "Deleting"
+
+State 5 [EvaluateWL]
   rs = <<"Exited", "None", "None">>
 
-State 5 [ObserverRead]
+State 6 [ObserverRead]
   obs = 1
-
-State 6 [Delete]
-  phase = "Deleting"
 
 State 7 [ScopeRemoval]
   scope = <<FALSE, FALSE, FALSE>>
