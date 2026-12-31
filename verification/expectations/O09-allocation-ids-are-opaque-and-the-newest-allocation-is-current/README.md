@@ -1,6 +1,6 @@
 # O09 — allocation ids are opaque and fixed-length, and `workload describe` presents the newest allocation as current
 
-**Surface:** O (operator CLI) · **KPI:** none · **Status:** `satisfied` (independent audit 2026-12-31, `evidence/audit.md`) (evidence captured 2026-12-31, awaiting review by a different reviewer; not judged here)
+**Surface:** O (operator CLI) · **KPI:** none · **Status:** `satisfied` (independent audit 2026-12-31, `evidence/audit.md`)
 
 - Anchor: docs/feature/random-allocation-identity/feature-delta.md section 1 (premise), section 3.5 (consumers), section 3.6 (Shape B: ordinal not on the wire)
 - Anchor: docs/product/architecture/adr-0411-an-allocation-id-is-an-opaque-random-value-and-is-never-reused.md
