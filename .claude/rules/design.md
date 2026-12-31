@@ -704,6 +704,31 @@ never runner scripts, copies of earlier specs, or per-round directories.
   silently dropped.
 - The spec states the design's current decisions. When the design changes,
   the spec changes in the same revision.
+- **A spec edit keeps its live conformance drivers honest in the same
+  commit.** The spec is also the oracle that DISTILL's drivers replay in
+  place (`.claude/rules/testing.md` § "Quint conformance"). If an edit
+  removes or renames a variable, record field or named `run` that a driver
+  projects or pins, update that driver in the same commit, so the
+  conformance lane stays green:
+  - **The owner already behaves as the new spec says.** Update the driver's
+    projection and its `#[quint_test]` names to match.
+  - **The owner is still on the old behaviour** (the decision is accepted
+    but not delivered). Do three things:
+    - Drop the removed fields from the driver's `State`.
+    - Delete each `#[quint_test]` whose run is gone, and pin each new run.
+    - Mark every test that now diverges pending with
+      `#[should_panic(expected = "<its semantic RED>")]`. Take the
+      `expected` text from a real run. The DELIVER step that implements the
+      decision removes these markers.
+
+  The drivers' work belongs to the acceptance designer, so dispatch it
+  alongside the spec edit. `cargo xtask quint typecheck` and `check` fail
+  when a driver pins a run that the spec no longer declares. A removed
+  variable or field shows up only when the drivers are run.
+
+  **Symptoms during review:** a spec commit that deletes or renames a run,
+  variable or field and leaves the drivers that read it untouched; a driver
+  whose trace decode fails with a missing field.
 
 ### What the specification does not replace
 

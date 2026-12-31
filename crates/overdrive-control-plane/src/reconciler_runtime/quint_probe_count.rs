@@ -40,10 +40,7 @@
 //! (the `(Liveness, ProbeIdx(0))` row's `run_seq.get()`, status,
 //! `same_status_runs.get()`; no row → 0 / "" / 0) — `SimObservationStore` is
 //! the named arbiter of the stored row, paired with the real-adapter
-//! R5-PROBE-MERGE (`overdrive-store-local`); `A` ←
-//! `ReconcilerRuntime::loaded_service_lifecycle_views_for_test`, the target's
-//! `ServiceLifecycleView::liveness_last_acted_run[(alloc, ProbeIdx(0))]`
-//! (absent → 0); `running` ← `ObservationStore::alloc_status_rows()`, false
+//! R5-PROBE-MERGE (`overdrive-store-local`); `running` ← `ObservationStore::alloc_status_rows()`, false
 //! iff the allocation's row carries `Stopped { by: LivenessProbe }` (same
 //! arbiter). `rat`, `clock`, `pseq`, `pst`, `psame`, `runs`, `hist`, `g`,
 //! `terms`, `tseqs`, `fs`, `M` are model-only and not compared; the terminate
@@ -54,12 +51,12 @@
 //! qualified ITF name); the state projection matches the qualified variable
 //! names `probe_streak_conf::probe_count::<var>`.
 //!
-//! The owner of `A` is held directly: the driver keeps the composition's
-//! `ReconcilerRuntime` (the production runtime whose in-memory
-//! `ServiceLifecycleView` the pinned accessor reads), replaced at every
-//! `init` by the new world's runtime. The world fixture itself (the Sim
-//! adapters and the started probe tasks) is stepping support; the stored
-//! rows are `SimObservationStore`'s, the named arbiter.
+//! The arbiter is held directly: the driver keeps the current world's
+//! `SimObservationStore` (`obs`), replaced at every `init`, and
+//! `State::from_driver` reads both stored rows through that field. It is the
+//! named arbiter of the stored probe row and the allocation row, so each read
+//! carries a `sim-arbiter-ok` marker. The rest of the world fixture (the other
+//! Sim adapters and the started probe tasks) is stepping support.
 //!
 //! Every named run that encodes a critical scenario is pinned with
 //! `#[quint_test(max_samples = 1)]` (a named run is deterministic: one
@@ -78,15 +75,15 @@
 use std::sync::Arc;
 
 use itf::Value;
+use overdrive_core::id::NodeId;
 use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus};
-use overdrive_core::reconcilers::ReconcilerName;
 use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
+use overdrive_sim::adapters::observation_store::SimObservationStore;
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, quint_test, switch};
 use serde::Deserialize;
 use tokio::runtime::Runtime;
 
-use super::ReconcilerRuntime;
 use super::probe_count_fixture::{PROBE_INTERVAL, ProbeSet, ProbeWorld, RunOutcome, settle};
 
 use overdrive_testing::placement;
@@ -120,33 +117,23 @@ enum DriverError {
 
 struct ProbeCountDriver {
     runtime: Runtime,
-    /// The production reconciler runtime of the current world: the owner of
-    /// the `ServiceLifecycleView` that `A` projects (the pinned accessor
-    /// `loaded_service_lifecycle_views_for_test`). Before the first `init`
-    /// it is an empty runtime over its own view store, never projected.
-    reconcilers: Arc<ReconcilerRuntime>,
-    /// The view store directory of the pre-`init` runtime.
-    _views: tempfile::TempDir,
+    /// The arbiter of the stored probe row and the allocation row: the current
+    /// world's observation store, held directly and replaced at every `init`.
+    /// Before the first `init` it is an empty store of its own.
+    obs: Arc<SimObservationStore>,
     world: Option<ProbeWorld>,
 }
 
 impl ProbeCountDriver {
     fn new() -> Self {
-        let views = tempfile::TempDir::new().expect("tempdir");
-        let reconcilers = Arc::new(
-            ReconcilerRuntime::new_with_redb_view_store_for_test(
-                views.path(),
-                std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0)),
-            )
-            .expect("reconciler runtime"),
-        );
         Self {
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("current-thread runtime"),
-            reconcilers,
-            _views: views,
+            obs: Arc::new(SimObservationStore::single_peer(
+                NodeId::new("pre-init").expect("valid node id"),
+            )),
             world: None,
         }
     }
@@ -163,7 +150,7 @@ impl ProbeCountDriver {
             self.runtime.block_on(settle());
         }
         let world = self.runtime.block_on(ProbeWorld::compose(ProbeSet::ReadinessAndLiveness));
-        self.reconcilers = Arc::clone(&world.state.runtime);
+        self.obs = Arc::clone(&world.obs);
         self.world = Some(world);
     }
 
@@ -236,7 +223,6 @@ struct ProbeCountState {
     rseq: i64,
     rst: String,
     rsame: i64,
-    A: i64,
     running: bool,
 }
 
@@ -263,7 +249,8 @@ impl State<ProbeCountDriver> for ProbeCountState {
     fn from_driver(driver: &ProbeCountDriver) -> Result<Self> {
         let world = driver.world.as_ref().ok_or(DriverError::NoWorld)?;
         // conformance-lint: sim-arbiter-ok SimObservationStore is the named arbiter of the stored probe row (feature-delta "Probe-run counting" projection), paired with R5-PROBE-MERGE on LocalObservationStore
-        let rows = driver.runtime.block_on(world.obs.list_probe_results_for_alloc(&world.alloc))?;
+        let probe_rows = driver.obs.list_probe_results_for_alloc(&world.alloc);
+        let rows = driver.runtime.block_on(probe_rows)?;
         let of = |role: ProbeRole| {
             rows.iter().find(|row| row.role == role && row.probe_idx == ProbeIdx::new(0))
         };
@@ -273,7 +260,8 @@ impl State<ProbeCountDriver> for ProbeCountState {
             return Err(DriverError::KeysDiverged { liveness, readiness }.into());
         }
         // conformance-lint: sim-arbiter-ok SimObservationStore is the named arbiter of the allocation row the shim's stop dispatch wrote (feature-delta "Probe-run counting" projection, `running`), paired with R5-PROBE-MERGE on LocalObservationStore
-        let alloc_rows = driver.runtime.block_on(world.obs.alloc_status_rows())?;
+        let alloc_status = driver.obs.alloc_status_rows();
+        let alloc_rows = driver.runtime.block_on(alloc_status)?;
         let running =
             alloc_rows.iter().find(|row| row.alloc_id == world.alloc).is_some_and(|row| {
                 !matches!(
@@ -281,18 +269,8 @@ impl State<ProbeCountDriver> for ProbeCountState {
                     Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe })
                 )
             });
-        // The pinned owner accessor for `A`: the runtime's in-memory
-        // `ServiceLifecycleView` of the target.
-        let acted = driver
-            .reconcilers
-            .loaded_service_lifecycle_views_for_test(&ReconcilerName::new("service-lifecycle")?)
-            .and_then(|views| views.get(&world.target).cloned())
-            .and_then(|view| {
-                view.liveness_last_acted_run.get(&(world.alloc.clone(), ProbeIdx::new(0))).copied()
-            })
-            .map_or(0, |seq| as_i64(seq.get()));
         let (rseq, rst, rsame) = liveness.unwrap_or((0, String::new(), 0));
-        Ok(Self { rseq: as_i64(rseq), rst, rsame: as_i64(rsame), A: acted, running })
+        Ok(Self { rseq: as_i64(rseq), rst, rsame: as_i64(rsame), running })
     }
 }
 
@@ -337,7 +315,6 @@ impl ProbeCountState {
             rseq: int("rseq")?,
             rst: text("rst")?,
             rsame: int("rsame")?,
-            A: int("A")?,
             running: boolean("running")?,
         })
     }
@@ -404,28 +381,19 @@ fn probe_count_missing_sample_changes_nothing() -> impl Driver {
     ProbeCountDriver::new()
 }
 
-/// A re-read of the acted row after a failed stop does not re-terminate.
+/// A crossed row read again while the allocation still runs stays owed: the
+/// terminate is planned at the second look too; the stop then succeeds.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/probe-count/probe_count.qnt",
     main = "probe_streak_conf",
-    test = "ReReadAfterFailedStopDoesNotReTerminate",
+    test = "ReReadOfCrossedRowWhileRunningStaysOwed",
     max_samples = 1
 )]
-fn probe_count_re_read_after_failed_stop_does_not_re_terminate() -> impl Driver {
-    ProbeCountDriver::new()
-}
-
-/// A failed stop is retried on the next crossed row; nothing after a stop
-/// that succeeded.
-/// CONTRACT_SHAPE: bounded-change.
-#[quint_test(
-    spec = "../../specs/quint/probe-count/probe_count.qnt",
-    main = "probe_streak_conf",
-    test = "FailedStopRetriedOnNextRow",
-    max_samples = 1
-)]
-fn probe_count_failed_stop_retried_on_next_row() -> impl Driver {
+// Pending until the stopper-owns-the-end ruling (D12) removes the act-once marker: the spec
+// re-plans an owed stop at every look, production plans it once per row. The second look at the crossed row leaves `running` true; the spec stops the allocation.
+#[should_panic(expected = "State invariant failed")]
+fn probe_count_re_read_of_crossed_row_while_running_stays_owed() -> impl Driver {
     ProbeCountDriver::new()
 }
 
@@ -480,6 +448,9 @@ fn probe_count_clock_step_back_does_not_lose_row() -> impl Driver {
 /// Randomized `probe_streak_conf` traces against the production owners.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(spec = "../../specs/quint/probe-count/probe_count.qnt", main = "probe_streak_conf")]
+// Pending until the stopper-owns-the-end ruling (D12) removes the act-once marker: the spec
+// re-plans an owed stop at every look, production plans it once per row. A randomized trace diverges at a re-look of a crossed row (`running` differs).
+#[should_panic(expected = "State invariant failed")]
 fn probe_count_conformance_probe_streak_conf() -> impl Driver {
     ProbeCountDriver::new()
 }

@@ -667,7 +667,9 @@ pub fn typecheck() -> Result<()> {
         )
     }
     eprintln!("xtask quint typecheck: {} file(s) typecheck", files.len());
-    require_named_runs(&root, &subsystem_dirs(&specs)?, "typecheck")
+    let dirs = subsystem_dirs(&specs)?;
+    require_named_runs(&root, &dirs, "typecheck")?;
+    require_known_driver_runs(&root, &dirs, "typecheck")
 }
 
 /// Resolve a spec's `from "<path>"` import against the importing file's path
@@ -843,6 +845,28 @@ fn require_named_runs(root: &Path, dirs: &[PathBuf], command: &str) -> Result<()
          {CHECKS_FILE} (.claude/rules/design.md § \"Concurrent protocols carry a model-checked \
          Quint specification\")",
         problems.len()
+    )
+}
+
+/// Fail when a conformance driver pins, with `#[quint_test]`, a run that a spec
+/// of the given subsystem directories no longer declares: the
+/// `unknown-quint-run` rule of `cargo xtask conformance-lint`, applied on the
+/// command that checks the spec, so renaming or deleting a pinned run fails
+/// where the spec changes (.claude/rules/design.md § "How results feed the
+/// design").
+fn require_known_driver_runs(root: &Path, dirs: &[PathBuf], command: &str) -> Result<()> {
+    let violations = crate::conformance_lint::unknown_runs_under(root, dirs)?;
+    if violations.is_empty() {
+        return Ok(());
+    }
+    for v in &violations {
+        eprintln!("{}", crate::conformance_lint::render_violation(v));
+    }
+    bail!(
+        "xtask quint {command}: {} conformance driver(s) pin a run the spec no longer declares; \
+         update each driver in the same commit as the spec, marking it pending where production \
+         has not caught up (.claude/rules/design.md § \"How results feed the design\")",
+        violations.len()
     )
 }
 
@@ -2520,6 +2544,7 @@ pub fn check(filter: &CheckFilter, opts: CheckOptions) -> Result<()> {
     let dirs: Vec<PathBuf> =
         subsystems(&specs, filter.subsystem.as_deref())?.into_iter().map(|(_, dir)| dir).collect();
     require_named_runs(&root, &dirs, "check")?;
+    require_known_driver_runs(&root, &dirs, "check")?;
     let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let res = ResourceConfig::resolve(opts.resources, cpus, meminfo().0);
     let started_unix = unix_now();

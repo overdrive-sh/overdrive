@@ -27,8 +27,8 @@
 //! on its own OS thread with its own current-thread runtime, and parks (a condition
 //! variable, thread-local script) at: the end of `Driver::start` (`Start`), before
 //! `release_for_exit_emission` (`Register` is what the dispatch did up to there; `Release`
-//! is the call), the end of `Driver::stop` (`StopEffects`) and before `on_alloc_terminal`
-//! (`StopRow` runs the dispatch up to there; `StopHook` is the call). The exit observer and
+//! is the call). Every other dispatch (`StopEffects`, `ReclaimLost`, `Finalize`) runs to
+//! completion: the model has no step inside them. The exit observer and
 //! the probe tasks run on the driver's own current-thread runtime, which only runs while a
 //! step awaits it. `Emit` holds the watcher's event in test-local pending state;
 //! `Consume(a, wrote)` forwards only that event to the real observer receiver. This
@@ -46,9 +46,9 @@
 //! | `Die(a)` | the guest dies: the watcher double records it (environment fault, no production call) |
 //! | `Emit(a)` | the watcher queues its `ExitEvent` in test-local pending state (enabled only after the gate release) |
 //! | `Consume(a, wrote)` | the pending event is sent to the production observer receiver; the runtime runs through this event's release call; `wrote = false` first scripts a non-retryable write failure on `SimObservationStore` |
-//! | `StopEffects(a)` | shim `dispatch(StopAllocation)`, parked after `Driver::stop` |
-//! | `StopRow(a, wrote)` | the dispatch continues to the row write (failing it when `wrote = false`: the dispatch ends with its error) and parks before `on_alloc_terminal`; with no dispatch parked it is the retry, a fresh `StopAllocation` |
-//! | `StopHook(a)` | the parked dispatch calls `on_alloc_terminal` and completes (when `FinalizeFailed` already ended the id, the retry stop has no hook to call: that earlier hook is the call) |
+//! | `StopEffects(a)` | shim `dispatch(StopAllocation)` to completion, the arm's whole production unit of work. The design (restart-history-across-replacement D13) has the arm write no row and call no hook, leaving both to the exit observer's `Consume` of the stop's exit; production's arm still writes the terminal row and calls `on_alloc_terminal`, so every trace containing `StopEffects` diverges on `sup` / `row` and its test is pending on the D13 delivery (`#[should_panic]`) |
+//! | `ObserverFails(a)` | the observer consumes the stop's pending event with its row write failing (the same input as `Consume(a, false)`: a non-retryable write failure scripted on `SimObservationStore`) |
+//! | `ReclaimLost(a)` | shim `dispatch(ReclaimAllocation)` to completion: `VmReclamation`'s executor over the row whose execution is gone |
 //! | `Finalize(a)` | shim `dispatch(FinalizeFailed)` to completion |
 //! | `Idle` | nothing |
 //!
@@ -56,7 +56,7 @@
 //! `ProbeRunner::is_role_live(a, role)` for the three roles, cross-checked against
 //! `ProbeRunner::active_alloc_count()`; `al(a).row` <- `ObservationStore::alloc_status_row(a)`
 //! is a terminal (`Failed` or `Terminated`) row. `started`, `regd`, `rel`, `dead`, `ev`,
-//! `vmstop`, `srw`, `stopped`, `fin`, `late` and `conf_step` are model-only ghosts and are not
+//! `vmstop`, `stopped`, `fin`, `late`, `claim`, `obsf`, `rlr` and `conf_step` are model-only ghosts and are not
 //! compared; the gate and the queued event are observed only through the recorded call order
 //! (S-4, `tests/acceptance/terminal_hook_ownership.rs`).
 //!
@@ -172,10 +172,6 @@ enum Point {
     StartDone,
     /// Before `release_for_exit_emission` does its work.
     ReleaseCall,
-    /// The end of `Driver::stop`.
-    StopDone,
-    /// Before `on_alloc_terminal` does its work (from the shim thread only).
-    HookTerminal,
 }
 
 #[derive(Debug, Default)]
@@ -334,9 +330,7 @@ impl DriverPort for PacedDriver {
     }
 
     async fn stop(&self, handle: &AllocationHandle) -> std::result::Result<(), DriverError> {
-        let outcome = self.sim.stop(handle).await;
-        pause(Point::StopDone);
-        outcome
+        self.sim.stop(handle).await
     }
 
     async fn status(
@@ -365,7 +359,6 @@ impl DriverPort for PacedDriver {
     }
 
     fn on_alloc_terminal(&self, alloc_id: &AllocationId) {
-        pause(Point::HookTerminal);
         self.calls.lock().push(Call::Terminal(alloc_id.clone()));
         self.runner.stop_alloc(alloc_id);
     }
@@ -482,16 +475,12 @@ struct HookOwnershipDriver {
     comp: Arc<Composition>,
     _observer: tokio::task::JoinHandle<()>,
     _tmp: TempDir,
-    /// The dispatch each model id has parked or in flight (`Start`/`Register`/`Release`,
-    /// `StopEffects`/`StopRow`/`StopHook`).
+    /// The start dispatch each model id has parked (`Start`/`Register`/`Release`).
     start: BTreeMap<i64, Dispatch>,
-    stop: BTreeMap<i64, Dispatch>,
     /// Watcher events emitted by the model but not yet forwarded to the observer.
     pending_exits: BTreeMap<i64, ExitEvent>,
     /// Allocations whose guest the watcher knows died (`Die`).
     dead: Vec<i64>,
-    /// Stops that completed without parking because an earlier hook had already ended the id.
-    hook_already_fired: Vec<i64>,
 }
 
 impl HookOwnershipDriver {
@@ -601,10 +590,8 @@ impl HookOwnershipDriver {
             _observer: observer,
             _tmp: tmp,
             start: BTreeMap::new(),
-            stop: BTreeMap::new(),
             pending_exits: BTreeMap::new(),
             dead: Vec::new(),
-            hook_already_fired: Vec::new(),
         }
     }
 
@@ -794,90 +781,25 @@ impl HookOwnershipDriver {
         })
     }
 
-    fn stop_effects(&mut self, a: i64) -> std::result::Result<(), DriverError2> {
-        let id = alloc_of(a);
-        let dispatch = self.spawn(
+    fn stop_effects(&self, a: i64) -> std::result::Result<(), DriverError2> {
+        let mut dispatch = self.spawn(
             Action::StopAllocation {
-                alloc_id: id,
+                alloc_id: alloc_of(a),
                 terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
             },
-            vec![Point::StopDone, Point::HookTerminal],
+            Vec::new(),
         );
-        dispatch.wait_parked_or_done("the dispatch reached the end of Driver::stop")?;
-        if dispatch.parked() != Some(Point::StopDone) {
-            return Err(not_enabled(
-                "StopEffects",
-                "the dispatch ended before Driver::stop returned",
-            ));
-        }
-        self.stop.insert(a, dispatch);
-        Ok(())
-    }
-
-    fn stop_row(&mut self, a: i64, wrote: bool) -> std::result::Result<(), DriverError2> {
-        let row_is_terminated = self
-            .rt
-            .block_on(self.comp.obs.alloc_status_row(&alloc_of(a)))
-            .expect("read alloc row")
-            .is_some_and(|r| r.state == AllocState::Terminated);
-        // Scripted only where the stop arm will attempt the write (a `Terminated` row with the
-        // same terminal ends the arm without one).
-        if !wrote && !row_is_terminated {
-            self.comp.write_faults.inject_write_failure(ObservationStoreError::Io(
-                io::Error::from(io::ErrorKind::PermissionDenied),
-            ));
-        }
-        if let Some(dispatch) = self.stop.get(&a) {
-            dispatch.grant(Point::StopDone);
-        } else {
-            // The retry: a fresh StopAllocation (the guest is already stopped; not-found is tolerated).
-            let dispatch = self.spawn(
-                Action::StopAllocation {
-                    alloc_id: alloc_of(a),
-                    terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-                },
-                vec![Point::HookTerminal],
-            );
-            self.stop.insert(a, dispatch);
-        }
-        let dispatch = self.stop.get(&a).expect("inserted above");
-        dispatch.wait_parked_or_done("the dispatch ran to the row write")?;
-        if dispatch.finished() {
-            // Either the row write failed: the dispatch ended with its error, without the hook
-            // (B2). Or the id's end was already claimed by `FinalizeFailed`, which removed the
-            // shim's driver index entry, so the stop arm has no hook to call and the dispatch
-            // completes without parking; that hook then already fired.
-            let mut dispatch = self.stop.remove(&a).expect("present");
-            let outcome = dispatch.join()?;
-            if wrote {
-                outcome
-                    .map_err(|e| DriverError2::Production(format!("the stop retry failed: {e}")))?;
-                if !self.comp.driver.has(&Call::Terminal(alloc_of(a))) {
-                    return Err(DriverError2::Unsettled(
-                        "the stop dispatch landed its row without ever calling on_alloc_terminal"
-                            .to_owned(),
-                    ));
-                }
-                self.hook_already_fired.push(a);
-            }
-        }
-        Ok(())
-    }
-
-    fn stop_hook(&mut self, a: i64) -> std::result::Result<(), DriverError2> {
-        if let Some(at) = self.hook_already_fired.iter().position(|x| *x == a) {
-            self.hook_already_fired.remove(at);
-            return Ok(());
-        }
-        let mut dispatch =
-            self.stop.remove(&a).ok_or_else(|| not_enabled("StopHook", "no stop parked"))?;
-        if dispatch.parked() != Some(Point::HookTerminal) {
-            return Err(not_enabled("StopHook", "the stop dispatch is not parked before the hook"));
-        }
-        dispatch.grant(Point::HookTerminal);
         dispatch
             .join()?
             .map_err(|e| DriverError2::Production(format!("the stop dispatch failed: {e}")))
+    }
+
+    fn reclaim_lost(&self, a: i64) -> std::result::Result<(), DriverError2> {
+        let mut dispatch =
+            self.spawn(Action::ReclaimAllocation { alloc_id: alloc_of(a) }, Vec::new());
+        dispatch
+            .join()?
+            .map_err(|e| DriverError2::Production(format!("the reclaim dispatch failed: {e}")))
     }
 
     fn finalize(&self, a: i64) -> std::result::Result<(), DriverError2> {
@@ -926,8 +848,8 @@ impl HookOwnershipDriver {
             Emit(a: i64) => self.emit(a)?,
             Consume(a: i64, wrote: bool) => self.consume(a, wrote)?,
             StopEffects(a: i64) => self.stop_effects(a)?,
-            StopRow(a: i64, wrote: bool) => self.stop_row(a, wrote)?,
-            StopHook(a: i64) => self.stop_hook(a)?,
+            ObserverFails(a: i64) => self.consume(a, false)?,
+            ReclaimLost(a: i64) => self.reclaim_lost(a)?,
             Finalize(a: i64) => self.finalize(a)?,
             Idle => {},
         })
@@ -949,7 +871,7 @@ impl Driver for HookOwnershipDriver {
 // ----- the compared state ---------------------------------------------------------------
 
 /// The compared fields of one model allocation id (`started`, `regd`, `rel`, `dead`, `ev`, `vmstop`,
-/// `srw`, `stopped`, `fin` and `late` are model-only ghosts).
+/// `stopped`, `fin`, `late`, `claim`, `obsf` and `rlr` are model-only ghosts).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AllocView {
     /// A probe supervisor is present.
@@ -1034,15 +956,37 @@ fn quint_hook_ownership_write_exhaustion_still_stops_probes() -> impl Driver {
     HookOwnershipDriver::new()
 }
 
-/// Named run `operator_or_liveness_stop_emits_no_exit_event` (D4, B2). CONTRACT_SHAPE: bounded-change.
+/// Named run `operator_or_liveness_stop_is_consumed_like_any_exit` (D4, D13). CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/service-allocation-readiness-and-ending/hook_ownership.qnt",
     main = "hooks_conf",
     max_samples = 1,
-    test = "operator_or_liveness_stop_emits_no_exit_event"
+    test = "operator_or_liveness_stop_is_consumed_like_any_exit"
 )]
+/// PENDING on the D13 delivery (restart-history-across-replacement): production's `StopAllocation`
+/// arm still writes the terminal row and calls `on_alloc_terminal`, the design has it do neither.
+/// The trace diverges at `StopEffects` on `sup` (spec true, production false) and `row` (spec
+/// false, production true). Remove the marker when the arm stops writing the row and the hook.
+#[should_panic(expected = "State invariant failed")]
 /// CONTRACT_SHAPE: bounded-change.
-fn quint_hook_ownership_operator_or_liveness_stop_emits_no_exit_event() -> impl Driver {
+fn quint_hook_ownership_operator_or_liveness_stop_is_consumed_like_any_exit() -> impl Driver {
+    HookOwnershipDriver::new()
+}
+
+/// Named run `exhausted_observer_write_is_ended_by_reclamation` (D16). CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/service-allocation-readiness-and-ending/hook_ownership.qnt",
+    main = "hooks_conf",
+    max_samples = 1,
+    test = "exhausted_observer_write_is_ended_by_reclamation"
+)]
+/// PENDING on the D13 delivery (restart-history-across-replacement): production's `StopAllocation`
+/// arm still writes the terminal row and calls `on_alloc_terminal`, the design has it do neither.
+/// The trace diverges at `StopEffects` on `sup` (spec true, production false) and `row` (spec
+/// false, production true). Remove the marker when the arm stops writing the row and the hook.
+#[should_panic(expected = "State invariant failed")]
+/// CONTRACT_SHAPE: bounded-change.
+fn quint_hook_ownership_exhausted_observer_write_is_ended_by_reclamation() -> impl Driver {
     HookOwnershipDriver::new()
 }
 
@@ -1075,6 +1019,11 @@ fn quint_hook_ownership_double_fire_is_idempotent() -> impl Driver {
     spec = "../../specs/quint/service-allocation-readiness-and-ending/hook_ownership.qnt",
     main = "hooks_conf"
 )]
+/// PENDING on the D13 delivery (restart-history-across-replacement): production's `StopAllocation`
+/// arm still writes the terminal row and calls `on_alloc_terminal`, the design has it do neither.
+/// Traces containing a stop diverge at `StopEffects` on `sup` (spec true, production false) and `row` (spec
+/// false, production true). Remove the marker when the arm stops writing the row and the hook.
+#[should_panic(expected = "State invariant failed")]
 /// CONTRACT_SHAPE: bounded-change.
 fn quint_hook_ownership_randomized_traces() -> impl Driver {
     HookOwnershipDriver::new()

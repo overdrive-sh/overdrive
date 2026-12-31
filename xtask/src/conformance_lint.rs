@@ -931,6 +931,55 @@ pub fn scan_workspace(root: &Path) -> Result<Vec<ConformanceViolation>> {
     Ok(violations)
 }
 
+/// The `unknown-quint-run` violations of every `#[quint_test]` in the
+/// workspace rooted at `root` whose spec lies under one of `subsystems`.
+///
+/// `cargo xtask quint typecheck` and `check` call this so that a spec edit
+/// renaming or deleting a run a live driver pins fails on the command that
+/// checks the spec, not only on the next `conformance-lint` run. Paths are
+/// compared after lexical normalisation, so a spec named through `../..`
+/// matches its subsystem directory, and a `#[quint_test]` whose spec file is
+/// missing is reported when its normalised path lies under a subsystem.
+///
+/// Fails closed exactly as [`scan_workspace`] does.
+pub fn unknown_runs_under(
+    root: &Path,
+    subsystems: &[PathBuf],
+) -> Result<Vec<ConformanceViolation>> {
+    let dirs: Vec<PathBuf> = subsystems.iter().map(|d| normalize(d)).collect();
+    let mut violations = Vec::new();
+    for path in candidate_files(root)? {
+        let source = fs::read_to_string(&path)
+            .wrap_err_with(|| format!("read candidate file {}", path.display()))?;
+        if !mentions_quint(&source) {
+            continue;
+        }
+        for r in &scan_file(&source, &path)?.quint_tests {
+            let spec = normalize(&crate_dir(root, &path).join(&r.spec));
+            if dirs.iter().any(|dir| spec.starts_with(dir)) {
+                violations.extend(check_quint_test(root, &path, r)?);
+            }
+        }
+    }
+    Ok(violations)
+}
+
+/// `path` with `.` components dropped and each `..` folded into its parent,
+/// without touching the filesystem.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// The root of the root-level, multi-owner conformance package under `root`.
 pub fn conformance_root(root: &Path) -> PathBuf {
     root.join("tests").join("conformance")
@@ -2122,6 +2171,25 @@ mod conformance {
         )
         .expect("write");
         assert!(scan_workspace(root.path()).expect("scan").is_empty());
+    }
+
+    #[test]
+    fn unknown_runs_under_reports_only_drivers_of_the_named_subsystems() {
+        let root = fixture_workspace();
+        fs::create_dir_all(root.path().join("specs/quint/y")).expect("mkdir");
+        fs::write(root.path().join("specs/quint/y/other.qnt"), LEASE_SPEC).expect("write");
+        let stale = HEALTHY_IN_CRATE.replace("test = \"happyPath\"", "test = \"renamedAway\"");
+        fs::write(root.path().join("crates/owner/src/stale.rs"), stale).expect("write");
+        let x = root.path().join("specs/quint/x");
+        let y = root.path().join("specs/quint/y");
+
+        let found = unknown_runs_under(root.path(), &[x]).expect("scan");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].rule, ConformanceRule::UnknownQuintRun);
+        assert!(found[0].file.ends_with("stale.rs"), "{found:#?}");
+        assert!(found[0].detail.contains("renamedAway"), "{found:#?}");
+
+        assert!(unknown_runs_under(root.path(), &[y]).expect("scan").is_empty());
     }
 
     #[test]
