@@ -1,0 +1,42 @@
+# tar-hazard-incarnation-floor-removed: counterexample, 6 state(s) (from the TLC trace)
+
+State 1
+  rs = <<"None", "None", "None">>
+  down = FALSE
+  sl = <<0, 0, 0>>
+  gh = {}
+  scope = <<FALSE, FALSE, FALSE>>
+  incStart = 1
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  nextId = 1
+  obs = 0
+  phase = "Declared"
+  wl = {}
+  ord = <<0, 0, 0>>
+  retired = <<"", "", "">>
+  maxOrd = 0
+  lease = <<FALSE, FALSE, FALSE>>
+  probe = <<FALSE, FALSE, FALSE>>
+
+State 2 [EvaluateWL]
+  rs = <<"Pending", "None", "None">>
+  scope = <<TRUE, FALSE, FALSE>>
+  nextId = 2
+  wl = {1}
+  ord = <<1, 0, 0>>
+  maxOrd = 1
+  lease = <<TRUE, FALSE, FALSE>>
+
+State 3 [LaunchOutcome]
+  rs = <<"Failed", "None", "None">>
+
+State 4 [Delete]
+  phase = "Deleting"
+
+State 5 [EvaluateWL]
+  phase = "Deleted"
+
+State 6 [Redeclare]
+  incStart = 2
+  phase = "Declared"
+  maxOrd = 0

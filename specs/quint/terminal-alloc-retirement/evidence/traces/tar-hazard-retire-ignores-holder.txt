@@ -4,13 +4,13 @@ State 1
   obs = 0
   nextId = 1
   lease = <<FALSE, FALSE, FALSE>>
-  art = <<FALSE, FALSE, FALSE>>
   rs = <<"None", "None", "None">>
   probe = <<FALSE, FALSE, FALSE>>
   sl = <<0, 0, 0>>
   ord = <<0, 0, 0>>
   gh = {}
   retired = <<"", "", "">>
+  scope = <<FALSE, FALSE, FALSE>>
   conf_step = [init |-> [tag |-> "UNIT"]]
   incStart = 1
   wl = {}
@@ -21,9 +21,9 @@ State 1
 State 2 [EvaluateWL]
   nextId = 2
   lease = <<TRUE, FALSE, FALSE>>
-  art = <<TRUE, FALSE, FALSE>>
   rs = <<"Pending", "None", "None">>
   ord = <<1, 0, 0>>
+  scope = <<TRUE, FALSE, FALSE>>
   wl = {1}
   maxOrd = 1
 
@@ -33,9 +33,9 @@ State 3 [Boot]
 State 4 [EvaluateWL]
   nextId = 3
   lease = <<TRUE, TRUE, FALSE>>
-  art = <<TRUE, TRUE, FALSE>>
   rs = <<"Abandoned", "Pending", "None">>
   ord = <<1, 2, 0>>
+  scope = <<TRUE, TRUE, FALSE>>
   wl = {1, 2}
   maxOrd = 2
 

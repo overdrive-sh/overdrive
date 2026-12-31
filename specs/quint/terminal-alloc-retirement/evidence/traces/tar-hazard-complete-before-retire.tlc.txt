@@ -3,85 +3,85 @@ State 1: <Initial predicate>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_down = FALSE
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_sl = <<0, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_gh = {}
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_scope = <<FALSE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_incStart = 1
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_nextId = 1
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_obs = 0
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_phase = "Declared"
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_wl = {}
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_art = <<FALSE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_ord = <<0, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_retired = <<"", "", "">>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_maxOrd = 0
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_lease = <<FALSE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
 
-State 2: <tar_bugCompleteBeforeRetire_terminal_alloc_EvaluateWL line 1241, col 3 to line 1368, col 64 of module tar_bugCompleteBeforeRetire>
+State 2: <tar_bugCompleteBeforeRetire_terminal_alloc_EvaluateWL line 1243, col 3 to line 1364, col 64 of module tar_bugCompleteBeforeRetire>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_rs = <<"Pending", "None", "None">>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_down = FALSE
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_sl = <<0, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_gh = {}
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_incStart = 1
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_nextId = 2
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_obs = 0
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_phase = "Declared"
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_wl = {1}
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_art = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_ord = <<1, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_retired = <<"", "", "">>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_maxOrd = 1
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
 
-State 3: <tar_bugCompleteBeforeRetire_terminal_alloc_Boot line 641, col 3 to line 683, col 64 of module tar_bugCompleteBeforeRetire>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_rs = <<"Abandoned", "None", "None">>
+State 3: <tar_bugCompleteBeforeRetire_terminal_alloc_Delete line 454, col 3 to line 488, col 64 of module tar_bugCompleteBeforeRetire>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_rs = <<"Pending", "None", "None">>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_down = FALSE
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_sl = <<0, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_gh = {}
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_incStart = 1
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_nextId = 2
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_obs = 0
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_phase = "Declared"
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_wl = {1}
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_art = <<TRUE, FALSE, FALSE>>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_ord = <<1, 0, 0>>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_retired = <<"", "", "">>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_maxOrd = 1
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
-
-State 4: <tar_bugCompleteBeforeRetire_terminal_alloc_Delete line 453, col 3 to line 487, col 64 of module tar_bugCompleteBeforeRetire>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_rs = <<"Abandoned", "None", "None">>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_down = FALSE
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_sl = <<0, 0, 0>>
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_gh = {}
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_incStart = 1
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_nextId = 2
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_obs = 0
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_phase = "Deleting"
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_wl = {1}
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_art = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_ord = <<1, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_retired = <<"", "", "">>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_maxOrd = 1
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
 
-State 5: <tar_bugCompleteBeforeRetire_terminal_alloc_EvaluateWL line 1241, col 3 to line 1368, col 64 of module tar_bugCompleteBeforeRetire>
+State 4: <tar_bugCompleteBeforeRetire_terminal_alloc_Boot line 642, col 3 to line 684, col 64 of module tar_bugCompleteBeforeRetire>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_rs = <<"Abandoned", "None", "None">>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_down = FALSE
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_sl = <<0, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_gh = {}
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_incStart = 1
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_nextId = 2
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_obs = 0
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_phase = "Deleting"
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_wl = {1}
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_ord = <<1, 0, 0>>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_retired = <<"", "", "">>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_maxOrd = 1
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_lease = <<TRUE, FALSE, FALSE>>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_probe = <<FALSE, FALSE, FALSE>>
+
+State 5: <tar_bugCompleteBeforeRetire_terminal_alloc_EvaluateWL line 1243, col 3 to line 1364, col 64 of module tar_bugCompleteBeforeRetire>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_rs = <<"Abandoned", "None", "None">>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_down = FALSE
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_sl = <<0, 0, 0>>
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_gh = {}
+/\ tar_bugCompleteBeforeRetire_terminal_alloc_scope = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_incStart = 1
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_nextId = 2
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_obs = 0
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_phase = "Deleted"
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_wl = {1}
-/\ tar_bugCompleteBeforeRetire_terminal_alloc_art = <<TRUE, FALSE, FALSE>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_ord = <<1, 0, 0>>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_retired = <<"", "", "">>
 /\ tar_bugCompleteBeforeRetire_terminal_alloc_maxOrd = 1

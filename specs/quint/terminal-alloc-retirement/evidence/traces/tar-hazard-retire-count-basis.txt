@@ -12,7 +12,7 @@ State 1
   obs = 0
   wl = {}
   conf_step = [init |-> [tag |-> "UNIT"]]
-  art = <<FALSE, FALSE, FALSE>>
+  scope = <<FALSE, FALSE, FALSE>>
   ord = <<0, 0, 0>>
   maxOrd = 0
   phase = "Declared"
@@ -23,22 +23,22 @@ State 2 [EvaluateWL]
   nextId = 2
   lease = <<TRUE, FALSE, FALSE>>
   wl = {1}
-  art = <<TRUE, FALSE, FALSE>>
+  scope = <<TRUE, FALSE, FALSE>>
   ord = <<1, 0, 0>>
   maxOrd = 1
 
 State 3 [LaunchOutcome]
   rs = <<"Failed", "None", "None">>
 
-State 4 [HostArtifactRemoval]
-  art = <<FALSE, FALSE, FALSE>>
+State 4 [ScopeRemoval]
+  scope = <<FALSE, FALSE, FALSE>>
 
 State 5 [EvaluateWL]
   rs = <<"Failed", "Pending", "None">>
   nextId = 3
   lease = <<FALSE, TRUE, FALSE>>
   wl = {1, 2}
-  art = <<FALSE, TRUE, FALSE>>
+  scope = <<FALSE, TRUE, FALSE>>
   ord = <<1, 2, 0>>
   maxOrd = 2
 

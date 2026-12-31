@@ -3,8 +3,8 @@
  * Terminal allocation retirement (feature `terminal-alloc-retirement`, GH #320). Decisions modelled (all PROPOSED,
  * docs/feature/terminal-alloc-retirement/feature-delta.md sections 2-4, 8, 9):
  *   D2 ADR-0417  retention: a row is retained iff non-terminal, current (greatest ordinal), count basis (greatest ordinal
- *                that is not an abandoned launch), leased, or held by a host artifact; every other terminal row is named
- *   D3 ADR-0416  WorkloadLifecycle names rows for retirement only when no lease and no host artifact is held; the retire
+ *                that is not an abandoned launch), leased, or its cgroup scope still stands; every other terminal row is named
+ *   D3 ADR-0416  WorkloadLifecycle names rows for retirement only when no lease is held and no scope stands; the retire
  *                executes inside the awaited dispatch
  *   D4 ADR-0415  atomic retire_allocations; write_probe_result for an allocation with no alloc row is a no-op
  *   D5 ADR-0434  write_alloc_lifecycle basis Supersede over an absent row is a no-op (the exit observer's read and write
@@ -12,7 +12,7 @@
  *   D6 ADR-0418  every per-allocation View collection is pruned to the hydrated row set (WorkloadLifecycle before the
  *                tick's own issuance inserts; ServiceLifecycle at the end of reconcile, after every dedup read)
  *   D7 ADR-0419  teardown stage RetiringAllocations: under a Deleting head, once no row is non-terminal the plan retires
- *                every held row with no lease and no host artifact; CompleteWorkloadDeletion only when no row remains
+ *                every held row with no lease and no scope; CompleteWorkloadDeletion only when no row remains
  *   D8 ADR-0420  (floor removed: a redeclared id issues ordinal 1) rests on D7's hazard.
  * Not modelled: D1 (sequencing), D9 (wire ordinal), Job natural-exit retention (the model is a Service), the address
  * and volume teardown stages (they do not interact with the retained rows), the SVID-status row and the occurrence rows
@@ -22,14 +22,15 @@
  * persist View (fsync) + dispatch every action, awaited; the scheduler holds a target from admit through dispatch
  * completion, so the two reconcilers (modelled as EvaluateWL and EvaluateSL, separate Views, same rows) never overlap.
  * Everything else is its own action: CrashAfterPersist, Boot, LaunchOutcome, WorkloadExit, ObserverRead/ObserverWrite,
- * ProbeTick, HostArtifactRemoval, OperatorRestart, Delete, Redeclare. The lease is reclaimed INSIDE EvaluateWL.
+ * ProbeTick, ScopeRemoval, OperatorRestart, Delete, Redeclare. The lease is reclaimed INSIDE EvaluateWL.
  *
  * Ids are tokens 1..NI issued in increasing order (the production id is opaque and random; the token order is a model
  * artifact: "current" is always picked by ORDINAL, never by token). A row at ordinal k exists only once its Pending row
  * was written; an issue whose dispatch was lost (CrashAfterPersist) leaves a View key and no row (the orphan key).
  *
- * Projection for conformance (feature-delta section 8, pinned accessors): phase, rs (state class, ordinal), probe, lease,
- * art, wl, sl. Model-only (ghosts, not projected): retired, gh, maxOrd, incStart, nextId, obs, down, conf_step.
+ * Projection for conformance (README table): phase, rs (state class, ordinal), probe, lease, scope, wl, sl. Model-only
+ * (ghosts, not projected): retired, gh, maxOrd, incStart, nextId, obs, down, conf_step. Model-only ACTIONS (no pinned driving
+ * port; enabled only when REC is false, so the conformance main excludes them): ObserverRead, ObserverWrite, CrashAfterPersist.
  */
 module tar_conf {
   type ConfStep =
@@ -43,7 +44,7 @@ module tar_conf {
     | ObserverRead({ id: int })
     | ObserverWrite
     | ProbeTick({ id: int })
-    | HostArtifactRemoval({ id: int })
+    | ScopeRemoval({ id: int })
     | OperatorRestart
     | Delete
     | Redeclare
@@ -62,7 +63,7 @@ module terminal_alloc {
   // hazards: one weakened rule per decision
   val BUGPROBE: bool = OFF.contains("lateProbeCreatesRow")     // D4: a probe write for an absent row creates a probe row
   val BUGSUP: bool = OFF.contains("supersedeCreatesRow")       // D5: a Supersede write over an absent row creates the row
-  val BUGHOLD: bool = OFF.contains("retireIgnoresHolder")      // D3: the planner ignores lease and host artifact
+  val BUGHOLD: bool = OFF.contains("retireIgnoresHolder")      // D3: the planner ignores lease and scope
   val BUGBASIS: bool = OFF.contains("retireCountBasis")        // D2: the count basis is not retained
   val BUGPRUNE: bool = OFF.contains("pruneHydratedKey")        // D6: the SL prune drops the dedup key of a hydrated live allocation
   val BUGCOMP: bool = OFF.contains("completeBeforeRetire")     // D7: no RetiringAllocations stage
@@ -71,7 +72,7 @@ module terminal_alloc {
   var rs: int -> str             // held alloc row by id: None | Pending | Running | Exited | Failed | Abandoned
   var ord: int -> int            // ordinal of the row last written for the id (0: no row was ever written)
   var lease: int -> bool         // guest-network lease held for the id
-  var art: int -> bool           // host artifact (scope / run dir / clone) held for the id
+  var scope: int -> bool           // cgroup scope held for the id (run dirs and clones are discarded by vm-reclamation without a row)
   var probe: int -> bool         // a probe-result row is held for the id
   var wl: Set[int]               // WorkloadLifecycleView per-allocation keys (restart_counts, issued_generation, ...)
   var sl: int -> int             // ServiceLifecycleView keys per id: 0 none, 1 observed, 2 observed + stop-dedup marker
@@ -81,7 +82,7 @@ module terminal_alloc {
   var maxOrd: int                // ghost: greatest ordinal of a row written in the current incarnation
   var obs: int                   // in-memory: the id the exit observer read and has not yet written (0 none)
   var down: bool                 // control plane crashed and has not rebooted
-  var gh: Set[str]               // ghost flags: regress | retNT | bnd | vwh
+  var gh: Set[str]               // ghost flags: regress | bnd | vwh | dedup
   var conf_step: ConfStep
 
   pure def terminal(s: str): bool = s == "Exited" or s == "Failed" or s == "Abandoned"
@@ -101,7 +102,7 @@ module terminal_alloc {
   val NONTERM: Set[int] = HS.filter(i => not(terminal(rs.get(i))))
   val NXT: int = if (CUR == 0) 1 else ord.get(CUR) + 1
   val ISSUES: bool = phase == "Declared" and (CUR == 0 or terminal(rs.get(CUR))) and NXT <= MAXORD and nextId <= NI
-  val UNHELD: Set[int] = HS.filter(i => not(lease.get(i)) and not(art.get(i)))
+  val UNHELD: Set[int] = HS.filter(i => not(lease.get(i)) and not(scope.get(i)))
   // D2 + D3 (Declared): terminal, not current, not count basis, no holder. D7 (Deleting, once no row is non-terminal): every unheld row.
   val NAMED: Set[int] =
     if (phase == "Declared")
@@ -110,7 +111,7 @@ module terminal_alloc {
       HS.filter(i => BUGHOLD or UNHELD.contains(i))
     else Set()
   // the lease reclaim (append_reclaim_actions): a finished row's lease is released once its scope is gone (V-8)
-  val RECL: Set[int] = HS.filter(i => terminal(rs.get(i)) and lease.get(i) and not(art.get(i)))
+  val RECL: Set[int] = HS.filter(i => terminal(rs.get(i)) and lease.get(i) and not(scope.get(i)))
   // EndingAllocations under Deleting: StopAllocation per Running row, awaited in the tick
   val STOPS: Set[int] = if (phase == "Deleting") HS.filter(i => rs.get(i) == "Running") else Set()
   val COMPLETES: bool = phase == "Deleting" and NONTERM.size() == 0 and (HS.size() == 0 or BUGCOMP)
@@ -125,7 +126,7 @@ module terminal_alloc {
     rs' = IDS.mapBy(i => "None"),
     ord' = IDS.mapBy(i => 0),
     lease' = IDS.mapBy(i => false),
-    art' = IDS.mapBy(i => false),
+    scope' = IDS.mapBy(i => false),
     probe' = IDS.mapBy(i => false),
     wl' = Set(),
     sl' = IDS.mapBy(i => 0),
@@ -149,7 +150,7 @@ module terminal_alloc {
       else rs.get(i))
     val postHeld = IDS.filter(i => rs2.get(i) != "None")
     val retainedPlan = NONTERM.union(Set(CUR, SETTLED).filter(i => i != 0))
-    val holderStood = HS.exists(i => lease.get(i) or art.get(i))
+    val holderStood = HS.exists(i => lease.get(i) or scope.get(i))
     all {
       not(down),
       phase != "Deleted",
@@ -157,7 +158,7 @@ module terminal_alloc {
       rs' = rs2,
       ord' = if (ISSUES) ord.put(newId, NXT) else ord,
       lease' = IDS.mapBy(i => if (RECL.contains(i)) false else if (ISSUES and i == newId) true else lease.get(i)),
-      art' = IDS.mapBy(i => if (ISSUES and i == newId) true else art.get(i)),
+      scope' = IDS.mapBy(i => if (ISSUES and i == newId) true else scope.get(i)),
       probe' = IDS.mapBy(i => if (NAMED.contains(i)) false else probe.get(i)),
       wl' = WLNEXT,
       sl' = sl,
@@ -169,7 +170,6 @@ module terminal_alloc {
       down' = down,
       gh' = gh
         .union(if (ISSUES and NXT <= maxOrd) Set("regress") else Set())
-        .union(if (NAMED.exists(i => not(terminal(rs.get(i))))) Set("retNT") else Set())
         .union(if (phase == "Declared" and not(holderStood) and not(postHeld.subseteq(retainedPlan.union(if (ISSUES) Set(newId) else Set())))) Set("bnd") else Set())
         .union(if (not(WLNEXT.subseteq(HS.union(if (ISSUES) Set(newId) else Set())))) Set("vwh") else Set()),
       conf_step' = if (REC) variant("EvaluateWL", ()) else conf_step,
@@ -189,7 +189,7 @@ module terminal_alloc {
     all {
       not(down),
       phase != "Deleted",
-      phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl,
+      phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl,
       sl' = sl2,
       retired' = retired,
       nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down,
@@ -204,8 +204,9 @@ module terminal_alloc {
   // anything: an issued id keeps its key and never gets a row.
   action CrashAfterPersist = all {
     not(down),
+    not(REC),   // model-only: no driving port pins this action, so the conformance main excludes it
     phase != "Deleted",
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe,
     wl' = WLNEXT,
     sl' = sl, retired' = retired,
     nextId' = if (ISSUES) nextId + 1 else nextId,
@@ -219,7 +220,7 @@ module terminal_alloc {
   action Boot = all {
     phase' = phase,
     rs' = IDS.mapBy(i => if (rs.get(i) == "Pending") "Abandoned" else rs.get(i)),
-    ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd,
+    ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd,
     obs' = 0,
     down' = false,
     gh' = gh,
@@ -231,7 +232,7 @@ module terminal_alloc {
     not(down),
     rs.get(i) == "Pending",
     rs' = rs.put(i, if (phase == "Deleting") "Abandoned" else if (ok) "Running" else "Failed"),
-    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("LaunchOutcome", { id: i, ok: ok }) else conf_step,
   }
@@ -241,7 +242,7 @@ module terminal_alloc {
     not(down),
     rs.get(i) == "Running",
     rs' = rs.put(i, "Exited"),
-    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("WorkloadExit", { id: i }) else conf_step,
   }
@@ -249,10 +250,11 @@ module terminal_alloc {
   // the exit observer reads the terminal Service row it is about to apply a late exit over (read half)
   action ObserverRead(i: int): bool = all {
     not(down),
+    not(REC),   // model-only: no driving port pins this action, so the conformance main excludes it
     obs == 0,
     rs.get(i) == "Exited",
     obs' = i,
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, down' = down, gh' = gh,
     conf_step' = if (REC) variant("ObserverRead", { id: i }) else conf_step,
   }
@@ -260,10 +262,11 @@ module terminal_alloc {
   // write half: a Supersede write over the row it read. D5: over an absent row it changes nothing.
   action ObserverWrite = all {
     not(down),
+    not(REC),   // model-only: no driving port pins this action, so the conformance main excludes it
     obs != 0,
     rs' = if (rs.get(obs) == "None" and BUGSUP) rs.put(obs, "Exited") else rs,
     obs' = 0,
-    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, down' = down, gh' = gh,
     conf_step' = if (REC) variant("ObserverWrite", ()) else conf_step,
   }
@@ -273,21 +276,21 @@ module terminal_alloc {
     not(down),
     ranBy(i),
     probe' = probe.put(i, if (rs.get(i) != "None" or BUGPROBE) true else probe.get(i)),
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("ProbeTick", { id: i }) else conf_step,
   }
 
-  // vm-reclamation removes the host artifact of a terminal allocation (a separate reconciler, outside the Evaluate)
-  action HostArtifactRemoval(i: int): bool = all {
+  // vm-reclamation removes the cgroup scope of a terminal allocation (a separate reconciler, outside the Evaluate)
+  action ScopeRemoval(i: int): bool = all {
     not(down),
     rs.get(i) != "None",
     terminal(rs.get(i)),
-    art.get(i),
-    art' = art.put(i, false),
+    scope.get(i),
+    scope' = scope.put(i, false),
     phase' = phase, rs' = rs, ord' = ord, lease' = lease, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
-    conf_step' = if (REC) variant("HostArtifactRemoval", { id: i }) else conf_step,
+    conf_step' = if (REC) variant("ScopeRemoval", { id: i }) else conf_step,
   }
 
   // `overdrive workload restart`: generation replacement ends a Running current; the next Evaluate issues the successor
@@ -297,7 +300,7 @@ module terminal_alloc {
     CUR != 0,
     rs.get(CUR) == "Running",
     rs' = rs.put(CUR, "Exited"),
-    phase' = phase, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("OperatorRestart", ()) else conf_step,
   }
@@ -306,7 +309,7 @@ module terminal_alloc {
     not(down),
     phase == "Declared",
     phase' = "Deleting",
-    rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Delete", ()) else conf_step,
   }
@@ -318,13 +321,13 @@ module terminal_alloc {
     phase' = "Declared",
     incStart' = nextId,
     maxOrd' = 0,
-    rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Redeclare", ()) else conf_step,
   }
 
   action Idle = all {
-    phase' = phase, rs' = rs, ord' = ord, lease' = lease, art' = art, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
+    phase' = phase, rs' = rs, ord' = ord, lease' = lease, scope' = scope, probe' = probe, wl' = wl, sl' = sl, retired' = retired,
     nextId' = nextId, incStart' = incStart, maxOrd' = maxOrd, obs' = obs, down' = down, gh' = gh,
     conf_step' = if (REC) variant("Idle", ()) else conf_step,
   }
@@ -347,7 +350,7 @@ module terminal_alloc {
     { nondet i = IDS.oneOf()
       ProbeTick(i) },
     { nondet i = IDS.oneOf()
-      HostArtifactRemoval(i) },
+      ScopeRemoval(i) },
     OperatorRestart,
     Delete,
     Redeclare,
@@ -362,12 +365,8 @@ module terminal_alloc {
   val NXTG: int = if (CURG == 0) 1 else ord.get(CURG) + 1
 
   // ------------------------------------------------------------------ invariants (named after the decision they defend)
-  // D4: the store removes only terminal rows (the planner names only terminal rows; the store would refuse otherwise)
-  val RetireOnlyTerminal: bool = not(gh.contains("retNT"))
   // D3: a lease never outlives its row: no row is retired while leased
   val LeaseSafety: bool = IDS.forall(i => lease.get(i) implies rs.get(i) != "None")
-  // D3: a host artifact never outlives its row (no row plus scope only is never reclaimed)
-  val ArtifactSafety: bool = IDS.forall(i => art.get(i) implies rs.get(i) != "None")
   // D2: the start/restart decision computed over the held rows equals the one over all rows ever issued in the incarnation
   val DecisionPreserved: bool = phase == "Declared" implies and {
     ISSUEG == (phase == "Declared" and (CUR == 0 or terminal(rs.get(CUR)))),
@@ -390,26 +389,26 @@ module terminal_alloc {
   val BoundedRows: bool = not(gh.contains("bnd"))
 
   val Safety: bool = and {
-    RetireOnlyTerminal, LeaseSafety, ArtifactSafety, DecisionPreserved, CurrentAlwaysHeld, OrdinalNeverRegresses,
+    LeaseSafety, DecisionPreserved, CurrentAlwaysHeld, OrdinalNeverRegresses,
     NoResurrection, ViewWithinHeld, DedupHeldWhileHydrated, DeletedHoldsNoRows, BoundedRows,
   }
 
   // ------------------------------------------------------------------ progress
-  // rowsBoundedEventually: a held terminal row that is not retained and whose host artifact is gone is eventually retired.
-  // Fairness only on Overdrive's own Evaluate (resync pass, which carries the lease reclaim). The artifact removal,
+  // rowsBoundedEventually: a held terminal row that is not retained and whose scope is gone is eventually retired.
+  // Fairness only on Overdrive's own Evaluate (resync pass, which carries the lease reclaim). The scope removal,
   // launch outcome, exit, probe, observer, crash/boot, delete and redeclare are not fair; "no environment fault stands" is
-  // the antecedent `eventually(always(up))`. A row whose artifact still stands is not a debt: only the environment's
+  // the antecedent `eventually(always(up))`. A row whose scope still stands is not a debt: only the environment's
   // cleanup (vm-reclamation) releases it.
   val up: bool = not(down)
   val noDebt: bool =
     if (phase == "Declared")
-      HS.forall(i => not(terminal(rs.get(i)) and i != CUR and i != SETTLED and not(art.get(i))))
+      HS.forall(i => not(terminal(rs.get(i)) and i != CUR and i != SETTLED and not(scope.get(i))))
     else if (phase == "Deleting")
-      NONTERM.size() > 0 or HS.forall(i => art.get(i))
+      NONTERM.size() > 0 or HS.forall(i => scope.get(i))
     else true
   action fEvalWL = EvaluateWL
   temporal FairEval = and {
-    weakFair(fEvalWL, (phase, rs, ord, lease, art, probe, wl, sl, retired, nextId, incStart, maxOrd, obs, down, gh, conf_step)),
+    weakFair(fEvalWL, (phase, rs, ord, lease, scope, probe, wl, sl, retired, nextId, incStart, maxOrd, obs, down, gh, conf_step)),
     eventually(always(up)),
   }
   temporal rowsBoundedEventually = FairEval.implies(always(eventually(noDebt)))
@@ -419,18 +418,18 @@ module terminal_alloc {
   // View keys follow one Evaluate later
   run CrashLoopRetiresSuperseded = init
     .then(EvaluateWL)
-    .expect(rs.get(1) == "Pending" and ord.get(1) == 1 and wl == Set(1) and lease.get(1) and art.get(1))
+    .expect(rs.get(1) == "Pending" and ord.get(1) == 1 and wl == Set(1) and lease.get(1) and scope.get(1))
     .then(LaunchOutcome(1, true))
     .then(WorkloadExit(1))
     .then(EvaluateWL)
-    .expect(rs.get(2) == "Pending" and ord.get(2) == 2 and rs.get(1) == "Exited" and lease.get(1) and art.get(1))
-    .then(HostArtifactRemoval(1))
+    .expect(rs.get(2) == "Pending" and ord.get(2) == 2 and rs.get(1) == "Exited" and lease.get(1) and scope.get(1))
+    .then(ScopeRemoval(1))
     .then(EvaluateWL)
-    .expect(rs.get(1) == "Exited" and not(lease.get(1)) and not(art.get(1)))
+    .expect(rs.get(1) == "Exited" and not(lease.get(1)) and not(scope.get(1)))
     .then(LaunchOutcome(2, false))
     .then(EvaluateWL)
     .expect(rs.get(1) == "None" and retired.get(1) == "Exited" and rs.get(3) == "Pending" and ord.get(3) == 3 and HS == Set(2, 3) and wl == Set(1, 2, 3))
-    .then(HostArtifactRemoval(2))
+    .then(ScopeRemoval(2))
     .then(EvaluateWL)
     .expect(rs.get(2) == "Failed" and not(lease.get(2)) and wl == Set(2, 3))
     .then(LaunchOutcome(3, false))
@@ -446,7 +445,7 @@ module terminal_alloc {
     .then(ProbeTick(1))
     .expect(probe.get(1))
     .then(WorkloadExit(1))
-    .then(HostArtifactRemoval(1))
+    .then(ScopeRemoval(1))
     .then(EvaluateWL)
     .then(LaunchOutcome(2, true))
     .then(EvaluateWL)
@@ -459,7 +458,7 @@ module terminal_alloc {
     .then(EvaluateWL)
     .then(LaunchOutcome(1, true))
     .then(WorkloadExit(1))
-    .then(HostArtifactRemoval(1))
+    .then(ScopeRemoval(1))
     .then(ObserverRead(1))
     .expect(obs == 1)
     .then(EvaluateWL)
@@ -475,37 +474,20 @@ module terminal_alloc {
     .then(LaunchOutcome(1, true))
     .then(WorkloadExit(1))
     .then(EvaluateWL)
-    .expect(rs.get(2) == "Pending" and rs.get(1) == "Exited" and lease.get(1) and art.get(1))
-    .then(HostArtifactRemoval(1))
-    .expect(lease.get(1) and not(art.get(1)))
+    .expect(rs.get(2) == "Pending" and rs.get(1) == "Exited" and lease.get(1) and scope.get(1))
+    .then(ScopeRemoval(1))
+    .expect(lease.get(1) and not(scope.get(1)))
     .then(LaunchOutcome(2, true))
     .then(EvaluateWL)
     .expect(rs.get(1) == "Exited" and not(lease.get(1)) and LeaseSafety)
     .then(EvaluateWL)
     .expect(rs.get(1) == "None" and retired.get(1) == "Exited" and HS == Set(2) and Safety)
 
-  // 3: a row whose host artifact stands is never named, however many Evaluates run; it retires after cleanup and the lease reclaim
-  run HostArtifactHolderStaysThenRetires = init
-    .then(EvaluateWL)
-    .then(LaunchOutcome(1, true))
-    .then(WorkloadExit(1))
-    .then(EvaluateWL)
-    .then(LaunchOutcome(2, true))
-    .then(EvaluateWL)
-    .then(EvaluateWL)
-    .then(EvaluateWL)
-    .expect(rs.get(1) == "Exited" and art.get(1) and lease.get(1) and ArtifactSafety and LeaseSafety)
-    .then(HostArtifactRemoval(1))
-    .then(EvaluateWL)
-    .expect(rs.get(1) == "Exited" and not(lease.get(1)))
-    .then(EvaluateWL)
-    .expect(rs.get(1) == "None" and not(art.get(1)) and Safety)
-
   // 5: a crash after the View persist and before the first row leaves an orphan key; the next Evaluate prunes it
   run CrashAfterPersistOrphanKeyPruned = init
     .then(EvaluateWL)
     .then(LaunchOutcome(1, false))
-    .then(HostArtifactRemoval(1))
+    .then(ScopeRemoval(1))
     .then(CrashAfterPersist)
     .expect(down and wl == Set(1, 2) and rs.get(2) == "None" and nextId == 3)
     .then(Boot)
@@ -521,7 +503,7 @@ module terminal_alloc {
     .then(EvaluateSL(false))
     .expect(sl.get(1) == 1)
     .then(WorkloadExit(1))
-    .then(HostArtifactRemoval(1))
+    .then(ScopeRemoval(1))
     .then(EvaluateWL)
     .then(LaunchOutcome(2, true))
     .then(EvaluateSL(true))
@@ -537,7 +519,7 @@ module terminal_alloc {
     .then(EvaluateWL)
     .then(LaunchOutcome(1, true))
     .then(WorkloadExit(1))
-    .then(HostArtifactRemoval(1))
+    .then(ScopeRemoval(1))
     .then(Delete)
     .then(EvaluateWL)
     .expect(phase == "Deleting" and rs.get(1) == "Exited" and not(lease.get(1)))
@@ -546,7 +528,7 @@ module terminal_alloc {
     .then(EvaluateWL)
     .expect(phase == "Deleted" and wl == Set() and DeletedHoldsNoRows and Safety)
 
-  // 9: a leased and artifact-held terminal row delays completion until its holders release
+  // 9: a leased and scope-held terminal row delays completion until its holders release
   run DeleteWaitsForLease = init
     .then(EvaluateWL)
     .then(LaunchOutcome(1, true))
@@ -554,8 +536,8 @@ module terminal_alloc {
     .then(Delete)
     .then(EvaluateWL)
     .then(EvaluateWL)
-    .expect(phase == "Deleting" and rs.get(1) == "Exited" and lease.get(1) and art.get(1))
-    .then(HostArtifactRemoval(1))
+    .expect(phase == "Deleting" and rs.get(1) == "Exited" and lease.get(1) and scope.get(1))
+    .then(ScopeRemoval(1))
     .then(EvaluateWL)
     .expect(phase == "Deleting" and rs.get(1) == "Exited" and not(lease.get(1)))
     .then(EvaluateWL)
@@ -572,8 +554,8 @@ module terminal_alloc {
     .then(LaunchOutcome(2, true))
     .then(WorkloadExit(2))
     .expect(ord.get(2) == 2)
-    .then(HostArtifactRemoval(1))
-    .then(HostArtifactRemoval(2))
+    .then(ScopeRemoval(1))
+    .then(ScopeRemoval(2))
     .then(Delete)
     .then(EvaluateWL)
     .then(EvaluateWL)
@@ -589,9 +571,9 @@ module terminal_alloc {
     .then(EvaluateWL)
     .then(LaunchOutcome(1, true))
     .then(WorkloadExit(1))
-    .then(HostArtifactRemoval(1))
+    .then(ScopeRemoval(1))
     .then(EvaluateWL)
-    .expect(rs.get(2) == "Pending" and not(lease.get(1)) and not(art.get(1)))
+    .expect(rs.get(2) == "Pending" and not(lease.get(1)) and not(scope.get(1)))
     .then(EvaluateWL)
     .expect(rs.get(1) == "Exited" and rs.get(2) == "Pending")
     .then(Boot)

@@ -12,11 +12,11 @@ State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
   probe = <<FALSE, FALSE, FALSE>>
   rs = <<"None", "None", "None">>
-  art = <<FALSE, FALSE, FALSE>>
   sl = <<0, 0, 0>>
   gh = {}
   down = FALSE
   ord = <<0, 0, 0>>
+  scope = <<FALSE, FALSE, FALSE>>
 
 State 2 [EvaluateWL]
   wl = {1}
@@ -24,8 +24,8 @@ State 2 [EvaluateWL]
   nextId = 2
   lease = <<TRUE, FALSE, FALSE>>
   rs = <<"Pending", "None", "None">>
-  art = <<TRUE, FALSE, FALSE>>
   ord = <<1, 0, 0>>
+  scope = <<TRUE, FALSE, FALSE>>
 
 State 3 [LaunchOutcome]
   rs = <<"Running", "None", "None">>

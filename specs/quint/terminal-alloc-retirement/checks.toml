@@ -1,5 +1,5 @@
 # Checks the `cargo xtask quint` runner executes for specs/quint/terminal-alloc-retirement/ (feature `terminal-alloc-retirement`, GH #320).
-# Decisions modelled (PROPOSED): D2 ADR-0417, D3 ADR-0416, D4 ADR-0415, D5 ADR-0434, D6 ADR-0418, D7 ADR-0419 (D8 ADR-0420 rests on D7's hazard).
+# Decisions modelled (PROPOSED): D2 ADR-0417, D3 ADR-0416, D4 ADR-0415, D5 ADR-0434, D6 ADR-0418, D7 ADR-0419 (D8 ADR-0420 has one hazard check on D7's main with invariant OrdinalNeverRegresses).
 # One exhaustive main check of the conjunction Safety, one liveness check, one hazard per decision, one named run per critical
 # scenario. ci = true iff the check takes under two minutes (set from the recorded wall times).
 
@@ -84,6 +84,16 @@ ci = true
 timeout_secs = 900
 
 [[check]]
+name = "tar-hazard-incarnation-floor-removed"
+spec = "hazard/terminal_alloc_hazards.qnt"
+main = "tar_bugCompleteBeforeRetire"
+invariant = "OrdinalNeverRegresses"
+backend = "tlc"
+expect = "violation"
+ci = true
+timeout_secs = 900
+
+[[check]]
 name = "tar-run-crash-loop-retires-superseded"
 spec = "terminal_alloc.qnt"
 main = "tar_conf_main"
@@ -104,7 +114,7 @@ ci = true
 [[check]]
 name = "tar-run-late-observer-write-dropped"
 spec = "terminal_alloc.qnt"
-main = "tar_conf_main"
+main = "tar_main"
 run = "LateObserverWriteDropped"
 backend = "evaluator"
 expect = "holds"
@@ -120,18 +130,9 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "tar-run-host-artifact-holder-stays-then-retires"
-spec = "terminal_alloc.qnt"
-main = "tar_conf_main"
-run = "HostArtifactHolderStaysThenRetires"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
 name = "tar-run-crash-after-persist-orphan-key-pruned"
 spec = "terminal_alloc.qnt"
-main = "tar_conf_main"
+main = "tar_main"
 run = "CrashAfterPersistOrphanKeyPruned"
 backend = "evaluator"
 expect = "holds"

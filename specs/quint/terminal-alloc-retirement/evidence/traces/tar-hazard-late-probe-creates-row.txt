@@ -8,7 +8,6 @@ State 1
   obs = 0
   gh = {}
   nextId = 1
-  art = <<FALSE, FALSE, FALSE>>
   ord = <<0, 0, 0>>
   wl = {}
   lease = <<FALSE, FALSE, FALSE>>
@@ -16,16 +15,17 @@ State 1
   incStart = 1
   down = FALSE
   maxOrd = 0
+  scope = <<FALSE, FALSE, FALSE>>
   retired = <<"", "", "">>
 
 State 2 [EvaluateWL]
   rs = <<"Pending", "None", "None">>
   nextId = 2
-  art = <<TRUE, FALSE, FALSE>>
   ord = <<1, 0, 0>>
   wl = {1}
   lease = <<TRUE, FALSE, FALSE>>
   maxOrd = 1
+  scope = <<TRUE, FALSE, FALSE>>
 
 State 3 [LaunchOutcome]
   rs = <<"Running", "None", "None">>
@@ -36,8 +36,8 @@ State 4 [Delete]
 State 5 [EvaluateWL]
   rs = <<"Exited", "None", "None">>
 
-State 6 [HostArtifactRemoval]
-  art = <<FALSE, FALSE, FALSE>>
+State 6 [ScopeRemoval]
+  scope = <<FALSE, FALSE, FALSE>>
 
 State 7 [EvaluateWL]
   lease = <<FALSE, FALSE, FALSE>>
