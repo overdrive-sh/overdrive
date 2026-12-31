@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed** (decision D19 of `restart-history-across-replacement`; request R16, awaiting the user's ruling). The contract, the orphan sweep and the gate are in the feature delta (§ 3.4d, Gate G-6, V-18). It sets the lifetime of the key ADR-0440 records.
+**Accepted 2026-12-31** (decision D19 of `restart-history-across-replacement`; the user's ruling R16 of 2026-12-31). The contract, the orphan sweep and the gate are in the feature delta (§ 3.4d, Gate G-6, V-18). It sets the lifetime of the key ADR-0440 records.
 
 ## Context
 
@@ -26,7 +26,7 @@ The requirement is that storage does not grow with crash loops (R5), that the in
 - **Keep the key until the workload is deleted.** Violates R5: one key per destroyed allocation, copied by every scan, reclaimed only with the workload.
 - **A separate key prefix outside `workloads/`, kept until deletion.** Violates R5 for the same growth; only the scan copying is avoided.
 - **Clearing with a separate prefix as well.** Adds a prefix literal guard, a classifier, a completion range delete and a sweep scan to save at most one key per active stop per scan, which defends no failure the clearing leaves.
-- **Clear when the decider's condition lapses.** Not atomic with the first destroying effect without a commit state in the value; it is the separate request R17, not a lifetime rule.
+- **Clear when the decider's condition lapses.** Not atomic with the first destroying effect without a commit state in the value; withdrawal before the commit is ADR-0446, not a lifetime rule. Every clear of this ADR is an unconditional delete after the row is durable.
 
 The chosen option has one exposure that every option has, because the intent store and the observation store are two files that cannot commit atomically: a failed clear or a crash between the row write and the clear leaves one key over a terminal row, at most about 4.4 KiB, read by no one, removed by the next boot or completion. Build cost, stated and not weighed: one delete per stopped allocation after its row, one clear call in five writers, one boot sweep and one key classifier.
 

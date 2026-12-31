@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed** (decision D18 of `restart-history-across-replacement`; request R18, awaiting the user's ruling). The wire format, the host types and the OOM observation are pinned in the feature delta (§ 3.4c, Gate G-5, V-13, V-17). It supplies the facts ADR-0441's join reads and ADR-0439's one-event-per-exit contract carries.
+**Accepted 2026-12-31** (decision D18 of `restart-history-across-replacement`; the user's ruling R18 of 2026-12-31). The wire format, the host types and the OOM observation are pinned in the feature delta (§ 3.4c, Gate G-5, V-13, V-17). It supplies the facts ADR-0441's join reads and ADR-0439's one-event-per-exit contract carries.
 
 ## Context
 

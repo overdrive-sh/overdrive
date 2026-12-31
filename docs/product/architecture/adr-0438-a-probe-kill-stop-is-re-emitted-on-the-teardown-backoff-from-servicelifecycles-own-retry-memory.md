@@ -2,7 +2,7 @@
 
 ## Status
 
-**Accepted 2026-12-30** (decision D12 of `restart-history-across-replacement`). It supersedes in part ADR-0191 decision 5 and D-1 (the retry of a failed liveness stop on the next newer crossed row, and the same rule for the startup stop). The interface contract, gate and scenarios are in the feature delta (§ 3.4b, Gate G-4).
+**Accepted 2026-12-30** (decision D12 of `restart-history-across-replacement`; kept by the user's ruling R25 of 2026-12-31 over the act-once markers, and extended on 2026-12-31 by ADR-0446 with the paced withdrawal of a probe kill). It supersedes in part ADR-0191 decision 5 and D-1 (the retry of a failed liveness stop on the next newer crossed row, and the same rule for the startup stop). The interface contract, gate and scenarios are in the feature delta (§ 3.4b, Gate G-4).
 
 ## Context
 
@@ -18,7 +18,8 @@ Today each emission is gated by a View marker keyed to the observed probe row's 
 2. The first emission is immediate, as is the first emission of a different cause for an allocation whose entry names another. A re-emission of the same cause for the allocation waits the backoff recomputed from the persisted emission count and the last emission instant (the existing `PacedEmission`); an entry whose instant is after `now` is past its deadline; the entry is dropped when the action is no longer planned. A newer probe row does not reset it. The schedule is the teardown schedule, one definition shared with `WorkloadLifecycle`.
 3. The hook `next_evaluation_at` includes the earliest held deadline, so a tick that held the stop back is re-evaluated when it falls due.
 4. The pacing is a timing input of one emission. It never gives up, charges nothing, and is read by no other reconciler. `WorkloadLifecycle` remains the sole owner of the restart budget and reads the landed `Terminated` row's `Stopped { by: LivenessProbe | StartupProbe }` terminal (ADR-0087, `.claude/rules/reconcilers.md` § "Single restart authority").
-5. Both reconcilers can be owed a stop of one allocation. The broker admits one evaluation per target across reconcilers and each evaluation awaits its dispatch, so the two stops are sequential, never concurrent; the first stop to land records the cause and the one termination record, and the other reconciler then reads a non-`Running` row, plans nothing and drops its entry.
+5. A probe kill is owed only while no committed intent stands for the allocation and its verdict holds. A `Recorded` probe intent that `ServiceLifecycle` itself left standing (the arm erred or the process died between the record and the commit) is `ServiceLifecycle`'s: while its verdict holds it re-emits the kill, and when its verdict has lapsed it emits a withdrawal of that intent (ADR-0446). The withdrawal is paced by the same entry, keyed by the kind of emission (a kill or a withdrawal), so a switch between them emits at once and a persistent failure of either backs off on the teardown schedule. Once an intent is committed `ServiceLifecycle` owes nothing and `WorkloadLifecycle` completes the stop (ADR-0443).
+6. Both reconcilers can be owed a stop of one allocation. The broker admits one evaluation per target across reconcilers and each evaluation awaits its dispatch, so the two stops are sequential, never concurrent; the first stop to land records the cause and the one termination record, and the other reconciler then reads a non-`Running` row, plans nothing and drops its entry.
 
 ## Alternatives considered
 
