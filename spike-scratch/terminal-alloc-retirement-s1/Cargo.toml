@@ -1,0 +1,18 @@
+# S-1 (V-9) spike probe, terminal-alloc-retirement. Throwaway, isolated; NOT a workspace member.
+[workspace]
+
+[package]
+name = "tar-s1-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "s1"
+path = "src/main.rs"
+
+[dependencies]
+overdrive-host = { path = "../../crates/overdrive-host" }
+overdrive-core = { path = "../../crates/overdrive-core" }
+tokio = { version = "1", features = ["full"] }
+libc = "0.2"

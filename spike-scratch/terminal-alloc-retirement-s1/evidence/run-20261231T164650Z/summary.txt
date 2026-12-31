@@ -1,0 +1,95 @@
+uname -r = 7.0.0-48-generic
+cgroup_root = /sys/fs/cgroup/ovd-spike-s1-334218  work = /tmp/tar-s1-work.QJZsDM  iters = 1000
+cpus = 64
+
+=== N = 0 background scopes (node holds 6 scopes) ===
+(level took 1.5 s)
+candidate                    wall med   wall p99  wall mean | procCPU med procCPU p99 | thrCPU med
+C_full_observe                304.0us    387.7us    297.0us |     315.1us     399.4us |     81.9us
+C_full_observe_occupied       300.3us    384.7us    293.6us |     311.2us     399.6us |     80.6us
+C_scopes_only                 244.2us    316.6us    239.8us |     253.7us     328.5us |     64.4us
+B_sync_k1_none                  8.3us     10.0us      8.0us |      12.9us      16.9us |     12.9us
+B_tokio_k1_none                24.2us     33.0us     23.2us |      29.4us      38.9us |     12.8us
+B_sync_k1_all                   7.8us     10.8us      7.4us |      12.3us      15.6us |     12.3us
+B_tokio_k1_all                 23.8us     35.4us     23.3us |      29.0us      41.0us |     12.6us
+B_sync_k6_none                 22.3us     28.6us     22.0us |      26.8us      33.5us |     26.8us
+B_tokio_k6_none               120.1us    161.7us    118.2us |     127.8us     170.7us |     45.9us
+B_sync_k6_all                  26.4us     32.9us     25.8us |      30.9us      37.5us |     31.0us
+B_tokio_k6_all                123.0us    164.8us    122.0us |     131.8us     174.1us |     46.4us
+-- syscalls per call (strace -f, one call after warm-up, counted between markers) --
+  C_full_observe     total=    91  top: futex=52 close=9 openat=9 getdents64=6 read=6 statx=6 fstat=3
+  C_scopes_only      total=    74  top: futex=45 close=7 openat=7 read=6 statx=6 getdents64=2 fstat=1
+  B_sync_k6_none     total=    24  top: futex=8 rt_sigprocmask=6 statx=6 getrandom=4
+  B_sync_k6_all      total=    35  top: futex=12 rt_sigprocmask=12 statx=6 getrandom=5
+  B_tokio_k6_none    total=    46  top: futex=40 statx=6
+  B_tokio_k6_all     total=    57  top: futex=51 statx=6
+  B_sync_k1_all      total=    14  top: futex=5 rt_sigprocmask=4 getrandom=1 mmap=1 mprotect=1 sched_getaffinity=1 statx=1
+
+=== N = 200 background scopes (node holds 206 scopes) ===
+(level took 35.2 s)
+candidate                    wall med   wall p99  wall mean | procCPU med procCPU p99 | thrCPU med
+C_full_observe               9568.0us   9725.3us   9571.8us |    9862.1us   10014.9us |   2629.9us
+C_full_observe_occupied     15067.1us  15301.2us  15070.3us |   15602.8us   15804.6us |   5265.5us
+C_scopes_only                9436.2us   9581.5us   9438.7us |    9725.6us    9846.1us |   2617.8us
+B_sync_k1_none                 15.5us     23.7us     15.8us |      22.6us      30.9us |     22.5us
+B_tokio_k1_none                34.8us     45.0us     35.2us |      43.4us      55.5us |     22.8us
+B_sync_k1_all                  13.3us     22.0us     13.6us |      20.4us      29.4us |     20.3us
+B_tokio_k1_all                 34.2us     45.0us     34.7us |      42.7us      53.7us |     20.3us
+B_sync_k6_none                 41.5us     51.0us     41.8us |      48.5us      58.6us |     48.5us
+B_tokio_k6_none               170.6us    185.4us    171.9us |     185.0us     200.4us |     73.9us
+B_sync_k6_all                  47.8us     57.8us     47.9us |      54.8us      65.4us |     54.9us
+B_tokio_k6_all                178.0us    192.4us    179.3us |     192.7us     206.8us |     75.8us
+-- syscalls per call (strace -f, one call after warm-up, counted between markers) --
+  C_full_observe     total=  2367  top: futex=1528 close=209 openat=209 read=206 statx=206 getdents64=6 fstat=3
+  C_scopes_only      total=  2345  top: futex=1516 close=207 openat=207 read=206 statx=206 getdents64=2 fstat=1
+  B_sync_k6_none     total=    58  top: futex=22 rt_sigprocmask=18 getrandom=11 statx=6 mmap=1
+  B_sync_k6_all      total=    30  top: futex=12 rt_sigprocmask=8 statx=6 getrandom=3 mmap=1
+  B_tokio_k6_none    total=    62  top: futex=56 statx=6
+  B_tokio_k6_all     total=    59  top: futex=53 statx=6
+  B_sync_k1_all      total=    14  top: rt_sigprocmask=6 futex=3 getrandom=2 gettid=1 sched_getaffinity=1 statx=1
+
+=== N = 1000 background scopes (node holds 1006 scopes) ===
+(level took 166.8 s)
+candidate                    wall med   wall p99  wall mean | procCPU med procCPU p99 | thrCPU med
+C_full_observe              46228.0us  52165.0us  46363.6us |   47639.5us   54359.7us |  12756.5us
+C_full_observe_occupied     73019.3us  82327.2us  73335.4us |   75675.4us   86579.9us |  25480.6us
+C_scopes_only               45831.5us  51911.4us  45963.0us |   47221.7us   54062.8us |  12802.0us
+B_sync_k1_none                 17.5us     26.7us     18.4us |      24.9us      35.8us |     24.8us
+B_tokio_k1_none                37.3us     48.9us     38.0us |      46.4us      59.9us |     24.7us
+B_sync_k1_all                  13.9us     23.4us     14.4us |      21.2us      31.9us |     21.1us
+B_tokio_k1_all                 35.6us     47.7us     36.3us |      44.2us      57.5us |     21.1us
+B_sync_k6_none                 42.5us     56.1us     43.1us |      49.7us      63.5us |     49.7us
+B_tokio_k6_none               172.6us    201.9us    174.1us |     187.0us     222.2us |     75.3us
+B_sync_k6_all                  51.9us     65.5us     52.0us |      59.0us      72.9us |     59.2us
+B_tokio_k6_all                180.4us    212.4us    182.3us |     194.9us     230.8us |     77.7us
+-- syscalls per call (strace -f, one call after warm-up, counted between markers) --
+  C_full_observe     total= 11117  top: futex=7077 close=1009 openat=1009 read=1006 statx=1006 getdents64=7 fstat=3
+  C_scopes_only      total= 12263  top: futex=8233 close=1007 openat=1007 read=1006 statx=1006 getdents64=3 fstat=1
+  B_sync_k6_none     total=    26  top: futex=8 rt_sigprocmask=8 statx=6 getrandom=4
+  B_sync_k6_all      total=    41  top: futex=13 rt_sigprocmask=12 getrandom=9 statx=6 mmap=1
+  B_tokio_k6_none    total=    50  top: futex=44 statx=6
+  B_tokio_k6_all     total=    47  top: futex=41 statx=6
+  B_sync_k1_all      total=    20  top: rt_sigprocmask=7 futex=6 getrandom=2 mprotect=2 mmap=1 sched_getaffinity=1 statx=1
+
+=== N = 5000 background scopes (node holds 5006 scopes) ===
+(level took 796.6 s)
+candidate                    wall med   wall p99  wall mean | procCPU med procCPU p99 | thrCPU med
+C_full_observe             229330.0us 236877.0us 221999.2us |  236519.1us  243766.7us |  64171.8us
+C_full_observe_occupied    365150.7us 374524.7us 352902.4us |  378712.7us  393343.3us | 128161.9us
+C_scopes_only              228127.2us 234440.4us 220561.5us |  235264.7us  241679.8us |  64515.2us
+B_sync_k1_none                 20.9us     30.2us     20.6us |      28.3us      39.7us |     28.1us
+B_tokio_k1_none                41.4us     53.5us     40.6us |      51.0us      63.9us |     27.0us
+B_sync_k1_all                  14.4us     25.5us     14.5us |      21.7us      32.9us |     21.6us
+B_tokio_k1_all                 37.1us     52.0us     37.0us |      45.9us      61.1us |     21.2us
+B_sync_k6_none                 40.8us     53.9us     41.3us |      47.9us      61.6us |     48.0us
+B_tokio_k6_none               170.0us    314.6us    174.1us |     184.8us     257.8us |     74.4us
+B_sync_k6_all                  57.4us     71.8us     57.0us |      64.5us      79.4us |     64.6us
+B_tokio_k6_all                177.8us    224.2us    175.1us |     193.7us     223.9us |     78.6us
+-- syscalls per call (strace -f, one call after warm-up, counted between markers) --
+  C_full_observe     total= 60704  top: futex=40655 close=5009 openat=5009 read=5006 statx=5006 getdents64=15 fstat=3 brk=1
+  C_scopes_only      total= 60502  top: futex=40464 close=5007 openat=5007 read=5006 statx=5006 getdents64=11 fstat=1
+  B_sync_k6_none     total=    35  top: futex=13 rt_sigprocmask=10 statx=6 getrandom=5 mmap=1
+  B_sync_k6_all      total=    36  top: futex=13 rt_sigprocmask=11 getrandom=6 statx=6
+  B_tokio_k6_none    total=    55  top: futex=49 statx=6
+  B_tokio_k6_all     total=    54  top: futex=48 statx=6
+  B_sync_k1_all      total=    10  top: rt_sigprocmask=3 futex=2 getrandom=1 mprotect=1 sched_getaffinity=1 sigaltstack=1 statx=1
