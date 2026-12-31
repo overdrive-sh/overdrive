@@ -3,7 +3,8 @@
 ## Status
 
 Accepted, 2026-11-02 (approval: feature delta § Approval record, D1, D2, D4 and
-BC-1). GH #318, GH #334. Not implemented. Exact interface text, ordering,
+BC-1). GH #318, GH #334. Implemented: the exit observer fires the hook for every consumed
+event (`crates/overdrive-control-plane/src/worker/exit_observer.rs:219`). Exact interface text, ordering,
 lifecycle-gate ownership, the formal protocol model and the DISTILL obligations
 live in the
 [feature delta](../../feature/service-allocation-readiness-and-ending/feature-delta.md).

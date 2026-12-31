@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed** (decision D17 of `restart-history-across-replacement`, awaiting the user's ruling). The interface contract, gate and failure projection are in the feature delta (§ 3.4e, Gate G-6). On the user's ruling it supersedes the stop arm of ADR-0266 (the arm writes no row and fires no hook; the hook fires where the end is observed, ADR-0439) and refines the pacing of ADR-0433.
+**Proposed** (decision D17 of `restart-history-across-replacement`; request R21, awaiting the user's ruling). The interface contract, gate and failure projection are in the feature delta (§ 3.4e, Gate G-6). On the user's ruling it supersedes the stop arm of ADR-0266 (the arm writes no row and fires no hook; the hook fires where the end is observed, ADR-0439) and refines the pacing of ADR-0433.
 
 ## Context
 
@@ -15,7 +15,7 @@ At HEAD a retried `Driver::stop` over a VM entry that is already ending answers 
 **`WorkloadLifecycle` owes the destruction of every non-terminal allocation that has a standing stop intent, in every intent and phase. The stop arm records the intent, destroys, re-drives the kill every pass and writes no row. The terminal row is written when the destruction is observed.**
 
 1. The planner emits `StopAllocation` for every allocation whose row is `Running` and for which a standing intent exists, before `start_decision` and before every start gate, in every intent and phase, as it emits `EndLaunch` for `Pending`. The emission is paced by `cleanup_emissions` (ADR-0433), keyed by allocation. No successor is minted over a non-terminal allocation (as at HEAD).
-2. The arm, in order: read the row (terminal or absent: re-run the idempotent cleanup only); record or read the standing intent (an error returns before anything is destroyed); the destroying effects, each taking the standing intent; for a VM allocation `kill_scope` every pass, whatever `Driver::stop` answered; an error returns. The arm writes no row, calls neither `on_alloc_terminal` nor `release_supervision` for the execution it stopped, and releases no claim on an error return.
+2. The arm, in order: read the row (terminal or absent: re-run the idempotent cleanup only); record or read the standing intent (an error returns before anything is destroyed); re-read the row (terminal: clear the intent and run the idempotent cleanup only, ADR-0445); the destroying effects; for a VM allocation `kill_scope` every pass, whatever `Driver::stop` answered; an error returns. The arm writes no row, calls neither `on_alloc_terminal` nor `release_supervision` for the execution it stopped, and releases no claim on an error return.
 3. The row ends when the destruction is observed: the observer on the stop's exit event (ADR-0439), the reclamation executor after its confirmed `kill_scope` (ADR-0442), or the lost-execution case. The supervision claim stays held from the stop until the observer releases it after its write, so reclamation never preempts a stopper in process. A stop over an execution that is already destroyed finds nothing to destroy and writes no row; the reclamation executor is the one writer of that row, `Failed` / `ExecutionLost` with the intent alongside (ADR-0442), and the arm's later emission over the ended row is the idempotent cleanup only.
 4. Backend membership leaves at the intent: `ServiceLifecycle` excludes an allocation with a standing intent from the backend row and plans no probe kill over it. Capacity is reserved and the SVID is held until the terminal row, because the row stays `Running` until then.
 5. The retry of a failed destruction is level-driven and idempotent: the allocation stays owed while its row is non-terminal and its intent stands, and the pacing delays an emission and never decides that an effect is in place. There is no act-once marker and no give-up.
@@ -30,7 +30,7 @@ The requirement is that a recorded stop is completed under every failure and eve
 - **Trust `Driver::stop`'s answer as destruction.** Violates the observed-destruction rule: `NotFound` carries no information about the VMM, and `KilledNotReaped` returns `Ok`.
 - **A bounded retry that gives up.** Violates: giving up leaves a destroyed-or-not execution with a standing intent and no ender; the bound is a scope limitation (§ Scope limitations item 9).
 
-The chosen option violates none on the single-node store. Build cost, stated and not weighed: one planner case in four emission sites, the arm's reordering, a read of the standing intent in two reconcilers' hydration, the `kill_scope` re-drive.
+The chosen option has one stated violation: with no give-up, a stop whose VMM cannot be reaped holds its allocation's resources and leaves its workload unreplaceable and undeletable for as long as the VMM lives, with no operator-visible signal (feature delta § Scope limitations item 9, proposed, not filed); the bounded alternative has the violation above. Build cost, stated and not weighed: one planner case in four emission sites, the arm's reordering, a read of the standing intent in two reconcilers' hydration through the read-only port (ADR-0440), the `kill_scope` re-drive.
 
 ## Consequences
 
