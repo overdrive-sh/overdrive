@@ -1,0 +1,31 @@
+Overdrive command-line client.
+
+Usage: overdrive <COMMAND>
+
+Commands:
+  deploy    Deploy a workload from a TOML spec file
+  tunnel    Open a TCP tunnel to a port of a VM Service instance; stdin and stdout carry the tunnelled bytes
+  job       Job lifecycle — list, stop
+  workload  Workload lifecycle — restart, describe
+  route     Public Route lifecycle — withdraw
+  node      Node inspection
+  cluster   Cluster bootstrap and membership
+  serve     Start the Phase 1 control-plane server on a TLS-bound listener
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+---
+Workload lifecycle — restart, describe
+
+Usage: overdrive workload <COMMAND>
+
+Commands:
+  delete    Delete a declared workload: end its allocations and release what it held. Waits and streams progress until the workload is deleted; `--detach` returns once the delete is accepted
+  restart   Replace a declared workload's backend instance with a fresh one
+  describe  Read canonical `spec_digest` for a workload and the number of live allocations for it. Named after ADR-0014's `GET /v1/workloads/{id}` + `GET /v1/allocs` composition — the CLI surface is a single command even though it spans two handlers
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

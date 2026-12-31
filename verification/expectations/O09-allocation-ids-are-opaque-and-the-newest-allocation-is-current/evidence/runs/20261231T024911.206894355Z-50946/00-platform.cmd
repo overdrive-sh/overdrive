@@ -1,0 +1,1 @@
+bash -c echo "kernel=$(uname -r)"; echo "arch=$(uname -m)"; echo "virt=$(systemd-detect-virt)"; echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"; echo "sha=$(git -C "$0" rev-parse HEAD)"; git -C "$0" status --short | head -20; echo "uid=$(id -u)" /home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919

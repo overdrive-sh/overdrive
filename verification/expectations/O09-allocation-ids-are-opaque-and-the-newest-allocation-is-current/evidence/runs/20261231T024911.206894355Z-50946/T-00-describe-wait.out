@@ -1,0 +1,22 @@
+Service 'b' (kind: Service)
+Spec digest: 36fc63511f81bba966e4348e8dea9f25389fdbb732f77fe5da68f90b1a7e02ed
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-b48d89934b33291dc9813bc7a0e2ca59 Running      0          (c=160,w=local)     
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-b48d89934b33291dc9813bc7a0e2ca59: 100.95.0.8
+VIP:           10.96.0.2
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        4319181a8a4f038d966ec54d169aaa6c
+    spiffe_id:     spiffe://overdrive.local/workload/b
+    issuer_serial: 66183a5bdf38636c64070f59de5c3152
+    not_after:     1798688919.263056016
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

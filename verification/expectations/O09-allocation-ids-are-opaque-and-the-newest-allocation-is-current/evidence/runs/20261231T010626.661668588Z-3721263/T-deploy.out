@@ -1,0 +1,7 @@
+Accepted.
+Workload ID:   b
+Intent key:    workloads/b
+Spec digest:   36fc63511f81bba966e4348e8dea9f25389fdbb732f77fe5da68f90b1a7e02ed
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe b

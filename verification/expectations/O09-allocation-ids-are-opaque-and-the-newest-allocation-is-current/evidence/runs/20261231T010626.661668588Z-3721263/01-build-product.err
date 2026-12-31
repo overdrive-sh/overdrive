@@ -1,0 +1,21 @@
+   Compiling overdrive-dataplane v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-dataplane)
+   Compiling tower v0.5.3
+   Compiling overdrive-core v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-core)
+   Compiling rtnetlink v0.23.0
+   Compiling tokio-rustls v0.26.4
+   Compiling axum-server v0.7.3
+   Compiling hyper-rustls v0.27.9
+   Compiling axum v0.7.9
+   Compiling tower-http v0.6.8
+   Compiling reqwest v0.12.28
+   Compiling overdrive-host v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-host)
+   Compiling overdrive-netlink v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-netlink)
+   Compiling overdrive-store-local v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-store-local)
+   Compiling overdrive-reconcilers v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-reconcilers)
+   Compiling overdrive-fwd v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-fwd)
+   Compiling utoipa-axum v0.1.3
+   Compiling overdrive-gateway v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-gateway)
+   Compiling overdrive-worker v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-worker)
+   Compiling overdrive-control-plane v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-control-plane)
+   Compiling overdrive-cli v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 37.30s

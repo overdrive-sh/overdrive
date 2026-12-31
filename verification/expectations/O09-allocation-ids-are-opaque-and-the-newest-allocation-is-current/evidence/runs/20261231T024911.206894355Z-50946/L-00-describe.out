@@ -1,0 +1,22 @@
+Service 'long-name-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-end' (kind: Service)
+Spec digest: 5ba680ff033b6f11768e5c5bfafc212e2c1374be5550e13498f25ab6a76b89de
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-f6787e9709de470dfb4d7d6b3851a6df Running      0          (c=106,w=local)     
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-f6787e9709de470dfb4d7d6b3851a6df: 100.95.0.6
+VIP:           10.96.0.2
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        ed272cf16aa77bcb0421f006df89d732
+    spiffe_id:     spiffe://overdrive.local/workload/long-name-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-end
+    issuer_serial: 66183a5bdf38636c64070f59de5c3152
+    not_after:     1798688913.835179210
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

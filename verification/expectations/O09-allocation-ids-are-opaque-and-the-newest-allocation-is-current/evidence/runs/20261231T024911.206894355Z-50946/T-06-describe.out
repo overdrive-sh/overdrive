@@ -1,0 +1,52 @@
+Service 'b' (kind: Service)
+Spec digest: 36fc63511f81bba966e4348e8dea9f25389fdbb732f77fe5da68f90b1a7e02ed
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-b48d89934b33291dc9813bc7a0e2ca59 Terminated   0          (c=175,w=local)     
+    reason: stopped
+alloc-b52e492c227497150f69f968f0aff6bc Terminated   0          (c=191,w=local)     
+    reason: stopped
+alloc-99980c961e4442f0ab762210f016d1fd Terminated   0          (c=207,w=local)     
+    reason: stopped
+alloc-97d1fc663065e8bec1ba50e8e17cc483 Terminated   0          (c=223,w=local)     
+    reason: stopped
+alloc-09e6a175811f02b00c3a268745b62a0b Terminated   0          (c=239,w=local)     
+    reason: stopped
+alloc-c8a593234db461039c66fa50723183a0 Terminated   0          (c=258,w=local)     
+    reason: stopped
+alloc-61141c1636529264def33fa607c51852 Running      0          (c=266,w=local)     
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-b48d89934b33291dc9813bc7a0e2ca59: 100.95.0.8
+  alloc-b52e492c227497150f69f968f0aff6bc: 100.95.0.9
+  alloc-99980c961e4442f0ab762210f016d1fd: 100.95.0.10
+  alloc-97d1fc663065e8bec1ba50e8e17cc483: 100.95.0.11
+  alloc-09e6a175811f02b00c3a268745b62a0b: 100.95.0.12
+  alloc-c8a593234db461039c66fa50723183a0: 100.95.0.13
+  alloc-61141c1636529264def33fa607c51852: 100.95.0.14
+VIP:           10.96.0.2
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        b495551b18a550a7218bf7d2e552cb2b
+    spiffe_id:     spiffe://overdrive.local/workload/b
+    issuer_serial: 66183a5bdf38636c64070f59de5c3152
+    not_after:     1798688933.465299727
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1798685381571
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1798685381574
+  startup probe[0] tcp 0.0.0.0:18081 last=fail (not_serving) last_observed_at=1798685384053
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=fail (not_serving) last_observed_at=1798685384053
+  startup probe[0] tcp 0.0.0.0:18081 last=fail (not_serving) last_observed_at=1798685386382
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=fail (not_serving) last_observed_at=1798685386382
+  startup probe[0] tcp 0.0.0.0:18081 last=fail (not_serving) last_observed_at=1798685388753
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=fail (not_serving) last_observed_at=1798685388753
+  startup probe[0] tcp 0.0.0.0:18081 last=fail (not_serving) last_observed_at=1798685391067
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=fail (not_serving) last_observed_at=1798685391067
+  startup probe[0] tcp 0.0.0.0:18081 last=fail (not_serving) last_observed_at=1798685393445
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=fail (not_serving) last_observed_at=1798685393445
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

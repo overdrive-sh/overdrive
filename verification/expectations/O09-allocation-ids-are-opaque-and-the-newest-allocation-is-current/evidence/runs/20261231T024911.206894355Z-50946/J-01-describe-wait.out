@@ -1,0 +1,12 @@
+Job 'attempt-job' (kind: Job)
+Spec digest: 9c523b149403022748d41031b516b8225cdb98c769eda26ddedf5ab29c872b14
+Verdict: Failed (backoff exhausted)
+
+Attempt  State        Exit   Started              Duration  
+1        Terminated   —      (c=380,w=local)      —         
+
+    reason: stopped
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-b0a655a241ce8cfe187b4c862f42f417: 100.95.0.20

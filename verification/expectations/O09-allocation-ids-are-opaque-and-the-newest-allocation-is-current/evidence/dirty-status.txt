@@ -1,0 +1,4 @@
+ M .serena/project.yml
+?? verification/expectations/O09-allocation-ids-are-opaque-and-the-newest-allocation-is-current/evidence/
+?? verification/expectations/O09-allocation-ids-are-opaque-and-the-newest-allocation-is-current/execution-substrate
+?? verification/expectations/O09-allocation-ids-are-opaque-and-the-newest-allocation-is-current/runner.sh

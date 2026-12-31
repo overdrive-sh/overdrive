@@ -1,0 +1,15 @@
+Job 'attempt-job' (kind: Job)
+Spec digest: 9c523b149403022748d41031b516b8225cdb98c769eda26ddedf5ab29c872b14
+Verdict: In progress (no terminal yet)
+
+Attempt  State        Exit   Started              Duration  
+1        Running      —      (c=377,w=local)      —         
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-b0a655a241ce8cfe187b4c862f42f417: 100.95.0.20
+Issued certificates:
+  serial:        e55a27ae1f995b1a9b76955e71044c55
+    spiffe_id:     spiffe://overdrive.local/workload/attempt-job
+    issuer_serial: 66183a5bdf38636c64070f59de5c3152
+    not_after:     1798688948.850927370

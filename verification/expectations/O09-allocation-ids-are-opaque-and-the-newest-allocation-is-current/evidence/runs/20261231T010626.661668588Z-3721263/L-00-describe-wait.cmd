@@ -1,0 +1,1 @@
+wait_rows L-00-describe-wait long-name-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-end kind=service rows=1 timeout=300s

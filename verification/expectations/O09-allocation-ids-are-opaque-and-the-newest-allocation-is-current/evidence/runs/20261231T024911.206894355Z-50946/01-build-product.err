@@ -1,0 +1,5 @@
+   Compiling overdrive-dataplane v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-dataplane)
+   Compiling overdrive-worker v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-worker)
+   Compiling overdrive-control-plane v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-control-plane)
+   Compiling overdrive-cli v0.0.0 (/home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/crates/overdrive-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.11s

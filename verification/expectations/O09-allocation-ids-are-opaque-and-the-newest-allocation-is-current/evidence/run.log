@@ -1,0 +1,62 @@
+2026-12-31T02:49:22.930860654Z A deploy exit=0
+2026-12-31T02:49:25.212183726Z CHECK A.launch-0 OBSERVED the first allocation of a is Running
+2026-12-31T02:49:27.547426157Z CHECK A.launch-1 OBSERVED after restart 1 the table lists 2 rows and the last is Running
+2026-12-31T02:49:29.932482298Z CHECK A.launch-2 OBSERVED after restart 2 the table lists 3 rows and the last is Running
+2026-12-31T02:49:30.170617437Z CHECK A.rows OBSERVED after launch k the table lists k+1 rows, k=0..2 (trail: A-trail.tsv)
+2026-12-31T02:49:30.180066615Z CHECK A.id-format OBSERVED every listed id matches ^alloc-[0-9a-f]{32}$ and is 38 bytes
+2026-12-31T02:49:30.189703204Z CHECK A.no-name OBSERVED no id contains the name fragment 'n/a (single-character name; the format check admits only alloc- plus hex)'
+2026-12-31T02:49:30.201301567Z CHECK A.no-dup-in-table OBSERVED no id repeats within any one table
+2026-12-31T02:49:30.210914861Z CHECK A.creation-order OBSERVED each table is the previous table plus one new id appended last (oldest first)
+2026-12-31T02:49:30.220068121Z CHECK A.newest-is-current OBSERVED in every table exactly one row is Running and it is the last (newest) row
+2026-12-31T02:49:30.230631822Z CHECK A.no-id-reuse OBSERVED no id seen so far appeared under a different workload or incarnation
+2026-12-31T02:49:30.607350511Z CHECK D-first.deleted OBSERVED a ends as 'Deleted ... was deleted at'
+2026-12-31T02:49:33.254957402Z CHECK D.launch OBSERVED the redeployed 'a' reaches a Running allocation (D-00-describe-wait.poll)
+2026-12-31T02:49:33.269669260Z CHECK D.id-format OBSERVED every id listed after the redeploy matches ^alloc-[0-9a-f]{32}$ (exit 0 here means format ok)
+2026-12-31T02:49:33.284454577Z CHECK D.new-id OBSERVED the newest row after redeploy has a well-formed id alloc-8166db9b16c05cf1c2d361ec2551274b
+2026-12-31T02:49:33.303286573Z CHECK D.new-id-not-an-earlier-id OBSERVED the new id alloc-8166db9b16c05cf1c2d361ec2551274b is not among case A's ids (alloc-b25e6e477f33911963ea86476968a18e,alloc-ce974335cc4f2c7a02e11df20f8ba668,alloc-bca9957c8a78a3aa86ba4513edd9fcfe)
+2026-12-31T02:49:33.315335077Z CHECK D.new-is-current OBSERVED the last row after the redeploy is 'Running' (id alloc-8166db9b16c05cf1c2d361ec2551274b)
+2026-12-31T02:49:33.326479944Z CHECK D.no-id-reuse OBSERVED no id seen so far appeared under a different incarnation (id-reuse.tsv)
+2026-12-31T02:49:33.707577962Z CHECK D-second.deleted OBSERVED a ends as 'Deleted ... was deleted at'
+2026-12-31T02:49:33.891075200Z L deploy exit=0
+2026-12-31T02:49:36.185212704Z CHECK L.launch-0 OBSERVED the 124-character workload's first allocation is Running
+2026-12-31T02:49:38.565800008Z CHECK L.launch-1 OBSERVED after the restart the table lists 2 rows and the last is Running
+2026-12-31T02:49:38.761317610Z CHECK L.rows OBSERVED after launch k the table lists k+1 rows, k=0..1 (trail: L-trail.tsv)
+2026-12-31T02:49:38.770258521Z CHECK L.id-format OBSERVED every listed id matches ^alloc-[0-9a-f]{32}$ and is 38 bytes
+2026-12-31T02:49:38.779987149Z CHECK L.no-name OBSERVED no id contains the name fragment 'long-name-abcdefghijabcd'
+2026-12-31T02:49:38.788805186Z CHECK L.no-dup-in-table OBSERVED no id repeats within any one table
+2026-12-31T02:49:38.798064314Z CHECK L.creation-order OBSERVED each table is the previous table plus one new id appended last (oldest first)
+2026-12-31T02:49:38.808763098Z CHECK L.newest-is-current OBSERVED in every table exactly one row is Running and it is the last (newest) row
+2026-12-31T02:49:38.818952765Z CHECK L.no-id-reuse OBSERVED no id seen so far appeared under a different workload or incarnation
+2026-12-31T02:49:39.142050366Z CHECK L.deleted OBSERVED long-name-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-end ends as 'Deleted ... was deleted at'
+2026-12-31T02:49:39.278609896Z T deploy exit=0
+2026-12-31T02:49:41.568125613Z CHECK T.launch-0 OBSERVED the first allocation of b is Running
+2026-12-31T02:49:43.947928733Z CHECK T.launch-1 OBSERVED after restart 1 the table lists 2 rows and the last is Running
+2026-12-31T02:49:46.335208561Z CHECK T.launch-2 OBSERVED after restart 2 the table lists 3 rows and the last is Running
+2026-12-31T02:49:48.625086826Z CHECK T.launch-3 OBSERVED after restart 3 the table lists 4 rows and the last is Running
+2026-12-31T02:49:50.963141384Z CHECK T.launch-4 OBSERVED after restart 4 the table lists 5 rows and the last is Running
+2026-12-31T02:49:53.314982434Z CHECK T.launch-5 OBSERVED after restart 5 the table lists 6 rows and the last is Running
+2026-12-31T02:49:55.700857201Z CHECK T.launch-6 OBSERVED after restart 6 the table lists 7 rows and the last is Running
+2026-12-31T02:49:58.053391278Z CHECK T.launch-7 OBSERVED after restart 7 the table lists 8 rows and the last is Running
+2026-12-31T02:50:00.432020552Z CHECK T.launch-8 OBSERVED after restart 8 the table lists 9 rows and the last is Running
+2026-12-31T02:50:02.769307331Z CHECK T.launch-9 OBSERVED after restart 9 the table lists 10 rows and the last is Running
+2026-12-31T02:50:05.154882520Z CHECK T.launch-10 OBSERVED after restart 10 the table lists 11 rows and the last is Running
+2026-12-31T02:50:07.541131625Z CHECK T.launch-11 OBSERVED after restart 11 the table lists 12 rows and the last is Running
+2026-12-31T02:50:08.273452837Z CHECK T.rows OBSERVED after launch k the table lists k+1 rows, k=0..11 (trail: T-trail.tsv)
+2026-12-31T02:50:08.283727035Z CHECK T.id-format OBSERVED every listed id matches ^alloc-[0-9a-f]{32}$ and is 38 bytes
+2026-12-31T02:50:08.296518889Z CHECK T.no-name OBSERVED no id contains the name fragment 'n/a (single-character name; the format check admits only alloc- plus hex)'
+2026-12-31T02:50:08.306849531Z CHECK T.no-dup-in-table OBSERVED no id repeats within any one table
+2026-12-31T02:50:08.317444646Z CHECK T.creation-order OBSERVED each table is the previous table plus one new id appended last (oldest first)
+2026-12-31T02:50:08.328328837Z CHECK T.newest-is-current OBSERVED in every table exactly one row is Running and it is the last (newest) row
+2026-12-31T02:50:08.337675601Z CHECK T.no-id-reuse OBSERVED no id seen so far appeared under a different workload or incarnation
+2026-12-31T02:50:08.362465949Z CHECK T.twelve-rows-twelfth-current OBSERVED twelve rows listed; the twelfth row is 'alloc-bbc9f95cd2bd42ce57bd747e0e28f588 Running'
+2026-12-31T02:50:08.732064493Z CHECK T.deleted OBSERVED b ends as 'Deleted ... was deleted at'
+2026-12-31T02:50:11.147297339Z CHECK J.launch-0 OBSERVED the Job's first attempt is Running
+2026-12-31T02:55:11.572020506Z CHECK J.launch-1 NOT_OBSERVED after restart 1 the Attempt table lists 2 rows and the last is Running
+2026-12-31T03:00:11.769382123Z CHECK J.launch-2 NOT_OBSERVED after restart 2 the Attempt table lists 3 rows and the last is Running
+2026-12-31T03:00:11.871262788Z CHECK J.attempt-column NOT_OBSERVED the Attempt column reads: 1 (expected 1,2,3)
+2026-12-31T03:00:12.085205815Z CHECK J.deleted OBSERVED attempt-job ends as 'Deleted ... was deleted at'
+2026-12-31T03:00:12.164942811Z capture body ends; failed_checks=3
+2026-12-31T03:00:12.172861806Z cleanup begins
+2026-12-31T03:00:13.504353001Z CHECK X.1 OBSERVED no VMM process remains after cleanup
+2026-12-31T03:00:13.520823175Z CHECK X.2 OBSERVED no alloc-*.scope remains under /sys/fs/cgroup/overdrive.slice/workloads.slice after cleanup
+2026-12-31T03:00:13.526759198Z cleanup ends; failed_checks=3

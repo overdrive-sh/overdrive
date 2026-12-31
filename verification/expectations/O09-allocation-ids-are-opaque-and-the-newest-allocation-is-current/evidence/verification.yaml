@@ -1,0 +1,16 @@
+expectation_id: "O09"
+date_utc: "2026-12-31T02:49:10Z"
+overdrive_sha: "0e1911aaf5acefa561d5cb7e778d62ef82774e18"
+working_tree_dirty: true
+dst_seed: 1
+harness_sha: "1e03dc36ee4b73d2cb4a7f9a2040fab86d10f47f"
+harness_invocation: "verification/harness/run-expectation.sh O09"
+runner_invoked: true
+execution_status: "failed"
+execution_substrate: "native-metal"
+executed_in_lima: false
+runner_exit_code: "1"
+anchors: ["docs/feature/random-allocation-identity/feature-delta.md section 1 (premise), section 3.5 (consumers), section 3.6 (Shape B: ordinal not on the wire)","docs/product/architecture/adr-0411-an-allocation-id-is-an-opaque-random-value-and-is-never-reused.md","docs/product/architecture/adr-0413-an-allocation-row-carries-its-ordinal-and-the-current-allocation-is-the-highest-ordinal.md"]
+anchor_status: "present"
+# NOTE: 'satisfied' is a HUMAN/auditor verdict written into README.md after
+# adversarial review of the captured evidence below — never auto-stamped here.

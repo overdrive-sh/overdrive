@@ -1,0 +1,7 @@
+Accepted.
+Workload ID:   attempt-job
+Intent key:    workloads/attempt-job
+Spec digest:   9c523b149403022748d41031b516b8225cdb98c769eda26ddedf5ab29c872b14
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe attempt-job

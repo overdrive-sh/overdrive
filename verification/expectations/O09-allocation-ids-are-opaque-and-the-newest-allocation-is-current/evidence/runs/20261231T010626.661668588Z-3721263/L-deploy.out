@@ -1,0 +1,7 @@
+Accepted.
+Workload ID:   long-name-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-end
+Intent key:    workloads/long-name-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-end
+Spec digest:   5ba680ff033b6f11768e5c5bfafc212e2c1374be5550e13498f25ab6a76b89de
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe long-name-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-end

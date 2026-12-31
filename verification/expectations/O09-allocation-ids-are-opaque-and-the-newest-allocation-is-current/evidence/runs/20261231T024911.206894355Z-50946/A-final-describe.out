@@ -1,0 +1,32 @@
+Service 'a' (kind: Service)
+Spec digest: 983a24a3621c437336c6e5039cf70b87eeb2abcb36cac5504ec8021f893085e3
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-b25e6e477f33911963ea86476968a18e Terminated   0          (c=20,w=local)      
+    reason: stopped
+alloc-ce974335cc4f2c7a02e11df20f8ba668 Terminated   0          (c=36,w=local)      
+    reason: stopped
+alloc-bca9957c8a78a3aa86ba4513edd9fcfe Running      0          (c=44,w=local)      
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-b25e6e477f33911963ea86476968a18e: 100.95.0.2
+  alloc-ce974335cc4f2c7a02e11df20f8ba668: 100.95.0.3
+  alloc-bca9957c8a78a3aa86ba4513edd9fcfe: 100.95.0.4
+VIP:           10.96.0.2
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        f6a951ed9ec185b6ea74997c268a3fad
+    spiffe_id:     spiffe://overdrive.local/workload/a
+    issuer_serial: 66183a5bdf38636c64070f59de5c3152
+    not_after:     1798688907.715170071
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1798685365150
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1798685365152
+  startup probe[0] tcp 0.0.0.0:18081 last=fail (not_serving) last_observed_at=1798685367656
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=fail (not_serving) last_observed_at=1798685367656
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

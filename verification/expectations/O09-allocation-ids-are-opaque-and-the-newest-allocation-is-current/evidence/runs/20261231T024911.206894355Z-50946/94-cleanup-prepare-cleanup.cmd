@@ -1,0 +1,1 @@
+bash /home/administrator/overdrive-worktrees/6b6585c319b7ed4e094a6723a834d12f8ffb14a848a3a171553fa40df6618919/examples/service-kind-vm-workloads/prepare.sh cleanup
