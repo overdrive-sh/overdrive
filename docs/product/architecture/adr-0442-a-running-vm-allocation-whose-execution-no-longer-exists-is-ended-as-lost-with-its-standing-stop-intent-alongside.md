@@ -33,7 +33,7 @@ The requirement is that every non-terminal row whose execution is gone ends once
 - **Record `PlatformReclaimed` first, then read the scope.** Violates R1: a platform intent would stand for an execution the platform never killed, and the first intent is never cleared (ADR-0440).
 - **End every unobserved-exit row `ExecutionLost`, with no platform case.** Violates: a live orphan the platform kills is a platform decision, and hiding it loses the cause the intent records.
 
-The chosen option has one exposure that every option has: between the scope read and the kill an unsupervised orphan can exit on its own, and its exit facts were never observable, so the end is recorded as the platform's kill (one allocation per coincidence). Build cost, stated and not weighed: one port method with its sim and real implementations and an equivalence case, one planner case, one fact discriminator (`VmAllocPhase` with `Pending`, `Running` and `Terminal`, replacing the terminal flag; no variant for the writer-less `Draining`), one hook call, one broadcast and one intent clear in the executor, one appended reason.
+The chosen option has one exposure that every option has: between the scope read and the kill an unsupervised orphan can exit on its own, and its exit facts were never observable, so the end is recorded as the platform's kill (one allocation per coincidence). Build cost, stated and not weighed: one port method with its sim and real implementations and an equivalence case, one planner case, one fact discriminator (`VmAllocPhase` with `Pending`, `Running` and `Terminal`, replacing the terminal flag; no variant for `Draining`, which is deleted), one hook call, one broadcast and one intent clear in the executor, one appended reason.
 
 ## Consequences
 
