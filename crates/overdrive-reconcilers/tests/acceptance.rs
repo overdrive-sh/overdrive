@@ -57,4 +57,6 @@ mod acceptance {
     mod workload_lifecycle_ordinal_exhaustion;
     mod workload_lifecycle_ordinal_rule;
     mod workload_volume_projection;
+    // restart-history-across-replacement (D16, ADR-0442) — the planner over an allocation no surface names.
+    mod vm_reclamation_lost_execution_plan;
 }
