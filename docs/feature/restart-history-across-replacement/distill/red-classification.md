@@ -39,3 +39,23 @@ Each pending test was compiled and run on native metal (`cargo xtask metal run -
 | `restart_history::wire::served_rows_carry_no_per_row_crash_fields_and_an_unrefused_workload_shows_zero_refusals` | `a served row still carries restart_count` | MISSING_FUNCTIONALITY |
 
 The composed tests fail at their first assertion about the history (the handler answers none). Assertions behind that first failing one (for example the post-reclaim and ordering assertions of `completion.rs`) are complete but are proven RED by the DELIVER step that makes the first assertion true, one step at a time; they are not claimed proven here.
+
+## J2a stop intent
+
+Each pending test was compiled and run on native metal with `--features integration-tests,kvm-tests`; each `#[should_panic(expected = "<text>")]` test passed, so its panic message contained the text below. The COMPILED-AT-ACTIVATION files are not declared in a module tree and were not run.
+
+| Test | Failure text observed (`expected` substring, matched) | Classification |
+|---|---|---|
+| `overdrive-core` acceptance `stop_intent_pure::the_stopping_classifier_recovers_the_ids_of_every_stopping_key` | `stopping_ids_of does not recover the ids of a stopping key` | MISSING_FUNCTIONALITY (scaffold classifier accepts nothing) |
+| `stop_intent_pure::the_probe_cause_of_an_end_is_its_probe_stopper_claim` | `probe_kill does not name the probe cause of the end` | MISSING_FUNCTIONALITY (scaffold answers `None`) |
+| `stop_intent_pure::an_intent_is_withdrawable_iff_recorded_and_a_probe_kill` | `is_withdrawable refuses a Recorded probe intent` | MISSING_FUNCTIONALITY (scaffold answers `false`) |
+| `stop_intent::order::a_stop_intent_stands_while_destruction_is_owed_and_the_end_carries_its_cause` | `no stop intent stands for an allocation whose destruction is owed` | MISSING_FUNCTIONALITY (nothing writes an intent; the arm already tried to stop, asserted before) |
+| `stop_intent::order::a_stopper_whose_intent_cannot_be_recorded_destroys_nothing_and_completes_once_it_can` | `the execution was destroyed while its stop intent could not be recorded` | MISSING_FUNCTIONALITY (the arm destroys without recording) |
+| `stop_intent::order::two_deciders_over_one_allocation_leave_the_first_intent_standing` | `no stop intent stands for an allocation whose destruction is owed` | MISSING_FUNCTIONALITY (the assertion that the standing intent is unchanged is behind this one) |
+| `stop_intent::order::an_undecodable_standing_intent_blocks_the_destruction_and_is_never_replaced` | `the execution was destroyed over an undecodable stop intent` | MISSING_FUNCTIONALITY (the arm reads no intent) |
+| `stop_intent::lifetime::a_failed_clear_leaves_an_orphan_that_the_boot_sweep_removes` | `a failed clear left no orphan: no stop intent was recorded for the stop` | MISSING_FUNCTIONALITY (the boot-sweep assertion is behind this one) |
+| `stop_intent::lifetime::a_restart_over_a_running_row_with_a_standing_intent_completes_the_stop` | `no stop intent stands for an allocation whose destruction is owed` | MISSING_FUNCTIONALITY (the survival, completion and clear assertions are behind this one) |
+| `stop_intent::observable::a_stuck_stop_is_shown_as_requested_and_marked_overdue_past_the_threshold` | `the alloc_status row carries no stop_pending for a committed stop` | MISSING_FUNCTIONALITY (no wire field; the below and above assertions are behind this one) |
+| `stop_intent::observable::the_allocation_leaves_its_backend_row_at_the_stop_intent` | `the allocation is still a backend of its service at its stop intent` | MISSING_FUNCTIONALITY (preconditions, one backend then the row still `Running`, held) |
+
+Assertions behind the first failing one in the composed tests are complete and are proven RED by the DELIVER step that makes the first assertion true, and GREEN by the same step.
