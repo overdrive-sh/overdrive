@@ -1100,11 +1100,56 @@ fn restart_authority_stop_row_write_failure_is_retried() -> impl Driver {
     RestartAuthorityDriver::new()
 }
 
+#[quint_test(
+    spec = "../../specs/quint/service-allocation-readiness-and-ending/restart_authority.qnt",
+    main = "ra_conf",
+    test = "startup_stopped_row_restarts_operator_stopped_row_does_not",
+    max_samples = 1
+)]
+/// CONTRACT_SHAPE: bounded-change.
+fn restart_authority_startup_stopped_row_restarts_operator_stopped_row_does_not() -> impl Driver {
+    RestartAuthorityDriver::new()
+}
+
+#[quint_test(
+    spec = "../../specs/quint/service-allocation-readiness-and-ending/restart_authority.qnt",
+    main = "ra_conf",
+    test = "late_pass_before_commit_ends_the_owed_stop",
+    max_samples = 1
+)]
+// PENDING on the D13 delivery (restart-history-across-replacement): the startup stop still lands a
+// `t_startup` row, the design has the stop arm write none. The trace diverges on `at[0].row` (spec
+// `running`, production `t_startup`). Remove the marker when the arm stops writing the row.
+#[should_panic(expected = "State invariant failed")]
+/// CONTRACT_SHAPE: bounded-change.
+fn restart_authority_late_pass_before_commit_ends_the_owed_stop() -> impl Driver {
+    RestartAuthorityDriver::new()
+}
+
+#[quint_test(
+    spec = "../../specs/quint/service-allocation-readiness-and-ending/restart_authority.qnt",
+    main = "ra_conf",
+    test = "committed_probe_kill_completes_though_the_verdict_lapses",
+    max_samples = 1
+)]
+// PENDING on the D13 delivery (restart-history-across-replacement): the startup stop still lands a
+// `t_startup` row, the design has the stop arm write none. The trace diverges on `at[0].row` (spec
+// `running`, production `t_startup`). Remove the marker when the arm stops writing the row.
+#[should_panic(expected = "State invariant failed")]
+/// CONTRACT_SHAPE: bounded-change.
+fn restart_authority_committed_probe_kill_completes_though_the_verdict_lapses() -> impl Driver {
+    RestartAuthorityDriver::new()
+}
+
 /// Randomized `ra_conf` traces against the production owners (seed printed on failure).
 #[quint_run(
     spec = "../../specs/quint/service-allocation-readiness-and-ending/restart_authority.qnt",
-    main = "ra_conf"
+    main = "ra_conf",
+    seed = "0x64adf2d3"
 )]
+// PENDING on the D13 delivery (restart-history-across-replacement): the pinned seed reaches a stopped startup row; randomized traces that reach a
+// stopped startup row diverge on `at[i].row` (spec `running`, production `t_startup`).
+#[should_panic(expected = "State invariant failed")]
 /// CONTRACT_SHAPE: bounded-change.
 fn restart_authority_conformance_ra_conf() -> impl Driver {
     RestartAuthorityDriver::new()

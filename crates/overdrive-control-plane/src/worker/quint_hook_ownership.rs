@@ -47,7 +47,8 @@
 //! | `Emit(a)` | the watcher queues its `ExitEvent` in test-local pending state (enabled only after the gate release) |
 //! | `Consume(a, wrote)` | the pending event is sent to the production observer receiver; the runtime runs through this event's release call; `wrote = false` first scripts a non-retryable write failure on `SimObservationStore` |
 //! | `StopEffects(a)` | shim `dispatch(StopAllocation)` to completion, the arm's whole production unit of work. The design (restart-history-across-replacement D13) has the arm write no row and call no hook, leaving both to the exit observer's `Consume` of the stop's exit; production's arm still writes the terminal row and calls `on_alloc_terminal`, so every trace containing `StopEffects` diverges on `sup` / `row` and its test is pending on the D13 delivery (`#[should_panic]`) |
-//! | `ObserverFails(a)` | the observer consumes the stop's pending event with its row write failing (the same input as `Consume(a, false)`: a non-retryable write failure scripted on `SimObservationStore`) |
+//! | `Retry(a)` | the observer's next round over the event it retained after a failed write (restart-history-across-replacement R27): the injected `SimClock` advances past the round's deadline and the observer runtime runs a bounded interval; the row write is the observer's own, the driver writes nothing |
+//! | `ProcessDies(a)` | the process dies while the observer retains the event: the observer task and everything it held (the retained event, the supervision claim) die with it; the row stays as the store holds it |
 //! | `ReclaimLost(a)` | shim `dispatch(ReclaimAllocation)` to completion: `VmReclamation`'s executor over the row whose execution is gone |
 //! | `Finalize(a)` | shim `dispatch(FinalizeFailed)` to completion |
 //! | `Idle` | nothing |
@@ -56,7 +57,7 @@
 //! `ProbeRunner::is_role_live(a, role)` for the three roles, cross-checked against
 //! `ProbeRunner::active_alloc_count()`; `al(a).row` <- `ObservationStore::alloc_status_row(a)`
 //! is a terminal (`Failed` or `Terminated`) row. `started`, `regd`, `rel`, `dead`, `ev`,
-//! `vmstop`, `stopped`, `fin`, `late`, `claim`, `obsf`, `rlr` and `conf_step` are model-only ghosts and are not
+//! `vmstop`, `stopped`, `fin`, `late`, `claim`, `ret`, `rlr` and `conf_step` are model-only ghosts and are not
 //! compared; the gate and the queued event are observed only through the recorded call order
 //! (S-4, `tests/acceptance/terminal_hook_ownership.rs`).
 //!
@@ -141,6 +142,8 @@ const MAIN: &str = "hooks_conf";
 const MODULE: &str = "hook_ownership";
 /// How long a step may take to settle (real time; the owners read time only through `SimClock`).
 const SETTLE_BOUND: Duration = Duration::from_secs(10);
+/// How far `Retry` advances the injected clock: past any deadline of the observer's retry round.
+const RETRY_ROUND_ADVANCE: Duration = Duration::from_secs(3_600);
 
 /// Why a driver step cannot proceed.
 #[derive(Debug, thiserror::Error)]
@@ -473,7 +476,9 @@ struct HookOwnershipDriver {
     /// Runs the production exit observer and the probe tasks; only while a step awaits it.
     rt: Runtime,
     comp: Arc<Composition>,
-    _observer: tokio::task::JoinHandle<()>,
+    observer: tokio::task::JoinHandle<()>,
+    /// The injected clock the observer and the probe runner read.
+    clock: Arc<SimClock>,
     _tmp: TempDir,
     /// The start dispatch each model id has parked (`Start`/`Register`/`Release`).
     start: BTreeMap<i64, Dispatch>,
@@ -587,7 +592,8 @@ impl HookOwnershipDriver {
         Self {
             rt,
             comp,
-            _observer: observer,
+            observer,
+            clock,
             _tmp: tmp,
             start: BTreeMap::new(),
             pending_exits: BTreeMap::new(),
@@ -781,6 +787,22 @@ impl HookOwnershipDriver {
         })
     }
 
+    /// The observer's next round over a retained event. The round's deadline is the observer's own
+    /// (restart-history-across-replacement R27), so the driver advances the injected clock far past
+    /// any deadline and lets the observer runtime run a bounded interval: it writes nothing itself,
+    /// and a row that the observer does not write shows in the compared `row`.
+    fn retry(&self, _a: i64) -> std::result::Result<(), DriverError2> {
+        self.clock.tick(RETRY_ROUND_ADVANCE);
+        self.rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
+        Ok(())
+    }
+
+    /// The process dies: the observer task is the process's, so its retained event and claim die
+    /// with it (environment fault; the store, the clock and the rows outlive it).
+    fn process_dies(&self, _a: i64) {
+        self.observer.abort();
+    }
+
     fn stop_effects(&self, a: i64) -> std::result::Result<(), DriverError2> {
         let mut dispatch = self.spawn(
             Action::StopAllocation {
@@ -848,7 +870,8 @@ impl HookOwnershipDriver {
             Emit(a: i64) => self.emit(a)?,
             Consume(a: i64, wrote: bool) => self.consume(a, wrote)?,
             StopEffects(a: i64) => self.stop_effects(a)?,
-            ObserverFails(a: i64) => self.consume(a, false)?,
+            Retry(a: i64) => self.retry(a)?,
+            ProcessDies(a: i64) => self.process_dies(a),
             ReclaimLost(a: i64) => self.reclaim_lost(a)?,
             Finalize(a: i64) => self.finalize(a)?,
             Idle => {},
@@ -871,7 +894,7 @@ impl Driver for HookOwnershipDriver {
 // ----- the compared state ---------------------------------------------------------------
 
 /// The compared fields of one model allocation id (`started`, `regd`, `rel`, `dead`, `ev`, `vmstop`,
-/// `stopped`, `fin`, `late`, `claim`, `obsf` and `rlr` are model-only ghosts).
+/// `stopped`, `fin`, `late`, `claim`, `ret` and `rlr` are model-only ghosts).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AllocView {
     /// A probe supervisor is present.
@@ -970,6 +993,42 @@ fn quint_hook_ownership_write_exhaustion_still_stops_probes() -> impl Driver {
 #[should_panic(expected = "State invariant failed")]
 /// CONTRACT_SHAPE: bounded-change.
 fn quint_hook_ownership_operator_or_liveness_stop_is_consumed_like_any_exit() -> impl Driver {
+    HookOwnershipDriver::new()
+}
+
+/// Named run `failed_observer_write_is_retried_holding_the_claim` (restart-history-across-replacement
+/// R27, ADR-0439). CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/service-allocation-readiness-and-ending/hook_ownership.qnt",
+    main = "hooks_conf",
+    max_samples = 1,
+    test = "failed_observer_write_is_retried_holding_the_claim"
+)]
+/// PENDING on the D13 delivery (restart-history-across-replacement): production's `StopAllocation`
+/// arm still writes the terminal row and calls `on_alloc_terminal`, the design has it do neither.
+/// The trace diverges at `StopEffects` on `sup` (spec true, production false) and `row` (spec
+/// false, production true), so the `Retry` and `ProcessDies` handlers are not reached yet. Remove
+/// the marker when the arm stops writing the row and the hook and the observer retains the event.
+#[should_panic(expected = "State invariant failed")]
+/// CONTRACT_SHAPE: bounded-change.
+fn quint_hook_ownership_failed_observer_write_is_retried_holding_the_claim() -> impl Driver {
+    HookOwnershipDriver::new()
+}
+
+/// Named run `observer_death_with_retained_event_is_ended_by_reclamation` (restart-history-across-replacement
+/// R27, D16). CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/service-allocation-readiness-and-ending/hook_ownership.qnt",
+    main = "hooks_conf",
+    max_samples = 1,
+    test = "observer_death_with_retained_event_is_ended_by_reclamation"
+)]
+/// PENDING on the D13 delivery (restart-history-across-replacement): the same divergence at
+/// `StopEffects` as `failed_observer_write_is_retried_holding_the_claim`, before the process dies.
+#[should_panic(expected = "State invariant failed")]
+/// CONTRACT_SHAPE: bounded-change.
+fn quint_hook_ownership_observer_death_with_retained_event_is_ended_by_reclamation() -> impl Driver
+{
     HookOwnershipDriver::new()
 }
 
