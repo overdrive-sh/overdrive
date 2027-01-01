@@ -692,6 +692,14 @@ struct Rig {
 
 impl Rig {
     async fn build(driver: Arc<dyn Driver>) -> Self {
+        Self::build_over(driver, |store| store).await
+    }
+
+    /// `build` over an intent store the caller decorates (a fault or a recorder at the driven port).
+    async fn build_over(
+        driver: Arc<dyn Driver>,
+        decorate_intent: impl FnOnce(Arc<LocalIntentStore>) -> Arc<dyn IntentStore>,
+    ) -> Self {
         let tmp = TempDir::new().expect("tempdir");
         let clock = Arc::new(SimClock::new());
         let owner = Arc::new(TestSharedOwner::new());
@@ -725,10 +733,11 @@ impl Rig {
         runtime.register(crate::workload_lifecycle()).await.expect("register workload-lifecycle");
         runtime.register(crate::vm_reclamation()).await.expect("register vm-reclamation");
         let store_path = tmp.path().join("intent.redb");
-        let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
+        let store =
+            decorate_intent(Arc::new(LocalIntentStore::open(&store_path).expect("intent store")));
         let obs = FaultObs::over(Arc::new(SimObservationStore::single_peer(node_id())));
         let ca = Arc::new(FailingCa::new());
-        let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
+        let allocator = crate::test_default_allocator(Arc::clone(&store));
         let state = crate::AppState::new(
             store,
             store_path,
@@ -2726,3 +2735,7 @@ async fn a_launch_that_won_its_boot_race_before_the_stop_signal_is_stopped_as_an
     assert!(!rig.has_lease(id.as_str()), "no stuck lease after the stop");
     assert_eq!(rig.rows().await.len(), 1, "the stop adds no row");
 }
+
+// restart-history-across-replacement (D8, ADR-0433; Gates G-2 and G-3): the five write-failure
+// sites of the launch arms, driven through the same rig.
+mod outstanding_launch;

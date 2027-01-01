@@ -307,6 +307,7 @@ mod integration {
     // deletion completion's order (head transaction, reclaim, boot reclaim).
     mod restart_history;
     // restart-history-across-replacement (ADR-0440 to ADR-0446): the durable stop intent.
+    mod outstanding_launch;
     mod stop_intent;
     // restart-history-across-replacement (ADR-0439 to ADR-0444): the faithful exit, its join with the
     // stop intent, and the lost-execution end.

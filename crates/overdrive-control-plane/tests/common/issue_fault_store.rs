@@ -20,6 +20,9 @@
 //! * `fail_next_pending_row_write` fails only the next `Pending` allocation-row write, once (the
 //!   lost-dispatch stimulus: the successor's id was issued and persisted in the View, its first row
 //!   never reached the store);
+//! * `fail_next_lifecycle_write_of` fails only the next allocation-row write of a row in the named
+//!   state, once (the lost-end stimulus: the launch's `Running` or terminal write never reached the
+//!   store, its `Pending` row stands);
 //! * `park_next_lifecycle_write_where` parks the next allocation-row write that matches a
 //!   predicate at the port, after the writer's own read and before the store sees the write, until
 //!   the test releases it, and records what the store answered (the late-writer stimulus: a writer
@@ -93,6 +96,7 @@ pub struct IssueFaultStore {
     /// Fails the next `Pending` allocation-row write, once.
     pub fail_next_pending_row_write: AtomicBool,
     parked: Mutex<Option<Arc<ParkedWrite>>>,
+    fail_next_write_in_state: Mutex<Option<AllocState>>,
     pub fail_issued_certificate_writes: AtomicBool,
     pub fail_failure_record: AtomicBool,
     pub fail_issue_status_reads: AtomicBool,
@@ -114,12 +118,18 @@ pub struct IssueFaultStore {
 }
 
 impl IssueFaultStore {
+    /// Fail the next allocation-row write of a row in `state`, once.
+    pub fn fail_next_lifecycle_write_of(&self, state: AllocState) {
+        *self.fail_next_write_in_state.lock().expect("state fault slot") = Some(state);
+    }
+
     #[must_use]
     pub fn over(inner: Arc<dyn ObservationStore>) -> Arc<Self> {
         Arc::new(Self {
             inner,
             fail_next_pending_row_write: AtomicBool::new(false),
             parked: Mutex::new(None),
+            fail_next_write_in_state: Mutex::new(None),
             fail_issued_certificate_writes: AtomicBool::new(false),
             fail_failure_record: AtomicBool::new(false),
             fail_issue_status_reads: AtomicBool::new(false),
@@ -289,6 +299,13 @@ impl ObservationStore for IssueFaultStore {
         if current.state == AllocState::Pending
             && self.fail_next_pending_row_write.swap(false, Ordering::SeqCst)
         {
+            return Err(fault());
+        }
+        let armed_now = {
+            let mut armed = self.fail_next_write_in_state.lock().expect("state fault slot");
+            if *armed == Some(current.state) { armed.take().is_some() } else { false }
+        };
+        if armed_now {
             return Err(fault());
         }
         if current.state.is_terminal()
