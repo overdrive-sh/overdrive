@@ -96,6 +96,7 @@ pub async fn boot_with_faults(dir: &TempDir) -> (Node, Arc<IssueFaultStore>) {
             faults
         })),
         ca_factory: None,
+        driver_wrap: None,
     };
     let node = Node::boot_with(dir, doubles).await;
     let faults = slot.lock().expect("fault slot").take().expect("the boot built the decorator");
@@ -108,6 +109,7 @@ pub async fn boot_with_signing_switch(dir: &TempDir) -> (Node, SigningSwitch) {
     let doubles = BootDoubles {
         observation: None,
         ca_factory: Some(Arc::new(ToggleCaFactory { switch: switch.clone() })),
+        driver_wrap: None,
     };
     (Node::boot_with(dir, doubles).await, switch)
 }

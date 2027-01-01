@@ -545,13 +545,19 @@ pub struct BootDoubles {
     pub observation: Option<ObservationWrap>,
     /// Replaces the workload-identity CA factory.
     pub ca_factory: Option<Arc<dyn overdrive_core::traits::ca::CaFactory>>,
+    /// Wraps the driver the composition is handed (a decorator over the node's `SimDriver`); the
+    /// node's own `driver` field stays the inner handle, so scripting still reaches it.
+    pub driver_wrap: Option<DriverWrap>,
 }
+
+/// A decorator over the node's driver port.
+pub type DriverWrap = Box<dyn FnOnce(Arc<dyn Driver>) -> Arc<dyn Driver> + Send>;
 
 impl BootDoubles {
     /// No double: the node's own ports.
     #[must_use]
     pub const fn none() -> Self {
-        Self { observation: None, ca_factory: None }
+        Self { observation: None, ca_factory: None, driver_wrap: None }
     }
 }
 
@@ -677,6 +683,10 @@ impl Node {
                 .await;
                 (port, Some(machine), Some(vm_root))
             }
+        };
+        let driver_port = match doubles.driver_wrap {
+            Some(wrap) => wrap(driver_port),
+            None => driver_port,
         };
         let handle = run_server_with_obs_and_driver(
             config,
@@ -1338,6 +1348,9 @@ pub struct AllocatorFaultStore {
     fail_stop_intent_clears: AtomicBool,
     /// How many stop-intent deletes the armed fault has failed.
     failed_stop_intent_clears: AtomicUsize,
+    /// A shared ledger every delete of a stop-intent key is appended to (`clear:<alloc>`), so a
+    /// test can order it against the other components' entries.
+    ledger: std::sync::Mutex<Option<Arc<std::sync::Mutex<Vec<String>>>>>,
 }
 
 /// The tasks that made the reads naming one id since recording began, in order, and the
@@ -1390,7 +1403,18 @@ impl AllocatorFaultStore {
             failed_stop_intent_writes: AtomicUsize::new(0),
             fail_stop_intent_clears: AtomicBool::new(false),
             failed_stop_intent_clears: AtomicUsize::new(0),
+            ledger: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Append `clear:<alloc>` to `ledger` for every delete of a stop-intent key this store sees,
+    /// accepted or refused.
+    ///
+    /// # Panics
+    ///
+    /// When the ledger slot's mutex is poisoned.
+    pub fn record_clears_into(&self, ledger: Arc<std::sync::Mutex<Vec<String>>>) {
+        *self.ledger.lock().expect("ledger slot") = Some(ledger);
     }
 
     /// Arm or disarm the stop-intent write failure: while armed every write that inserts or
@@ -1432,6 +1456,13 @@ impl AllocatorFaultStore {
     }
 
     fn refuses_stop_intent_clear(&self, key: &[u8]) -> bool {
+        if Self::is_stop_intent_key(key)
+            && let Some(ledger) = self.ledger.lock().expect("ledger slot").as_ref()
+        {
+            let text = String::from_utf8_lossy(key);
+            let alloc = text.rsplit('/').next().unwrap_or_default().to_owned();
+            ledger.lock().expect("ledger").push(format!("clear:{alloc}"));
+        }
         if Self::is_stop_intent_key(key) && self.fail_stop_intent_clears.load(Ordering::SeqCst) {
             self.failed_stop_intent_clears.fetch_add(1, Ordering::SeqCst);
             return true;

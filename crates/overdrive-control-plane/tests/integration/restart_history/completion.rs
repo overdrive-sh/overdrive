@@ -33,6 +33,7 @@ fn doubles_into(slot: &Slot) -> BootDoubles {
             faults
         })),
         ca_factory: None,
+        driver_wrap: None,
     }
 }
 

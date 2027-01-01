@@ -308,6 +308,9 @@ mod integration {
     mod restart_history;
     // restart-history-across-replacement (ADR-0440 to ADR-0446): the durable stop intent.
     mod stop_intent;
+    // restart-history-across-replacement (ADR-0439 to ADR-0444): the faithful exit, its join with the
+    // stop intent, and the lost-execution end.
+    mod exit_join;
     // The server halves of the CLI's Service-deploy tests: what a submitted Service's
     // committed intent carries.
     mod submit_service_vm_driver_intent;

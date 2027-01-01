@@ -26,6 +26,11 @@
 //!   that read a row before a retirement and writes after it);
 //! * `fail_retire_workload_history` fails every history reclamation and `retire_calls` records each
 //!   one offered (the completion executor's and the boot step's reclaim);
+//! * `fail_terminal_writes_for` fails every terminal allocation-row write of the named allocations
+//!   (a store that is down for one writer's row) and counts each refused write; `record_into` appends
+//!   `row:<alloc>:<state>` to a shared ledger for every terminal write the store accepts, so a test
+//!   can order the row against the other components' entries (the driver's hook and release, the
+//!   intent store's clear);
 //! * `status_point_read_count` counts the two point reads
 //!   `GET /v1/gateway/status` can issue (nothing else, so concurrent
 //!   reconciler or interest-router reads never perturb it);
@@ -98,6 +103,10 @@ pub struct IssueFaultStore {
     /// Fails every `retire_workload_history` call while set; every call is recorded either way.
     pub fail_retire_workload_history: AtomicBool,
     retire_calls: Mutex<Vec<(WorkloadId, IncarnationId)>>,
+    /// Allocations whose terminal row writes fail while named.
+    fail_terminal_for: Mutex<std::collections::BTreeSet<AllocationId>>,
+    refused_terminal_writes: AtomicUsize,
+    ledger: Mutex<Option<Arc<Mutex<Vec<String>>>>>,
     sequence: Mutex<Vec<String>>,
     probe_reads: Mutex<Vec<AllocationId>>,
     status_point_reads: AtomicUsize,
@@ -120,11 +129,31 @@ impl IssueFaultStore {
             fail_probe_reads: AtomicBool::new(false),
             fail_retire_workload_history: AtomicBool::new(false),
             retire_calls: Mutex::new(Vec::new()),
+            fail_terminal_for: Mutex::new(std::collections::BTreeSet::new()),
+            refused_terminal_writes: AtomicUsize::new(0),
+            ledger: Mutex::new(None),
             sequence: Mutex::new(Vec::new()),
             probe_reads: Mutex::new(Vec::new()),
             status_point_reads: AtomicUsize::new(0),
             gateway_status_writes: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Fail every terminal row write of `allocs` from now (replacing the earlier set); an empty
+    /// set lets them through.
+    pub fn fail_terminal_writes_for(&self, allocs: impl IntoIterator<Item = AllocationId>) {
+        *self.fail_terminal_for.lock().expect("terminal fault set") = allocs.into_iter().collect();
+    }
+
+    /// How many terminal row writes the fault has refused.
+    #[must_use]
+    pub fn refused_terminal_writes(&self) -> usize {
+        self.refused_terminal_writes.load(Ordering::SeqCst)
+    }
+
+    /// Append `row:<alloc>:<state>` to `ledger` for every accepted terminal write from now.
+    pub fn record_into(&self, ledger: Arc<Mutex<Vec<String>>>) {
+        *self.ledger.lock().expect("ledger slot") = Some(ledger);
     }
 
     /// Every gateway-status and certified-key-status point read served so far.
@@ -262,6 +291,16 @@ impl ObservationStore for IssueFaultStore {
         {
             return Err(fault());
         }
+        if current.state.is_terminal()
+            && self
+                .fail_terminal_for
+                .lock()
+                .expect("terminal fault set")
+                .contains(&current.alloc_id)
+        {
+            self.refused_terminal_writes.fetch_add(1, Ordering::SeqCst);
+            return Err(fault());
+        }
         let parked = {
             let mut slot = self.parked.lock().expect("parked slot");
             if slot.as_ref().is_some_and(|parked| (parked.matches)(&current)) {
@@ -277,7 +316,17 @@ impl ObservationStore for IssueFaultStore {
             {
                 self.sequence.lock().expect("sequence").push(format!("lost-launch:{}", current.alloc_id));
             }
-            return self.inner.write_alloc_lifecycle(current, source).await;
+            let entry = current
+                .state
+                .is_terminal()
+                .then(|| format!("row:{}:{:?}", current.alloc_id, current.state));
+            let answer = self.inner.write_alloc_lifecycle(current, source).await;
+            if let (Some(entry), Ok(Some(_))) = (entry, &answer)
+                && let Some(ledger) = self.ledger.lock().expect("ledger slot").as_ref()
+            {
+                ledger.lock().expect("ledger").push(entry);
+            }
+            return answer;
         };
         parked.entered.notify_one();
         parked.release.notified().await;
