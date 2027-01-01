@@ -102,3 +102,18 @@ Each test was compiled and run on native metal (`--features integration-tests`, 
 | `outstanding_launch::a_persistently_failing_stop_is_re_emitted_on_the_backoff_not_every_evaluation` | `a persistently failing stop was re-emitted inside its backoff window` | MISSING_FUNCTIONALITY |
 
 One correction made before commit: the run-branch "no successor" property was first authored as a GUARD; the run on metal showed HEAD mints `StartAllocation` ordinal 2 over a `Pending` current, so it is RED and the stopped and withdrawn halves are the GUARD. Four probe-kill cases first passed at HEAD because they reused one probe run sequence (the marker held them); they now arrive newer rows, as production's probe runner does, and are RED.
+
+## J4 conformance drivers
+
+Run on native metal (`--features integration-tests,kvm-tests`, `--lib`); `#[should_panic(expected = "State invariant failed")]` is quint-connect's own panic text for a state divergence, the divergence detail is in the second column (read with `QUINT_VERBOSE=1`).
+
+| Test | Divergence observed | Classification |
+|---|---|---|
+| `restart_authority_late_pass_before_commit_ends_the_owed_stop` | `at[0].row`: spec `running`, production `t_startup` (the startup stop still writes a row) | MISSING_FUNCTIONALITY (D13 and D17: the stop arm writes no row) |
+| `restart_authority_committed_probe_kill_completes_though_the_verdict_lapses` | `at[0].row`: spec `running`, production `t_startup` | MISSING_FUNCTIONALITY (same) |
+| `restart_authority_conformance_ra_conf` (seed `0x64adf2d3`) | diverges on a stopped startup row, as above | MISSING_FUNCTIONALITY (same) |
+| `quint_hook_ownership_failed_observer_write_is_retried_holding_the_claim` | at `StopEffects`: `sup` spec true, production false; `row` spec false, production true | MISSING_FUNCTIONALITY (D13: the arm writes the row and fires the hook) |
+| `quint_hook_ownership_observer_death_with_retained_event_is_ended_by_reclamation` | same as above | MISSING_FUNCTIONALITY |
+| `quint_hook_ownership_randomized_traces` (existing marker, now also covering `Retry` and `ProcessDies`) | any trace with a stop diverges at `StopEffects` | MISSING_FUNCTIONALITY |
+
+`restart_authority_startup_stopped_row_restarts_operator_stopped_row_does_not` passed at HEAD and is a GUARD. The base driver `quint_termination_history.rs` is COMPILED-AT-ACTIVATION (its 34 tests do not compile at HEAD), so it has no RED text; its un-gated compile at HEAD fails with 14 errors that name the missing pinned API listed in test-scenarios.md J4.
