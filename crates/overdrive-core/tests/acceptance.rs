@@ -20,6 +20,8 @@ mod acceptance {
 
     // random-allocation-identity (ADR-0411..0413): the ordinal newtype, the tick nonce and the minted id.
     mod allocation_identity;
+    // restart-history-across-replacement (ADR-0427, 0428, 0430, 0437): the identity, the count, the text bound.
+    mod termination_history_pure;
     // Phase-1-foundation acceptance scenarios.
     mod content_hash_cert_serial;
     mod core_newtype_roundtrip;
