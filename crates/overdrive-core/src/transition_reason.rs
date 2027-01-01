@@ -293,6 +293,184 @@ pub enum TransitionReason {
     VmGuestExitedBeforeCommand { guest_exit_code: i32 },
 }
 
+/// The reasons a stop can intend (feature `restart-history-across-replacement`, feature-delta
+/// section 3.7.3, R38): a stop whose row ends `Terminated`. It admits only the variants of
+/// [`TransitionReason`] that are not failures and that a destroyer can intend; the four progress
+/// markers and `LaunchLostWithControlPlane` (written only by boot's closer when no intent stands)
+/// are excluded, so a stop that is a failure is unrepresentable.
+///
+/// SCAFFOLD (restart-history-across-replacement): the type and its conversion are the pinned shape.
+#[derive(Debug, Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum StopReason {
+    /// The row's reason is [`TransitionReason::Stopped`] with this stopper.
+    Stopped {
+        /// Who stopped the allocation.
+        by: StoppedBy,
+    },
+    /// The row's reason is [`TransitionReason::LaunchSuperseded`].
+    LaunchSuperseded,
+}
+
+impl From<StopReason> for TransitionReason {
+    fn from(reason: StopReason) -> Self {
+        match reason {
+            StopReason::Stopped { by } => Self::Stopped { by },
+            StopReason::LaunchSuperseded => Self::LaunchSuperseded,
+        }
+    }
+}
+
+/// The reasons a failing launch site, a fail-closed helper or `EndLaunch` can intend (feature
+/// `restart-history-across-replacement`, feature-delta section 3.7.3, R38): a failure whose row
+/// ends `Failed`. The payload fields are those of the same-named [`TransitionReason`] variants.
+/// Excluded: `RestartBudgetExhausted`, `Cancelled`, `NoCapacity`, `WorkloadCrashedImmediately` and
+/// `ExecutionLost`, so a failure that is a stop is unrepresentable.
+///
+/// SCAFFOLD (restart-history-across-replacement): the type is the pinned shape. Its conversion maps
+/// `LaunchDispositionLost` to a `DriverInternalError`, which is semantically wrong on purpose:
+/// `TransitionReason::LaunchDispositionLost` is an in-place change of the persisted, wire-visible
+/// enum that DELIVER makes with the row layout.
+#[derive(Debug, Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum FailureReason {
+    /// See [`TransitionReason::DriverInternalError`].
+    DriverInternalError {
+        /// Verbatim driver text.
+        detail: String,
+    },
+    /// See [`TransitionReason::MtlsInterceptInstallFailed`].
+    MtlsInterceptInstallFailed {
+        /// The failing install stage.
+        stage: String,
+        /// Verbatim detail.
+        detail: String,
+    },
+    /// See [`TransitionReason::WorkloadNetnsProvisionFailed`].
+    WorkloadNetnsProvisionFailed {
+        /// The failing provision stage.
+        stage: String,
+        /// Verbatim detail.
+        detail: String,
+    },
+    /// See [`TransitionReason::VmOutOfMemory`].
+    VmOutOfMemory {
+        /// The memory limit in bytes.
+        limit_bytes: u64,
+        /// The OOM kill count.
+        oom_kill_count: u64,
+    },
+    /// See [`TransitionReason::VmKernelNotFound`].
+    VmKernelNotFound {
+        /// The missing kernel path.
+        path: String,
+    },
+    /// See [`TransitionReason::VmRootfsNotFound`].
+    VmRootfsNotFound {
+        /// The missing rootfs path.
+        path: String,
+    },
+    /// See [`TransitionReason::VmHypervisorAbsent`].
+    VmHypervisorAbsent {
+        /// The searched locations.
+        searched: Vec<String>,
+    },
+    /// See [`TransitionReason::VmBootDeadlineExceeded`].
+    VmBootDeadlineExceeded {
+        /// The boot deadline in milliseconds.
+        deadline_ms: u64,
+        /// The console tail, when captured.
+        console_tail: Option<String>,
+    },
+    /// See [`TransitionReason::VmKernelFormatUnsupported`].
+    VmKernelFormatUnsupported {
+        /// The kernel path.
+        path: String,
+        /// The kernel's architecture.
+        arch: String,
+        /// Verbatim detail.
+        detail: String,
+    },
+    /// See [`TransitionReason::VmConfinementUnavailable`].
+    VmConfinementUnavailable {
+        /// The unavailable control.
+        control: ConfinementControl,
+        /// Verbatim detail.
+        detail: String,
+    },
+    /// See [`TransitionReason::VmGuestExitUnreported`].
+    VmGuestExitUnreported {
+        /// The VMM's exit code.
+        vmm_exit_code: Option<i32>,
+        /// The VMM's terminating signal.
+        vmm_signal: Option<u8>,
+    },
+    /// See [`TransitionReason::VmGuestCommandDispatchFailed`].
+    VmGuestCommandDispatchFailed {
+        /// Verbatim detail.
+        detail: String,
+    },
+    /// See [`TransitionReason::VmVolumeUnavailable`].
+    VmVolumeUnavailable {
+        /// Why the volume is unavailable.
+        cause: VolumeUnavailableCause,
+    },
+    /// See [`TransitionReason::VmNestedNotOffered`].
+    VmNestedNotOffered,
+    /// See [`TransitionReason::VmGuestExitedBeforeCommand`].
+    VmGuestExitedBeforeCommand {
+        /// The guest's own exit status.
+        guest_exit_code: i32,
+    },
+    /// The launch's disposition was lost: a `Running` write failed, or no site end could be
+    /// recorded (feature-delta section 3.4a).
+    LaunchDispositionLost,
+}
+
+impl From<FailureReason> for TransitionReason {
+    fn from(reason: FailureReason) -> Self {
+        match reason {
+            FailureReason::DriverInternalError { detail } => Self::DriverInternalError { detail },
+            FailureReason::MtlsInterceptInstallFailed { stage, detail } => {
+                Self::MtlsInterceptInstallFailed { stage, detail }
+            }
+            FailureReason::WorkloadNetnsProvisionFailed { stage, detail } => {
+                Self::WorkloadNetnsProvisionFailed { stage, detail }
+            }
+            FailureReason::VmOutOfMemory { limit_bytes, oom_kill_count } => {
+                Self::VmOutOfMemory { limit_bytes, oom_kill_count }
+            }
+            FailureReason::VmKernelNotFound { path } => Self::VmKernelNotFound { path },
+            FailureReason::VmRootfsNotFound { path } => Self::VmRootfsNotFound { path },
+            FailureReason::VmHypervisorAbsent { searched } => Self::VmHypervisorAbsent { searched },
+            FailureReason::VmBootDeadlineExceeded { deadline_ms, console_tail } => {
+                Self::VmBootDeadlineExceeded { deadline_ms, console_tail }
+            }
+            FailureReason::VmKernelFormatUnsupported { path, arch, detail } => {
+                Self::VmKernelFormatUnsupported { path, arch, detail }
+            }
+            FailureReason::VmConfinementUnavailable { control, detail } => {
+                Self::VmConfinementUnavailable { control, detail }
+            }
+            FailureReason::VmGuestExitUnreported { vmm_exit_code, vmm_signal } => {
+                Self::VmGuestExitUnreported { vmm_exit_code, vmm_signal }
+            }
+            FailureReason::VmGuestCommandDispatchFailed { detail } => {
+                Self::VmGuestCommandDispatchFailed { detail }
+            }
+            FailureReason::VmVolumeUnavailable { cause } => Self::VmVolumeUnavailable { cause },
+            FailureReason::VmNestedNotOffered => Self::VmNestedNotOffered,
+            FailureReason::VmGuestExitedBeforeCommand { guest_exit_code } => {
+                Self::VmGuestExitedBeforeCommand { guest_exit_code }
+            }
+            // SCAFFOLD (restart-history-across-replacement): semantically wrong on purpose;
+            // DELIVER maps this to `TransitionReason::LaunchDispositionLost`, which it adds to the
+            // persisted and wire-visible enum in place.
+            FailureReason::LaunchDispositionLost => {
+                Self::DriverInternalError { detail: "SCAFFOLD: launch disposition lost".to_owned() }
+            }
+        }
+    }
+}
+
 /// The total, pure driver-start conversion (ADR-0032 §4, ADR-0083 §D5).
 ///
 /// This is the ONLY driver-start path into [`TransitionReason`]. It is

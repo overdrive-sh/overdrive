@@ -3,21 +3,21 @@
 //! sections 3.4d, 3.4e and 3.4g).
 //!
 //! SCAFFOLD (restart-history-across-replacement): the types, the envelope, the port signatures and
-//! the constant below are the shapes the feature-delta pins. Two pure functions are inert and
-//! semantically wrong on purpose (`IntendedEnd::probe_kill`, `StopIntentV1::is_withdrawable`), so an
-//! acceptance test fails for the semantic reason until DELIVER replaces them. The constructors
-//! `IntendedEnd::stopped` and `IntendedEnd::failed`, the concrete adapter over `Arc<dyn IntentStore>`
-//! and the `HydrationContext` field are not scaffolded: the delta names them without pinning their
-//! signature or home.
+//! the constant below are the shapes the feature-delta pins (section 3.7.3 for the intended end and
+//! its reason and decider types). Three pure functions are inert and semantically wrong on purpose
+//! (`IntendedEnd::probe_kill`, `IntendedEnd::capped`, `StopIntentV1::is_withdrawable`), so an
+//! acceptance test fails for the semantic reason until DELIVER replaces them. The intended end has no
+//! constructor and no error type: the class of an end is carried by the types of its fields (R38).
+//! The codec (`archive_for_store`, `from_store_bytes`) is real, as the key is.
 
 use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::codec::{EnvelopeError, VersionedEnvelope};
+use crate::codec::{EnvelopeError, VersionedEnvelope, decode_envelope_bytes};
 use crate::id::{AllocationId, WorkloadId};
 use crate::traits::intent_store::IntentStoreError;
-use crate::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use crate::transition_reason::{FailureReason, StopReason, StoppedBy, TerminalCondition};
 use crate::wall_clock::UnixInstant;
 
 /// How long a committed stop may stay undestroyed before `describe` marks it overdue and the arm
@@ -55,33 +55,127 @@ pub enum IntentState {
     Committed,
 }
 
-/// The end a stop intends to give its allocation.
+/// The class of the destroyer that committed a stop (feature-delta section 3.7.3, R37): the only
+/// source of the operator-visible cause word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum StopDecider {
+    /// The operator's stop (the stop sentinel).
+    Operator,
+    /// The `Deleting` teardown's stop.
+    System,
+    /// The replacement stop of a newer generation.
+    Replacement,
+    /// A liveness probe's kill.
+    LivenessProbe,
+    /// A startup probe's kill.
+    StartupProbe,
+    /// The reclamation executor's platform reclaim of an occupied scope.
+    PlatformReclaimed,
+    /// A failing launch site or `EndLaunch` ending a launch by a stop.
+    LaunchEnded,
+}
+
+/// The class of the destroyer that committed a failure (feature-delta section 3.7.3, R37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum FailureDecider {
+    /// A failing launch site or `EndLaunch` ending a launch by a failure.
+    LaunchEnded,
+    /// A fail-closed install helper.
+    FailClosed,
+}
+
+/// The deciders that emit `Action::StopAllocation` (feature-delta section 3.7.3): `PlatformReclaimed`
+/// and `LaunchEnded` are not planned stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlannedStopDecider {
+    /// The operator's stop.
+    Operator,
+    /// The `Deleting` teardown's stop.
+    System,
+    /// The replacement stop.
+    Replacement,
+    /// A liveness probe's kill.
+    LivenessProbe,
+    /// A startup probe's kill.
+    StartupProbe,
+}
+
+impl From<PlannedStopDecider> for StopDecider {
+    fn from(decider: PlannedStopDecider) -> Self {
+        match decider {
+            PlannedStopDecider::Operator => Self::Operator,
+            PlannedStopDecider::System => Self::System,
+            PlannedStopDecider::Replacement => Self::Replacement,
+            PlannedStopDecider::LivenessProbe => Self::LivenessProbe,
+            PlannedStopDecider::StartupProbe => Self::StartupProbe,
+        }
+    }
+}
+
+impl From<ProbeKill> for PlannedStopDecider {
+    fn from(kill: ProbeKill) -> Self {
+        match kill {
+            ProbeKill::Liveness => Self::LivenessProbe,
+            ProbeKill::Startup => Self::StartupProbe,
+        }
+    }
+}
+
+impl From<ProbeKill> for StopDecider {
+    fn from(kill: ProbeKill) -> Self {
+        match kill {
+            ProbeKill::Liveness => Self::LivenessProbe,
+            ProbeKill::Startup => Self::StartupProbe,
+        }
+    }
+}
+
+/// The end a stop intends to give its allocation. Each variant's reason and decider types admit only
+/// the reasons and deciders of its own class, so no constructor validates it (feature-delta section
+/// 3.7.3, R38).
 #[derive(Debug, Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum IntendedEnd {
     /// A stop: the row ends `Terminated`.
     Stopped {
         /// The row's typed cause.
-        reason: TransitionReason,
+        reason: StopReason,
         /// The claim the row carries.
         terminal: Option<TerminalCondition>,
+        /// The class of the destroyer that committed the end.
+        decider: StopDecider,
     },
     /// A failure: the row ends `Failed`.
     Failed {
         /// The row's typed cause.
-        reason: TransitionReason,
+        reason: FailureReason,
         /// Facts only: the failing stage and the typed error class.
         detail: Option<String>,
+        /// The class of the destroyer that committed the end.
+        decider: FailureDecider,
     },
 }
 
 impl IntendedEnd {
-    /// `Some` iff the end is `Stopped` with terminal `Stopped { by: LivenessProbe | StartupProbe }`.
+    /// `Some` iff the end is `Stopped` with decider `LivenessProbe` or `StartupProbe`.
     // SCAFFOLD (restart-history-across-replacement): DELIVER implements the one definition of the
     // probe causes; this body answers `None` for every end.
     #[allow(clippy::unused_self, reason = "SCAFFOLD: the real body reads the end")]
     #[must_use]
     pub const fn probe_kill(&self) -> Option<ProbeKill> {
         None
+    }
+
+    /// The counterpart of `TransitionReason::capped`: every string of the end is end-cut to
+    /// `max_bytes`; the flag is `true` iff a string was shortened.
+    // SCAFFOLD (restart-history-across-replacement): DELIVER implements it; this body caps nothing.
+    #[allow(
+        clippy::unused_self,
+        clippy::missing_const_for_fn,
+        reason = "SCAFFOLD: the inert body caps nothing; the pinned signature is `&self`"
+    )]
+    #[must_use]
+    pub fn capped(&self, _max_bytes: usize) -> (Self, bool) {
+        (self.clone(), false)
     }
 }
 
@@ -102,6 +196,27 @@ pub struct StopIntentV1 {
 pub type StopIntentFact = StopIntentV1;
 
 impl StopIntentV1 {
+    /// Archive the value as `StopIntentEnvelope::latest(self.clone())` (the typed persistence-boundary
+    /// codec, ADR-0048; the key is the caller's).
+    ///
+    /// # Errors
+    ///
+    /// [`EnvelopeError::Malformed`] if the serialiser fails (unreachable for a valid payload).
+    pub fn archive_for_store(&self) -> Result<rkyv::util::AlignedVec, EnvelopeError> {
+        let envelope = StopIntentEnvelope::latest(self.clone());
+        rkyv::to_bytes::<rkyv::rancor::Error>(&envelope)
+            .map_err(|source| EnvelopeError::Malformed { source })
+    }
+
+    /// Decode persisted bytes into the latest payload.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvelopeError`] for empty, truncated, corrupt or unknown-version bytes.
+    pub fn from_store_bytes(bytes: &[u8]) -> Result<Self, EnvelopeError> {
+        decode_envelope_bytes::<StopIntentEnvelope>(bytes)
+    }
+
     /// `state == Recorded` and the end is a probe kill.
     // SCAFFOLD (restart-history-across-replacement): DELIVER implements it; this body answers
     // `false` for every intent.

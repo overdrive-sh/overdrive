@@ -127,6 +127,7 @@ pub mod openapi;
 pub mod probe_runner_boot;
 pub mod reconciler_runtime;
 mod revision_retention;
+pub mod stop_intents;
 pub mod streaming;
 pub mod tls_bootstrap;
 pub mod tunnel;
@@ -278,6 +279,9 @@ use overdrive_reconcilers::AnyReconciler;
 pub struct AppState {
     /// Authoritative intent store — every write lands here.
     pub store: Arc<dyn IntentStore>,
+    /// The one adapter of the five stop-intent ports, built over `store` (feature-delta section
+    /// 3.7.1). Holders receive the narrow trait object coerced from this `Arc`.
+    pub stop_intents: Arc<stop_intents::PersistentStopIntents>,
     /// Filesystem path of the intent redb file. Used by handlers that
     /// decode persisted bytes via `Job::from_store_bytes(bytes, path, key)`
     /// to produce operator-facing remediation messages naming the file
@@ -828,6 +832,7 @@ impl AppState {
         let (tx, _rx) = tokio::sync::broadcast::channel(DEFAULT_LIFECYCLE_BROADCAST_CAPACITY);
         let tx = Arc::new(tx);
         Self {
+            stop_intents: Arc::new(stop_intents::PersistentStopIntents::new(Arc::clone(&store))),
             store,
             intent_redb_path,
             obs,

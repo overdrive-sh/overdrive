@@ -38,7 +38,10 @@ use overdrive_core::aggregate::IntentKey;
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::traits::driver::ExitEvent;
 use overdrive_core::traits::intent_store::{IntentStoreError, PutOutcome, TxnOp, TxnOutcome};
-use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopIntentEnvelope};
+use overdrive_core::traits::stop_intent::{
+    FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentEnvelope,
+};
+use overdrive_core::transition_reason::{FailureReason, StopReason};
 
 use super::*;
 
@@ -368,22 +371,31 @@ fn expected_end(site: Site, record_failed: bool) -> Expected {
     }
 }
 
-/// Does `end` carry the cause `site` intended?
+/// Does `end` carry the cause `site` intended, with the launch-ended decider class of every failing
+/// launch site (feature-delta section 3.4d, destroyers table; R37)?
 fn intends(site: Site, end: &IntendedEnd) -> bool {
     match (site, end) {
-        (Site::RunningWrite, IntendedEnd::Failed { reason, detail }) => {
-            format!("{reason:?}") == "LaunchDispositionLost" && detail.is_none()
+        (
+            Site::RunningWrite,
+            IntendedEnd::Failed { reason, detail, decider: FailureDecider::LaunchEnded },
+        ) => matches!(reason, FailureReason::LaunchDispositionLost) && detail.is_none(),
+        (
+            Site::FailedWrite,
+            IntendedEnd::Failed { reason, decider: FailureDecider::LaunchEnded, .. },
+        ) => {
+            matches!(reason, FailureReason::DriverInternalError { .. })
         }
-        (Site::FailedWrite, IntendedEnd::Failed { reason, .. }) => {
-            matches!(reason, TransitionReason::DriverInternalError { .. })
-        }
-        (Site::IdentityWrite, IntendedEnd::Failed { reason, .. }) => matches!(
+        (
+            Site::IdentityWrite,
+            IntendedEnd::Failed { reason, decider: FailureDecider::LaunchEnded, .. },
+        ) => matches!(
             reason,
-            TransitionReason::MtlsInterceptInstallFailed { stage, .. } if stage == "identity_issue"
+            FailureReason::MtlsInterceptInstallFailed { stage, .. } if stage == "identity_issue"
         ),
-        (Site::SupersededWrite, IntendedEnd::Stopped { reason, terminal }) => {
-            matches!(reason, TransitionReason::LaunchSuperseded) && terminal.is_none()
-        }
+        (
+            Site::SupersededWrite,
+            IntendedEnd::Stopped { reason, terminal, decider: StopDecider::LaunchEnded },
+        ) => matches!(reason, StopReason::LaunchSuperseded) && terminal.is_none(),
         _ => false,
     }
 }

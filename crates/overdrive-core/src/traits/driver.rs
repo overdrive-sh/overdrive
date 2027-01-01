@@ -528,7 +528,7 @@ pub enum AllocationState {
 /// code 0). `Crashed` carries either an `exit_code` (non-zero `wait()`
 /// result) or a `signal` (the kernel killed the process); never both
 /// populated, never both `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum ExitKind {
     /// Process exited with status 0 — successful natural completion.
     CleanExit,

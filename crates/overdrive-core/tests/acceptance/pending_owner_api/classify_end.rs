@@ -26,8 +26,12 @@ use overdrive_core::traits::exit_report::{
     StopDelivery, classify_end, explains,
 };
 use overdrive_core::traits::observation_store::AllocState;
-use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopIntentFact};
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::traits::stop_intent::{
+    FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentFact,
+};
+use overdrive_core::transition_reason::{
+    FailureReason, StopReason, StoppedBy, TerminalCondition, TransitionReason,
+};
 use proptest::prelude::*;
 use proptest::test_runner::Config as ProptestConfig;
 
@@ -43,7 +47,12 @@ fn attempted() -> HostStop {
     HostStop { shutdown: ShutdownMark::Attempted, terminate_sent: true }
 }
 
-fn event(report: ExitReport, host_stop: HostStop, kind: ExitKind, oom: OomObservation) -> ExitEvent {
+fn event(
+    report: ExitReport,
+    host_stop: HostStop,
+    kind: ExitKind,
+    oom: OomObservation,
+) -> ExitEvent {
     ExitEvent {
         alloc: alloc(),
         kind,
@@ -63,10 +72,23 @@ fn intent(end: IntendedEnd, state: IntentState) -> StopIntentFact {
     }
 }
 
+/// The decider class of the destroyer that gives each stopper's claim (feature-delta section 3.4d,
+/// destroyers table). The join reads no decider; the fixture still carries a consistent one.
+const fn decider_of(by: StoppedBy) -> StopDecider {
+    match by {
+        StoppedBy::Operator => StopDecider::Operator,
+        StoppedBy::PlatformReclaimed => StopDecider::PlatformReclaimed,
+        StoppedBy::LivenessProbe => StopDecider::LivenessProbe,
+        StoppedBy::StartupProbe => StopDecider::StartupProbe,
+        _ => StopDecider::System,
+    }
+}
+
 fn stopped(by: StoppedBy) -> IntendedEnd {
     IntendedEnd::Stopped {
-        reason: TransitionReason::Stopped { by },
+        reason: StopReason::Stopped { by },
         terminal: Some(TerminalCondition::Stopped { by }),
+        decider: decider_of(by),
     }
 }
 
@@ -128,8 +150,9 @@ fn standing() -> impl Strategy<Value = Option<StopIntentFact>> {
             .prop_map(|(by, state)| Some(intent(stopped(by), state))),
         Just(Some(intent(
             IntendedEnd::Failed {
-                reason: TransitionReason::LaunchDispositionLost,
-                detail: Some("stage".to_owned())
+                reason: FailureReason::LaunchDispositionLost,
+                detail: Some("stage".to_owned()),
+                decider: FailureDecider::LaunchEnded,
             },
             IntentState::Committed
         ))),
@@ -233,8 +256,9 @@ proptest! {
     #[test]
     fn an_explained_exit_under_a_failed_intent_is_that_failure(kind in prop_oneof![Just(ExitKind::CleanExit)]) {
         let end = IntendedEnd::Failed {
-            reason: TransitionReason::LaunchDispositionLost,
+            reason: FailureReason::LaunchDispositionLost,
             detail: Some("site".to_owned()),
+            decider: FailureDecider::LaunchEnded,
         };
         let standing = intent(end, IntentState::Committed);
         let ev = event(
@@ -276,7 +300,11 @@ proptest! {
 #[test]
 fn the_join_is_idempotent_over_capped_strings() {
     let long = "x".repeat(10_000);
-    let end = IntendedEnd::Failed { reason: TransitionReason::LaunchDispositionLost, detail: Some(long) };
+    let end = IntendedEnd::Failed {
+        reason: FailureReason::LaunchDispositionLost,
+        detail: Some(long),
+        decider: FailureDecider::LaunchEnded,
+    };
     let standing = intent(end, IntentState::Committed);
     let ev = |s| {
         event(
@@ -287,7 +315,8 @@ fn the_join_is_idempotent_over_capped_strings() {
         )
     };
     let once = classify_end(ObservedEnd::Exited(ev(OomObservation::NotRead)), Some(&standing));
-    let again = classify_end(ObservedEnd::Exited(ev(OomObservation::NotRead)), once.stop_intent.as_ref());
+    let again =
+        classify_end(ObservedEnd::Exited(ev(OomObservation::NotRead)), once.stop_intent.as_ref());
     assert_eq!(once.stop_intent, again.stop_intent);
     assert_eq!(once.detail, again.detail);
 }

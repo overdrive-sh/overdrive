@@ -15,13 +15,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use overdrive_core::aggregate::IntentKey;
-use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::traits::intent_store::{IntentStore, PutOutcome, TxnOp, TxnOutcome};
-use overdrive_core::traits::stop_intent::{
-    IntendedEnd, IntentState, StopIntentEnvelope, StopIntentV1,
-};
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopDecider, StopIntentV1};
+use overdrive_core::transition_reason::{StopReason, StoppedBy, TerminalCondition};
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_store_local::LocalIntentStore;
 use tempfile::TempDir;
@@ -39,14 +36,17 @@ fn intent(by: StoppedBy, state: IntentState, at: u64) -> Vec<u8> {
         allocation: alloc(),
         recorded_at: UnixInstant::from_unix_duration(Duration::from_secs(at)),
         end: IntendedEnd::Stopped {
-            reason: TransitionReason::Stopped { by },
+            reason: StopReason::Stopped { by },
             terminal: Some(TerminalCondition::Stopped { by }),
+            decider: match by {
+                StoppedBy::LivenessProbe => StopDecider::LivenessProbe,
+                StoppedBy::StartupProbe => StopDecider::StartupProbe,
+                _ => StopDecider::Operator,
+            },
         },
         state,
     };
-    rkyv::to_bytes::<rkyv::rancor::Error>(&StopIntentEnvelope::latest(fact))
-        .expect("archives")
-        .to_vec()
+    fact.archive_for_store().expect("archives").to_vec()
 }
 
 fn key() -> Bytes {

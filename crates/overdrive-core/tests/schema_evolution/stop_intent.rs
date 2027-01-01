@@ -2,8 +2,11 @@
 //! `restart-history-across-replacement`; ADR-0440, ADR-0048 section 6, `.claude/rules/testing.md`
 //! "Archive schema-evolution roundtrip"). The envelope is born at V1, so each `FIXTURE_V1_*` pins the
 //! archived V1 bytes of one payload shape built from hand-pinned inputs: a `Recorded` probe intent
-//! (the only state a probe kill writes) and a `Committed` fail-closed end (the `Failed` arm). A later
-//! commit that appends a field to the V1 payload instead of minting `V2` breaks these tests.
+//! (the only state a probe kill writes) and a `Committed` fail-closed end (the `Failed` arm), each
+//! carrying its decider (feature-delta section 3.7.3, R37: `decider` is a field of each `IntendedEnd`
+//! variant, so `StopIntentV1`'s four fields are unchanged). The envelope has not shipped, so the
+//! constants were regenerated for the typed-end layout (R38) with no `V2`. A later commit that
+//! appends a field to the V1 payload instead of minting `V2` breaks these tests.
 //!
 //! **The `FIXTURE_V1_*` constants are never touched.** A V2 adds a new constant and a new assertion
 //! in the same commit.
@@ -13,9 +16,9 @@ use std::time::Duration;
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::AllocationId;
 use overdrive_core::traits::stop_intent::{
-    IntendedEnd, IntentState, StopIntentEnvelope, StopIntentV1,
+    FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentEnvelope, StopIntentV1,
 };
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::transition_reason::{FailureReason, StopReason, StoppedBy, TerminalCondition};
 use overdrive_core::wall_clock::UnixInstant;
 
 use super::harness::assert_envelope_v_roundtrip;
@@ -25,8 +28,9 @@ fn recorded_probe_kill() -> StopIntentV1 {
         allocation: AllocationId::new("alloc-5").expect("alloc id"),
         recorded_at: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
         end: IntendedEnd::Stopped {
-            reason: TransitionReason::Stopped { by: StoppedBy::LivenessProbe },
+            reason: StopReason::Stopped { by: StoppedBy::LivenessProbe },
             terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
+            decider: StopDecider::LivenessProbe,
         },
         state: IntentState::Recorded,
     }
@@ -37,12 +41,12 @@ fn committed_fail_closed() -> StopIntentV1 {
         allocation: AllocationId::new("alloc-6").expect("alloc id"),
         recorded_at: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_100)),
         end: IntendedEnd::Failed {
-            reason: TransitionReason::WorkloadCrashedImmediately {
-                exit_code: None,
-                signal: None,
-                stderr_tail: None,
+            reason: FailureReason::MtlsInterceptInstallFailed {
+                stage: "install".to_owned(),
+                detail: "identity".to_owned(),
             },
             detail: Some("stage=install class=identity".to_owned()),
+            decider: FailureDecider::FailClosed,
         },
         state: IntentState::Committed,
     }

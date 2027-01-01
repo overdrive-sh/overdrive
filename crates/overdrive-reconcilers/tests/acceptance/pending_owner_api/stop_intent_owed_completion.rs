@@ -1,7 +1,9 @@
 //! The owed completion of a stop (restart-history-across-replacement D17, ADR-0443; feature-delta
 //! section 3.4e; Gate G-6 and Gate G-8): `WorkloadLifecycle` owes the destruction of every `Running`
-//! allocation that has a `Committed` standing stop intent, in every intent and phase, with no
-//! give-up, and owes nothing for a `Recorded` probe intent, a `Pending` row or a terminal row.
+//! allocation that has a `Committed` standing stop intent, in every intent and in the phases a
+//! production path reaches (run and stopped; the withdrawn branch is not produced in production, R39,
+//! and the `Deleting` phase is below), with no give-up, and owes nothing for a `Recorded` probe
+//! intent, a `Pending` row or a terminal row.
 //!
 //! CONTRACT_SHAPE: pure-function. Owner path: `WorkloadLifecycle::canonical().reconcile(desired,
 //! actual, view, tick)`, the pure surface (no hydration, no store). Oracle: the `Action`s it returns,
@@ -29,8 +31,8 @@ use std::time::{Duration, Instant};
 
 use overdrive_core::id::AllocationId;
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext, TickNonce};
-use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopIntentFact};
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopDecider, StopIntentFact};
+use overdrive_core::transition_reason::{StopReason, StoppedBy, TerminalCondition};
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{WorkloadLifecycle, WorkloadLifecycleState, WorkloadLifecycleView};
 use proptest::prelude::*;
@@ -42,11 +44,10 @@ use super::terminal_alloc_retirement_decisions::{Class, Generated, opaque, state
 enum Phase {
     Run,
     Stopped,
-    Withdrawn,
 }
 
-/// The world of one phase: the planner reads the operator's stop and the withdrawal from
-/// `desired`, and the rows and standing intents from `actual`.
+/// The world of one phase: the planner reads the operator's stop from `desired`, and the rows and
+/// standing intents from `actual`.
 fn phased(
     rows: &[Generated],
     phase: Phase,
@@ -56,7 +57,6 @@ fn phased(
     match phase {
         Phase::Run => {}
         Phase::Stopped => desired.desired_to_stop = true,
-        Phase::Withdrawn => desired.job = None,
     }
     let mut actual = state(rows, true, 0);
     actual.stop_intents = intents;
@@ -79,8 +79,13 @@ fn intent(alloc: &AllocationId, by: StoppedBy, state: IntentState) -> StopIntent
         allocation: alloc.clone(),
         recorded_at: UnixInstant::from_unix_duration(Duration::from_secs(5)),
         end: IntendedEnd::Stopped {
-            reason: TransitionReason::Stopped { by },
+            reason: StopReason::Stopped { by },
             terminal: Some(TerminalCondition::Stopped { by }),
+            decider: match by {
+                StoppedBy::Operator => StopDecider::Operator,
+                StoppedBy::PlatformReclaimed => StopDecider::PlatformReclaimed,
+                _ => StopDecider::System,
+            },
         },
         state,
     }
@@ -98,7 +103,7 @@ fn stops(actions: &[Action]) -> BTreeMap<AllocationId, Option<TerminalCondition>
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::StopAllocation { alloc_id, terminal } => {
+            Action::StopAllocation { alloc_id, terminal, .. } => {
                 Some((alloc_id.clone(), terminal.clone()))
             }
             _ => None,
@@ -107,7 +112,7 @@ fn stops(actions: &[Action]) -> BTreeMap<AllocationId, Option<TerminalCondition>
 }
 
 fn phase() -> impl Strategy<Value = Phase> {
-    prop_oneof![Just(Phase::Run), Just(Phase::Stopped), Just(Phase::Withdrawn)]
+    prop_oneof![Just(Phase::Run), Just(Phase::Stopped)]
 }
 
 fn by() -> impl Strategy<Value = StoppedBy> {

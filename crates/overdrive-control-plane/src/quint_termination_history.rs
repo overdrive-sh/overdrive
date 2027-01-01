@@ -137,7 +137,7 @@ use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, ObservationStore, ObservationStoreError,
 };
 use overdrive_core::traits::stop_intent::{
-    IntendedEnd, IntentState, StopIntentFact, StopIntentView,
+    FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentFact, StopIntentView,
 };
 use overdrive_core::traits::vm_host_state::VmHostState as _;
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
@@ -621,22 +621,20 @@ fn boot_serve(node: &Node) -> Serve {
 /// The model's per-ordinal class of an intent, as the spec's `stopIntent` value: the class and, for
 /// a probe kill, its state (`probe` Recorded, `probec` Committed).
 fn intent_class(fact: &StopIntentFact) -> &'static str {
+    // The class is the destroyer's decider (R37), never the claim or the reason.
     match &fact.end {
-        IntendedEnd::Stopped { terminal: Some(TerminalCondition::Stopped { by }), .. } => {
-            match by {
-                StoppedBy::LivenessProbe | StoppedBy::StartupProbe => match fact.state {
-                    IntentState::Recorded => "probe",
-                    IntentState::Committed => "probec",
-                },
-                StoppedBy::PlatformReclaimed => "platform",
-                _ => "stop",
-            }
-        }
+        IntendedEnd::Stopped {
+            decider: StopDecider::LivenessProbe | StopDecider::StartupProbe,
+            ..
+        } => match fact.state {
+            IntentState::Recorded => "probe",
+            IntentState::Committed => "probec",
+        },
+        IntendedEnd::Stopped { decider: StopDecider::PlatformReclaimed, .. } => "platform",
+        IntendedEnd::Stopped { decider: StopDecider::LaunchEnded, .. }
+        | IntendedEnd::Failed { decider: FailureDecider::LaunchEnded, .. } => "launch",
         IntendedEnd::Stopped { .. } => "stop",
-        IntendedEnd::Failed { reason: TransitionReason::LaunchDispositionLost { .. }, .. } => {
-            "launch"
-        }
-        IntendedEnd::Failed { .. } => "failclosed",
+        IntendedEnd::Failed { decider: FailureDecider::FailClosed, .. } => "failclosed",
     }
 }
 

@@ -7,7 +7,7 @@
 //! through the store, and the driver's call log at the driven port.
 
 use overdrive_core::traits::observation_store::AllocState;
-use overdrive_core::traits::stop_intent::IntentState;
+use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopDecider};
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
@@ -49,12 +49,13 @@ async fn a_stop_intent_stands_while_destruction_is_owed_and_the_end_carries_its_
     assert!(
         matches!(
             fact.end,
-            overdrive_core::traits::stop_intent::IntendedEnd::Stopped {
+            IntendedEnd::Stopped {
                 terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
+                decider: StopDecider::Operator,
                 ..
             }
         ),
-        "the intent carries the operator's claim, got {:?}",
+        "the intent carries the operator's claim and the operator's decider class, got {:?}",
         fact.end
     );
     assert_eq!(

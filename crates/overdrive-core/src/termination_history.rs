@@ -83,8 +83,24 @@ impl VersionedEnvelope for TerminationRecordEnvelope {
     }
 }
 
-/// Why a placement was refused at guest-network admission (ADR-0436).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+/// Why a placement was refused at guest-network admission (ADR-0436). The wire spelling is the
+/// convention of `TransitionReason` and `TerminalCondition` (feature-delta section 3.7.4):
+/// `{"kind":"admission_cap_reached","data":{"held":H,"retiring":R,"cap":C}}`,
+/// `{"kind":"lease_retiring"}`, `{"kind":"pool_exhausted"}`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum PlacementRefusalCause {
     /// The admission cap was reached.
     AdmissionCapReached {

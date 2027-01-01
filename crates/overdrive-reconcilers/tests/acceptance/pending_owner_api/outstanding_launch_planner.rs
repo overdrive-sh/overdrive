@@ -14,18 +14,19 @@
 //! binary), and `WorkloadLifecycleView::cleanup_emissions: BTreeMap<AllocationId, CleanupEmission>`
 //! with `CleanupEmission { cause: CleanupCause, paced: PacedEmission }` and
 //! `CleanupCause::{EndLaunch, ReplacementStop, Stop(StoppedBy)}` (a new field of an existing View
-//! whose every literal construction across six test files then needs the field). The module path of
-//! `CleanupCause` and `CleanupEmission` is not pinned by the delta; this file assumes the crate root
-//! (`overdrive_reconcilers::{CleanupCause, CleanupEmission, PacedEmission}`), beside `PacedEmission`'s
-//! sibling re-exports, and the activating step adjusts only the `use` line if the crafter places
-//! them elsewhere. The activating step moves this file up one directory, adds `mod
+//! whose every literal construction across six test files then needs the field). The homes are pinned
+//! by feature-delta section 3.7.6: `CleanupCause` and `CleanupEmission` are `pub` in
+//! `overdrive_reconcilers::workload_lifecycle`, at the path `PacedEmission` has. The activating step
+//! moves this file up one directory, adds `mod
 //! outstanding_launch_planner;` beside the decisions module in `tests/acceptance.rs`, and runs it RED
 //! first. The worlds are built with the decisions module's `state` and the phase fields assigned, as
 //! `outstanding_launch_planning.rs` builds them.
 //!
 //! Not covered here, with the reason: the `Deleting` branch (`Deletion` has private fields, so no
-//! test outside this crate can build a deleting state; the unit test of the activating step beside
-//! `plan_teardown` and the composed deletion case of `overdrive-control-plane` cover it).
+//! test outside this crate can build a deleting state: its case is the in-module unit case beside
+//! `plan_teardown`, and the composed deletion case of `overdrive-control-plane` covers it through the
+//! node). The planner's pre-existing withdrawn branch is not produced in production (R39) and owes no
+//! case.
 
 #![allow(clippy::doc_markdown, clippy::expect_used, clippy::missing_panics_doc)]
 
@@ -36,10 +37,8 @@ use overdrive_core::id::AllocationId;
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext, TickNonce};
 use overdrive_core::transition_reason::StoppedBy;
 use overdrive_core::wall_clock::UnixInstant;
-use overdrive_reconcilers::{
-    CleanupCause, CleanupEmission, PacedEmission, WorkloadLifecycle, WorkloadLifecycleState,
-    WorkloadLifecycleView,
-};
+use overdrive_reconcilers::workload_lifecycle::{CleanupCause, CleanupEmission, PacedEmission};
+use overdrive_reconcilers::{WorkloadLifecycle, WorkloadLifecycleState, WorkloadLifecycleView};
 use proptest::prelude::*;
 
 use super::terminal_alloc_retirement_decisions::{Class, Generated, opaque, state};
@@ -48,7 +47,6 @@ use super::terminal_alloc_retirement_decisions::{Class, Generated, opaque, state
 enum Phase {
     Run,
     Stopped,
-    Withdrawn,
 }
 
 fn tick_at_ms(ms: u64) -> TickContext {
@@ -73,7 +71,6 @@ fn world(rows: &[Generated], phase: Phase) -> (WorkloadLifecycleState, WorkloadL
     match phase {
         Phase::Run => {}
         Phase::Stopped => desired.desired_to_stop = true,
-        Phase::Withdrawn => desired.job = None,
     }
     (desired, actual)
 }
@@ -95,14 +92,14 @@ fn mints(actions: &[Action]) -> bool {
 }
 
 fn phase() -> impl Strategy<Value = Phase> {
-    prop_oneof![Just(Phase::Run), Just(Phase::Stopped), Just(Phase::Withdrawn)]
+    prop_oneof![Just(Phase::Run), Just(Phase::Stopped)]
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// Given any set of `Pending` rows, any terminal and `Running` rows, in the run, stopped and
-    /// withdrawn branches
+    /// Given any set of `Pending` rows, any terminal and `Running` rows, in the run and stopped
+    /// branches
     /// When the planner is evaluated
     /// Then exactly the `Pending` rows are named by `EndLaunch`, each once, in allocation-id order,
     /// and no successor is minted.
@@ -177,8 +174,12 @@ fn a_service_and_a_job_with_a_pending_current_end_it_before_every_gate() {
 #[test]
 fn a_held_back_end_launch_is_recorded_under_its_cause_and_still_blocks_a_mint() {
     let (desired, actual) = world(&[row(1, Class::Pending)], Phase::Run);
-    let (first, view) = WorkloadLifecycle::canonical()
-        .reconcile(&desired, &actual, &WorkloadLifecycleView::default(), &tick_at_ms(1_000));
+    let (first, view) = WorkloadLifecycle::canonical().reconcile(
+        &desired,
+        &actual,
+        &WorkloadLifecycleView::default(),
+        &tick_at_ms(1_000),
+    );
     assert_eq!(end_launches(&first), [opaque(1)], "the first emission is immediate");
     let entry = CleanupEmission {
         cause: CleanupCause::EndLaunch,
@@ -189,41 +190,50 @@ fn a_held_back_end_launch_is_recorded_under_its_cause_and_still_blocks_a_mint() 
     };
     assert_eq!(view.cleanup_emissions.get(&opaque(1)), Some(&entry), "the emission is recorded");
 
-    let (held, next) = WorkloadLifecycle::canonical()
-        .reconcile(&desired, &actual, &view, &tick_at_ms(1_500));
+    let (held, next) =
+        WorkloadLifecycle::canonical().reconcile(&desired, &actual, &view, &tick_at_ms(1_500));
 
     assert!(end_launches(&held).is_empty(), "held inside the window: {held:?}");
     assert!(!mints(&held), "a held-back end still blocks every mint: {held:?}");
     assert_eq!(next.cleanup_emissions.get(&opaque(1)), Some(&entry), "the entry is unchanged");
 }
 
-/// A changed cause emits immediately and replaces the entry.
+/// A changed cause emits immediately and replaces the entry: the operator's stop, then the
+/// replacement stop of a newer generation (the R2 stop, a `Running` row whose issued generation is
+/// older than the desired one).
 /// Given a `Running` allocation owed the operator's stop at t=1 s (entry `Stop(Operator)`)
-/// When the workload's intent is withdrawn at t=1.1 s
-/// Then the GC stop is emitted at once and the entry becomes `(Stop(SystemGc), 1, 1.1 s)`.
+/// When the stop is reverted and a newer generation is desired at t=1.1 s
+/// Then the replacement stop is emitted at once and the entry becomes `(ReplacementStop, 1, 1.1 s)`.
 #[test]
 fn a_changed_cause_replaces_the_entry_and_emits_immediately() {
     let (stopped, actual) = world(&[row(1, Class::Running)], Phase::Stopped);
-    let (withdrawn, _) = world(&[row(1, Class::Running)], Phase::Withdrawn);
-    let (_, view) = WorkloadLifecycle::canonical()
-        .reconcile(&stopped, &actual, &WorkloadLifecycleView::default(), &tick_at_ms(1_000));
+    let mut replacing = state(&[], false, 1);
+    replacing.desired_to_stop = false;
+    let (_, view) = WorkloadLifecycle::canonical().reconcile(
+        &stopped,
+        &actual,
+        &WorkloadLifecycleView::default(),
+        &tick_at_ms(1_000),
+    );
     assert_eq!(
         view.cleanup_emissions.get(&opaque(1)).map(|e| &e.cause),
         Some(&CleanupCause::Stop(StoppedBy::Operator)),
         "the operator's stop is recorded under its claim"
     );
 
-    let (actions, next) = WorkloadLifecycle::canonical()
-        .reconcile(&withdrawn, &actual, &view, &tick_at_ms(1_100));
+    let (actions, next) =
+        WorkloadLifecycle::canonical().reconcile(&replacing, &actual, &view, &tick_at_ms(1_100));
 
     assert!(
-        actions.iter().any(|a| matches!(a, Action::StopAllocation { alloc_id, .. } if *alloc_id == opaque(1))),
+        actions.iter().any(
+            |a| matches!(a, Action::StopAllocation { alloc_id, .. } if *alloc_id == opaque(1))
+        ),
         "the changed cause emits at once: {actions:?}"
     );
     assert_eq!(
         next.cleanup_emissions.get(&opaque(1)),
         Some(&CleanupEmission {
-            cause: CleanupCause::Stop(StoppedBy::SystemGc),
+            cause: CleanupCause::ReplacementStop,
             paced: PacedEmission {
                 attempts: 1,
                 last_attempt_at: UnixInstant::from_unix_duration(Duration::from_millis(1_100)),
@@ -231,6 +241,46 @@ fn a_changed_cause_replaces_the_entry_and_emits_immediately() {
         }),
         "the entry is replaced by the new cause"
     );
+}
+
+/// The replacement stop is paced like every cleanup: held inside its window, under its own cause.
+/// Given a `Running` allocation of an older generation whose replacement stop went out at t=1 s
+/// When the planner is evaluated at t=1.5 s
+/// Then no stop is emitted and the entry `(ReplacementStop, 1, 1 s)` is unchanged.
+#[test]
+fn the_replacement_stop_is_paced_under_its_own_cause() {
+    let mut replacing = state(&[], false, 1);
+    replacing.desired_to_stop = false;
+    let actual = state(&[row(1, Class::Running)], false, 0);
+    let (first, view) = WorkloadLifecycle::canonical().reconcile(
+        &replacing,
+        &actual,
+        &WorkloadLifecycleView::default(),
+        &tick_at_ms(1_000),
+    );
+    assert!(
+        first.iter().any(
+            |a| matches!(a, Action::StopAllocation { alloc_id, .. } if *alloc_id == opaque(1))
+        ),
+        "the first emission is immediate: {first:?}"
+    );
+    let entry = CleanupEmission {
+        cause: CleanupCause::ReplacementStop,
+        paced: PacedEmission {
+            attempts: 1,
+            last_attempt_at: UnixInstant::from_unix_duration(Duration::from_secs(1)),
+        },
+    };
+    assert_eq!(view.cleanup_emissions.get(&opaque(1)), Some(&entry), "the emission is recorded");
+
+    let (held, next) =
+        WorkloadLifecycle::canonical().reconcile(&replacing, &actual, &view, &tick_at_ms(1_500));
+
+    assert!(
+        !held.iter().any(|a| matches!(a, Action::StopAllocation { .. })),
+        "held inside the window: {held:?}"
+    );
+    assert_eq!(next.cleanup_emissions.get(&opaque(1)), Some(&entry), "the entry is unchanged");
 }
 
 /// `last_attempt_at` later than `now` is past its deadline: emit and rewrite the entry.
@@ -251,8 +301,8 @@ fn a_last_attempt_later_than_now_emits_and_rewrites_the_entry() {
         },
     );
 
-    let (actions, next) = WorkloadLifecycle::canonical()
-        .reconcile(&desired, &actual, &view, &tick_at_ms(50_000));
+    let (actions, next) =
+        WorkloadLifecycle::canonical().reconcile(&desired, &actual, &view, &tick_at_ms(50_000));
 
     assert_eq!(end_launches(&actions), [opaque(1)], "a clock step back never strands a cleanup");
     let entry = next.cleanup_emissions.get(&opaque(1)).expect("the entry is rewritten");
@@ -267,10 +317,16 @@ fn a_last_attempt_later_than_now_emits_and_rewrites_the_entry() {
 /// without the field decodes with an empty map.
 #[test]
 fn the_entries_are_exactly_the_allocations_planned_a_cleanup_and_an_old_blob_decodes_empty() {
-    let (desired, actual) =
-        world(&[row(1, Class::Exited), row(2, Class::Running), row(3, Class::Pending)], Phase::Stopped);
-    let (actions, next) = WorkloadLifecycle::canonical()
-        .reconcile(&desired, &actual, &WorkloadLifecycleView::default(), &tick_at_ms(1_000));
+    let (desired, actual) = world(
+        &[row(1, Class::Exited), row(2, Class::Running), row(3, Class::Pending)],
+        Phase::Stopped,
+    );
+    let (actions, next) = WorkloadLifecycle::canonical().reconcile(
+        &desired,
+        &actual,
+        &WorkloadLifecycleView::default(),
+        &tick_at_ms(1_000),
+    );
     assert_eq!(end_launches(&actions), [opaque(3)]);
     let keys: Vec<AllocationId> = next.cleanup_emissions.keys().cloned().collect();
     let mut expected = vec![opaque(2), opaque(3)];

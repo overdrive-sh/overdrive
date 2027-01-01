@@ -13,12 +13,13 @@
 //! the pacing entry of a held-back `EndLaunch`) are in `pending_owner_api/outstanding_launch_planner.rs`.
 //!
 //! STATUS at HEAD. "A `Pending` launch whose dispatch has returned is owed an end in every branch" is
-//! RED: the stop and withdrawn branches stop only `Running` rows, and the run branch reads a `Pending`
-//! current as a fresh placement (`Launch::Fresh`), which mints the next ordinal over it. "No successor
-//! is minted over a `Pending` row" is therefore RED in the run branch and a GUARD in the stopped and
-//! withdrawn branches (they mint nothing). The `Deleting` branch is not buildable outside the
-//! crate (`Deletion` has private fields); the composed deletion case of `overdrive-control-plane`
-//! covers it.
+//! RED: the stop branch stops only `Running` rows, and the run branch reads a `Pending` current as a
+//! fresh placement (`Launch::Fresh`), which mints the next ordinal over it. "No successor is minted
+//! over a `Pending` row" is therefore RED in the run branch and a GUARD in the stopped branch (it
+//! mints nothing). The `Deleting` branch is not buildable outside the crate (`Deletion` has private
+//! fields): its case is the in-module unit case beside `plan_teardown`, and the composed deletion case
+//! of `overdrive-control-plane` covers it through the node. The planner's pre-existing withdrawn
+//! branch is not produced in production (R39) and owes no case.
 
 #![allow(clippy::doc_markdown, clippy::expect_used, clippy::missing_panics_doc)]
 
@@ -38,7 +39,6 @@ const NOT_ENDED: &str = "a stuck Pending launch is owed no end action";
 enum Phase {
     Run,
     Stopped,
-    Withdrawn,
 }
 
 fn tick() -> TickContext {
@@ -53,8 +53,8 @@ fn tick() -> TickContext {
 }
 
 /// The world in `phase`: the terminal history below a `Pending` current (the highest ordinal), plus
-/// generated `Running` rows for the stopped and withdrawn branches where a `Running` sibling may
-/// coexist with the outstanding launch.
+/// generated `Running` rows for the stopped branch where a `Running` sibling may coexist with the
+/// outstanding launch.
 fn world(
     history: &[Class],
     running_sibling: bool,
@@ -86,7 +86,6 @@ fn world(
     match phase {
         Phase::Run => {}
         Phase::Stopped => desired.desired_to_stop = true,
-        Phase::Withdrawn => desired.job = None,
     }
     (desired, actual)
 }
@@ -114,14 +113,14 @@ fn terminal_class() -> impl Strategy<Value = Class> {
 }
 
 fn phase() -> impl Strategy<Value = Phase> {
-    prop_oneof![Just(Phase::Run), Just(Phase::Stopped), Just(Phase::Withdrawn)]
+    prop_oneof![Just(Phase::Run), Just(Phase::Stopped)]
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     /// Given a workload whose current allocation is a `Pending` row whose dispatch returned, over any
-    /// terminal history and any `Running` sibling, in the run, stopped and withdrawn branches
+    /// terminal history and any `Running` sibling, in the run and stopped branches
     /// When the planner is evaluated
     /// Then an action addresses the outstanding launch (it is ended), and nothing is minted over it.
     #[test]
@@ -132,7 +131,7 @@ proptest! {
         phase in phase(),
     ) {
         // A `Running` sibling below a `Pending` current is the restart path's shape only when the
-        // workload runs; in the stopped and withdrawn branches it is any leftover live row.
+        // workload runs; in the stopped branch it is any leftover live row.
         let (desired, actual) = world(&history, running_sibling, phase);
         let launch = pending_alloc(&history, running_sibling);
 
@@ -145,17 +144,15 @@ proptest! {
         );
     }
 
-    /// A workload that is stopped or withdrawn mints nothing over an outstanding launch, whatever the
-    /// restart budget holds. GUARD: holds at HEAD.
+    /// A workload that is stopped mints nothing over an outstanding launch, whatever the restart
+    /// budget holds. GUARD: holds at HEAD.
     #[test]
-    fn a_stopped_or_withdrawn_workload_mints_nothing_over_an_outstanding_launch(
+    fn a_stopped_workload_mints_nothing_over_an_outstanding_launch(
         history in proptest::collection::vec(terminal_class(), 0..4),
         running_sibling in any::<bool>(),
-        withdrawn in any::<bool>(),
         attempts in 0_u32..12,
     ) {
-        let phase = if withdrawn { Phase::Withdrawn } else { Phase::Stopped };
-        let (desired, actual) = world(&history, running_sibling, phase);
+        let (desired, actual) = world(&history, running_sibling, Phase::Stopped);
         let launch = pending_alloc(&history, running_sibling);
         let mut view = WorkloadLifecycleView::default();
         view.restart_counts.insert(launch, attempts);
@@ -225,12 +222,11 @@ fn a_terminal_row_is_not_an_outstanding_launch() {
             kind_job: false,
         })
         .collect();
-    for phase in [Phase::Stopped, Phase::Withdrawn] {
+    for phase in [Phase::Run, Phase::Stopped] {
         let mut desired = state(&[], false, 0);
         let actual = state(&rows, false, 0);
         match phase {
             Phase::Stopped => desired.desired_to_stop = true,
-            Phase::Withdrawn => desired.job = None,
             Phase::Run => {}
         }
 

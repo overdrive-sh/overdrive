@@ -29,9 +29,9 @@ use overdrive_core::observation::{
 };
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext, TickNonce};
 use overdrive_core::traits::stop_intent::{
-    IntendedEnd, IntentState, ProbeKill, StopIntentFact,
+    IntendedEnd, IntentState, ProbeKill, StopDecider, StopIntentFact,
 };
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::transition_reason::{StopReason, StoppedBy, TerminalCondition};
 use overdrive_reconcilers::service_lifecycle::{
     ServiceAllocFact, ServiceAllocPhase, ServiceBackendIdentity, ServiceLifecycleReconciler,
     ServiceLifecycleState, ServiceLifecycleView,
@@ -63,8 +63,13 @@ fn intent(by: StoppedBy, state: IntentState) -> StopIntentFact {
         allocation: alloc(),
         recorded_at: UnixInstant::from_unix_duration(Duration::from_secs(5)),
         end: IntendedEnd::Stopped {
-            reason: TransitionReason::Stopped { by },
+            reason: StopReason::Stopped { by },
             terminal: Some(TerminalCondition::Stopped { by }),
+            decider: match by {
+                StoppedBy::LivenessProbe => StopDecider::LivenessProbe,
+                StoppedBy::StartupProbe => StopDecider::StartupProbe,
+                _ => StopDecider::Operator,
+            },
         },
         state,
     }
@@ -72,7 +77,11 @@ fn intent(by: StoppedBy, state: IntentState) -> StopIntentFact {
 
 /// A `Running` Service allocation with a liveness probe whose verdict holds (a failure streak at
 /// the threshold) or has lapsed (a pass), carrying `stop_intent`.
-fn state(holds: bool, stop_intent: Option<StopIntentFact>, workload_runs: bool) -> ServiceLifecycleState {
+fn state(
+    holds: bool,
+    stop_intent: Option<StopIntentFact>,
+    workload_runs: bool,
+) -> ServiceLifecycleState {
     let status = if holds {
         ProbeStatus::Fail { last_fail_reason: "liveness refused".to_string() }
     } else {
@@ -123,14 +132,25 @@ fn state(holds: bool, stop_intent: Option<StopIntentFact>, workload_runs: bool) 
 }
 
 fn plan(actual: &ServiceLifecycleState) -> Vec<Action> {
-    let desired = ServiceLifecycleState { workload_runs: actual.workload_runs, ..Default::default() };
-    let (actions, _) =
-        ServiceLifecycleReconciler::new().reconcile(&desired, actual, &ServiceLifecycleView::default(), &tick());
+    let desired =
+        ServiceLifecycleState { workload_runs: actual.workload_runs, ..Default::default() };
+    let (actions, _) = ServiceLifecycleReconciler::new().reconcile(
+        &desired,
+        actual,
+        &ServiceLifecycleView::default(),
+        &tick(),
+    );
     actions
 }
 
 fn is_kill(a: &Action) -> bool {
-    matches!(a, Action::StopAllocation { terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }), .. })
+    matches!(
+        a,
+        Action::StopAllocation {
+            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
+            ..
+        }
+    )
 }
 
 fn is_withdraw(a: &Action) -> bool {
@@ -162,7 +182,9 @@ fn fact_of(standing: &Standing) -> Option<StopIntentFact> {
         Standing::None => None,
         Standing::RecordedLiveness => Some(intent(StoppedBy::LivenessProbe, IntentState::Recorded)),
         Standing::RecordedStartup => Some(intent(StoppedBy::StartupProbe, IntentState::Recorded)),
-        Standing::CommittedLiveness => Some(intent(StoppedBy::LivenessProbe, IntentState::Committed)),
+        Standing::CommittedLiveness => {
+            Some(intent(StoppedBy::LivenessProbe, IntentState::Committed))
+        }
         Standing::RecordedOtherCause(by) => Some(intent(*by, IntentState::Recorded)),
     }
 }

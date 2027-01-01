@@ -21,9 +21,12 @@ use overdrive_core::aggregate::IntentKey;
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::traits::stop_intent::{
-    IntendedEnd, IntentState, ProbeKill, STOP_OVERDUE_AFTER, StopIntentEnvelope, StopIntentV1,
+    FailureDecider, IntendedEnd, IntentState, PlannedStopDecider, ProbeKill, STOP_OVERDUE_AFTER,
+    StopDecider, StopIntentEnvelope, StopIntentV1,
 };
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::transition_reason::{
+    FailureReason, StopReason, StoppedBy, TerminalCondition, TransitionReason,
+};
 use overdrive_core::wall_clock::UnixInstant;
 use proptest::prelude::*;
 use proptest::test_runner::Config as ProptestConfig;
@@ -52,21 +55,57 @@ fn stopped_by() -> impl Strategy<Value = StoppedBy> {
     ]
 }
 
+fn stop_decider() -> impl Strategy<Value = StopDecider> {
+    prop_oneof![
+        Just(StopDecider::Operator),
+        Just(StopDecider::System),
+        Just(StopDecider::Replacement),
+        Just(StopDecider::LivenessProbe),
+        Just(StopDecider::StartupProbe),
+        Just(StopDecider::PlatformReclaimed),
+        Just(StopDecider::LaunchEnded),
+    ]
+}
+
+fn failure_decider() -> impl Strategy<Value = FailureDecider> {
+    prop_oneof![Just(FailureDecider::LaunchEnded), Just(FailureDecider::FailClosed)]
+}
+
+/// Every reason a `Failed` end can carry, with the payload fields that hold text (so the capping
+/// property has strings to shorten).
+fn failure_reason() -> impl Strategy<Value = FailureReason> {
+    prop_oneof![
+        "[a-z ]{0,64}".prop_map(|detail| FailureReason::DriverInternalError { detail }),
+        ("[a-z]{0,16}", "[a-z ]{0,64}").prop_map(|(stage, detail)| {
+            FailureReason::MtlsInterceptInstallFailed { stage, detail }
+        }),
+        ("[a-z]{0,16}", "[a-z ]{0,64}").prop_map(|(stage, detail)| {
+            FailureReason::WorkloadNetnsProvisionFailed { stage, detail }
+        }),
+        Just(FailureReason::VmNestedNotOffered),
+        Just(FailureReason::LaunchDispositionLost),
+        (0u64..1 << 40, 0u64..8).prop_map(|(limit_bytes, oom_kill_count)| {
+            FailureReason::VmOutOfMemory { limit_bytes, oom_kill_count }
+        }),
+    ]
+}
+
 fn end() -> impl Strategy<Value = IntendedEnd> {
     prop_oneof![
-        (stopped_by(), any::<bool>()).prop_map(|(by, claims)| IntendedEnd::Stopped {
-            reason: TransitionReason::Stopped { by },
-            terminal: claims.then_some(TerminalCondition::Stopped { by }),
+        (stopped_by(), any::<bool>(), stop_decider()).prop_map(|(by, claims, decider)| {
+            IntendedEnd::Stopped {
+                reason: StopReason::Stopped { by },
+                terminal: claims.then_some(TerminalCondition::Stopped { by }),
+                decider,
+            }
         }),
-        Just(IntendedEnd::Stopped { reason: TransitionReason::LaunchSuperseded, terminal: None }),
-        proptest::option::of("[a-z ]{0,24}").prop_map(|detail| IntendedEnd::Failed {
-            reason: TransitionReason::WorkloadCrashedImmediately {
-                exit_code: Some(1),
-                signal: None,
-                stderr_tail: None,
-            },
-            detail,
+        stop_decider().prop_map(|decider| IntendedEnd::Stopped {
+            reason: StopReason::LaunchSuperseded,
+            terminal: None,
+            decider,
         }),
+        (failure_reason(), proptest::option::of("[a-z ]{0,24}"), failure_decider())
+            .prop_map(|(reason, detail, decider)| IntendedEnd::Failed { reason, detail, decider }),
     ]
 }
 
@@ -85,18 +124,13 @@ fn fact() -> impl Strategy<Value = StopIntentV1> {
     })
 }
 
-/// The one definition of the probe causes, restated: a `Stopped` end whose terminal claim is a probe
-/// stopper.
+/// The one definition of the probe causes, restated: a `Stopped` end whose decider is a probe.
 const fn probe_of(end: &IntendedEnd) -> Option<ProbeKill> {
     match end {
-        IntendedEnd::Stopped {
-            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
-            ..
-        } => Some(ProbeKill::Liveness),
-        IntendedEnd::Stopped {
-            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::StartupProbe }),
-            ..
-        } => Some(ProbeKill::Startup),
+        IntendedEnd::Stopped { decider: StopDecider::LivenessProbe, .. } => {
+            Some(ProbeKill::Liveness)
+        }
+        IntendedEnd::Stopped { decider: StopDecider::StartupProbe, .. } => Some(ProbeKill::Startup),
         _ => None,
     }
 }
@@ -218,8 +252,9 @@ proptest! {
         prop_assert_eq!(kill.stopped_by(), by);
     }
 
-    /// Given any end, `probe_kill` is `Some` iff the end is a `Stopped` end whose terminal claim
-    /// is a probe stopper, and names that cause.
+    /// Given any end, `probe_kill` is `Some` iff the end is a `Stopped` end whose decider is a
+    /// probe, and names that cause. The decider is the only source: a `Failed` end, and a `Stopped`
+    /// end of another decider, never is, whatever terminal claim it carries.
     #[test]
     #[should_panic(expected = "probe_kill does not name the probe cause of the end")]
     fn the_probe_cause_of_an_end_is_its_probe_stopper_claim(end in end()) {
@@ -251,6 +286,155 @@ proptest! {
             prop_assert!(!fact.is_withdrawable());
         }
     }
+}
+
+// -----------------------------------------------------------------------------
+// The typed end (R37, R38): deciders, reasons and the codec.
+// -----------------------------------------------------------------------------
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Given a probe cause, its planned decider and its persisted decider are the matching probe
+    /// decider, and the planned decider widens to the persisted one.
+    #[test]
+    fn a_probe_cause_maps_to_its_probe_deciders(liveness in any::<bool>()) {
+        let (kill, planned, persisted) = if liveness {
+            (ProbeKill::Liveness, PlannedStopDecider::LivenessProbe, StopDecider::LivenessProbe)
+        } else {
+            (ProbeKill::Startup, PlannedStopDecider::StartupProbe, StopDecider::StartupProbe)
+        };
+        prop_assert_eq!(PlannedStopDecider::from(kill), planned);
+        prop_assert_eq!(StopDecider::from(kill), persisted);
+        prop_assert_eq!(StopDecider::from(planned), persisted);
+    }
+
+    /// Given any planned decider, widening it to the persisted decider keeps its name: the planned
+    /// set is exactly the persisted set without `PlatformReclaimed` and `LaunchEnded`.
+    #[test]
+    fn a_planned_decider_widens_to_the_persisted_decider_of_the_same_name(pick in 0u8..5) {
+        let (planned, persisted) = match pick {
+            0 => (PlannedStopDecider::Operator, StopDecider::Operator),
+            1 => (PlannedStopDecider::System, StopDecider::System),
+            2 => (PlannedStopDecider::Replacement, StopDecider::Replacement),
+            3 => (PlannedStopDecider::LivenessProbe, StopDecider::LivenessProbe),
+            _ => (PlannedStopDecider::StartupProbe, StopDecider::StartupProbe),
+        };
+        prop_assert_eq!(StopDecider::from(planned), persisted);
+    }
+
+    /// Given any stop reason, it converts into the row's reason of the same meaning, and the
+    /// conversion is a non-failure: a stop that is a failure is unrepresentable.
+    #[test]
+    fn a_stop_reason_converts_to_a_row_reason_that_is_not_a_failure(by in stopped_by()) {
+        let stopped = TransitionReason::from(StopReason::Stopped { by });
+        prop_assert_eq!(&stopped, &TransitionReason::Stopped { by });
+        prop_assert!(!stopped.is_failure());
+        let superseded = TransitionReason::from(StopReason::LaunchSuperseded);
+        prop_assert_eq!(&superseded, &TransitionReason::LaunchSuperseded);
+        prop_assert!(!superseded.is_failure());
+    }
+
+    /// Given any failure reason other than the launch's own, it converts into the same-named row
+    /// reason with the same payload, and the conversion is a failure.
+    #[test]
+    fn a_failure_reason_converts_to_a_row_reason_that_is_a_failure(
+        detail in "[a-z ]{0,32}", stage in "[a-z]{0,12}"
+    ) {
+        prop_assert_eq!(
+            TransitionReason::from(FailureReason::DriverInternalError { detail: detail.clone() }),
+            TransitionReason::DriverInternalError { detail: detail.clone() }
+        );
+        prop_assert_eq!(
+            TransitionReason::from(FailureReason::MtlsInterceptInstallFailed {
+                stage: stage.clone(),
+                detail: detail.clone(),
+            }),
+            TransitionReason::MtlsInterceptInstallFailed { stage, detail }
+        );
+        let nested = TransitionReason::from(FailureReason::VmNestedNotOffered);
+        prop_assert_eq!(&nested, &TransitionReason::VmNestedNotOffered);
+        prop_assert!(nested.is_failure());
+    }
+
+    /// Given any intent, the store codec round trips it, and the bytes it writes are the bytes of
+    /// the envelope at V1.
+    #[test]
+    fn a_stop_intent_round_trips_through_the_store_codec(fact in fact()) {
+        let bytes = fact.archive_for_store().expect("archives");
+        prop_assert_eq!(StopIntentV1::from_store_bytes(&bytes).expect("decodes"), fact.clone());
+        let direct = rkyv::to_bytes::<rkyv::rancor::Error>(&StopIntentEnvelope::latest(fact))
+            .expect("archives");
+        prop_assert_eq!(bytes.as_slice(), direct.as_slice());
+    }
+
+    /// Given bytes that are not an archived envelope, decoding answers a typed error and never
+    /// panics or invents an intent.
+    #[test]
+    fn bytes_that_are_not_an_envelope_do_not_decode(garbage in proptest::collection::vec(any::<u8>(), 0..16)) {
+        prop_assert!(StopIntentV1::from_store_bytes(&garbage).is_err());
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Given an end with a reason text and a detail and a bound, `capped` yields an end whose every
+    /// string is within the bound, flagged iff a string was shortened, with the variant and decider
+    /// unchanged, and idempotent.
+    #[test]
+    #[should_panic(expected = "IntendedEnd::capped kept a string longer than the bound")]
+    fn a_capped_end_bounds_every_string_and_flags_a_shortening(
+        reason_text in "[a-z ]{0,96}", detail in "[a-z ]{0,96}", decider in failure_decider(), max in 0usize..40
+    ) {
+        let end = IntendedEnd::Failed {
+            reason: FailureReason::DriverInternalError { detail: reason_text.clone() },
+            detail: Some(detail.clone()),
+            decider,
+        };
+        let (capped, flagged) = end.capped(max);
+        let IntendedEnd::Failed {
+            reason: FailureReason::DriverInternalError { detail: kept_reason },
+            detail: Some(kept_detail),
+            decider: kept_decider,
+        } = &capped
+        else {
+            return Err(TestCaseError::fail("capping changed the variant or dropped a string"));
+        };
+        prop_assert_eq!(*kept_decider, decider);
+        prop_assert!(
+            kept_reason.len() <= max && kept_detail.len() <= max,
+            "IntendedEnd::capped kept a string longer than the bound ({} and {} over {})",
+            kept_reason.len(), kept_detail.len(), max
+        );
+        prop_assert_eq!(flagged, reason_text.len() > max || detail.len() > max);
+        let (again, again_flagged) = capped.capped(max);
+        prop_assert_eq!(&again, &capped);
+        prop_assert!(!again_flagged, "IntendedEnd::capped is not idempotent");
+    }
+
+    /// Given an end whose strings are within the bound, `capped` returns it unchanged and unflagged.
+    #[test]
+    fn an_end_within_the_bound_is_unchanged_and_unflagged(end in end()) {
+        let (capped, flagged) = end.capped(4096);
+        prop_assert_eq!(&capped, &end);
+        prop_assert!(!flagged);
+    }
+}
+
+/// Given the launch's own failure reason, it converts into the row's `LaunchDispositionLost`, a
+/// failure (feature-delta section 3.7.3: `LaunchDispositionLost` is appended to the true side of
+/// `TransitionReason::is_failure`). The scaffold converts it to a driver error, so this is RED until
+/// DELIVER adds the row reason.
+#[test]
+#[should_panic(expected = "the launch disposition lost reason converts to another reason")]
+fn the_launch_disposition_lost_reason_converts_to_its_own_row_reason() {
+    let row = TransitionReason::from(FailureReason::LaunchDispositionLost);
+    assert!(
+        format!("{row:?}").contains("LaunchDispositionLost"),
+        "the launch disposition lost reason converts to another reason: {row:?}"
+    );
+    assert!(row.is_failure(), "the launch disposition lost reason is not a failure");
 }
 
 // -----------------------------------------------------------------------------

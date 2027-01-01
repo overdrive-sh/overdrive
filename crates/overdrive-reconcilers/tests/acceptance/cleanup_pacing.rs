@@ -21,9 +21,12 @@
 //! re-emitted inside its backoff window. The cases that hold at HEAD and must keep holding are GUARDs.
 //!
 //! Not covered here, with the reason: the `Deleting` teardown stop (`Deletion` has private fields, so
-//! no test outside this crate can build a deleting state; the composed deletion cases of
-//! `overdrive-control-plane` cover it); the completion of a committed standing intent (its planner
-//! input is `StopIntentFact` state, `pending_owner_api/stop_intent_owed_completion.rs`).
+//! no test outside this crate can build a deleting state: its pacing case is the in-module unit case
+//! beside `plan_teardown` in `overdrive-reconcilers/src/workload_lifecycle.rs`, and the composed
+//! deletion cases of `overdrive-control-plane` cover it through the node); the completion of a
+//! committed standing intent (its planner input is `StopIntentFact` state,
+//! `pending_owner_api/stop_intent_owed_completion.rs`). The planner's pre-existing withdrawn branch
+//! (`desired.job` absent) is not produced in production (R39) and owes no case here.
 
 #![allow(clippy::doc_markdown, clippy::expect_used, clippy::missing_panics_doc)]
 
@@ -43,22 +46,13 @@ const RE_EMITTED_INSIDE_WINDOW: &str = "an owed stop was re-emitted inside its b
 /// The converse: a stop held back past the deadline the schedule gives it.
 const HELD_PAST_DEADLINE: &str = "an owed stop was held back past its retry deadline";
 
-/// The phase of the workload the stop is owed in.
+/// The phase of the workload the stop is owed in: the operator's stop (`desired_to_stop`, job
+/// present), the one a production path reaches through `WorkloadLifecycle` alone (the `Deleting`
+/// teardown is in-module; the replacement stop is a `Running` row of an older generation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    /// Stop intent: the operator's stop (`desired_to_stop`, job present).
+    /// Stop intent: the operator's stop.
     Stopped,
-    /// Withdrawn: no job; the system's GC stop.
-    Withdrawn,
-}
-
-impl Phase {
-    const fn claim(self) -> StoppedBy {
-        match self {
-            Self::Stopped => StoppedBy::Operator,
-            Self::Withdrawn => StoppedBy::SystemGc,
-        }
-    }
 }
 
 const fn millis(ms: u64) -> UnixInstant {
@@ -91,7 +85,6 @@ fn world(
     let actual = state(&rows, true, 0);
     match phase {
         Some(Phase::Stopped) => desired.desired_to_stop = true,
-        Some(Phase::Withdrawn) => desired.job = None,
         None => {}
     }
     (desired, actual)
@@ -118,7 +111,7 @@ fn stops_of(actions: &[Action]) -> Vec<(AllocationId, Option<TerminalCondition>)
     actions
         .iter()
         .filter_map(|action| match action {
-            Action::StopAllocation { alloc_id, terminal } => {
+            Action::StopAllocation { alloc_id, terminal, .. } => {
                 Some((alloc_id.clone(), terminal.clone()))
             }
             _ => None,
@@ -183,30 +176,28 @@ impl Model {
 #[should_panic(expected = "an owed stop was re-emitted inside its backoff window")]
 fn a_persistently_owed_stop_is_emitted_on_the_teardown_schedule() {
     for restart_every_evaluation in [false, true] {
-        for phase in [Phase::Stopped, Phase::Withdrawn] {
-            let (desired, actual) = world(&[1], Some(phase));
-            let mut view = WorkloadLifecycleView::default();
-            let mut emitted_at = Vec::new();
-            for second in 0..=240_u64 {
-                let (actions, next) = evaluate(&desired, &actual, &view, second * 1_000);
-                if let Some(terminal) = stop_of(&actions, 1) {
-                    assert_eq!(
-                        terminal,
-                        Some(TerminalCondition::Stopped { by: phase.claim() }),
-                        "the stop carries its own claim"
-                    );
-                    emitted_at.push(second);
-                }
-                view = if restart_every_evaluation { through_restart(&next) } else { next };
+        let (desired, actual) = world(&[1], Some(Phase::Stopped));
+        let mut view = WorkloadLifecycleView::default();
+        let mut emitted_at = Vec::new();
+        for second in 0..=240_u64 {
+            let (actions, next) = evaluate(&desired, &actual, &view, second * 1_000);
+            if let Some(terminal) = stop_of(&actions, 1) {
+                assert_eq!(
+                    terminal,
+                    Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
+                    "the stop carries its own claim"
+                );
+                emitted_at.push(second);
             }
-            assert_eq!(
-                emitted_at,
-                [0, 1, 3, 8, 18, 48, 108, 168, 228],
-                "{RE_EMITTED_INSIDE_WINDOW} or {HELD_PAST_DEADLINE}: the emission instants of a \
-                 persistently owed stop in phase {phase:?} (restart between evaluations: \
-                 {restart_every_evaluation}) must follow the teardown schedule"
-            );
+            view = if restart_every_evaluation { through_restart(&next) } else { next };
         }
+        assert_eq!(
+            emitted_at,
+            [0, 1, 3, 8, 18, 48, 108, 168, 228],
+            "{RE_EMITTED_INSIDE_WINDOW} or {HELD_PAST_DEADLINE}: the emission instants of a \
+             persistently owed stop (restart between evaluations: {restart_every_evaluation}) \
+             must follow the teardown schedule"
+        );
     }
 }
 
@@ -221,10 +212,8 @@ proptest! {
     fn an_owed_stop_is_emitted_exactly_when_the_pacing_rule_says_it_is_due(
         instants in proptest::collection::vec(0_u64..400_000, 2..40),
         restarts in proptest::collection::vec(any::<bool>(), 40),
-        withdrawn in any::<bool>(),
     ) {
-        let phase = if withdrawn { Phase::Withdrawn } else { Phase::Stopped };
-        let (desired, actual) = world(&[1], Some(phase));
+        let (desired, actual) = world(&[1], Some(Phase::Stopped));
         let mut view = WorkloadLifecycleView::default();
         let mut model = Model::default();
         for (step, now_ms) in instants.iter().copied().enumerate() {
@@ -257,30 +246,28 @@ proptest! {
     expected = "an owed stop was re-emitted inside its backoff window: at 0.5 s of a 1 s window"
 )]
 fn a_held_back_tick_mints_nothing_and_is_re_evaluated_at_the_deadline() {
-    for phase in [Phase::Stopped, Phase::Withdrawn] {
-        let (desired, actual) = world(&[1], Some(phase));
-        let (first, view) = evaluate(&desired, &actual, &WorkloadLifecycleView::default(), 0);
-        assert!(stop_of(&first, 1).is_some(), "the first emission is immediate");
+    let (desired, actual) = world(&[1], Some(Phase::Stopped));
+    let (first, view) = evaluate(&desired, &actual, &WorkloadLifecycleView::default(), 0);
+    assert!(stop_of(&first, 1).is_some(), "the first emission is immediate");
 
-        let (held, next) = evaluate(&desired, &actual, &view, 500);
+    let (held, next) = evaluate(&desired, &actual, &view, 500);
 
-        assert!(
-            stop_of(&held, 1).is_none(),
-            "{RE_EMITTED_INSIDE_WINDOW}: at 0.5 s of a 1 s window in phase {phase:?}, got {held:?}"
-        );
-        assert!(!mints(&held), "a held-back tick mints no successor: {held:?}");
-        let deadline = WorkloadLifecycle::canonical().next_evaluation_at(
-            &desired,
-            &actual,
-            &next,
-            &tick_at_ms(500),
-        );
-        assert_eq!(
-            deadline,
-            Some(millis(1_000)),
-            "a held-back stop is not re-evaluated at its deadline in phase {phase:?}"
-        );
-    }
+    assert!(
+        stop_of(&held, 1).is_none(),
+        "{RE_EMITTED_INSIDE_WINDOW}: at 0.5 s of a 1 s window, got {held:?}"
+    );
+    assert!(!mints(&held), "a held-back tick mints no successor: {held:?}");
+    let deadline = WorkloadLifecycle::canonical().next_evaluation_at(
+        &desired,
+        &actual,
+        &next,
+        &tick_at_ms(500),
+    );
+    assert_eq!(
+        deadline,
+        Some(millis(1_000)),
+        "a held-back stop is not re-evaluated at its deadline"
+    );
 }
 
 /// Per-allocation keys: one allocation's backoff never delays another's cleanup.
@@ -346,17 +333,22 @@ fn an_entry_is_dropped_when_its_stop_is_no_longer_planned() {
 
 /// A different cause is a different action: its first emission is immediate.
 /// Given an operator stop emitted at t=0 whose cleanup keeps failing
-/// When the same cause is planned again at t=0.05 s, then the workload's intent is withdrawn and the
-/// system's GC stop is planned at t=0.1 s, then the GC stop again at t=0.15 s
-/// Then the repeated operator stop is held, the GC stop goes out at once carrying its own claim, and
-/// the repeated GC stop is held (the backoff continues for the same cause).
+/// When the same cause is planned again at t=0.05 s, then the operator's stop is reverted and the
+/// allocation is stopped by the replacement stop of a newer generation at t=0.1 s (a `Running` row
+/// whose issued generation is older than the desired one: the R2 stop, which carries the operator's
+/// claim), then the replacement stop again at t=0.15 s
+/// Then the repeated operator stop is held, the replacement stop goes out at once, and the repeated
+/// replacement stop is held (the backoff continues for the same cause). The entry's cause is
+/// observed through the field in `pending_owner_api/outstanding_launch_planner.rs`; here only the
+/// emission instants are.
 #[test]
 #[should_panic(
     expected = "an owed stop was re-emitted inside its backoff window: the same cause at 0.05 s"
 )]
 fn a_changed_cause_emits_immediately_and_the_same_cause_continues_the_backoff() {
     let (stopped, actual) = world(&[1], Some(Phase::Stopped));
-    let (withdrawn, _) = world(&[1], Some(Phase::Withdrawn));
+    let mut replacing = state(&[], true, 1);
+    replacing.desired_to_stop = false;
     let (first, view) = evaluate(&stopped, &actual, &WorkloadLifecycleView::default(), 0);
     assert_eq!(
         stop_of(&first, 1),
@@ -370,17 +362,17 @@ fn a_changed_cause_emits_immediately_and_the_same_cause_continues_the_backoff() 
         "{RE_EMITTED_INSIDE_WINDOW}: the same cause at 0.05 s of a 1 s window, got {same:?}"
     );
 
-    let (changed, view) = evaluate(&withdrawn, &actual, &view, 100);
+    let (changed, view) = evaluate(&replacing, &actual, &view, 100);
     assert_eq!(
         stop_of(&changed, 1),
-        Some(Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc })),
-        "{HELD_PAST_DEADLINE}: a changed cause (operator to system GC) emits immediately with its own claim"
+        Some(Some(TerminalCondition::Stopped { by: StoppedBy::Operator })),
+        "{HELD_PAST_DEADLINE}: a changed cause (operator to replacement) emits immediately"
     );
 
-    let (again, _) = evaluate(&withdrawn, &actual, &view, 150);
+    let (again, _) = evaluate(&replacing, &actual, &view, 150);
     assert!(
         stop_of(&again, 1).is_none(),
-        "{RE_EMITTED_INSIDE_WINDOW}: the GC stop repeated at 0.05 s after its own emission, got {again:?}"
+        "{RE_EMITTED_INSIDE_WINDOW}: the replacement stop repeated at 0.05 s after its own emission, got {again:?}"
     );
 }
 

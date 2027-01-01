@@ -1416,3 +1416,67 @@ impl From<&overdrive_core::observation::probe_result_row::ProbeResultRow> for Pr
         }
     }
 }
+
+/// How an allocation's process ended, as the history body carries it (feature
+/// `restart-history-across-replacement`, feature-delta section 3.7.4):
+/// `{"kind":"clean_exit"}` or `{"kind":"crashed","exit_code":N,"signal":S}`, each `Option` field
+/// omitted when absent. It converts from `ExitKind` one to one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExitKindBody {
+    /// The process exited with status 0.
+    CleanExit,
+    /// The process exited non-zero or was signalled.
+    Crashed {
+        /// The exit code, when the process exited.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        /// The terminating signal, when it was signalled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+    },
+}
+
+impl From<overdrive_core::traits::driver::ExitKind> for ExitKindBody {
+    fn from(kind: overdrive_core::traits::driver::ExitKind) -> Self {
+        match kind {
+            overdrive_core::traits::driver::ExitKind::CleanExit => Self::CleanExit,
+            overdrive_core::traits::driver::ExitKind::Crashed { exit_code, signal } => {
+                Self::Crashed { exit_code, signal }
+            }
+        }
+    }
+}
+
+/// Who decided an allocation's stop: the eight words of the class of the decider that committed the
+/// end (feature-delta sections 3.4e and 3.7.4). Projected from the intent's `decider` and from
+/// nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StopCauseBody {
+    /// The operator's stop.
+    Operator,
+    /// The `Deleting` teardown's stop.
+    System,
+    /// The replacement stop of a newer generation.
+    Replacement,
+    /// A liveness probe's kill.
+    LivenessProbe,
+    /// A startup probe's kill.
+    StartupProbe,
+    /// The platform reclaimed the allocation.
+    PlatformReclaimed,
+    /// A launch ended by its failing site or `EndLaunch`.
+    LaunchEnded,
+    /// A fail-closed install helper ended it.
+    FailClosed,
+}
+
+impl From<&overdrive_core::traits::stop_intent::IntendedEnd> for StopCauseBody {
+    // SCAFFOLD (restart-history-across-replacement): the projection is total and pinned; this body
+    // answers `Operator` for every end, so a wire test over the other seven words fails for the
+    // semantic reason until DELIVER maps the decider one to one.
+    fn from(_end: &overdrive_core::traits::stop_intent::IntendedEnd) -> Self {
+        Self::Operator
+    }
+}
