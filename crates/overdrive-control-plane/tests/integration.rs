@@ -306,6 +306,8 @@ mod integration {
     // restart-history-across-replacement: what describe shows of the termination history, and the
     // deletion completion's order (head transaction, reclaim, boot reclaim).
     mod restart_history;
+    // restart-history-across-replacement (ADR-0440 to ADR-0446): the durable stop intent.
+    mod stop_intent;
     // The server halves of the CLI's Service-deploy tests: what a submitted Service's
     // committed intent carries.
     mod submit_service_vm_driver_intent;

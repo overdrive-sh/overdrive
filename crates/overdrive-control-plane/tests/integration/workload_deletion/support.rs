@@ -1149,6 +1149,14 @@ impl Node {
         ))
     }
 
+    /// Write `value` at `key` of the node's intent store. Storage corruption
+    /// is the only way a stop-intent key comes to hold a value that does not decode (feature-delta
+    /// section 3.4d, "An undecodable standing intent"), and this is its injection at the driven
+    /// port; no other test writes through it.
+    pub async fn write_intent_raw(&self, key: &[u8], value: &[u8]) {
+        self.intent.put(key, value).await.expect("the intent store writes");
+    }
+
     /// Every entry of the intent store.
     pub async fn intent_entries(&self) -> BTreeMap<String, Bytes> {
         self.intent
@@ -1322,6 +1330,14 @@ pub struct AllocatorFaultStore {
     read_parked: AtomicBool,
     /// Set to let the parked read go.
     read_released: AtomicBool,
+    /// Whether a write that would insert, replace or supersede a stop-intent key fails.
+    fail_stop_intent_writes: AtomicBool,
+    /// How many stop-intent writes the armed fault has failed.
+    failed_stop_intent_writes: AtomicUsize,
+    /// Whether a delete of a stop-intent key (a clear, a withdrawal) fails.
+    fail_stop_intent_clears: AtomicBool,
+    /// How many stop-intent deletes the armed fault has failed.
+    failed_stop_intent_clears: AtomicUsize,
 }
 
 /// The tasks that made the reads naming one id since recording began, in order, and the
@@ -1370,7 +1386,57 @@ impl AllocatorFaultStore {
             read_probe: std::sync::Mutex::new(ReadProbe::default()),
             read_parked: AtomicBool::new(false),
             read_released: AtomicBool::new(false),
+            fail_stop_intent_writes: AtomicBool::new(false),
+            failed_stop_intent_writes: AtomicUsize::new(0),
+            fail_stop_intent_clears: AtomicBool::new(false),
+            failed_stop_intent_clears: AtomicUsize::new(0),
         }
+    }
+
+    /// Arm or disarm the stop-intent write failure: while armed every write that inserts or
+    /// replaces a `workloads/<id>/stopping/<alloc>` key fails with `Busy` at the intent-store port
+    /// and is counted.
+    pub fn fail_stop_intent_writes(&self, armed: bool) {
+        self.fail_stop_intent_writes.store(armed, Ordering::SeqCst);
+    }
+
+    /// How many stop-intent writes the armed fault has failed so far.
+    #[must_use]
+    pub fn failed_stop_intent_writes(&self) -> usize {
+        self.failed_stop_intent_writes.load(Ordering::SeqCst)
+    }
+
+    /// Arm or disarm the stop-intent clear failure: while armed every delete of a stop-intent key
+    /// (alone or inside a transaction) fails with `Busy` and is counted.
+    pub fn fail_stop_intent_clears(&self, armed: bool) {
+        self.fail_stop_intent_clears.store(armed, Ordering::SeqCst);
+    }
+
+    /// How many stop-intent deletes the armed fault has failed so far.
+    #[must_use]
+    pub fn failed_stop_intent_clears(&self) -> usize {
+        self.failed_stop_intent_clears.load(Ordering::SeqCst)
+    }
+
+    /// Whether `key` is a stop-intent key (the delta's `workloads/<id>/stopping/<alloc>` format).
+    fn is_stop_intent_key(key: &[u8]) -> bool {
+        key.starts_with(b"workloads/") && key.windows(10).any(|w| w == b"/stopping/")
+    }
+
+    fn refuses_stop_intent_write(&self, key: &[u8]) -> bool {
+        if Self::is_stop_intent_key(key) && self.fail_stop_intent_writes.load(Ordering::SeqCst) {
+            self.failed_stop_intent_writes.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
+
+    fn refuses_stop_intent_clear(&self, key: &[u8]) -> bool {
+        if Self::is_stop_intent_key(key) && self.fail_stop_intent_clears.load(Ordering::SeqCst) {
+            self.failed_stop_intent_clears.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
+        false
     }
 
     /// Record, from now, the task of each read whose key or prefix names `id`. A read about
@@ -1570,6 +1636,9 @@ impl IntentStore for AllocatorFaultStore {
     }
 
     async fn put(&self, key: &[u8], value: &[u8]) -> Result<(), IntentStoreError> {
+        if self.refuses_stop_intent_write(key) {
+            return Err(IntentStoreError::Busy);
+        }
         self.inner.put(key, value).await
     }
 
@@ -1578,11 +1647,14 @@ impl IntentStore for AllocatorFaultStore {
         key: &[u8],
         value: &[u8],
     ) -> Result<PutOutcome, IntentStoreError> {
+        if self.refuses_stop_intent_write(key) {
+            return Err(IntentStoreError::Busy);
+        }
         self.inner.put_if_absent(key, value).await
     }
 
     async fn delete(&self, key: &[u8]) -> Result<(), IntentStoreError> {
-        if self.refuses(key) {
+        if self.refuses(key) || self.refuses_stop_intent_clear(key) {
             return Err(IntentStoreError::Busy);
         }
         self.inner.delete(key).await
@@ -1590,10 +1662,16 @@ impl IntentStore for AllocatorFaultStore {
 
     async fn txn(&self, ops: Vec<TxnOp>) -> Result<TxnOutcome, IntentStoreError> {
         for op in &ops {
-            if let TxnOp::Delete { key } = op
-                && self.refuses(key)
-            {
-                return Err(IntentStoreError::Busy);
+            match op {
+                TxnOp::Delete { key }
+                    if self.refuses(key) || self.refuses_stop_intent_clear(key) =>
+                {
+                    return Err(IntentStoreError::Busy);
+                }
+                TxnOp::Put { key, .. } if self.refuses_stop_intent_write(key) => {
+                    return Err(IntentStoreError::Busy);
+                }
+                _ => {}
             }
         }
         let guarded = ops.iter().any(|op| matches!(op, TxnOp::Require { .. }));

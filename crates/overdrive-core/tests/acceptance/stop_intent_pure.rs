@@ -87,7 +87,7 @@ fn fact() -> impl Strategy<Value = StopIntentV1> {
 
 /// The one definition of the probe causes, restated: a `Stopped` end whose terminal claim is a probe
 /// stopper.
-fn probe_of(end: &IntendedEnd) -> Option<ProbeKill> {
+const fn probe_of(end: &IntendedEnd) -> Option<ProbeKill> {
     match end {
         IntendedEnd::Stopped {
             terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
@@ -150,7 +150,7 @@ proptest! {
         let key = IntentKey::for_workload_stopping(&w, &a);
         prop_assert_eq!(
             IntentKey::stopping_ids_of(key.as_bytes()),
-            Some((w.clone(), a.clone())),
+            Some((w, a)),
             "stopping_ids_of does not recover the ids of a stopping key"
         );
     }

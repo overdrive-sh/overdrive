@@ -78,6 +78,7 @@ impl IntendedEnd {
     /// `Some` iff the end is `Stopped` with terminal `Stopped { by: LivenessProbe | StartupProbe }`.
     // SCAFFOLD (restart-history-across-replacement): DELIVER implements the one definition of the
     // probe causes; this body answers `None` for every end.
+    #[allow(clippy::unused_self, reason = "SCAFFOLD: the real body reads the end")]
     #[must_use]
     pub const fn probe_kill(&self) -> Option<ProbeKill> {
         None
@@ -104,6 +105,7 @@ impl StopIntentV1 {
     /// `state == Recorded` and the end is a probe kill.
     // SCAFFOLD (restart-history-across-replacement): DELIVER implements it; this body answers
     // `false` for every intent.
+    #[allow(clippy::unused_self, reason = "SCAFFOLD: the real body reads the state and the end")]
     #[must_use]
     pub const fn is_withdrawable(&self) -> bool {
         false

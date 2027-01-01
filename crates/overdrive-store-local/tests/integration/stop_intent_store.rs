@@ -2,7 +2,7 @@
 //! sections 3.4d and 3.4g), exercised on the real redb `LocalIntentStore` with the intent's own key
 //! and envelope bytes.
 //!
-//! CONTRACT_SHAPE: bounded-change. Universe: the one allocation's intent key; every delta is one of
+//! `CONTRACT_SHAPE`: bounded-change. Universe: the one allocation's intent key; every delta is one of
 //! {none to value, value to replacement, value to none, none}. The five ports' one concrete adapter
 //! is not pinned by the delta (name, crate and constructor), so the port-level conformance of
 //! `commit`, `withdraw` and `record` is COMPILED-AT-ACTIVATION; what this file proves is the
