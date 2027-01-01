@@ -128,6 +128,9 @@ mod integration {
     mod gateway_status_wire;
     #[path = "../common/issue_fault_store.rs"]
     pub mod issue_fault_store;
+    // A capturing `tracing` layer for the structured events the restart-history design names.
+    #[path = "../common/event_capture.rs"]
+    pub mod event_capture;
     // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
     // waiting activation.
     mod guest_activation_bound;

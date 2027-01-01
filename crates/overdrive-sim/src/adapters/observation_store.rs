@@ -186,6 +186,9 @@ struct PeerState {
     /// Test-only sticky switch for [`ObservationStore::alloc_status_rows`]; see
     /// [`SimObservationStore::script_alloc_status_rows_read_failure`].
     alloc_status_rows_read_failure: std::sync::atomic::AtomicBool,
+    /// Whether `retire_workload_history` answers an I/O failure (test support of
+    /// `restart-history-across-replacement`: the reclaim that follows the completion transaction).
+    retire_history_failure: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -272,6 +275,7 @@ impl PeerState {
             pending_alloc_status_rows_failures: Mutex::new(VecDeque::new()),
             service_rows_read_failure: std::sync::atomic::AtomicBool::new(false),
             alloc_status_rows_read_failure: std::sync::atomic::AtomicBool::new(false),
+            retire_history_failure: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -582,6 +586,13 @@ impl PeerState {
 }
 
 impl SimObservationStore {
+    /// Script `retire_workload_history` to fail (`true`) or to behave normally (`false`), sticky. The
+    /// failing reclaim is the fault the completion executor's order is proven against: a failing
+    /// reclaim after the head transaction leaves the head `Deleted`.
+    pub fn inject_retire_history_failure(&self, failing: bool) {
+        self.inner.retire_history_failure.store(failing, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// Construct a single-peer store for the given node identity.
     #[must_use]
     pub fn single_peer(node_id: NodeId) -> Self {
@@ -861,6 +872,11 @@ impl ObservationStore for SimObservationStore {
         _workload_id: &overdrive_core::id::WorkloadId,
         _below: overdrive_core::id::IncarnationId,
     ) -> Result<(), ObservationStoreError> {
+        if self.inner.retire_history_failure.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(ObservationStoreError::Io(std::io::Error::other(
+                "the history reclamation was scripted to fail",
+            )));
+        }
         Ok(())
     }
 

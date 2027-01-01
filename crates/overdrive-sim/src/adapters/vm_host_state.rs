@@ -71,6 +71,9 @@ struct Inner {
     /// FIFO of failures for [`VmHostState::observe`]; see
     /// [`SimVmHostState::script_observe_failure`].
     observe_failures: VecDeque<io::ErrorKind>,
+    /// FIFO of failures for the scope-liveness read; see
+    /// [`SimVmHostState::script_scope_liveness_failure`].
+    scope_liveness_failures: VecDeque<io::ErrorKind>,
     /// Per-allocation scope holds; see [`SimVmHostState::hold_scope_while`].
     scope_holds: BTreeMap<AllocationId, ScopeHold>,
 }
@@ -191,6 +194,16 @@ impl SimVmHostState {
         inner.kill_scope_failures.clear();
         inner.discard_artifacts_failures.clear();
         inner.observe_failures.clear();
+        inner.scope_liveness_failures.clear();
+    }
+
+    /// Test-only: queue a failure for the next scope-liveness read (`EACCES`, `EIO` of the cgroup
+    /// read that says whether a scope holds a live task, feature `restart-history-across-replacement`
+    /// feature-delta section 3.4f). FIFO like [`Self::script_kill_scope_failure`]: the failing call
+    /// changes nothing. The read is the required `VmHostState::scope_liveness` method that DELIVER
+    /// adds; until then no call consumes the queue.
+    pub fn script_scope_liveness_failure(&self, kind: io::ErrorKind) {
+        self.inner.lock().scope_liveness_failures.push_back(kind);
     }
 
     /// Test-only: queue a failure for the next [`VmHostState::kill_scope`]

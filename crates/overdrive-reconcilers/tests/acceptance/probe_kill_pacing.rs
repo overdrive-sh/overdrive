@@ -63,7 +63,7 @@ fn aid(s: &str) -> AllocationId {
     AllocationId::new(s).expect("valid AllocationId")
 }
 
-const fn millis(ms: u64) -> UnixInstant {
+pub(super) const fn millis(ms: u64) -> UnixInstant {
     UnixInstant::from_unix_duration(Duration::from_millis(ms))
 }
 
@@ -153,21 +153,21 @@ fn state_of(facts: Vec<ServiceAllocFact>) -> ServiceLifecycleState {
 
 /// The allocation whose liveness verdict is crossed: the latest liveness row `Fail` at the threshold,
 /// run `run_seq`.
-fn liveness_crossed(alloc: &str, run_seq: u64) -> ServiceLifecycleState {
+pub(super) fn liveness_crossed(alloc: &str, run_seq: u64) -> ServiceLifecycleState {
     let mut f = fact(alloc);
     put_row(&mut f, ProbeRole::Liveness, fail(), run_seq, FAILURE_THRESHOLD);
     state_of(vec![f])
 }
 
 /// The allocation whose startup verdict is crossed at `now_ms >= STARTED_AT_MS + 60 s`.
-fn startup_crossed(alloc: &str, run_seq: u64) -> ServiceLifecycleState {
+pub(super) fn startup_crossed(alloc: &str, run_seq: u64) -> ServiceLifecycleState {
     let mut f = fact(alloc);
     f.has_liveness_probe = false;
     put_row(&mut f, ProbeRole::Startup, fail(), run_seq, STARTUP_ATTEMPTS);
     state_of(vec![f])
 }
 
-fn evaluate(
+pub(super) fn evaluate(
     actual: &ServiceLifecycleState,
     view: &ServiceLifecycleView,
     ms: u64,
@@ -190,7 +190,7 @@ fn kill_of(actions: &[Action], alloc: &str, by: StoppedBy) -> bool {
     actions.iter().any(|a| {
         matches!(
             a,
-            Action::StopAllocation { alloc_id, terminal: Some(TerminalCondition::Stopped { by: b }) }
+            Action::StopAllocation { alloc_id, terminal: Some(TerminalCondition::Stopped { by: b }), .. }
                 if alloc_id.as_str() == alloc && *b == by
         )
     })

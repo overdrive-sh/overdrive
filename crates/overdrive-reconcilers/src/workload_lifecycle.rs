@@ -5000,3 +5000,131 @@ mod teardown_backoff_properties {
         }
     }
 }
+
+#[cfg(test)]
+mod deleting_branch_outstanding_launch_and_pacing {
+    //! The `Deleting` branch of the outstanding-launch end and of the cleanup pacing
+    //! (restart-history-across-replacement D8, ADR-0433; feature-delta section 3.4a; Gates G-2 and
+    //! G-3). `Deletion` has private fields, so these cases sit beside `plan_teardown`, where it is
+    //! constructible; the composed deletion case through the node is
+    //! `overdrive-control-plane`'s `outstanding_launch` module.
+    //!
+    //! CONTRACT_SHAPE: pure-function. Owner path: `WorkloadLifecycle::canonical().reconcile`, the pure
+    //! surface. Both cases are RED at HEAD: the teardown stops only `Running` rows and re-emits the stop
+    //! every evaluation.
+    //!
+    //! The pre-existing withdrawn branch is not produced in production (R39) and owes no case.
+
+    use std::time::Duration;
+
+    use overdrive_core::aggregate::WorkloadKind;
+    use overdrive_core::aggregate::lineage::{DeletionActor, DeletionRequest};
+    use overdrive_core::guest_network::GuestAttachmentOccupancy;
+    use overdrive_core::id::ContentHash;
+    use overdrive_core::reconcilers::{Action, Reconciler};
+    use overdrive_core::traits::GuestAttachmentObservation;
+    use overdrive_core::wall_clock::UnixInstant;
+    use overdrive_testing::placement;
+
+    use super::WorkloadLifecycleView;
+    use super::netns_density_lifecycle_fixture::{Intent, RowFact, aid, at, row, states, tick};
+    use super::{Deletion, HeldAddresses, WorkloadLifecycle, WorkloadLifecycleState};
+
+    placement!(host_pure);
+
+    fn deleting(
+        rows: Vec<overdrive_core::traits::observation_store::AllocStatusRow>,
+    ) -> (WorkloadLifecycleState, WorkloadLifecycleState) {
+        let attachments = GuestAttachmentObservation {
+            occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
+            leases: std::collections::BTreeMap::new(),
+        };
+        let (mut desired, mut actual) =
+            states(Intent::Declared, WorkloadKind::Service, rows, &attachments);
+        let recorded = Deletion {
+            request: DeletionRequest {
+                actor: DeletionActor::Unattributed,
+                requested_at: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
+                volumes: false,
+            },
+            revision: ContentHash::of(b"deleting-branch-revision"),
+            volume: None,
+            purge_landed: false,
+            addresses: None,
+        };
+        desired.deletion = Some(recorded);
+        actual.deletion = Some(Deletion {
+            purge_landed: true,
+            addresses: Some(HeldAddresses::default()),
+            ..recorded
+        });
+        (desired, actual)
+    }
+
+    /// Given a deleting workload whose current allocation is a `Pending` row whose dispatch returned
+    /// When the planner is evaluated
+    /// Then an action names the outstanding launch (it is ended) and nothing is minted, so the
+    /// `EndingAllocations` stage is not left to boot's closer.
+    #[test]
+    #[should_panic(
+        expected = "a stuck Pending launch is owed no end action in the Deleting branch"
+    )]
+    fn a_deleting_workload_ends_an_outstanding_launch() {
+        let rows = vec![row(1, RowFact::Pending, WorkloadKind::Service)];
+        let (desired, actual) = deleting(rows);
+
+        let (actions, _) = WorkloadLifecycle::canonical().reconcile(
+            &desired,
+            &actual,
+            &WorkloadLifecycleView::default(),
+            &tick(at(1_700_000_000_000)),
+        );
+
+        assert!(
+            actions.iter().any(|a| format!("{a:?}").contains(aid(1).as_str())),
+            "a stuck Pending launch is owed no end action in the Deleting branch: {actions:?}"
+        );
+        assert!(
+            !actions.iter().any(|a| matches!(
+                a,
+                Action::StartAllocation { .. } | Action::RestartAllocation { .. }
+            )),
+            "a deleting workload minted a successor: {actions:?}"
+        );
+    }
+
+    /// Given a deleting workload whose `Running` allocation cannot be stopped
+    /// When the planner is evaluated once a second for 240 s with the View threaded
+    /// Then the system's stop goes out at t, t+1, t+3, t+8, t+18, t+48, t+108, t+168, t+228 and at no
+    /// other second: the teardown's stop is paced like every cleanup.
+    #[test]
+    #[should_panic(
+        expected = "a deleting workload's owed stop was re-emitted inside its backoff window"
+    )]
+    fn a_deleting_workloads_owed_stop_is_emitted_on_the_teardown_schedule() {
+        let rows = vec![row(1, RowFact::Running, WorkloadKind::Service)];
+        let (desired, actual) = deleting(rows);
+        let mut view = WorkloadLifecycleView::default();
+        let mut emitted_at = Vec::new();
+        for second in 0..=240_u64 {
+            let (actions, next) = WorkloadLifecycle::canonical().reconcile(
+                &desired,
+                &actual,
+                &view,
+                &tick(at(1_700_000_000_000 + second * 1_000)),
+            );
+            if actions.iter().any(
+                |a| matches!(a, Action::StopAllocation { alloc_id, .. } if *alloc_id == aid(1)),
+            ) {
+                emitted_at.push(second);
+            }
+            view = next;
+        }
+        assert_eq!(
+            emitted_at,
+            [0, 1, 3, 8, 18, 48, 108, 168, 228],
+            "a deleting workload's owed stop was re-emitted inside its backoff window or held past \
+             its deadline"
+        );
+    }
+}

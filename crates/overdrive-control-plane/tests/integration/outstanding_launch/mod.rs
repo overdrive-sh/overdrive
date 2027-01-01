@@ -29,7 +29,16 @@
 
 use std::sync::Arc;
 
+use overdrive_control_plane::stop_intents::PersistentStopIntents;
+use overdrive_core::id::WorkloadId;
+use overdrive_core::traits::clock::Clock as _;
+use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
+use overdrive_core::traits::stop_intent::{
+    FailureDecider, IntendedEnd, StopIntentCommit as _, StopIntentView as _,
+};
+use overdrive_core::transition_reason::FailureReason;
+use overdrive_core::wall_clock::UnixInstant;
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
 
@@ -181,4 +190,94 @@ async fn a_persistently_failing_stop_is_re_emitted_on_the_backoff_not_every_eval
         node.alloc_rows(ID).await.iter().all(|row| row.state.is_terminal())
     })
     .await;
+}
+
+/// Given a launch whose failing site committed its intended end as the allocation's stop intent
+/// (through the concrete adapter of the five ports) and then the process died, so the `Pending` row
+/// stands beside the intent
+/// When the node boots again
+/// Then boot's closer ends the row with the standing intent's end, the intent alongside, and clears
+/// the key after its write.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "boot's closer did not write the standing intent's end")]
+async fn after_a_process_death_boots_closer_ends_the_pending_row_with_the_standing_intents_end() {
+    let dir = TempDir::new().expect("tempdir");
+    let (node, _faults) = node_with_a_stuck_launch(&dir).await;
+    let launch = node
+        .alloc_rows(ID)
+        .await
+        .into_iter()
+        .find(|row| row.state == AllocState::Pending)
+        .expect("the stuck launch's Pending row");
+    let workload: WorkloadId = ID.parse().expect("workload id");
+    let ports = PersistentStopIntents::new(Arc::clone(&node.faults) as Arc<dyn IntentStore>);
+    let end = IntendedEnd::Failed {
+        reason: FailureReason::DriverInternalError { detail: "start refused".to_owned() },
+        detail: Some("stage=start".to_owned()),
+        decider: FailureDecider::LaunchEnded,
+    };
+    let now = UnixInstant::from_unix_duration(node.clock.unix_now());
+    ports
+        .commit(&workload, &launch.alloc_id, end, now)
+        .await
+        .expect("the failing site's intent is committed before the process dies");
+
+    let node = node.reboot_after_crash(&dir).await;
+
+    let row = node
+        .alloc_rows(ID)
+        .await
+        .into_iter()
+        .find(|row| row.alloc_id == launch.alloc_id)
+        .expect("the launch's row");
+    let reason = format!("{:?}", row.reason);
+    assert!(
+        row.state == AllocState::Failed && reason.contains("DriverInternalError"),
+        "boot's closer did not write the standing intent's end: {:?} {reason}",
+        row.state
+    );
+    let after = PersistentStopIntents::new(Arc::clone(&node.faults) as Arc<dyn IntentStore>);
+    assert!(
+        after.standing(&workload, &launch.alloc_id).await.expect("a readable key").is_none(),
+        "the closer left the intent standing after writing the row"
+    );
+    node.shutdown().await;
+}
+
+/// Given the same stuck launch and no intent at the process death
+/// When the node boots again
+/// Then boot's closer ends the row `Terminated` with `LaunchLostWithControlPlane`, as it does at
+/// HEAD. GUARD.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_no_intent_boots_closer_ends_the_pending_row_as_lost_with_the_control_plane() {
+    let dir = TempDir::new().expect("tempdir");
+    let (node, _faults) = node_with_a_stuck_launch(&dir).await;
+    let launch = node
+        .alloc_rows(ID)
+        .await
+        .into_iter()
+        .find(|row| row.state == AllocState::Pending)
+        .expect("the stuck launch's Pending row");
+
+    let node = node.reboot_after_crash(&dir).await;
+
+    let row = node
+        .alloc_rows(ID)
+        .await
+        .into_iter()
+        .find(|row| row.alloc_id == launch.alloc_id)
+        .expect("the launch's row");
+    assert_eq!(
+        row.state,
+        AllocState::Terminated,
+        "a launch lost with the control plane is stopped"
+    );
+    assert!(
+        format!("{:?}", row.reason).contains("LaunchLostWithControlPlane"),
+        "the closer's reason, got {:?}",
+        row.reason
+    );
+    node.shutdown().await;
 }

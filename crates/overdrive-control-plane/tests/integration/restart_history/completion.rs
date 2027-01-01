@@ -8,6 +8,9 @@
 //! commit). The oracle for "history" is the `alloc_status` handler's `terminations` block.
 
 use overdrive_core::aggregate::LifecyclePhase;
+use overdrive_core::aggregate::lineage::WorkloadHeadEnvelope;
+use overdrive_core::codec::VersionedEnvelope as _;
+use overdrive_core::traits::intent_store::IntentStore as _;
 use overdrive_testing::overdrive_test;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -15,6 +18,7 @@ use tempfile::TempDir;
 use super::super::terminal_alloc_retirement::tick_until_parked;
 use super::super::workload_deletion::support::{BootDoubles, Node};
 use super::{crash_until_running_at, termination_count, terminations};
+use crate::integration::event_capture::EventCapture;
 use crate::integration::issue_fault_store::IssueFaultStore;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -193,6 +197,111 @@ async fn the_boot_reclaims_every_head_before_it_closes_lost_launches_and_a_faili
     assert!(
         first_retire.is_some() && first_close.is_some() && first_retire < first_close,
         "the boot reclaimed after closing lost launches (order {order:?})"
+    );
+    node.shutdown().await;
+}
+
+/// Given a deleting workload and a second writer that moves its head between the completion
+/// executor's read and its guarded transaction (a redeclaration racing the completion)
+/// When the conflicted transaction is observed
+/// Then it commits nothing and nothing is reclaimed, the history stays exact, and the next
+/// evaluation completes the deletion from the head it now reads.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "alloc_status carries no terminations block")]
+async fn a_conflicting_head_write_leaves_the_history_exact_and_reclaims_nothing_until_it_completes()
+{
+    let dir = TempDir::new().expect("tempdir");
+    let slot: Slot = Arc::default();
+    let node = Node::boot_with(&dir, doubles_into(&slot)).await;
+    let faults = faults_of(&slot);
+    node.deploy_running_service(ID, 8080).await;
+    crash_until_running_at(&node, ID, 2).await;
+    assert_eq!(termination_count(&node, ID).await, 1, "the incarnation shows its termination");
+
+    let deleted = node.delete(ID, false).await;
+    assert!(deleted.ok(), "delete {ID}: {}", deleted.raw);
+    let head = node.head(ID).await.expect("the deleting head");
+    let moved = overdrive_core::aggregate::lineage::WorkloadHead {
+        generation: head.generation + 1,
+        ..head
+    };
+    let moved_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(moved))
+        .expect("the competing head archives");
+    node.faults.arm_competing_writes(vec![(
+        format!("workloads/{ID}/current").into_bytes(),
+        moved_bytes.to_vec(),
+    )]);
+
+    for _ in 0..super::super::workload_deletion::support::MAX_TICKS {
+        if node.faults.competing_writes_landed() > 0 {
+            break;
+        }
+        node.tick().await;
+    }
+    assert_eq!(
+        node.faults.competing_writes_landed(),
+        1,
+        "the completion never reached its transaction"
+    );
+    assert!(
+        faults.retire_calls().is_empty(),
+        "a conflicted completion transaction was followed by a reclamation: {:?}",
+        faults.retire_calls()
+    );
+    let block: Value =
+        terminations(&node, ID).await.expect("alloc_status carries no terminations block");
+    assert_eq!(
+        block.get("count").and_then(Value::as_u64),
+        Some(1),
+        "the history stays exact after the conflicted transaction"
+    );
+
+    node.tick_until_deleted(ID).await;
+    assert!(
+        faults.retire_calls().iter().any(|(workload, _)| workload.as_str() == ID),
+        "the completion that followed the conflict never reclaimed the finished incarnation"
+    );
+    node.shutdown().await;
+}
+
+/// Given one workload whose head does not decode (storage corruption, its only producer) beside a
+/// healthy one, and a process that died
+/// When the node boots again
+/// Then the boot is not refused, the corrupt head is reported as `history.reclaim.boot_failed`
+/// naming the workload, and the healthy workload's history was still reclaimed.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "the boot step did not report the head it could not decode")]
+async fn a_head_that_does_not_decode_is_reported_and_does_not_refuse_the_boot_or_stop_the_pass() {
+    const EVENT: &str = "history.reclaim.boot_failed";
+    let capture = EventCapture::install();
+    let dir = TempDir::new().expect("tempdir");
+    let slot: Slot = Arc::default();
+    let node = Node::boot_with(&dir, doubles_into(&slot)).await;
+    node.deploy_running_service("healthy-service", 8080).await;
+    node.deploy_running_service("corrupt-service", 8081).await;
+    node.faults
+        .put(b"workloads/corrupt-service/current", b"not a head envelope")
+        .await
+        .expect("corrupt the head at the intent port");
+    drop(faults_of(&slot));
+    slot.lock().expect("fault slot").take();
+
+    let next_slot: Slot = Arc::default();
+    let node = node.reboot_after_crash_with(&dir, doubles_into(&next_slot)).await;
+
+    let reported = capture.named(EVENT);
+    assert!(
+        reported.iter().any(|event| event.fields.values().any(|v| v.contains("corrupt-service"))),
+        "the boot step did not report the head it could not decode: {reported:?}"
+    );
+    assert!(
+        faults_of(&next_slot)
+            .retire_calls()
+            .iter()
+            .any(|(workload, _)| workload.as_str() == "healthy-service"),
+        "a head that failed stopped the pass before the next head"
     );
     node.shutdown().await;
 }

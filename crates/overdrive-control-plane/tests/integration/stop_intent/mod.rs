@@ -11,7 +11,8 @@
 //!
 //! The oracle is the intent store itself: the delta pins the key (`workloads/<id>/stopping/<alloc>`)
 //! and the value (`StopIntentEnvelope::V1`), so the tests read the key and decode the value with the
-//! envelope; they do not name the concrete adapter of the five ports, which the delta leaves open.
+//! envelope. The composed cases do not name the concrete adapter of the five ports; `port.rs` drives it
+//! directly over the real intent store (`PersistentStopIntents`, feature-delta section 3.7.1).
 //!
 //! Every scenario is PENDING: nothing writes a stop intent at HEAD, so each fails at the assertion
 //! that names the missing behaviour and carries `#[should_panic(expected = ...)]` with that text.
@@ -36,6 +37,7 @@ use super::workload_deletion::support::Node;
 mod lifetime;
 mod observable;
 mod order;
+mod port;
 
 /// The allocation that is `Running` now.
 pub async fn running_alloc(node: &Node, id: &str) -> AllocationId {

@@ -41,6 +41,7 @@ use tempfile::TempDir;
 
 mod crash_during_stop;
 mod lost_execution;
+mod observer_join;
 mod observer_write_failure;
 mod write_order;
 

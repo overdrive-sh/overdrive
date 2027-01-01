@@ -1351,6 +1351,13 @@ pub struct AllocatorFaultStore {
     /// A shared ledger every delete of a stop-intent key is appended to (`clear:<alloc>`), so a
     /// test can order it against the other components' entries.
     ledger: std::sync::Mutex<Option<Arc<std::sync::Mutex<Vec<String>>>>>,
+    /// Competing writes a second writer lands through the inner store immediately before each of
+    /// the next guarded (`Require`-led) transactions runs, oldest first: the second writer the
+    /// guard exists for (`put` of the value at the key, so the transaction's `Require` no longer
+    /// holds).
+    competing: std::sync::Mutex<std::collections::VecDeque<(Vec<u8>, Vec<u8>)>>,
+    /// How many competing writes have landed.
+    competing_landed: AtomicUsize,
 }
 
 /// The tasks that made the reads naming one id since recording began, in order, and the
@@ -1404,7 +1411,26 @@ impl AllocatorFaultStore {
             fail_stop_intent_clears: AtomicBool::new(false),
             failed_stop_intent_clears: AtomicUsize::new(0),
             ledger: std::sync::Mutex::new(None),
+            competing: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            competing_landed: AtomicUsize::new(0),
         }
+    }
+
+    /// Queue competing writes: each lands through the inner store immediately before the next
+    /// guarded transaction, one per transaction, so the guard's `Require` fails as it would with a
+    /// real second writer between the caller's read and its commit.
+    ///
+    /// # Panics
+    ///
+    /// When the queue's mutex is poisoned.
+    pub fn arm_competing_writes(&self, writes: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.competing.lock().expect("competing queue").extend(writes);
+    }
+
+    /// How many competing writes have landed so far.
+    #[must_use]
+    pub fn competing_writes_landed(&self) -> usize {
+        self.competing_landed.load(Ordering::SeqCst)
     }
 
     /// Append `clear:<alloc>` to `ledger` for every delete of a stop-intent key this store sees,
@@ -1706,6 +1732,13 @@ impl IntentStore for AllocatorFaultStore {
             }
         }
         let guarded = ops.iter().any(|op| matches!(op, TxnOp::Require { .. }));
+        if guarded {
+            let next = self.competing.lock().expect("competing queue").pop_front();
+            if let Some((key, value)) = next {
+                self.inner.put(&key, &value).await?;
+                self.competing_landed.fetch_add(1, Ordering::SeqCst);
+            }
+        }
         if guarded
             && self
                 .arm_park

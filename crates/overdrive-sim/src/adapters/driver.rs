@@ -32,6 +32,7 @@ use overdrive_core::traits::driver::{
     DriverStartFailure, DriverType, EndObservation, ExitEvent, ExitKind, LaunchSupersession,
     Resources,
 };
+use overdrive_core::traits::exit_report::{ExitReport, OomObservation};
 
 use crate::adapters::clock::SimClock;
 
@@ -123,6 +124,12 @@ pub struct SimDriver {
     /// `release_supervision`, which drops its sender and so resolves any
     /// parked reader (the allocation is no longer held).
     end_levels: Arc<Mutex<HashMap<AllocationId, watch::Sender<bool>>>>,
+    /// What the guest is scripted to report, by allocation (test support of
+    /// `restart-history-across-replacement`; read back through [`SimDriver::scripted_exit_report`]).
+    scripted_reports: Mutex<HashMap<AllocationId, ExitReport>>,
+    /// What the scope's OOM read is scripted to answer, by allocation (read back through
+    /// [`SimDriver::scripted_oom_observation`]).
+    scripted_oom: Mutex<HashMap<AllocationId, OomObservation>>,
 }
 
 /// What a parked [`Driver::start`] does when released.
@@ -228,7 +235,36 @@ impl SimDriver {
             next_start_park: Mutex::new(None),
             stop_calls: Mutex::new(Vec::new()),
             end_levels: Arc::new(Mutex::new(HashMap::new())),
+            scripted_reports: Mutex::new(HashMap::new()),
+            scripted_oom: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Script what the guest reports for `alloc` when its exit is emitted: how it ended was not
+    /// decided by the script (that is the exit's `ExitKind`), but which stop signal it saw delivered,
+    /// or that it reported nothing (`VmmOnly`). The host's own stop mark is not scripted: the driver
+    /// records it as the first step of `stop`, so a claim that contradicts the mark is a scripted
+    /// claim over a stop that has not run (or whose `SHUTDOWN` write failed). Sticky per allocation.
+    pub fn script_exit_report(&self, alloc: &AllocationId, report: ExitReport) {
+        self.scripted_reports.lock().insert(alloc.clone(), report);
+    }
+
+    /// Script the outcome of the OOM read of `alloc`'s scope at its exit: not read, clear, killed with
+    /// facts, or unreadable with a typed failure. Sticky per allocation.
+    pub fn script_oom_observation(&self, alloc: &AllocationId, oom: OomObservation) {
+        self.scripted_oom.lock().insert(alloc.clone(), oom);
+    }
+
+    /// The report scripted for `alloc`, if any.
+    #[must_use]
+    pub fn scripted_exit_report(&self, alloc: &AllocationId) -> Option<ExitReport> {
+        self.scripted_reports.lock().get(alloc).copied()
+    }
+
+    /// The OOM outcome scripted for `alloc`, if any.
+    #[must_use]
+    pub fn scripted_oom_observation(&self, alloc: &AllocationId) -> Option<OomObservation> {
+        self.scripted_oom.lock().get(alloc).copied()
     }
 
     /// Script every later [`Driver::stop`] to fail with `reason`
