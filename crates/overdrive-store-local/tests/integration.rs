@@ -48,5 +48,7 @@ mod integration {
     // write and stays quiet on an accepted one.
     mod observation_lww_reject_logging;
     mod probe_result_roundtrip;
+    // terminal-alloc-retirement D11: a probe write follows the allocation row.
+    mod probe_write_follows_row;
     mod snapshot_proptest;
 }

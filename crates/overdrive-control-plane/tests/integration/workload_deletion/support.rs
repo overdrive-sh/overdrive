@@ -46,6 +46,7 @@ use overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAdd
 use overdrive_control_plane::dns_responder::name_index::NameIndex;
 use overdrive_control_plane::dns_responder::{GuestDns, GuestDnsDeps, GuestDnsFactory};
 use overdrive_control_plane::node_adapters::IntentStoreAdapter;
+use overdrive_control_plane::view_store::ViewStore;
 use overdrive_control_plane::{
     BootAdapters, ServerConfig, ServerHandle, run_server_with_obs_and_driver,
 };
@@ -511,6 +512,8 @@ pub struct Node {
     pub driver: Arc<SimDriver>,
     intent: Arc<dyn IntentStore>,
     obs: Arc<dyn ObservationStore>,
+    /// The runtime's persisted reconciler Views (the port `ReconcilerRuntime` writes through).
+    views: Arc<dyn ViewStore>,
     client: reqwest::Client,
     stream_client: reqwest::Client,
     tunnel_client: reqwest::Client,
@@ -527,6 +530,29 @@ pub struct Node {
     machine: Option<Arc<VmMachine>>,
     /// Where the node's staged VM artifacts live, when it launches on the simulated VMM.
     vm_artifacts: Option<std::path::PathBuf>,
+    /// The node's simulated OS (`boot.vm_host_state`): `set_scope` plus `hold_scope_while` leave a
+    /// VM's cgroup scope standing, which keeps the allocation's guest-network lease held.
+    pub host: SimVmHostState,
+}
+
+/// A decorator over the node's observation store.
+pub type ObservationWrap =
+    Box<dyn FnOnce(Arc<dyn ObservationStore>) -> Arc<dyn ObservationStore> + Send>;
+
+/// Driven-port doubles a `Node` can be booted over. Every field defaults to the node's own port.
+pub struct BootDoubles {
+    /// Wraps the node's observation store (a decorator over the store the boot opened).
+    pub observation: Option<ObservationWrap>,
+    /// Replaces the workload-identity CA factory.
+    pub ca_factory: Option<Arc<dyn overdrive_core::traits::ca::CaFactory>>,
+}
+
+impl BootDoubles {
+    /// No double: the node's own ports.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self { observation: None, ca_factory: None }
+    }
 }
 
 /// What one observation of a deleting workload shows.
@@ -557,11 +583,26 @@ impl Node {
         Self::boot_inner(dir, Arc::new(SimDataplane::new()), volumes).await
     }
 
+    async fn boot_inner(dir: &TempDir, dataplane: Arc<SimDataplane>, volumes: VolumeNode) -> Self {
+        Self::boot_inner_with(dir, dataplane, volumes, BootDoubles::none()).await
+    }
+
+    /// Boot over `dir` with the driven-port doubles `doubles` supplies (a decorated observation
+    /// store, a CA factory); every other port is the node's own.
+    pub async fn boot_with(dir: &TempDir, doubles: BootDoubles) -> Self {
+        Self::boot_inner_with(dir, Arc::new(SimDataplane::new()), VolumeNode::None, doubles).await
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "one composition of the production boot over every adapter the node supplies"
     )]
-    async fn boot_inner(dir: &TempDir, dataplane: Arc<SimDataplane>, volumes: VolumeNode) -> Self {
+    async fn boot_inner_with(
+        dir: &TempDir,
+        dataplane: Arc<SimDataplane>,
+        volumes: VolumeNode,
+        doubles: BootDoubles,
+    ) -> Self {
         let data_dir = dir.path().join("data");
         let operator_config_dir = dir.path().join("conf");
         std::fs::create_dir_all(&data_dir).expect("create data dir");
@@ -575,6 +616,15 @@ impl Node {
         let mut boot: BootAdapters = crate::integration::node_adapters::boot_adapters(&config);
         boot.dataplane =
             Arc::new(SimDataplaneComposer::new(Arc::clone(&dataplane), Ipv4Addr::LOCALHOST));
+        // The node's OS, kept so a test can leave a cgroup scope standing (a held lease).
+        let host = SimVmHostState::new();
+        boot.vm_host_state = Arc::new(host.clone());
+        if let Some(wrap) = doubles.observation {
+            boot.observation = wrap(Arc::clone(&boot.observation));
+        }
+        if let Some(factory) = doubles.ca_factory {
+            boot.ca.factory = factory;
+        }
         let dns = Arc::new(CapturingGuestDns::default());
         boot.guest_dns = Arc::clone(&dns) as Arc<dyn GuestDnsFactory>;
         boot.clock = Arc::clone(&clock_port);
@@ -585,6 +635,7 @@ impl Node {
         );
         let intent = Arc::clone(boot.stores.intent.store());
         let obs = Arc::clone(&boot.observation);
+        let views = Arc::clone(&boot.stores.views);
         let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::clone(&clock_port)));
         // The node's volume pool is delivered through `BootAdapters.volume_pool`, exactly as
         // production supplies `LvmVolumePoolProbe` (feature-delta § "Composition of the volume
@@ -645,6 +696,7 @@ impl Node {
             driver,
             intent,
             obs,
+            views,
             client: client_trusting(&ca, Some(Duration::from_secs(5))),
             stream_client: client_trusting(&ca, None),
             tunnel_client: http1_client_trusting(&ca),
@@ -654,6 +706,7 @@ impl Node {
             volumes,
             machine,
             vm_artifacts,
+            host,
         }
     }
 
@@ -1026,6 +1079,20 @@ impl Node {
     }
 
     // ---- stored state, through the node's own ports ---------------------
+
+    /// The observation store the node's production composition holds (read port for rows the
+    /// operator surface does not list: probe rows, occurrences, SVID status).
+    #[must_use]
+    pub fn obs(&self) -> &Arc<dyn ObservationStore> {
+        &self.obs
+    }
+
+    /// The persisted reconciler Views, as the runtime wrote them (read with
+    /// `ViewStoreExt::bulk_load`; never the return value of `reconcile`).
+    #[must_use]
+    pub fn views(&self) -> &Arc<dyn ViewStore> {
+        &self.views
+    }
 
     /// Every allocation row the observation store holds.
     pub async fn all_alloc_rows(&self) -> Vec<AllocStatusRow> {

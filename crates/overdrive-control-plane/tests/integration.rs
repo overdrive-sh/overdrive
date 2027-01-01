@@ -417,6 +417,8 @@ mod integration {
     mod vip_allocator_lifecycle;
     // workload-deletion: the delete route, the lifecycle head and id reuse through `run_server`.
     mod workload_deletion;
+    // terminal-alloc-retirement (GH #320): superseded rows are retired, deletion retires every row.
+    mod terminal_alloc_retirement;
 
     // random-allocation-identity: opaque, ordered allocation ids across an operator's journey.
     mod random_allocation_identity;

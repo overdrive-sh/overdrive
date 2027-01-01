@@ -93,6 +93,8 @@ mod acceptance {
     // node-local-persistent-volume (GH #348): the volume section of describe.
     mod workload_describe_capacity_wait;
     mod workload_describe_exhausted_ordinals;
+    // terminal-alloc-retirement (GH #320): Attempt column by ordinal, retired failures line, retiring stage.
+    mod terminal_alloc_retirement_render;
     mod workload_describe_volume;
     // workload-deletion — the lifecycle block of describe.
     mod workload_describe_lifecycle;

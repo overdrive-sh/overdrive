@@ -17,6 +17,13 @@
 //! * `fail_probe_reads` fails only `list_probe_results_for_alloc`, and
 //!   `probe_reads` records every allocation whose probe rows were read (so a
 //!   test can count the probe-row reads one hydration performs);
+//! * `fail_next_pending_row_write` fails only the next `Pending` allocation-row write, once (the
+//!   lost-dispatch stimulus: the successor's id was issued and persisted in the View, its first row
+//!   never reached the store);
+//! * `park_next_lifecycle_write_where` parks the next allocation-row write that matches a
+//!   predicate at the port, after the writer's own read and before the store sees the write, until
+//!   the test releases it, and records what the store answered (the late-writer stimulus: a writer
+//!   that read a row before a retirement and writes after it);
 //! * `status_point_read_count` counts the two point reads
 //!   `GET /v1/gateway/status` can issue (nothing else, so concurrent
 //!   reconciler or interest-router reads never perturb it);
@@ -30,13 +37,15 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use tokio::sync::Notify;
+
 use overdrive_core::ca::issue_failure::SvidIssueFailure;
 use overdrive_core::id::{AllocationId, NodeId, ServiceId};
 use overdrive_core::public_ingress::{
     GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
 };
 use overdrive_core::traits::observation_store::{
-    AllocLifecycleOccurrenceRow, AllocStatusRow, LagAwareSubscription, NodeHealthRow,
+    AllocLifecycleOccurrenceRow, AllocState, AllocStatusRow, LagAwareSubscription, NodeHealthRow,
     ObservationStore, ObservationStoreError, ObservationWrite, ServiceBackendRow, TransitionSource,
     WorkloadSvidIssueStatusRowV1,
 };
@@ -44,8 +53,39 @@ use overdrive_core::traits::observation_store::{
 /// The text every injected fault carries; no operator surface may contain it.
 pub const ISSUE_FAULT_MARKER: &str = "issue-fault-store-marker";
 
+/// One allocation-row write held at the port (see `park_next_lifecycle_write_where`).
+pub struct ParkedWrite {
+    matches: Box<dyn Fn(&AllocStatusRow) -> bool + Send + Sync>,
+    entered: Notify,
+    release: Notify,
+    finished: Notify,
+    outcome: Mutex<Option<Result<Option<AllocLifecycleOccurrenceRow>, String>>>,
+}
+
+impl ParkedWrite {
+    /// Resolves once the matching write has reached the port and is held.
+    pub async fn entered(&self) {
+        self.entered.notified().await;
+    }
+
+    /// Lets the held write through to the store.
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+
+    /// Resolves once the released write returned, with what the store answered (`Ok(None)` is a
+    /// write the store applied as a no-op; an error is its `Display`).
+    pub async fn completed(&self) -> Result<Option<AllocLifecycleOccurrenceRow>, String> {
+        self.finished.notified().await;
+        self.outcome.lock().expect("parked outcome").take().expect("the write recorded its outcome")
+    }
+}
+
 pub struct IssueFaultStore {
     pub inner: Arc<dyn ObservationStore>,
+    /// Fails the next `Pending` allocation-row write, once.
+    pub fail_next_pending_row_write: AtomicBool,
+    parked: Mutex<Option<Arc<ParkedWrite>>>,
     pub fail_issued_certificate_writes: AtomicBool,
     pub fail_failure_record: AtomicBool,
     pub fail_issue_status_reads: AtomicBool,
@@ -63,6 +103,8 @@ impl IssueFaultStore {
     pub fn over(inner: Arc<dyn ObservationStore>) -> Arc<Self> {
         Arc::new(Self {
             inner,
+            fail_next_pending_row_write: AtomicBool::new(false),
+            parked: Mutex::new(None),
             fail_issued_certificate_writes: AtomicBool::new(false),
             fail_failure_record: AtomicBool::new(false),
             fail_issue_status_reads: AtomicBool::new(false),
@@ -80,6 +122,23 @@ impl IssueFaultStore {
     #[must_use]
     pub fn status_point_read_count(&self) -> usize {
         self.status_point_reads.load(Ordering::SeqCst)
+    }
+
+    /// Holds the next allocation-row write for which `matches` is true at the port until
+    /// `release`; at most one write is parked at a time.
+    pub fn park_next_lifecycle_write_where(
+        &self,
+        matches: impl Fn(&AllocStatusRow) -> bool + Send + Sync + 'static,
+    ) -> Arc<ParkedWrite> {
+        let parked = Arc::new(ParkedWrite {
+            matches: Box::new(matches),
+            entered: Notify::new(),
+            release: Notify::new(),
+            finished: Notify::new(),
+            outcome: Mutex::new(None),
+        });
+        *self.parked.lock().expect("parked slot") = Some(Arc::clone(&parked));
+        parked
     }
 
     /// Every allocation whose probe rows were read, in order.
@@ -176,7 +235,29 @@ impl ObservationStore for IssueFaultStore {
         current: AllocStatusRow,
         source: TransitionSource,
     ) -> Result<Option<AllocLifecycleOccurrenceRow>, ObservationStoreError> {
-        self.inner.write_alloc_lifecycle(current, source).await
+        if current.state == AllocState::Pending
+            && self.fail_next_pending_row_write.swap(false, Ordering::SeqCst)
+        {
+            return Err(fault());
+        }
+        let parked = {
+            let mut slot = self.parked.lock().expect("parked slot");
+            if slot.as_ref().is_some_and(|parked| (parked.matches)(&current)) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        let Some(parked) = parked else {
+            return self.inner.write_alloc_lifecycle(current, source).await;
+        };
+        parked.entered.notify_one();
+        parked.release.notified().await;
+        let answer = self.inner.write_alloc_lifecycle(current, source).await;
+        *parked.outcome.lock().expect("parked outcome") =
+            Some(answer.as_ref().map(Clone::clone).map_err(ToString::to_string));
+        parked.finished.notify_one();
+        answer
     }
 
     async fn alloc_lifecycle_occurrences(

@@ -51,6 +51,9 @@ mod acceptance {
     mod launch_abandoned_count;
     mod restart_generation_reconcile;
     mod start_blocked_only_by_capacity;
+    // terminal-alloc-retirement (GH #320): the decisions do not depend on the rows retirement
+    // removes, and the next View names only held rows or this tick's issue.
+    mod terminal_alloc_retirement_decisions;
     mod workload_lifecycle_ordinal_exhaustion;
     mod workload_lifecycle_ordinal_rule;
     mod workload_volume_projection;

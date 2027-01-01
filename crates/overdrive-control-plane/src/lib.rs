@@ -213,6 +213,9 @@ mod quint_random_allocation_identity;
 // driven through the production composition `run_server_with_obs_and_driver`.
 #[cfg(all(test, feature = "integration-tests"))]
 mod quint_workload_deletion;
+// GH #320: the terminal-allocation retirement protocol's conformance driver (spec specs/quint/terminal-alloc-retirement).
+#[cfg(all(test, feature = "integration-tests"))]
+mod quint_terminal_alloc_retirement;
 // GH #348: boundary scenarios 2 and 4 of the launch path beyond the Quint run (rows and the
 // restart authority's view), over the conformance driver's production composition.
 #[cfg(all(test, feature = "integration-tests"))]
