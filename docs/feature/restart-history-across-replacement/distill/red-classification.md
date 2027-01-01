@@ -80,3 +80,25 @@ Each pending test was compiled and run on native metal with `--features integrat
 One test passed at HEAD that was authored as RED and is a GUARD: `vm_driver_stop_event::a_stop_publishes_the_exit_before_it_removes_the_scope` did not panic at HEAD (the in-process schedule runs the watcher before `stop` reaches its cleanup), so it carries no marker and keeps the order from regressing in process; the contract that no schedule can reorder it is the native-metal case of V-17.
 
 One flake found and fixed before commit: a natural crash whose allocation was already `Stable` keeps `terminal: Some(Stable { .. })` on its crash row at HEAD, so the crash oracles assert "no stop claim" and `a_natural_crash_before_an_operator_stop_stays_its_own_end` compares the claim before and after the stop.
+
+## J3 outstanding launch and pacing
+
+Each test was compiled and run on native metal (`--features integration-tests`, plus `kvm-tests` where the crate declares it); each `#[should_panic(expected = "<text>")]` test passed, so its panic message contained the text below. The COMPILED-AT-ACTIVATION file is not declared in a module tree and was not run. The per-site in-crate cases are generated one test per (arm, site): eight tests per scenario, all eight RED.
+
+| Test | Failure text observed (`expected` substring, matched) | Classification |
+|---|---|---|
+| `overdrive-reconcilers` acceptance `cleanup_pacing::*` (six RED) | `an owed stop was re-emitted inside its backoff window` with the detail of each case (`at step 1, t=0 ms (entry Some((1, 0))): emitted true, due false` for the proptest; `at 0.5 s of a 1 s window`; `allocation 1 is inside its window`; `at 0.1 s of a 1 s window`; `the same cause at 0.05 s`) | MISSING_FUNCTIONALITY (every evaluation re-emits an owed stop) |
+| `probe_kill_pacing::*` (six RED) | `a persistently owed probe kill was not re-emitted on the schedule`; `a probe kill was not emitted exactly when the pacing rule says it is due`; `a held-back kill is not re-evaluated at its deadline`; `a probe kill was re-emitted inside its backoff window: a newer row at 0.1 s`; `...: allocation 0 is inside its window`; `(instant, service emitted, workload emitted)` | MISSING_FUNCTIONALITY (the run-sequence markers gate emission: once per newer row, never for a stale last row) |
+| `outstanding_launch_planning::an_outstanding_launch_is_owed_an_end_in_every_branch` | `a stuck Pending launch is owed no end action` (minimal input: one `Pending` row, stopped or withdrawn phase) | MISSING_FUNCTIONALITY (stop and GC branches stop only `Running` rows) |
+| `outstanding_launch_planning::a_running_workload_mints_no_successor_over_an_outstanding_launch` | `a successor was minted over an outstanding launch` (`StartAllocation` ordinal 2 over a `Pending` ordinal 1; minimal `history = []`, `attempts = 0`) | MISSING_FUNCTIONALITY (`Launch::Fresh` over a `Pending` current) |
+| `overdrive-control-plane` lib `action_shim::prelaunch_outcome_acceptance::outstanding_launch::intended_end_is_committed::*` (eight) | `no stop intent stands for the failed launch` | MISSING_FUNCTIONALITY (no site records its intended end) |
+| `...::commit_precedes_effects::*` (eight) | `the stop intent was not written before the site's first destroying effect` (no stop-intent key was written) | MISSING_FUNCTIONALITY |
+| `...::next_evaluation_ends_launch::*` (eight) | `the outstanding launch was not ended by the next evaluation` (the row stays `Pending`) | MISSING_FUNCTIONALITY |
+| `...::unrecordable_intent_destroys_nothing::*` (eight) | `an effect ran although the stop intent could not be recorded` | MISSING_FUNCTIONALITY (the sites destroy first) |
+| `...::a_competing_terminal_write_during_the_cleanup_stands_and_is_not_restamped` | `the competing terminal row did not stand` (the evaluation never reaches the cleanup, so the row is still `Pending`) | MISSING_FUNCTIONALITY |
+| `tests/integration` `outstanding_launch::a_stuck_launch_is_ended_before_any_successor_exists` | `a successor was minted over an outstanding launch` | MISSING_FUNCTIONALITY |
+| `outstanding_launch::a_stuck_launch_of_a_stopped_workload_is_ended` | `the stuck Pending launch was not ended in the stopped workload` | MISSING_FUNCTIONALITY |
+| `outstanding_launch::a_stuck_launch_does_not_block_the_deletion_of_its_workload` | `lifecycle must read deleted once teardown completes` (not reached within 600 ticks) | MISSING_FUNCTIONALITY |
+| `outstanding_launch::a_persistently_failing_stop_is_re_emitted_on_the_backoff_not_every_evaluation` | `a persistently failing stop was re-emitted inside its backoff window` | MISSING_FUNCTIONALITY |
+
+One correction made before commit: the run-branch "no successor" property was first authored as a GUARD; the run on metal showed HEAD mints `StartAllocation` ordinal 2 over a `Pending` current, so it is RED and the stopped and withdrawn halves are the GUARD. Four probe-kill cases first passed at HEAD because they reused one probe run sequence (the marker held them); they now arrive newer rows, as production's probe runner does, and are RED.
