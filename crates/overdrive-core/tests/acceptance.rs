@@ -417,4 +417,6 @@ mod acceptance {
     mod launch_abandoned_predicates;
     // workload-deletion (ADR-0381, ADR-0384) — revision-lineage keys, floor, envelopes.
     mod workload_lineage_contract;
+    // restart-history-across-replacement (D18, ADR-0444) — the accepted domain of a reported signal.
+    mod guest_signal_domain;
 }

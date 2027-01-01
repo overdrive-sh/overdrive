@@ -24,6 +24,8 @@ pub mod clock;
 pub mod dataplane;
 pub mod driver;
 pub mod entropy;
+// restart-history-across-replacement (ADR-0444): the typed exit report and the host's stop mark.
+pub mod exit_report;
 // netns-density-295 (D-295-R8, ADR-0134). The fifth hydration read-port: one
 // consistent guest-attachment occupancy snapshot plus per-allocation leases.
 // Contract in core; the production view over the server's guest-address pool
