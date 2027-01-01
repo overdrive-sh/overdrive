@@ -45,15 +45,22 @@ enum Phase {
     Withdrawn,
 }
 
-fn phased(rows: &[Generated], phase: Phase, intents: BTreeMap<AllocationId, StopIntentFact>) -> WorkloadLifecycleState {
-    let mut actual = state(rows, true, 0);
+/// The world of one phase: the planner reads the operator's stop and the withdrawal from
+/// `desired`, and the rows and standing intents from `actual`.
+fn phased(
+    rows: &[Generated],
+    phase: Phase,
+    intents: BTreeMap<AllocationId, StopIntentFact>,
+) -> (WorkloadLifecycleState, WorkloadLifecycleState) {
+    let mut desired = state(&[], true, 0);
     match phase {
         Phase::Run => {}
-        Phase::Stopped => actual.desired_to_stop = true,
-        Phase::Withdrawn => actual.job = None,
+        Phase::Stopped => desired.desired_to_stop = true,
+        Phase::Withdrawn => desired.job = None,
     }
+    let mut actual = state(rows, true, 0);
     actual.stop_intents = intents;
-    actual
+    (desired, actual)
 }
 
 fn tick_at(secs: u64) -> TickContext {
@@ -80,19 +87,20 @@ fn intent(alloc: &AllocationId, by: StoppedBy, state: IntentState) -> StopIntent
 }
 
 fn plan(
-    actual: &WorkloadLifecycleState,
+    world: &(WorkloadLifecycleState, WorkloadLifecycleState),
     view: &WorkloadLifecycleView,
     now: u64,
 ) -> (Vec<Action>, WorkloadLifecycleView) {
-    let desired = state(&[], true, 0);
-    WorkloadLifecycle::canonical().reconcile(&desired, actual, view, &tick_at(now))
+    WorkloadLifecycle::canonical().reconcile(&world.0, &world.1, view, &tick_at(now))
 }
 
 fn stops(actions: &[Action]) -> BTreeMap<AllocationId, Option<TerminalCondition>> {
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::StopAllocation { alloc_id, terminal } => Some((alloc_id.clone(), terminal.clone())),
+            Action::StopAllocation { alloc_id, terminal } => {
+                Some((alloc_id.clone(), terminal.clone()))
+            }
             _ => None,
         })
         .collect()
@@ -123,8 +131,8 @@ proptest! {
     ) {
         let rows = [Generated { ordinal: 1, class: Class::Running, leased: false, kind_job: true }];
         let alloc = opaque(1);
-        let actual = phased(&rows, phase, BTreeMap::from([(alloc.clone(), intent(&alloc, cause, IntentState::Committed))]));
-        let (actions, _) = plan(&actual, &WorkloadLifecycleView::default(), 20);
+        let world = phased(&rows, phase, BTreeMap::from([(alloc.clone(), intent(&alloc, cause, IntentState::Committed))]));
+        let (actions, _) = plan(&world, &WorkloadLifecycleView::default(), 20);
         let emitted = stops(&actions);
         prop_assert_eq!(
             emitted.get(&alloc),
@@ -146,8 +154,8 @@ proptest! {
         let rows = [Generated { ordinal: 1, class: Class::Running, leased: false, kind_job: true }];
         let alloc = opaque(1);
         let by = if liveness { StoppedBy::LivenessProbe } else { StoppedBy::StartupProbe };
-        let actual = phased(&rows, Phase::Run, BTreeMap::from([(alloc.clone(), intent(&alloc, by, IntentState::Recorded))]));
-        let (actions, _) = plan(&actual, &WorkloadLifecycleView::default(), 20);
+        let world = phased(&rows, Phase::Run, BTreeMap::from([(alloc.clone(), intent(&alloc, by, IntentState::Recorded))]));
+        let (actions, _) = plan(&world, &WorkloadLifecycleView::default(), 20);
         prop_assert!(
             stops(&actions).is_empty(),
             "a Recorded probe intent was completed by WorkloadLifecycle: {:?}", actions
@@ -165,8 +173,8 @@ proptest! {
     ) {
         let rows = [Generated { ordinal: 1, class, leased: false, kind_job: true }];
         let alloc = opaque(1);
-        let actual = phased(&rows, Phase::Run, BTreeMap::from([(alloc.clone(), intent(&alloc, cause, IntentState::Committed))]));
-        let (actions, _) = plan(&actual, &WorkloadLifecycleView::default(), 20);
+        let world = phased(&rows, Phase::Run, BTreeMap::from([(alloc.clone(), intent(&alloc, cause, IntentState::Committed))]));
+        let (actions, _) = plan(&world, &WorkloadLifecycleView::default(), 20);
         prop_assert!(
             !stops(&actions).contains_key(&alloc),
             "a standing intent over a {:?} row owed a StopAllocation", class
@@ -180,11 +188,11 @@ proptest! {
     fn an_owed_stop_is_never_given_up(phase in phase(), passes in 20usize..60) {
         let rows = [Generated { ordinal: 1, class: Class::Running, leased: false, kind_job: true }];
         let alloc = opaque(1);
-        let actual = phased(&rows, phase, BTreeMap::from([(alloc.clone(), intent(&alloc, StoppedBy::Operator, IntentState::Committed))]));
+        let world = phased(&rows, phase, BTreeMap::from([(alloc.clone(), intent(&alloc, StoppedBy::Operator, IntentState::Committed))]));
         let mut view = WorkloadLifecycleView::default();
         let mut now = 20;
         for pass in 0..passes {
-            let (actions, next) = plan(&actual, &view, now);
+            let (actions, next) = plan(&world, &view, now);
             prop_assert!(
                 stops(&actions).contains_key(&alloc),
                 "pass {} of an owed stop emitted nothing in {:?}", pass, phase
@@ -201,7 +209,7 @@ fn the_owed_set_names_only_the_workloads_own_allocations() {
     let rows = [Generated { ordinal: 1, class: Class::Running, leased: false, kind_job: true }];
     let alloc = opaque(1);
     let other = opaque(99);
-    let actual = phased(
+    let world = phased(
         &rows,
         Phase::Run,
         BTreeMap::from([
@@ -209,7 +217,7 @@ fn the_owed_set_names_only_the_workloads_own_allocations() {
             (other.clone(), intent(&other, StoppedBy::Operator, IntentState::Committed)),
         ]),
     );
-    let (actions, _) = plan(&actual, &WorkloadLifecycleView::default(), 20);
+    let (actions, _) = plan(&world, &WorkloadLifecycleView::default(), 20);
     let emitted = stops(&actions);
     assert_eq!(emitted.keys().collect::<Vec<_>>(), vec![&alloc], "workload {}", wid());
 }
