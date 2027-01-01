@@ -820,6 +820,50 @@ impl ObservationStore for SimObservationStore {
         Ok(self.inner.alloc_lifecycle_occurrence_snapshot(alloc_id))
     }
 
+    // SCAFFOLD (restart-history-across-replacement): the termination-record family is DELIVER's; an
+    // empty history is the semantically wrong answer every acceptance test for it rejects.
+    async fn workload_terminations(
+        &self,
+        _workload_id: &overdrive_core::id::WorkloadId,
+        _incarnation: overdrive_core::id::IncarnationId,
+    ) -> Result<Vec<overdrive_core::termination_history::TerminationRecord>, ObservationStoreError>
+    {
+        Ok(Vec::new())
+    }
+
+    // SCAFFOLD (restart-history-across-replacement): the refusal tally is DELIVER's.
+    async fn workload_placement_refusals(
+        &self,
+        _workload_id: &overdrive_core::id::WorkloadId,
+        _incarnation: overdrive_core::id::IncarnationId,
+    ) -> Result<overdrive_core::termination_history::PlacementRefusalHistory, ObservationStoreError>
+    {
+        Ok(overdrive_core::termination_history::PlacementRefusalHistory::default())
+    }
+
+    // SCAFFOLD (restart-history-across-replacement): the refusal tally is DELIVER's; this records
+    // nothing.
+    async fn record_placement_refusal(
+        &self,
+        _workload_id: &overdrive_core::id::WorkloadId,
+        _incarnation: overdrive_core::id::IncarnationId,
+        _node_id: &overdrive_core::id::NodeId,
+        _cause: overdrive_core::termination_history::PlacementRefusalCause,
+        _refused_at: overdrive_core::UnixInstant,
+    ) -> Result<(), ObservationStoreError> {
+        Ok(())
+    }
+
+    // SCAFFOLD (restart-history-across-replacement): history reclamation is DELIVER's; this
+    // reclaims nothing.
+    async fn retire_workload_history(
+        &self,
+        _workload_id: &overdrive_core::id::WorkloadId,
+        _below: overdrive_core::id::IncarnationId,
+    ) -> Result<(), ObservationStoreError> {
+        Ok(())
+    }
+
     async fn subscribe_all_events(&self) -> Result<LagAwareSubscription, ObservationStoreError> {
         // The single subscription surface (C4 / D-TME-11): map the broadcast
         // `Ok(row) → Row` and SURFACE the loss `Err(Lagged(n)) → Lagged {

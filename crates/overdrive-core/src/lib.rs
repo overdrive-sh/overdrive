@@ -149,6 +149,8 @@ pub mod wall_clock;
 // `docs/feature/cli-submit-vs-deploy-and-alloc-status/distill/wave-decisions.md`
 // DWD-03.
 pub mod transition_reason;
+// Termination history (restart-history-across-replacement): records, refusal tally, count.
+pub mod termination_history;
 // Workload resource value types (GH #372, ADR-0339 / ADR-0340): the shared
 // binary byte-size grammar and the CPU quantity grammar.
 pub mod byte_size;

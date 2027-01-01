@@ -925,6 +925,16 @@ pub struct ResourceEnvelope {
 }
 
 impl TransitionReason {
+    /// This reason with every string payload bounded to `max_bytes`, and whether anything was
+    /// shortened (feature-delta section 3.1). A `Vec<String>` payload keeps whole leading elements up
+    /// to `max_bytes` in total.
+    // SCAFFOLD (restart-history-across-replacement): DELIVER replaces this body with the exhaustive
+    // `match` the contract pins; this body caps nothing.
+    #[must_use]
+    pub fn capped(&self, _max_bytes: usize) -> (Self, bool) {
+        (self.clone(), false)
+    }
+
     /// Human-readable rendering for the snapshot's `Last transition:`
     /// block (ADR-0033 §4 mapping table). The streaming surface
     /// serialises the `snake_case` discriminator + structured payload

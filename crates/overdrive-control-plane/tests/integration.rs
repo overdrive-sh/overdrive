@@ -294,14 +294,14 @@ mod integration {
     /// GH #295 S-ND295-00 — composed production-startup ordering and
     /// scratch-probe refusal through the accepted shared-owner port.
     mod shared_guest_network_startup;
-    /// GH #295 S-ND295-29B (recovery proof §3.3, moved from `overdrive-sim`) —
-    /// the composed server recovers every shared-network component through
-    /// its required ports.
-    mod shared_network_supervisor_recovery;
     /// The server halves of the shared guest-network fail-stop under a real nft fault:
     /// the typed shutdown request within the recovery deadline, and none for a repaired loss.
     #[cfg(feature = "kvm-tests")]
     mod shared_network_fail_stop_real_nft;
+    /// GH #295 S-ND295-29B (recovery proof §3.3, moved from `overdrive-sim`) —
+    /// the composed server recovers every shared-network component through
+    /// its required ports.
+    mod shared_network_supervisor_recovery;
     mod submit_round_trip;
     // The server halves of the CLI's Service-deploy tests: what a submitted Service's
     // committed intent carries.

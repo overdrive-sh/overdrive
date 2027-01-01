@@ -155,6 +155,51 @@ impl ObservationStore for StableWinsTheRace {
         self.inner.alloc_lifecycle_occurrences(alloc_id).await
     }
 
+    async fn workload_terminations(
+        &self,
+        workload_id: &overdrive_core::id::WorkloadId,
+        incarnation: overdrive_core::id::IncarnationId,
+    ) -> ::core::result::Result<
+        Vec<overdrive_core::termination_history::TerminationRecord>,
+        overdrive_core::traits::observation_store::ObservationStoreError,
+    > {
+        self.inner.workload_terminations(workload_id, incarnation).await
+    }
+
+    async fn workload_placement_refusals(
+        &self,
+        workload_id: &overdrive_core::id::WorkloadId,
+        incarnation: overdrive_core::id::IncarnationId,
+    ) -> ::core::result::Result<
+        overdrive_core::termination_history::PlacementRefusalHistory,
+        overdrive_core::traits::observation_store::ObservationStoreError,
+    > {
+        self.inner.workload_placement_refusals(workload_id, incarnation).await
+    }
+
+    async fn record_placement_refusal(
+        &self,
+        workload_id: &overdrive_core::id::WorkloadId,
+        incarnation: overdrive_core::id::IncarnationId,
+        node_id: &overdrive_core::id::NodeId,
+        cause: overdrive_core::termination_history::PlacementRefusalCause,
+        refused_at: overdrive_core::UnixInstant,
+    ) -> ::core::result::Result<(), overdrive_core::traits::observation_store::ObservationStoreError>
+    {
+        self.inner
+            .record_placement_refusal(workload_id, incarnation, node_id, cause, refused_at)
+            .await
+    }
+
+    async fn retire_workload_history(
+        &self,
+        workload_id: &overdrive_core::id::WorkloadId,
+        below: overdrive_core::id::IncarnationId,
+    ) -> ::core::result::Result<(), overdrive_core::traits::observation_store::ObservationStoreError>
+    {
+        self.inner.retire_workload_history(workload_id, below).await
+    }
+
     async fn subscribe_all_events(&self) -> Result<LagAwareSubscription, ObservationStoreError> {
         self.inner.subscribe_all_events().await
     }

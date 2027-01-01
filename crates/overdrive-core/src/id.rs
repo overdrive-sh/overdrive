@@ -836,6 +836,88 @@ impl From<AllocationOrdinal> for String {
     }
 }
 
+// -----------------------------------------------------------------------------
+// IncarnationId - the identity of one incarnation of a workload id (ADR-0437).
+// -----------------------------------------------------------------------------
+
+/// The identity of one incarnation of a workload id: the first declaration of an id is incarnation 1
+/// and every completed deletion advances it (ADR-0437, feature `restart-history-across-replacement`
+/// D11). `Display` is base-10, `FromStr` is strict base-10 (no sign, no leading zero), serde carries
+/// the same text, and ordering is numeric.
+// SCAFFOLD (restart-history-across-replacement): the newtype is final; DELIVER adds the head field,
+// the issuing-action field and the row stamp that carry it.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+pub struct IncarnationId(std::num::NonZeroU64);
+
+impl IncarnationId {
+    /// The first incarnation of an id: 1.
+    #[must_use]
+    pub const fn first() -> Self {
+        Self(std::num::NonZeroU64::MIN)
+    }
+
+    /// The incarnation after `self`; `None` at `u64::MAX` (no clamp, no wrap).
+    #[must_use]
+    pub const fn next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(next) => Some(Self(next)),
+            None => None,
+        }
+    }
+}
+
+impl Display for IncarnationId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(&self.0, f)
+    }
+}
+
+impl FromStr for IncarnationId {
+    type Err = IdParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        const EXPECTED: &str = "canonical base-10 integer in 1..=18446744073709551615";
+        if s.is_empty() {
+            return Err(IdParseError::Empty { kind: "IncarnationId" });
+        }
+        let invalid = || IdParseError::InvalidFormat { kind: "IncarnationId", expected: EXPECTED };
+        if !s.bytes().all(|b| b.is_ascii_digit()) || s.starts_with('0') {
+            return Err(invalid());
+        }
+        let value = s.parse::<u64>().map_err(|_| invalid())?;
+        std::num::NonZeroU64::new(value).map(Self).ok_or_else(invalid)
+    }
+}
+
+impl TryFrom<String> for IncarnationId {
+    type Error = IdParseError;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        raw.parse()
+    }
+}
+
+impl From<IncarnationId> for String {
+    fn from(v: IncarnationId) -> Self {
+        v.to_string()
+    }
+}
+
 impl AllocationId {
     /// The one producer of a minted allocation id: `alloc-` plus 32 lowercase
     /// hex characters of the tick nonce's 128 bits (ADR-0411, feature

@@ -37,12 +37,15 @@ use crate::ca::issued_certificate_row::IssuedCertificateRow;
 use crate::codec::{EnvelopeError, VersionedEnvelope};
 use crate::dataplane::backend_key::Proto;
 use crate::id::{
-    AllocationId, AllocationOrdinal, CorrelationKey, IssuanceOrdinal, NodeId, Region, ServiceId,
-    WorkloadId,
+    AllocationId, AllocationOrdinal, CorrelationKey, IncarnationId, IssuanceOrdinal, NodeId,
+    Region, ServiceId, WorkloadId,
 };
 use crate::observation::ProbeResultRow;
 use crate::public_ingress::{
     GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
+};
+use crate::termination_history::{
+    PlacementRefusalCause, PlacementRefusalHistory, TerminationRecord,
 };
 use crate::traits::dataplane::Backend;
 use crate::traits::driver::DriverType;
@@ -1624,6 +1627,51 @@ pub trait ObservationStore: Send + Sync + 'static {
         &self,
         alloc_id: &AllocationId,
     ) -> Result<Vec<AllocLifecycleOccurrenceRow>, ObservationStoreError>;
+
+    /// The newest at most `TERMINATION_RECORDS_PER_WORKLOAD` termination records of `workload_id`
+    /// at `incarnation`, ordered by ordinal ascending (ADR-0427, ADR-0430, ADR-0437). Read-only. A
+    /// record of any other incarnation is never returned. An undecodable record is skipped with one
+    /// `observation.row.skipped` warning.
+    // SCAFFOLD (restart-history-across-replacement): the adapters return an empty history.
+    async fn workload_terminations(
+        &self,
+        workload_id: &WorkloadId,
+        incarnation: IncarnationId,
+    ) -> Result<Vec<TerminationRecord>, ObservationStoreError>;
+
+    /// The placement refusals of `workload_id` at `incarnation`: `count` is the sum of the tally
+    /// cells of that incarnation over nodes, `last` the cell with the newest `last_refused_at`
+    /// (ties by `node_id`), `None` when `count` is 0 (ADR-0436). Read-only.
+    // SCAFFOLD (restart-history-across-replacement): the adapters return an empty tally.
+    async fn workload_placement_refusals(
+        &self,
+        workload_id: &WorkloadId,
+        incarnation: IncarnationId,
+    ) -> Result<PlacementRefusalHistory, ObservationStoreError>;
+
+    /// One atomic read-modify-write of the cell `(workload, incarnation, node)`: created at count 1
+    /// when absent, else `count + 1`, with the new cause and time; never reset. Emits no
+    /// subscription event. One call is one count (ADR-0436).
+    // SCAFFOLD (restart-history-across-replacement): the adapters record nothing.
+    async fn record_placement_refusal(
+        &self,
+        workload_id: &WorkloadId,
+        incarnation: IncarnationId,
+        node_id: &NodeId,
+        cause: PlacementRefusalCause,
+        refused_at: UnixInstant,
+    ) -> Result<(), ObservationStoreError>;
+
+    /// Postcondition on `Ok`: no row of any incarnation-keyed history family of `workload_id` at an
+    /// incarnation below `below` remains; no row of another workload and no row at or above `below`
+    /// changed. Idempotent; commits nothing when no row qualifies; emits no subscription event
+    /// (ADR-0431).
+    // SCAFFOLD (restart-history-across-replacement): the adapters reclaim nothing.
+    async fn retire_workload_history(
+        &self,
+        workload_id: &WorkloadId,
+        below: IncarnationId,
+    ) -> Result<(), ObservationStoreError>;
 
     /// Subscribe to every observation row written to this peer, **surfacing
     /// broadcast lag** as [`SubscriptionEvent::Lagged`] instead of silently

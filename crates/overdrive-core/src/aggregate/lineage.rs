@@ -62,6 +62,15 @@ impl AllocFloor {
         row.ordinal.get() >= self.0
     }
 
+    /// The first ordinal of the incarnation this floor scopes: `max(floor, 1)` (feature-delta
+    /// section 3.1).
+    // SCAFFOLD (restart-history-across-replacement): DELIVER implements `max(floor, 1)`; this body
+    // ignores the floor.
+    #[must_use]
+    pub fn first_ordinal(&self) -> crate::id::AllocationOrdinal {
+        crate::id::AllocationOrdinal::first()
+    }
+
     /// The floor raised above every allocation row of `rows`: never lower than
     /// `self`, and one above the greatest ordinal among `rows`.
     #[must_use]
