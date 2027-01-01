@@ -59,4 +59,9 @@ mod acceptance {
     mod workload_volume_projection;
     // restart-history-across-replacement (D16, ADR-0442) — the planner over an allocation no surface names.
     mod vm_reclamation_lost_execution_plan;
+    // restart-history-across-replacement (D8, D12; ADR-0433, ADR-0438; Gates G-2, G-3, G-4) — the
+    // outstanding launch and the pacing of the cleanup and probe-kill re-emissions.
+    mod cleanup_pacing;
+    mod outstanding_launch_planning;
+    mod probe_kill_pacing;
 }
