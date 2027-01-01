@@ -103,3 +103,67 @@ async fn served_rows_carry_no_per_row_crash_fields_and_an_unrefused_workload_sho
     );
     node.shutdown().await;
 }
+
+/// Given the OpenAPI document generated from the served types
+/// When the allocation-state schema is read
+/// Then it lists no `draining` member: the variant has no writer and is deleted (handoff item 12).
+/// The gateway application's `draining` array is a different field and stays (control below).
+#[overdrive_test(host_pure)]
+#[test]
+#[should_panic(expected = "the served AllocStateWire still declares draining")]
+fn the_allocation_state_schema_no_longer_declares_draining() {
+    let spec = generate_yaml().expect("the spec generates");
+    let states = schema_block(&spec, "AllocStateWire");
+    assert!(!states.is_empty(), "the AllocStateWire schema exists");
+    for kept in ["pending", "running", "suspended", "terminated", "failed"] {
+        assert!(
+            states.iter().any(|line| line.trim() == format!("- {kept}")),
+            "the allocation state {kept} is still listed: {states:?}"
+        );
+    }
+    assert!(
+        !states.iter().any(|line| line.trim() == "- draining"),
+        "the served AllocStateWire still declares draining: {states:?}"
+    );
+}
+
+/// The `draining` of the gateway application's status is an unrelated concept and stays.
+/// CONTRACT_SHAPE: pure-function. A guard on the deletion above.
+#[overdrive_test(host_pure)]
+#[test]
+fn the_gateway_application_status_keeps_its_draining_generations() {
+    let spec = generate_yaml().expect("the spec generates");
+    let status = schema_block(&spec, "GatewayApplicationStatusBody");
+    assert!(
+        declares_property(&status, "draining"),
+        "the gateway application status lost its draining generations: {status:?}"
+    );
+}
+
+/// Given the OpenAPI document generated from the served types
+/// When the teardown stage schema is read
+/// Then the four existing stages are listed and no stage names the history: this feature adds no
+/// teardown stage, the history is reclaimed by the completion step (section 3.4). The guard does
+/// not pin the stage count, so the stage another feature adds does not break it.
+/// CONTRACT_SHAPE: pure-function.
+#[overdrive_test(host_pure)]
+#[test]
+fn the_teardown_stage_schema_gains_no_history_stage() {
+    let spec = generate_yaml().expect("the spec generates");
+    let stage = schema_block(&spec, "TeardownStage");
+    for existing in
+        ["ending_allocations", "purging_service", "releasing_addresses", "erasing_volume"]
+    {
+        assert!(
+            stage.iter().any(|line| line.trim() == format!("- {existing}")),
+            "the existing stage {existing} is listed: {stage:?}"
+        );
+    }
+    for line in &stage {
+        let member = line.trim();
+        assert!(
+            !member.contains("histor") && !member.contains("terminat") && !member.contains("refus"),
+            "a teardown stage names the history: {member}"
+        );
+    }
+}

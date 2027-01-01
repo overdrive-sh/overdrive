@@ -97,6 +97,7 @@ mod acceptance {
     // `WorkloadLifecycle::reconcile` decision points (Stop/Run/Restart).
     mod any_reconciler_dispatch;
     mod first_fit_place_branches;
+    mod free_capacity_reserves_until_the_terminal_row;
     mod workload_lifecycle_reconcile_branches;
 
     // ADR-0074 — the pure placement scheduler consolidated into

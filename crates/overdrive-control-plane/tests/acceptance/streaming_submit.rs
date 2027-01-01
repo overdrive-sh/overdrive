@@ -1854,3 +1854,123 @@ async fn foreign_job_terminal_does_not_leak_into_job_stream() {
         "exit_code must be 0 (our job), not 42 (foreign); got {lines:?}"
     );
 }
+
+// ===========================================================================
+// V-11 (feature `restart-history-across-replacement`) — the deploy streams read no stop intent: a
+// stop's verdict is announced only from the event that carries the stopper's terminal claim, which
+// the exit observer authors when it writes the terminal row (ADR-0443). An end transition that
+// carries no terminal claim announces nothing and leaves the stream open. GUARDs: they hold at HEAD.
+// ===========================================================================
+
+async fn ndjson_request_over_a_stop(
+    accept_service: bool,
+) -> (AppState, AllocationId, WorkloadId, tokio::task::JoinHandle<Vec<Value>>) {
+    let tmp = Box::leak(Box::new(TempDir::new().expect("tmpdir")));
+    let mut state = build_app_state(tmp, Arc::new(SimClock::new()));
+    state.streaming_cap = Duration::from_secs(60);
+    let (workload_name, alloc_name) = if accept_service {
+        ("svc-stopped-v0", "alloc-svc-stopped-0")
+    } else {
+        ("payments-v0", "alloc-payments-0")
+    };
+    let workload_id = WorkloadId::from_str(workload_name).expect("workload id");
+    let alloc_id = AllocationId::from_str(alloc_name).expect("alloc id");
+    let spec = if accept_service {
+        SubmitSpecInput::Service(ServiceSpecInput {
+            id: workload_name.to_string(),
+            replicas: 1,
+            resources: ResourcesInput {
+                cpu: CpuQuantity::from_millis(500),
+                memory: ByteSize::new(134_217_728),
+            },
+            driver: DriverInput::Vm(overdrive_core::aggregate::VmInput {
+                volume: None,
+                command: "/usr/local/bin/svc".to_string(),
+                args: vec![],
+                kernel: "/kernel".to_owned(),
+                rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
+            }),
+            listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
+            startup_probes: vec![],
+            readiness_probes: vec![],
+            liveness_probes: vec![],
+        })
+    } else {
+        SubmitSpecInput::Job(payments_spec())
+    };
+    let router = build_router(state.clone());
+    let task = tokio::spawn(async move {
+        let body = serde_json::to_vec(&SubmitWorkloadRequest { spec }).expect("serialize");
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/v1/workloads")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/x-ndjson")
+            .body(Body::from(body))
+            .expect("build request");
+        let response = router.oneshot(request).await.expect("router oneshot");
+        assert_eq!(response.status(), StatusCode::OK);
+        body_ndjson_lines(response.into_body()).await
+    });
+    for _ in 0..100 {
+        if state.lifecycle_events.receiver_count() >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    (state, alloc_id, workload_id, task)
+}
+
+async fn assert_a_stop_is_announced_only_by_the_terminal_claim(accept_service: bool) {
+    let (state, alloc_id, workload_id, task) = ndjson_request_over_a_stop(accept_service).await;
+    // An end transition with no terminal claim: the stop is in flight, nothing is announced.
+    emit_lifecycle(
+        &state,
+        make_lifecycle_event(
+            alloc_id.clone(),
+            workload_id.clone(),
+            AllocStateWire::Running,
+            AllocStateWire::Terminated,
+            TransitionReason::Stopped { by: StoppedBy::Operator },
+        ),
+    );
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !task.is_finished(),
+        "the stream announced a verdict from an end transition that carries no terminal claim"
+    );
+    // The terminal row's event, carrying the stopper's claim, announces the verdict.
+    let mut terminal = make_lifecycle_event(
+        alloc_id,
+        workload_id,
+        AllocStateWire::Running,
+        AllocStateWire::Terminated,
+        TransitionReason::Stopped { by: StoppedBy::Operator },
+    );
+    terminal.terminal = Some(overdrive_core::transition_reason::TerminalCondition::Stopped {
+        by: StoppedBy::Operator,
+    });
+    emit_lifecycle(&state, terminal);
+    let lines = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the stream closes on the terminal claim")
+        .expect("task ok");
+    assert_eq!(
+        lines.last().expect("a line")["kind"],
+        "stopped",
+        "the stop's verdict is the last line; got {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_job_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim() {
+    assert_a_stop_is_announced_only_by_the_terminal_claim(false).await;
+}
+
+#[tokio::test]
+async fn a_service_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim() {
+    assert_a_stop_is_announced_only_by_the_terminal_claim(true).await;
+}

@@ -252,3 +252,61 @@ async fn payments_tick_does_not_drop_inventory_held_svid() {
         "the payments tick must leave payments' own held SVID intact"
     );
 }
+
+/// V-11 (feature `restart-history-across-replacement`): `svid-lifecycle` is not a reader of a stop in
+/// flight, so an allocation whose stop is underway keeps its held SVID, and the SVID is dropped by
+/// the tick that sees the allocation's terminal row. The stop path leaves the row `Running` until the
+/// exit observer writes the terminal row (ADR-0443), so the identity is held through the kill and
+/// dropped after it. A GUARD: it holds at HEAD.
+#[tokio::test]
+async fn a_held_svid_stays_until_the_allocations_terminal_row_is_written() {
+    let tmp = TempDir::new().expect("tmpdir");
+    let clock = Arc::new(SimClock::new());
+    let obs =
+        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME))) as Arc<dyn ObservationStore>;
+    let identity = Arc::new(IdentityMgr::new(None));
+    let state =
+        build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs), Arc::clone(&identity)).await;
+
+    let payments = wid("payments");
+    let alloc = aid("alloc-payments-0");
+    let target = svid_target(&payments);
+    write_running_alloc(&state, &payments, &alloc, 1).await;
+    let base = std::time::Instant::now();
+
+    tick_svid(&state, &target, base, 0).await;
+    assert!(state.identity.held_snapshot().contains_key(&alloc), "the running alloc holds an SVID");
+
+    // The row is unchanged while a stop is in flight: further ticks keep the SVID.
+    tick_svid(&state, &target, base, 1).await;
+    tick_svid(&state, &target, base, 2).await;
+    assert!(
+        state.identity.held_snapshot().contains_key(&alloc),
+        "the SVID must be held while the allocation's row is still Running"
+    );
+
+    // The terminal row lands: the next tick drops it.
+    let mut ended = obs
+        .alloc_status_rows()
+        .await
+        .expect("rows read")
+        .into_iter()
+        .find(|row| row.alloc_id == alloc)
+        .expect("the alloc's row");
+    ended.state = AllocState::Terminated;
+    ended.terminal = Some(overdrive_core::transition_reason::TerminalCondition::Stopped {
+        by: overdrive_core::transition_reason::StoppedBy::Operator,
+    });
+    ended.updated_at = LogicalTimestamp { counter: 2, writer: nid(NODE_NAME) };
+    obs.write_alloc_lifecycle(
+        ended,
+        overdrive_core::traits::observation_store::TransitionSource::Reconciler,
+    )
+    .await
+    .expect("write the terminal row");
+    tick_svid(&state, &target, base, 3).await;
+    assert!(
+        !state.identity.held_snapshot().contains_key(&alloc),
+        "the SVID must be dropped once the terminal row is written"
+    );
+}
