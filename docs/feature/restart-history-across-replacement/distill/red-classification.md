@@ -59,3 +59,24 @@ Each pending test was compiled and run on native metal with `--features integrat
 | `stop_intent::observable::the_allocation_leaves_its_backend_row_at_the_stop_intent` | `the allocation is still a backend of its service at its stop intent` | MISSING_FUNCTIONALITY (preconditions, one backend then the row still `Running`, held) |
 
 Assertions behind the first failing one in the composed tests are complete and are proven RED by the DELIVER step that makes the first assertion true, and GREEN by the same step.
+
+## J2b exit join
+
+Each pending test was compiled and run on native metal with `--features integration-tests,kvm-tests`; each `#[should_panic(expected = "<text>")]` test passed, so its panic message contained the text below (a substring unique to the named assertion). The COMPILED-AT-ACTIVATION files are not declared in a module tree and were not run. Assertions behind the first failing one in a composed test are complete and are proven RED by the DELIVER step that makes the first assertion true.
+
+| Test | Failure text observed (`expected` substring, matched) | Classification |
+|---|---|---|
+| `overdrive-reconcilers` acceptance `vm_reclamation_lost_execution_plan::a_non_terminal_allocation_with_no_surface_and_no_claim_is_planned_for_reclamation` | `the planner emitted nothing for a Running allocation no host surface names` (run output: `left: {}`, `right: {AllocationId("alloc-lost-0")}`; minimal input one allocation, claim free) | MISSING_FUNCTIONALITY (the planner takes candidates from host surfaces only) |
+| `exit_join::crash_during_stop::a_crash_during_an_operator_stop_is_recorded_as_the_crash_it_is` | `a crash during a stop was recorded as the stop's own end` | MISSING_FUNCTIONALITY (the flag collapses the exit into the operator's stop) |
+| `exit_join::observer_write_failure::an_exit_whose_row_write_fails_is_retained_and_written_once_when_the_store_recovers` | `the retained exit was never written: the row stayed Running` (the preconditions before it held: the other allocation's exit recorded, the failing row `Running` through a resync period, no successor) | MISSING_FUNCTIONALITY (the observer gives up after its round and releases the claim) |
+| `exit_join::observer_write_failure::a_process_death_with_an_unwritten_exit_ends_the_allocation_as_a_lost_execution_at_boot` | `the allocation whose exit was never written stayed Running after the restart` | MISSING_FUNCTIONALITY (no lost-execution end) |
+| `exit_join::lost_execution::a_running_row_with_no_surface_and_no_claim_is_ended_as_a_lost_execution` | `a Running row with no live task and no host surface was never ended` | MISSING_FUNCTIONALITY (the planner has no case for it) |
+| `exit_join::lost_execution::a_vacant_scope_over_a_running_row_is_a_lost_execution_not_a_platform_kill` | `an execution with no live task was recorded as a platform kill` | MISSING_FUNCTIONALITY (the executor ends every surfaced row `PlatformReclaimed`) |
+| `exit_join::lost_execution::a_boot_over_a_running_row_with_no_surface_ends_it_as_a_lost_execution` | `the boot left a Running row with no live task and no host surface` | MISSING_FUNCTIONALITY |
+| `exit_join::write_order::an_operator_stop_is_written_once_by_the_observer_in_the_pinned_order` | `a stop's first and only terminal write is not the observer's (operator stop)` | MISSING_FUNCTIONALITY |
+| `exit_join::write_order::a_replacement_stop_is_written_once_by_the_observer_in_the_pinned_order` | `a stop's first and only terminal write is not the observer's (replacement stop)` | MISSING_FUNCTIONALITY |
+| `overdrive-worker` acceptance `vm_driver_stop_event::a_stop_is_reported_as_exactly_one_exit_event` | `a VmDriver stop emitted no exit event for the stop it caused` | MISSING_FUNCTIONALITY (the watcher returns without sending for an `EndingInFlight` entry) |
+
+One test passed at HEAD that was authored as RED and is a GUARD: `vm_driver_stop_event::a_stop_publishes_the_exit_before_it_removes_the_scope` did not panic at HEAD (the in-process schedule runs the watcher before `stop` reaches its cleanup), so it carries no marker and keeps the order from regressing in process; the contract that no schedule can reorder it is the native-metal case of V-17.
+
+One flake found and fixed before commit: a natural crash whose allocation was already `Stable` keeps `terminal: Some(Stable { .. })` on its crash row at HEAD, so the crash oracles assert "no stop claim" and `a_natural_crash_before_an_operator_stop_stays_its_own_end` compares the claim before and after the stop.
