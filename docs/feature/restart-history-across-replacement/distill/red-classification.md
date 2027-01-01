@@ -117,3 +117,32 @@ Run on native metal (`--features integration-tests,kvm-tests`, `--lib`); `#[shou
 | `quint_hook_ownership_randomized_traces` (existing marker, now also covering `Retry` and `ProcessDies`) | any trace with a stop diverges at `StopEffects` | MISSING_FUNCTIONALITY |
 
 `restart_authority_startup_stopped_row_restarts_operator_stopped_row_does_not` passed at HEAD and is a GUARD. The base driver `quint_termination_history.rs` is COMPILED-AT-ACTIVATION (its 34 tests do not compile at HEAD), so it has no RED text; its un-gated compile at HEAD fails with 14 errors that name the missing pinned API listed in test-scenarios.md J4.
+
+## J5 CLI, wire and Draining inventory
+
+Run on native metal with `cargo xtask metal run -- cargo nextest run -p overdrive-cli -p overdrive-core -p overdrive-control-plane --features integration-tests,kvm-tests --no-fail-fast -E '<the J5 filters>'`: 27 tests run, 27 passed (each RED test passed because its panic contained the `expected` text below; the GUARDs passed on their own assertions). A first run of the Job summary proptest failed for a defect in the test (its baseline compared the platform-line count of an empty tail against a non-empty one); it was fixed to count the header and the `stderr (last` label directly and re-run. No test failed for a setup, import or harness reason after that.
+
+| Test | Failure text observed (`expected` substring, matched) | Classification |
+|---|---|---|
+| `overdrive-cli` acceptance `control_text_neutralisation::the_job_failure_summary_prints_no_control_character_of_the_stderr_tail` | `the Job failure summary printed a control character` | MISSING_FUNCTIONALITY (the sink prints the guest bytes verbatim) |
+| `control_text_neutralisation::the_job_failure_summary_neutralises_every_guest_text` | `the Job failure summary printed a control character` | MISSING_FUNCTIONALITY |
+| `control_text_neutralisation::the_service_failure_block_prints_no_control_character_of_the_tail_or_the_last_attempt` | `the Service failure block printed a control character` | MISSING_FUNCTIONALITY |
+| `control_text_neutralisation::a_service_tail_cannot_forge_a_platform_field_line` | `a guest line forged a platform field of the Service failure block` | MISSING_FUNCTIONALITY (the inline `last-event:` and `stderr_tail:` forms print raw newlines) |
+| `control_text_neutralisation::a_last_attempt_detail_cannot_start_a_new_output_line` | `a guest line forged a platform field of the Service failure block` | MISSING_FUNCTIONALITY |
+| `control_text_neutralisation::the_service_failure_block_neutralises_every_guest_text` | `the Service failure block printed a control character` | MISSING_FUNCTIONALITY |
+| `control_text_neutralisation::describe_prints_no_control_character_of_a_row_error_or_reason` | `describe printed a control character` | MISSING_FUNCTIONALITY |
+| `control_text_neutralisation::a_driver_detail_in_a_reason_cannot_start_a_new_describe_field_line` | `a driver detail forged a field line in describe` | MISSING_FUNCTIONALITY |
+| `control_text_neutralisation::describe_neutralises_every_row_text` | `describe printed a control character` | MISSING_FUNCTIONALITY |
+| `termination_history_render::describe_shows_the_summary_lines_and_the_history_newest_first` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY (the response decodes; `terminations` is not a field of `AllocStatusResponse` and is ignored) |
+| `termination_history_render::describe_prints_no_shortfall_note_when_every_entry_is_retained` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY |
+| `termination_history_render::describe_omits_the_restarts_line_when_restarts_is_absent` | `describe shows no Terminations line` | MISSING_FUNCTIONALITY |
+| `termination_history_render::describe_marks_a_truncated_entry` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY |
+| `termination_history_render::describe_shows_who_stopped_an_entry_and_a_crash_during_a_stop` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY |
+| `termination_history_render::describe_shows_a_stop_whose_destruction_is_not_observed_and_marks_it_overdue` | `describe does not show the stop requested` | MISSING_FUNCTIONALITY |
+| `termination_history_render::describe_neutralises_every_text_of_a_history_entry` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY (the neutralisation assertions after the presence assertion are proven by DELIVER's RED run) |
+| `termination_history_render::describe_neutralises_any_guest_text_in_the_history` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY (same) |
+| `overdrive-control-plane` integration `restart_history::wire::the_allocation_state_schema_no_longer_declares_draining` | `the served AllocStateWire still declares draining` | MISSING_FUNCTIONALITY (the variant exists at HEAD) |
+
+GUARDs that passed at HEAD with no marker: `control_text_neutralisation::a_forged_platform_line_in_the_job_tail_stays_behind_the_continuation_indent`; `restart_history::wire::the_gateway_application_status_keeps_its_draining_generations` and `::the_teardown_stage_schema_gains_no_history_stage`; `overdrive-core` acceptance `free_capacity_reserves_until_the_terminal_row::an_allocation_reserves_capacity_exactly_while_its_row_is_running`; `overdrive-control-plane` acceptance `svid_lifecycle_actual_scoped_to_workload::a_held_svid_stays_until_the_allocations_terminal_row_is_written`, `streaming_submit::a_job_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim` and `::a_service_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim`.
+
+COMPILED-AT-ACTIVATION, no RED text: `pending_owner_api/termination_history_typed_render.rs` (2 tests), `restart_history/pending_owner_api/history_wire_round_trip.rs` (2 tests); they name `api::{TerminationRecordBody, ExitKindBody, StopIntentBody, StopCauseBody, TerminationHistoryBody, PlacementRefusalBody, PlacementRefusalLastBody}` and the two new `AllocStatusResponse` fields. They were written against the pinned names and are not compiled at HEAD.
