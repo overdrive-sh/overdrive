@@ -20,7 +20,7 @@ use overdrive_core::wall_clock::UnixInstant;
 
 use super::harness::assert_envelope_v_roundtrip;
 
-fn instant(secs: u64) -> UnixInstant {
+const fn instant(secs: u64) -> UnixInstant {
     UnixInstant::from_unix_duration(Duration::from_secs(secs))
 }
 

@@ -263,3 +263,53 @@ fn a_reason_without_strings_is_unchanged_and_unflagged() {
     assert_eq!(empty, TransitionReason::VmHypervisorAbsent { searched: Vec::new() });
     assert!(!empty_flag, "an empty vector was flagged");
 }
+
+// -----------------------------------------------------------------------------
+// IntentKey::workload_id_of_head_key (feature-delta section 3.4, the boot step's head classifier)
+// -----------------------------------------------------------------------------
+
+mod head_classifier {
+    use overdrive_core::aggregate::IntentKey;
+    use overdrive_core::id::{ContentHash, WorkloadId};
+    use proptest::prelude::*;
+    use proptest::test_runner::Config as ProptestConfig;
+
+    fn arb_workload() -> impl Strategy<Value = WorkloadId> {
+        "[a-z][a-z0-9]{0,12}(-[a-z0-9]{1,8}){0,2}"
+            .prop_map(|s| WorkloadId::new(&s).expect("generated workload id is valid"))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// Given the head key of any workload, the classifier names that workload.
+        #[test]
+        #[should_panic(expected = "the classifier did not name the workload of its head key")]
+        fn the_classifier_names_the_workload_of_a_head_key(id in arb_workload()) {
+            let key = IntentKey::for_workload_head(&id);
+            prop_assert_eq!(
+                IntentKey::workload_id_of_head_key(key.as_bytes()),
+                Some(id),
+                "the classifier did not name the workload of its head key"
+            );
+        }
+
+        /// Given a revision key, the body key or any sub-key sibling, the classifier names nothing.
+        #[test]
+        fn the_classifier_refuses_every_other_key_of_the_family(id in arb_workload(), hash in any::<[u8; 32]>()) {
+            let hash = ContentHash::from_bytes(hash);
+            let others = [
+                IntentKey::for_workload_revision(&id, &hash),
+                IntentKey::for_workload(&id),
+                IntentKey::for_workload_stop(&id),
+                IntentKey::for_workload_generation(&id),
+                IntentKey::for_workload_kind(&id),
+            ];
+            for key in others {
+                prop_assert_eq!(IntentKey::workload_id_of_head_key(key.as_bytes()), None);
+            }
+            prop_assert_eq!(IntentKey::workload_id_of_head_key(b"jobs/x/current"), None);
+            prop_assert_eq!(IntentKey::workload_id_of_head_key(b"workloads//current"), None);
+        }
+    }
+}

@@ -1812,6 +1812,20 @@ impl IntentKey {
         rest == b"current" || rest.strip_prefix(b"revisions/").is_some_and(|hash| !hash.is_empty())
     }
 
+    /// The workload id of a stored head key (`workloads/<id>/current`), `None` for every other key:
+    /// `Some` iff [`Self::is_lineage_key`] holds, the segment after the id is exactly `current`, and
+    /// the id validates. Pure; no key is spelled by hand and no sibling list is enumerated.
+    // SCAFFOLD (restart-history-across-replacement): DELIVER implements the classifier from
+    // `is_lineage_key`; this body accepts nothing.
+    #[allow(
+        clippy::missing_const_for_fn,
+        reason = "SCAFFOLD: the real body parses the key and is not const"
+    )]
+    #[must_use]
+    pub fn workload_id_of_head_key(_key: &[u8]) -> Option<WorkloadId> {
+        None
+    }
+
     /// Derive the intent key for a workload's stop signal —
     /// `workloads/<id>/stop`. Per ADR-0050 OQ-5 single-cut migration:
     /// this replaces the legacy `for_job_stop` derivation. The stop
