@@ -29,11 +29,14 @@ mod schema_evolution {
     mod gateway_application_status_row;
     mod harness;
     mod node_health_row;
+    // restart-history-across-replacement (ADR-0436): the refusal tally cell, born at V1.
+    mod placement_refusal_tally;
     mod probe_result_row;
     mod public_certified_key;
     mod public_certified_key_status_row;
     mod public_route_set;
     mod service_backend_row;
+    mod termination_record;
     mod workload_intent;
     // workload-resources-human-readable (GH #372, DD-5): the existing fixtures decode unchanged
     // through the new `ByteSize` / `CpuQuantity` types.

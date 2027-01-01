@@ -66,6 +66,12 @@ impl AllocFloor {
     /// section 3.1).
     // SCAFFOLD (restart-history-across-replacement): DELIVER implements `max(floor, 1)`; this body
     // ignores the floor.
+    #[allow(
+        clippy::unused_self,
+        clippy::missing_const_for_fn,
+        clippy::trivially_copy_pass_by_ref,
+        reason = "SCAFFOLD: the inert body ignores the floor; the pinned signature is `&self`"
+    )]
     #[must_use]
     pub fn first_ordinal(&self) -> crate::id::AllocationOrdinal {
         crate::id::AllocationOrdinal::first()

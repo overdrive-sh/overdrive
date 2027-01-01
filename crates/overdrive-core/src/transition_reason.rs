@@ -930,6 +930,11 @@ impl TransitionReason {
     /// to `max_bytes` in total.
     // SCAFFOLD (restart-history-across-replacement): DELIVER replaces this body with the exhaustive
     // `match` the contract pins; this body caps nothing.
+    #[allow(
+        clippy::unused_self,
+        clippy::missing_const_for_fn,
+        reason = "SCAFFOLD: the inert body caps nothing; the pinned signature is `&self`"
+    )]
     #[must_use]
     pub fn capped(&self, _max_bytes: usize) -> (Self, bool) {
         (self.clone(), false)

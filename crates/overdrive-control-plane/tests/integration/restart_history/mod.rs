@@ -30,6 +30,7 @@ use overdrive_core::traits::observation_store::AllocState;
 
 mod completion;
 mod describe_history;
+mod wire;
 
 /// The `terminations` block of `GET /v1/allocs?job=<id>`, when the handler answers one.
 pub async fn terminations(node: &Node, id: &str) -> Option<Value> {

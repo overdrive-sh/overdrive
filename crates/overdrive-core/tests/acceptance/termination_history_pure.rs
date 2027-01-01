@@ -10,6 +10,8 @@
 //!
 //! Evidence tier: Tier 1, layer 1, default lane.
 
+#![allow(clippy::doc_markdown)]
+
 use std::str::FromStr;
 
 use overdrive_core::aggregate::AllocFloor;
@@ -218,7 +220,7 @@ proptest! {
     ) {
         let total: usize = searched.iter().map(String::len).sum();
         let reason = TransitionReason::VmHypervisorAbsent { searched };
-        let (capped, flagged) = reason.clone().capped(total);
+        let (capped, flagged) = reason.capped(total);
         prop_assert_eq!(capped, reason);
         prop_assert!(!flagged, "a reason within the bound was flagged");
     }
