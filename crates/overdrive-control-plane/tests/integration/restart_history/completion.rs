@@ -1,0 +1,197 @@
+//! Deletion completion switches visibility at the head transaction and reclaims after it; the boot
+//! step reclaims what that left (ADR-0431; feature-delta section 3.4, Gate G-1).
+//!
+//! CONTRACT_SHAPE: bounded-change. Universe: the workload's history and head, and the reclamation
+//! calls the observation store saw. Faults enter at the driven ports: the decorated observation store
+//! (`IssueFaultStore`: fail every reclamation, record every call and the order of the boot's reclaim
+//! and close) and the intent store (`AllocatorFaultStore`: park and fail the completion's guarded
+//! commit). The oracle for "history" is the `alloc_status` handler's `terminations` block.
+
+use overdrive_core::aggregate::LifecyclePhase;
+use overdrive_testing::overdrive_test;
+use serde_json::Value;
+use tempfile::TempDir;
+
+use super::super::terminal_alloc_retirement::tick_until_parked;
+use super::super::workload_deletion::support::{BootDoubles, Node};
+use super::{crash_until_running_at, termination_count, terminations};
+use crate::integration::issue_fault_store::IssueFaultStore;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+const ID: &str = "completion-service";
+
+/// A node over the scoped-fault store; the slot fills when the boot builds the decorator.
+type Slot = Arc<std::sync::Mutex<Option<Arc<IssueFaultStore>>>>;
+
+fn doubles_into(slot: &Slot) -> BootDoubles {
+    let captured = Arc::clone(slot);
+    BootDoubles {
+        observation: Some(Box::new(move |inner| {
+            let faults = IssueFaultStore::over(inner);
+            *captured.lock().expect("fault slot") = Some(Arc::clone(&faults));
+            faults
+        })),
+        ca_factory: None,
+    }
+}
+
+fn faults_of(slot: &Slot) -> Arc<IssueFaultStore> {
+    slot.lock().expect("fault slot").clone().expect("the boot built the decorator")
+}
+
+/// Given a deleted workload whose reclamation failed after the head transaction committed
+/// When the id is redeclared, and then the node boots again
+/// Then the head was `Deleted`, the redeclared workload shows no history, and the boot step asks for
+/// the reclamation again.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "alloc_status carries no terminations block")]
+async fn a_failing_reclaim_after_the_head_transaction_leaves_no_history_visible_and_the_boot_reclaims()
+ {
+    let dir = TempDir::new().expect("tempdir");
+    let slot: Slot = Arc::default();
+    let node = Node::boot_with(&dir, doubles_into(&slot)).await;
+    let faults = faults_of(&slot);
+    faults.fail_retire_workload_history.store(true, Ordering::SeqCst);
+    node.deploy_running_service(ID, 8080).await;
+    for next in 2..=3 {
+        crash_until_running_at(&node, ID, next).await;
+    }
+    assert_eq!(
+        termination_count(&node, ID).await,
+        2,
+        "the first incarnation shows its two terminations"
+    );
+
+    let deleted = node.delete(ID, false).await;
+    assert!(deleted.ok(), "delete {ID}: {}", deleted.raw);
+    node.tick_until_deleted(ID).await;
+    assert!(
+        matches!(node.head(ID).await.map(|head| head.phase), Some(LifecyclePhase::Deleted { .. })),
+        "the head stays Deleted when the reclaim after its transaction fails"
+    );
+    assert!(
+        faults.retire_calls().iter().any(|(workload, _)| workload.as_str() == ID),
+        "the completion executor never asked for the finished incarnation's reclamation"
+    );
+
+    node.deploy_running_service(ID, 8080).await;
+    assert_eq!(
+        termination_count(&node, ID).await,
+        0,
+        "the finished incarnation's unreclaimed history showed in the redeclared workload"
+    );
+
+    // The next boot reclaims what the failed reclaim left: it visits the workload's head.
+    let next_slot: Slot = Arc::default();
+    let node = node.reboot_frozen_with(&dir, doubles_into(&next_slot)).await;
+    assert!(
+        faults_of(&next_slot).retire_calls().iter().any(|(workload, _)| workload.as_str() == ID),
+        "the boot step did not reclaim the history of {ID}"
+    );
+    node.shutdown().await;
+}
+
+/// Given a deleting workload whose completion transaction fails once
+/// When the failed commit is observed
+/// Then the history is still exact, the head is not `Deleted`, and nothing was reclaimed; the next
+/// evaluation completes the deletion.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "alloc_status carries no terminations block")]
+async fn a_failing_completion_transaction_leaves_the_history_exact_and_reclaims_nothing() {
+    let dir = TempDir::new().expect("tempdir");
+    let slot: Slot = Arc::default();
+    let node = Node::boot_with(&dir, doubles_into(&slot)).await;
+    let faults = faults_of(&slot);
+    node.deploy_running_service(ID, 8080).await;
+    crash_until_running_at(&node, ID, 2).await;
+    assert_eq!(termination_count(&node, ID).await, 1, "the incarnation shows its termination");
+
+    let deleted = node.delete(ID, false).await;
+    assert!(deleted.ok(), "delete {ID}: {}", deleted.raw);
+    node.faults.park_next_guarded_commit();
+    for _ in 0..super::super::workload_deletion::support::MAX_TICKS {
+        if node.faults.has_parked_commit() {
+            break;
+        }
+        node.tick().await;
+    }
+    assert!(
+        node.faults.has_parked_commit(),
+        "the completion's guarded commit never reached the intent store"
+    );
+    node.faults.fail_parked_commit();
+    node.settle(5).await;
+    assert!(
+        !matches!(node.head(ID).await.map(|head| head.phase), Some(LifecyclePhase::Deleted { .. })),
+        "a failed completion transaction must leave the head short of Deleted"
+    );
+    assert!(
+        faults.retire_calls().is_empty(),
+        "a failed head transaction was followed by a reclamation: {:?}",
+        faults.retire_calls()
+    );
+    let block: Value =
+        terminations(&node, ID).await.expect("alloc_status carries no terminations block");
+    assert_eq!(
+        block.get("count").and_then(Value::as_u64),
+        Some(1),
+        "the history stays exact after the failed transaction"
+    );
+    node.tick_until_deleted(ID).await;
+    node.shutdown().await;
+}
+
+/// Given two workloads' heads on disk, one of them deleted, and a reclamation that always fails
+/// When the node boots again
+/// Then the boot is not refused, and the boot step asked for the reclamation of every head, before
+/// it closed any launch lost with the control plane.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "the boot step did not reclaim the history of")]
+async fn the_boot_reclaims_every_head_before_it_closes_lost_launches_and_a_failing_head_does_not_refuse_it()
+ {
+    let dir = TempDir::new().expect("tempdir");
+    let slot: Slot = Arc::default();
+    let node = Node::boot_with(&dir, doubles_into(&slot)).await;
+    let faults = faults_of(&slot);
+    node.deploy_running_service("kept-service", 8080).await;
+    node.deploy_running_service("gone-service", 8081).await;
+    let deleted = node.delete("gone-service", false).await;
+    assert!(deleted.ok(), "delete gone-service: {}", deleted.raw);
+    node.tick_until_deleted("gone-service").await;
+    // A launch left Pending by a crash: its Running write is held at the port when the process dies.
+    let held = faults.park_next_lifecycle_write_where(|row| {
+        row.workload_id.as_str() == "kept-service"
+            && row.state == overdrive_core::traits::observation_store::AllocState::Running
+    });
+    let restarted = node.restart("kept-service").await;
+    assert!(restarted.ok(), "restart kept-service: {}", restarted.raw);
+    tick_until_parked(&node, &held, "the restart's Running write").await;
+    // The first lifetime's handles must be gone before its data directory is reopened.
+    drop(held);
+    drop(faults);
+    slot.lock().expect("fault slot").take();
+
+    let next_slot: Slot = Arc::default();
+    let failing = doubles_into(&next_slot);
+    let node = node.reboot_after_crash_with(&dir, failing).await;
+    let next = faults_of(&next_slot);
+    let visited: Vec<String> = next.retire_calls().iter().map(|(w, _)| w.to_string()).collect();
+    for expected in ["kept-service", "gone-service"] {
+        assert!(
+            visited.iter().any(|w| w == expected),
+            "the boot step did not reclaim the history of {expected} (visited {visited:?})"
+        );
+    }
+    let order = next.sequence();
+    let first_retire = order.iter().position(|e| e.starts_with("retire:"));
+    let first_close = order.iter().position(|e| e.starts_with("lost-launch:"));
+    assert!(
+        first_retire.is_some() && first_close.is_some() && first_retire < first_close,
+        "the boot reclaimed after closing lost launches (order {order:?})"
+    );
+    node.shutdown().await;
+}

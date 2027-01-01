@@ -303,6 +303,9 @@ mod integration {
     /// its required ports.
     mod shared_network_supervisor_recovery;
     mod submit_round_trip;
+    // restart-history-across-replacement: what describe shows of the termination history, and the
+    // deletion completion's order (head transaction, reclaim, boot reclaim).
+    mod restart_history;
     // The server halves of the CLI's Service-deploy tests: what a submitted Service's
     // committed intent carries.
     mod submit_service_vm_driver_intent;

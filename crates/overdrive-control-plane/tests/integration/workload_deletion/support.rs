@@ -753,6 +753,21 @@ impl Node {
         Self::boot_over(dir, dataplane).await
     }
 
+    /// As [`Node::reboot_frozen`], booting the new lifetime over the driven-port doubles `doubles`.
+    pub async fn reboot_frozen_with(self, dir: &TempDir, doubles: BootDoubles) -> Self {
+        let dataplane = Arc::clone(&self.dataplane);
+        self.shutdown_frozen().await;
+        Self::boot_inner_with(dir, dataplane, VolumeNode::None, doubles).await
+    }
+
+    /// As [`Node::reboot_after_crash`], booting the new lifetime over the driven-port doubles
+    /// `doubles`.
+    pub async fn reboot_after_crash_with(self, dir: &TempDir, doubles: BootDoubles) -> Self {
+        let dataplane = Arc::clone(&self.dataplane);
+        self.crash_frozen().await;
+        Self::boot_inner_with(dir, dataplane, VolumeNode::None, doubles).await
+    }
+
     /// As [`Node::reboot_after_crash`], keeping the node's volume pool.
     pub async fn reboot_after_crash_keeping_volumes(self, dir: &TempDir) -> Self {
         let dataplane = Arc::clone(&self.dataplane);

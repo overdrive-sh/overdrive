@@ -24,6 +24,8 @@
 //!   predicate at the port, after the writer's own read and before the store sees the write, until
 //!   the test releases it, and records what the store answered (the late-writer stimulus: a writer
 //!   that read a row before a retirement and writes after it);
+//! * `fail_retire_workload_history` fails every history reclamation and `retire_calls` records each
+//!   one offered (the completion executor's and the boot step's reclaim);
 //! * `status_point_read_count` counts the two point reads
 //!   `GET /v1/gateway/status` can issue (nothing else, so concurrent
 //!   reconciler or interest-router reads never perturb it);
@@ -40,7 +42,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 use overdrive_core::ca::issue_failure::SvidIssueFailure;
-use overdrive_core::id::{AllocationId, NodeId, ServiceId};
+use overdrive_core::id::{AllocationId, IncarnationId, NodeId, ServiceId, WorkloadId};
 use overdrive_core::public_ingress::{
     GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
 };
@@ -93,6 +95,10 @@ pub struct IssueFaultStore {
     pub fail_gateway_status_reads: AtomicBool,
     pub fail_certified_key_status_reads: AtomicBool,
     pub fail_probe_reads: AtomicBool,
+    /// Fails every `retire_workload_history` call while set; every call is recorded either way.
+    pub fail_retire_workload_history: AtomicBool,
+    retire_calls: Mutex<Vec<(WorkloadId, IncarnationId)>>,
+    sequence: Mutex<Vec<String>>,
     probe_reads: Mutex<Vec<AllocationId>>,
     status_point_reads: AtomicUsize,
     pub gateway_status_writes: Mutex<Vec<GatewayApplicationStatusRowV1>>,
@@ -112,6 +118,9 @@ impl IssueFaultStore {
             fail_gateway_status_reads: AtomicBool::new(false),
             fail_certified_key_status_reads: AtomicBool::new(false),
             fail_probe_reads: AtomicBool::new(false),
+            fail_retire_workload_history: AtomicBool::new(false),
+            retire_calls: Mutex::new(Vec::new()),
+            sequence: Mutex::new(Vec::new()),
             probe_reads: Mutex::new(Vec::new()),
             status_point_reads: AtomicUsize::new(0),
             gateway_status_writes: Mutex::new(Vec::new()),
@@ -139,6 +148,19 @@ impl IssueFaultStore {
         });
         *self.parked.lock().expect("parked slot") = Some(Arc::clone(&parked));
         parked
+    }
+
+    /// The order of the reclamations (`retire:<workload>`) and of the boot closer's ends of a lost
+    /// launch (`lost-launch:<allocation>`) this store saw.
+    #[must_use]
+    pub fn sequence(&self) -> Vec<String> {
+        self.sequence.lock().expect("sequence").clone()
+    }
+
+    /// Every `retire_workload_history` call offered to this store, in order, failed or not.
+    #[must_use]
+    pub fn retire_calls(&self) -> Vec<(WorkloadId, IncarnationId)> {
+        self.retire_calls.lock().expect("retire calls").clone()
     }
 
     /// Every allocation whose probe rows were read, in order.
@@ -249,6 +271,12 @@ impl ObservationStore for IssueFaultStore {
             }
         };
         let Some(parked) = parked else {
+            if current.state == AllocState::Terminated
+                && current.reason
+                    == Some(overdrive_core::transition_reason::TransitionReason::LaunchLostWithControlPlane)
+            {
+                self.sequence.lock().expect("sequence").push(format!("lost-launch:{}", current.alloc_id));
+            }
             return self.inner.write_alloc_lifecycle(current, source).await;
         };
         parked.entered.notify_one();
@@ -309,6 +337,11 @@ impl ObservationStore for IssueFaultStore {
         below: overdrive_core::id::IncarnationId,
     ) -> ::core::result::Result<(), overdrive_core::traits::observation_store::ObservationStoreError>
     {
+        self.retire_calls.lock().expect("retire calls").push((workload_id.clone(), below));
+        self.sequence.lock().expect("sequence").push(format!("retire:{workload_id}"));
+        if self.fail_retire_workload_history.load(Ordering::SeqCst) {
+            return Err(fault());
+        }
         self.inner.retire_workload_history(workload_id, below).await
     }
 
