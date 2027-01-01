@@ -59,6 +59,8 @@ mod acceptance {
     // guest-network-activation-bound (ADR-0380 C-2): pending the trait method it names; the
     // file's first line is the gate.
     mod vm_driver_end_observed;
+    // restart-history-across-replacement (D13, D18) — a stop's exit event and the publication order.
+    mod vm_driver_stop_event;
     // microvm-driver-cloud-hypervisor (GH #42), step 01-07 — S-VM-76 +
     // crafter-authored race-arm examples against SimVmm (ADR-0082
     // §§D3-D4).
