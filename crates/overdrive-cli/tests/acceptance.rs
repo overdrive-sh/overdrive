@@ -106,4 +106,9 @@ mod acceptance {
 
     // public-ingress-gateway — the `serve` gateway flag set (S-PIG-18..20).
     mod public_ingress_gateway;
+
+    // restart-history-across-replacement: the neutraliser of ADR-0429 over the sinks and the
+    // termination-history render.
+    mod control_text_neutralisation;
+    mod termination_history_render;
 }
