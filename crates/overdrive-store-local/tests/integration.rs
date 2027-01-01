@@ -51,6 +51,8 @@ mod integration {
     // terminal-alloc-retirement D11: a probe write follows the allocation row.
     mod probe_write_follows_row;
     mod snapshot_proptest;
+    // restart-history-across-replacement (ADR-0440, ADR-0446): the primitives the stop intent stands on.
+    mod stop_intent_store;
     // restart-history-across-replacement: the termination record family, the refusal tally, reclamation.
     mod termination_history_store;
 }

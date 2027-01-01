@@ -1836,6 +1836,28 @@ impl IntentKey {
         Self(format!("workloads/{id}/stop").into_bytes())
     }
 
+    /// Derive the intent key of one allocation's stop intent —
+    /// `workloads/<workload_id>/stopping/<allocation_id>` (a persisted format, ADR-0440). A
+    /// non-lineage sibling: neither [`Self::is_canonical_workload_record`] nor
+    /// [`Self::is_lineage_key`] holds for it.
+    #[must_use]
+    pub fn for_workload_stopping(workload: &WorkloadId, alloc: &AllocationId) -> Self {
+        Self(format!("workloads/{workload}/stopping/{alloc}").into_bytes())
+    }
+
+    /// The ids of a stop-intent key: `Some` iff `key` is `workloads/<id>/stopping/<id>` with both
+    /// ids valid and the suffix after `stopping/` non-empty and free of `/`. Pure; no sibling list.
+    // SCAFFOLD (restart-history-across-replacement): DELIVER implements the classifier; this body
+    // accepts nothing.
+    #[allow(
+        clippy::missing_const_for_fn,
+        reason = "SCAFFOLD: the real body parses the key and is not const"
+    )]
+    #[must_use]
+    pub fn stopping_ids_of(_key: &[u8]) -> Option<(WorkloadId, AllocationId)> {
+        None
+    }
+
     /// Derive the intent key for a workload's desired-run generation —
     /// `workloads/<id>/generation`.
     ///

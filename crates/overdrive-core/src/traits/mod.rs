@@ -42,6 +42,8 @@ pub mod listener_facts;
 pub mod llm;
 pub mod programmed_service_view;
 pub mod service_vip_view;
+// restart-history-across-replacement (ADR-0440, ADR-0446): the durable stop intent and its ports.
+pub mod stop_intent;
 pub mod workflow_live_set;
 // transparent-mtls-host-socket (ADR-0069, GH #26). The per-connection
 // transparent-mTLS enforcement port + its supporting types (the accepted

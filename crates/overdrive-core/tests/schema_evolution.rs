@@ -36,6 +36,8 @@ mod schema_evolution {
     mod public_certified_key_status_row;
     mod public_route_set;
     mod service_backend_row;
+    // restart-history-across-replacement (ADR-0440): the stop intent, born at V1.
+    mod stop_intent;
     mod termination_record;
     mod workload_intent;
     // workload-resources-human-readable (GH #372, DD-5): the existing fixtures decode unchanged
