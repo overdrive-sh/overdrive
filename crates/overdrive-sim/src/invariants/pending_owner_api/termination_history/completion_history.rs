@@ -45,7 +45,7 @@ use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-use super::stack::{StopScenario, StopWorld, draw_workload_id, incarnation_of};
+use super::stack::{StopScenario, StopWorld, draw_workload_id};
 
 /// Logical time a declared workload is given to reach Running before its first crash.
 const RUNNING_BOUND_MS: u64 = 1_200;
@@ -249,7 +249,7 @@ impl StopScenario for CompletionHistory {
             }
         };
         let visible: BTreeSet<AllocationId> =
-            read(incarnation_of(&head)).await?.into_iter().map(|record| record.alloc_id).collect();
+            read(head.incarnation).await?.into_iter().map(|record| record.alloc_id).collect();
         let all_rows: Vec<AllocStatusRow> = world.rows().into_values().collect();
         let ended: BTreeSet<AllocationId> = in_scope_alloc_rows(&head, &workload, &all_rows)
             .into_iter()
@@ -258,7 +258,7 @@ impl StopScenario for CompletionHistory {
             .collect();
         let mut below = BTreeMap::new();
         let mut incarnation = IncarnationId::first();
-        while incarnation < incarnation_of(&head) {
+        while incarnation < head.incarnation {
             below.insert(incarnation, read(incarnation).await?.len());
             incarnation = incarnation
                 .next()
@@ -266,7 +266,7 @@ impl StopScenario for CompletionHistory {
         }
         world.scenario.samples.push(Sample {
             phase: Phase::of(head.phase),
-            incarnation: incarnation_of(&head),
+            incarnation: head.incarnation,
             visible,
             ended,
             below,

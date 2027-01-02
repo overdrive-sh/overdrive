@@ -53,10 +53,7 @@ use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-use super::stack::{
-    StopScenario, StopWorld, draw_workload_id, execution_lost, incarnation_of,
-    launch_disposition_lost, probed_service_spec_input, stop_intent_of,
-};
+use super::stack::{StopScenario, StopWorld, draw_workload_id, probed_service_spec_input};
 
 /// Logical time a declared workload is given to reach Running before its cause lands.
 const RUNNING_BOUND_MS: u64 = 1_500;
@@ -159,7 +156,7 @@ impl Cause {
                 writer: Writer::Executor,
                 state: AllocState::Failed,
                 terminal: None,
-                reason: Some(launch_disposition_lost()),
+                reason: Some(TransitionReason::LaunchDispositionLost),
                 decider: None,
             },
             // The platform's kill is named by the row's reason, not by a stop claim: the executor
@@ -175,7 +172,7 @@ impl Cause {
                 writer: Writer::Executor,
                 state: AllocState::Failed,
                 terminal: None,
-                reason: Some(execution_lost()),
+                reason: Some(TransitionReason::ExecutionLost),
                 decider: None,
             },
         }
@@ -420,7 +417,7 @@ impl StopScenario for StopCauseContention {
                 .stack
                 .state
                 .obs
-                .workload_terminations(&workload, incarnation_of(&head))
+                .workload_terminations(&workload, head.incarnation)
                 .await
                 .map_err(|error| violation(format!("read the history of {workload}: {error:?}")))?;
             let of_first =
@@ -513,7 +510,7 @@ impl StopScenario for StopCauseContention {
                 )));
             }
             // The stopper's intent stands beside the end; a cause with none shows none.
-            let alongside = stop_intent_of(&first);
+            let alongside = first.stop_intent.as_ref();
             let decider = alongside.and_then(|intent| decider_of(&intent.end));
             if decider != expect.decider
                 || alongside.is_some_and(|intent| intent.state != IntentState::Committed)

@@ -25,7 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -118,9 +118,7 @@ pub(crate) struct LedgerObservation {
     ledger: Ledger,
     writes: Mutex<Vec<LifecycleWrite>>,
     lost_running: Mutex<BTreeMap<WorkloadId, u32>>,
-    /// The next `retire_workload_history` fails once.
-    retire_fails_once: AtomicBool,
-    /// How many `retire_workload_history` calls the one-shot failure refused.
+    /// How many `retire_workload_history` calls the store's scripted failure refused.
     retire_failures: AtomicUsize,
 }
 
@@ -131,20 +129,21 @@ impl LedgerObservation {
             ledger,
             writes: Mutex::new(Vec::new()),
             lost_running: Mutex::new(BTreeMap::new()),
-            retire_fails_once: AtomicBool::new(false),
             retire_failures: AtomicUsize::new(0),
         }
     }
 
     /// Fail the next `retire_workload_history` call, once: the history reclamation that follows a
-    /// deletion's head transaction is refused after the transaction committed.
+    /// deletion's head transaction is refused after the transaction committed. The refusal is the
+    /// store's own seam (`SimObservationStore::inject_retire_history_failure`), disarmed after it
+    /// refuses once.
     pub(crate) fn fail_next_retire(&self) {
-        self.retire_fails_once.store(true, Ordering::SeqCst);
+        self.inner.inject_retire_history_failure(true);
     }
 
     /// Stop arming the one-shot retire failure (a heal before it was consumed).
     pub(crate) fn clear_retire_failure(&self) {
-        self.retire_fails_once.store(false, Ordering::SeqCst);
+        self.inner.inject_retire_history_failure(false);
     }
 
     /// How many reclamations the one-shot failure refused.
@@ -274,13 +273,12 @@ impl ObservationStore for LedgerObservation {
         workload_id: &WorkloadId,
         below: IncarnationId,
     ) -> Result<(), ObservationStoreError> {
-        if self.retire_fails_once.swap(false, Ordering::SeqCst) {
+        let outcome = self.inner.retire_workload_history(workload_id, below).await;
+        if outcome.is_err() {
             self.retire_failures.fetch_add(1, Ordering::SeqCst);
-            return Err(ObservationStoreError::Io(std::io::Error::other(
-                "the history reclamation was refused once",
-            )));
+            self.inner.inject_retire_history_failure(false);
         }
-        self.inner.retire_workload_history(workload_id, below).await
+        outcome
     }
 
     async fn subscribe_all_events(&self) -> Result<LagAwareSubscription, ObservationStoreError> {
@@ -351,7 +349,9 @@ impl ObservationStore for LedgerObservation {
 }
 
 /// A decorator over the node's driver: the effect ledger, the stop log and the VM driver's probe
-/// supervision hooks.
+/// supervision hooks. The hooks are a copy of `VmDriver::on_alloc_running`, `on_alloc_terminal` and
+/// `on_alloc_stable` (`SimDriver` supervises no probe), so the ledger records and asserts the order
+/// the production driver runs them in; it does not decide it.
 pub(crate) struct LedgerDriver {
     inner: Arc<SimDriver>,
     ledger: Ledger,
@@ -1153,36 +1153,3 @@ pub(crate) fn probed_service_spec_input(
 
 /// Consecutive failed liveness runs that kill a probed Service.
 pub(crate) const LIVENESS_FAILURE_THRESHOLD: u32 = 3;
-
-// ---------------------------------------------------------------------------------------------
-// The names the design adds and HEAD lacks. Each is named in exactly one place below (and the exit
-// observer's new arguments once, in `StopBed::build`); the rest of the tree reads them through these
-// functions, so an activating step reads the whole gap in one screen.
-// ---------------------------------------------------------------------------------------------
-
-/// The incarnation a workload's head carries (`WorkloadHead.incarnation`, feature-delta section 3.1).
-pub(crate) const fn incarnation_of(
-    head: &overdrive_core::aggregate::lineage::WorkloadHead,
-) -> IncarnationId {
-    head.incarnation
-}
-
-/// The stop intent that stood beside the row's end (`AllocStatusRow.stop_intent`, section 3.1).
-pub(crate) const fn stop_intent_of(
-    row: &AllocStatusRow,
-) -> Option<&overdrive_core::traits::stop_intent::StopIntentFact> {
-    row.stop_intent.as_ref()
-}
-
-/// The reason of a launch ended by `EndLaunch` with no intent standing
-/// (`TransitionReason::LaunchDispositionLost`, section 3.4a).
-pub(crate) const fn launch_disposition_lost() -> overdrive_core::transition_reason::TransitionReason
-{
-    overdrive_core::transition_reason::TransitionReason::LaunchDispositionLost
-}
-
-/// The reason of a row the reclamation executor ends for a vanished execution
-/// (`TransitionReason::ExecutionLost`, section 3.4f).
-pub(crate) const fn execution_lost() -> overdrive_core::transition_reason::TransitionReason {
-    overdrive_core::transition_reason::TransitionReason::ExecutionLost
-}

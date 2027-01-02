@@ -24,6 +24,7 @@ use std::collections::BTreeSet;
 
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::traits::observation_store::AllocState;
+use overdrive_core::transition_reason::TransitionReason;
 use overdrive_reconcilers::workload_lifecycle::RESTART_BACKOFF_DURATION;
 use rand::Rng as _;
 
@@ -38,7 +39,7 @@ use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-use super::stack::{StopScenario, StopWorld, draw_workload_id, launch_disposition_lost};
+use super::stack::{StopScenario, StopWorld, draw_workload_id};
 
 /// Logical time the launch is given to leave its row `Pending` before the branch's row runs.
 const STUCK_BOUND_MS: u64 = 1_500;
@@ -280,8 +281,8 @@ impl StopScenario for OutstandingLaunch {
             if row.state == AllocState::Pending {
                 continue;
             }
-            let expected =
-                row.state == AllocState::Failed && row.reason == Some(launch_disposition_lost());
+            let expected = row.state == AllocState::Failed
+                && row.reason == Some(TransitionReason::LaunchDispositionLost);
             if !expected && row.state != AllocState::Running {
                 return Err(violation(format!(
                     "launch.ends_with_its_cause: the launch `{alloc}` ended {:?} with reason {:?}, \

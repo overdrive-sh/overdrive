@@ -125,10 +125,9 @@ pub struct SimDriver {
     /// parked reader (the allocation is no longer held).
     end_levels: Arc<Mutex<HashMap<AllocationId, watch::Sender<bool>>>>,
     /// What the guest is scripted to report, by allocation (test support of
-    /// `restart-history-across-replacement`; read back through [`SimDriver::scripted_exit_report`]).
+    /// `restart-history-across-replacement`).
     scripted_reports: Mutex<HashMap<AllocationId, ExitReport>>,
-    /// What the scope's OOM read is scripted to answer, by allocation (read back through
-    /// [`SimDriver::scripted_oom_observation`]).
+    /// What the scope's OOM read is scripted to answer, by allocation.
     scripted_oom: Mutex<HashMap<AllocationId, OomObservation>>,
 }
 
@@ -253,18 +252,6 @@ impl SimDriver {
     /// facts, or unreadable with a typed failure. Sticky per allocation.
     pub fn script_oom_observation(&self, alloc: &AllocationId, oom: OomObservation) {
         self.scripted_oom.lock().insert(alloc.clone(), oom);
-    }
-
-    /// The report scripted for `alloc`, if any.
-    #[must_use]
-    pub fn scripted_exit_report(&self, alloc: &AllocationId) -> Option<ExitReport> {
-        self.scripted_reports.lock().get(alloc).copied()
-    }
-
-    /// The OOM outcome scripted for `alloc`, if any.
-    #[must_use]
-    pub fn scripted_oom_observation(&self, alloc: &AllocationId) -> Option<OomObservation> {
-        self.scripted_oom.lock().get(alloc).copied()
     }
 
     /// Script every later [`Driver::stop`] to fail with `reason`
