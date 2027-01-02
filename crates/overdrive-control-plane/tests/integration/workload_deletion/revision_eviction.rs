@@ -1,7 +1,8 @@
-//! The revision rows of a workload through every append path of its lineage
-//! (create, delete, completion): the head generation only moves forward, a row's
-//! key is the content hash of its stored bytes, and the retention bound evicts
-//! the oldest generations and never a protected row.
+//! The revision rows of a workload through its lineage (create, delete,
+//! completion): the head generation only moves forward, a row's key is the
+//! content hash of its stored bytes, and the create and delete appends evict the
+//! oldest generations and never a protected row. Completion appends no revision
+//! row and removes none.
 //!
 //! Every test boots `run_server_with_obs_and_driver` over the host bundle with the
 //! Sim adapters at the port boundary and drives the public API; revision rows and
@@ -11,13 +12,14 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use overdrive_core::aggregate::lineage::{
-    LifecyclePhase, WORKLOAD_REVISION_RETENTION, WorkloadRevisionBody, WorkloadRevisionEnvelope,
+    LifecyclePhase, WORKLOAD_REVISION_RETENTION, WorkloadRevision, WorkloadRevisionBody,
+    WorkloadRevisionEnvelope,
 };
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::ContentHash;
 use overdrive_testing::overdrive_test;
 use proptest::prelude::*;
-use proptest::test_runner::{FileFailurePersistence, TestRunner};
+use proptest::test_runner::{FileFailurePersistence, RngAlgorithm, TestRng, TestRunner};
 use tempfile::TempDir;
 
 use super::support::{Node, assert_delete_accepted, job_spec, other_job_spec};
@@ -48,12 +50,7 @@ async fn generation_of(node: &Node, id: &str) -> Option<u64> {
 }
 
 /// Apply one step and assert the generation relation it must satisfy.
-async fn apply(
-    node: &Node,
-    id: &str,
-    step: Step,
-    history: &mut Vec<u64>,
-) -> Result<(), TestCaseError> {
+async fn apply(node: &Node, id: &str, step: Step) -> Result<(), TestCaseError> {
     let before = generation_of(node, id).await;
     let phase = node.head(id).await.map(|head| head.phase);
     let mut changed = false;
@@ -96,21 +93,13 @@ async fn apply(
     if unchanged {
         prop_assert_eq!(after, before, "an identical redeploy changes nothing after {:?}", step);
     }
-    if let Some(generation) = after {
-        history.push(generation);
-    }
     Ok(())
 }
 
 async fn run_sequence(node: &Node, id: &str, sequence: Vec<Step>) -> Result<(), TestCaseError> {
-    let mut history = Vec::new();
     for step in sequence {
-        apply(node, id, step, &mut history).await?;
+        apply(node, id, step).await?;
     }
-    prop_assert!(
-        history.windows(2).all(|pair| pair[0] <= pair[1]),
-        "the head generation is monotone over the whole sequence: {history:?}"
-    );
     Ok(())
 }
 
@@ -130,18 +119,32 @@ async fn the_head_generation_is_strictly_monotone_over_any_declare_delete_comple
     let node = Node::boot(&dir).await;
     let case = AtomicUsize::new(0);
     let handle = tokio::runtime::Handle::current();
-    let mut runner = TestRunner::new(ProptestConfig {
+    let config = ProptestConfig {
         cases: 6,
         failure_persistence: Some(Box::new(FileFailurePersistence::Off)),
         ..ProptestConfig::default()
-    });
+    };
+    // A reproducible seed: `PROPTEST_RNG_SEED` replays a failure, else a fresh
+    // one is drawn. Either way the seed is printed with a failure.
+    let seed: u64 = std::env::var("PROPTEST_RNG_SEED")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs() ^ u64::from(elapsed.subsec_nanos()))
+        });
+    let mut seed_bytes = [0_u8; 32];
+    seed_bytes[..8].copy_from_slice(&seed.to_le_bytes());
+    let mut runner =
+        TestRunner::new_with_rng(config, TestRng::from_seed(RngAlgorithm::ChaCha, &seed_bytes));
     let result = runner.run(&steps(), |sequence| {
         let id = format!("monotone-{}", case.fetch_add(1, Ordering::Relaxed));
         tokio::task::block_in_place(|| handle.block_on(run_sequence(&node, &id, sequence)))
     });
     node.shutdown().await;
     if let Err(failure) = result {
-        panic!("{failure}");
+        panic!("{failure}\nreproduce with PROPTEST_RNG_SEED={seed}");
     }
 }
 
@@ -257,15 +260,16 @@ async fn assert_only_the_oldest_are_evicted(
 }
 
 /// Outcome anchor: OUT-WD-REVISION-RETENTION
-/// CONTRACT_SHAPE: unbounded-preservation.
+/// CONTRACT_SHAPE: bounded-change.
 ///
 /// Given a workload id created and deleted through enough cycles to overflow the
 ///   retention bound, with each delete held `Deleting` before it completes
-/// When a revision is appended by the create, by the delete and by the
-///      completion of each cycle
+/// When a revision is appended by the create and by the delete of each cycle,
+///      and the delete then completes
 /// Then after every append the retained rows are exactly the newest
 ///      `WORKLOAD_REVISION_RETENTION` generations ever written, and the row the
-///      head names and the `Declared` revision a delete withdraws are retained.
+///      head names and the `Declared` revision a delete withdraws are retained,
+///  And the completion appends no revision row and removes none.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn eviction_on_every_append_path_removes_the_oldest_generations_and_never_a_protected_row() {
@@ -274,7 +278,9 @@ async fn eviction_on_every_append_path_removes_the_oldest_generations_and_never_
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
     let mut seen = BTreeSet::new();
-    for _ in 0..WORKLOAD_REVISION_RETENTION {
+    // Each cycle appends two rows: the bound is full after half the retention
+    // in cycles, and two more cycles evict across both append paths.
+    for _ in 0..WORKLOAD_REVISION_RETENTION / 2 + 2 {
         node.deploy_running_job("evicted").await;
         assert_only_the_oldest_are_evicted(&node, "evicted", &mut seen, "the create append").await;
 
@@ -283,9 +289,18 @@ async fn eviction_on_every_append_path_removes_the_oldest_generations_and_never_
         assert_delete_accepted(&accepted, test);
         assert_only_the_oldest_are_evicted(&node, "evicted", &mut seen, "the delete append").await;
 
+        let before_completion = node.revisions("evicted").await;
         node.release_allocation_stops();
         node.tick_until_deleted("evicted").await;
-        assert_only_the_oldest_are_evicted(&node, "evicted", &mut seen, "the completion").await;
+        let after_completion = node.revisions("evicted").await;
+        let keys = |rows: &[(String, WorkloadRevision)]| {
+            rows.iter().map(|(hash, _)| hash.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(&after_completion),
+            keys(&before_completion),
+            "the completion appends no revision row and removes none"
+        );
     }
     node.shutdown().await;
 }

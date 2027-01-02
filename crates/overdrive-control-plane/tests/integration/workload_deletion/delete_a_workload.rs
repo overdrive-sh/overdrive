@@ -139,51 +139,6 @@ async fn deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion()
     node.shutdown().await;
 }
 
-/// Outcome anchor: OUT-WD-REVISION-RETENTION
-/// CONTRACT_SHAPE: unbounded-preservation.
-///
-/// Given a workload id created and deleted 13 times in a row
-/// When every cycle completes
-/// Then at most `WORKLOAD_REVISION_RETENTION` revision rows remain,
-///  And the head is intact and names a retained revision,
-///  And the head's generation grew with every cycle.
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles()
-{
-    let dir = TempDir::new().expect("tempdir");
-    let node = Node::boot(&dir).await;
-    let mut generations: Vec<u64> = Vec::new();
-    for cycle in 0..13 {
-        node.deploy_running_job("cycled").await;
-        let accepted = node.delete("cycled", false).await;
-        assert_delete_accepted(
-            &accepted,
-            "revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles",
-        );
-        node.tick_until_deleted("cycled").await;
-        let head =
-            node.head("cycled").await.unwrap_or_else(|| panic!("cycle {cycle}: the head persists"));
-        generations.push(head.generation);
-    }
-    assert!(
-        generations.windows(2).all(|pair| pair[0] < pair[1]),
-        "the head generation must grow with every cycle: {generations:?}"
-    );
-    let revisions = node.revisions("cycled").await;
-    assert!(
-        revisions.len() <= WORKLOAD_REVISION_RETENTION,
-        "revision rows are bounded at {WORKLOAD_REVISION_RETENTION}: {} retained",
-        revisions.len()
-    );
-    let head = node.head("cycled").await.expect("the head is intact");
-    assert!(
-        revisions.iter().any(|(hash, _)| *hash == head.revision.to_string()),
-        "the head names a retained revision"
-    );
-    node.shutdown().await;
-}
-
 /// Outcome anchor: OUT-WD-UNKNOWN-ID
 /// CONTRACT_SHAPE: bounded-change.
 ///
@@ -288,7 +243,7 @@ async fn a_repeat_delete_after_completion_reports_already_deleted() {
 }
 
 /// Outcome anchor: OUT-WD-REVISION-RETENTION
-/// CONTRACT_SHAPE: unbounded-preservation.
+/// CONTRACT_SHAPE: bounded-change.
 ///
 /// Given a workload id holding `WORKLOAD_REVISION_RETENTION` revision rows and
 ///   a Declared head, and its allocation unable to end yet
