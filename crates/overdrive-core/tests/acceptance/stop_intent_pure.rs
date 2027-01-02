@@ -25,7 +25,7 @@ use overdrive_core::traits::stop_intent::{
     StopDecider, StopIntentEnvelope, StopIntentV1,
 };
 use overdrive_core::transition_reason::{
-    FailureReason, StopReason, StoppedBy, TerminalCondition, TransitionReason,
+    FailureReason, StoppedBy, TerminalCondition, TransitionReason,
 };
 use overdrive_core::wall_clock::UnixInstant;
 use proptest::prelude::*;
@@ -42,17 +42,6 @@ fn workload() -> impl Strategy<Value = WorkloadId> {
 
 fn alloc() -> impl Strategy<Value = AllocationId> {
     "alloc-[a-f0-9]{8}".prop_map(|s| AllocationId::new(&s).expect("a valid allocation id"))
-}
-
-fn stopped_by() -> impl Strategy<Value = StoppedBy> {
-    prop_oneof![
-        Just(StoppedBy::Operator),
-        Just(StoppedBy::Reconciler),
-        Just(StoppedBy::SystemGc),
-        Just(StoppedBy::PlatformReclaimed),
-        Just(StoppedBy::LivenessProbe),
-        Just(StoppedBy::StartupProbe),
-    ]
 }
 
 fn stop_decider() -> impl Strategy<Value = StopDecider> {
@@ -92,18 +81,7 @@ fn failure_reason() -> impl Strategy<Value = FailureReason> {
 
 fn end() -> impl Strategy<Value = IntendedEnd> {
     prop_oneof![
-        (stopped_by(), any::<bool>(), stop_decider()).prop_map(|(by, claims, decider)| {
-            IntendedEnd::Stopped {
-                reason: StopReason::Stopped { by },
-                terminal: claims.then_some(TerminalCondition::Stopped { by }),
-                decider,
-            }
-        }),
-        stop_decider().prop_map(|decider| IntendedEnd::Stopped {
-            reason: StopReason::LaunchSuperseded,
-            terminal: None,
-            decider,
-        }),
+        stop_decider().prop_map(|decider| IntendedEnd::Stopped { decider }),
         (failure_reason(), proptest::option::of("[a-z ]{0,24}"), failure_decider())
             .prop_map(|(reason, detail, decider)| IntendedEnd::Failed { reason, detail, decider }),
     ]
@@ -254,10 +232,10 @@ proptest! {
 
     /// Given any end, `probe_kill` is `Some` iff the end is a `Stopped` end whose decider is a
     /// probe, and names that cause. The decider is the only source: a `Failed` end, and a `Stopped`
-    /// end of another decider, never is, whatever terminal claim it carries.
+    /// end of another decider, never is.
     #[test]
     #[should_panic(expected = "probe_kill does not name the probe cause of the end")]
-    fn the_probe_cause_of_an_end_is_its_probe_stopper_claim(end in end()) {
+    fn the_probe_cause_of_an_end_is_its_probe_decider(end in end()) {
         prop_assert_eq!(
             end.probe_kill(),
             probe_of(&end),
@@ -289,11 +267,73 @@ proptest! {
 }
 
 // -----------------------------------------------------------------------------
-// The typed end (R37, R38): deciders, reasons and the codec.
+// The typed end (R37, R38, R42): deciders, the derivation of a stop's row and the codec.
 // -----------------------------------------------------------------------------
+
+/// The derivation table of feature-delta section 3.7.3, restated independently of the
+/// implementation: the row's reason and claim of a stop by each decider.
+fn derived(decider: StopDecider) -> (TransitionReason, Option<TerminalCondition>) {
+    let stopped = |by| {
+        (
+            TransitionReason::Stopped { by: StoppedBy::Reconciler },
+            Some(TerminalCondition::Stopped { by }),
+        )
+    };
+    match decider {
+        StopDecider::Operator | StopDecider::Replacement => stopped(StoppedBy::Operator),
+        StopDecider::System => stopped(StoppedBy::SystemGc),
+        StopDecider::LivenessProbe => stopped(StoppedBy::LivenessProbe),
+        StopDecider::StartupProbe => stopped(StoppedBy::StartupProbe),
+        StopDecider::PlatformReclaimed => {
+            (TransitionReason::Stopped { by: StoppedBy::PlatformReclaimed }, None)
+        }
+        StopDecider::LaunchEnded => (TransitionReason::LaunchSuperseded, None),
+    }
+}
 
 proptest! {
     #![proptest_config(config())]
+
+    /// Given any decider, the row's reason of a stop is the table's.
+    #[test]
+    #[should_panic(expected = "StopDecider::reason is not the derivation table")]
+    fn the_reason_of_a_stop_is_the_derivation_tables(decider in stop_decider()) {
+        prop_assert_eq!(
+            decider.reason(),
+            derived(decider).0,
+            "StopDecider::reason is not the derivation table for {:?}", decider
+        );
+    }
+
+    /// Given any decider, the terminal claim of a stop is the table's: the replacement stop and the
+    /// operator's stop carry one claim, the platform reclaim and the launch end carry none.
+    #[test]
+    #[should_panic(expected = "StopDecider::terminal is not the derivation table")]
+    fn the_claim_of_a_stop_is_the_derivation_tables(decider in stop_decider()) {
+        prop_assert_eq!(
+            decider.terminal(),
+            derived(decider).1,
+            "StopDecider::terminal is not the derivation table for {:?}", decider
+        );
+    }
+
+    /// Given any planned decider, the persisted decider it widens to claims a stop: a planned stop
+    /// always has a terminal claim.
+    #[test]
+    #[should_panic(expected = "a planned stop has no terminal claim")]
+    fn every_planned_stop_carries_a_terminal_claim(pick in 0u8..5) {
+        let planned = match pick {
+            0 => PlannedStopDecider::Operator,
+            1 => PlannedStopDecider::System,
+            2 => PlannedStopDecider::Replacement,
+            3 => PlannedStopDecider::LivenessProbe,
+            _ => PlannedStopDecider::StartupProbe,
+        };
+        prop_assert!(
+            StopDecider::from(planned).terminal().is_some(),
+            "a planned stop has no terminal claim: {:?}", planned
+        );
+    }
 
     /// Given a probe cause, its planned decider and its persisted decider are the matching probe
     /// decider, and the planned decider widens to the persisted one.
@@ -321,18 +361,6 @@ proptest! {
             _ => (PlannedStopDecider::StartupProbe, StopDecider::StartupProbe),
         };
         prop_assert_eq!(StopDecider::from(planned), persisted);
-    }
-
-    /// Given any stop reason, it converts into the row's reason of the same meaning, and the
-    /// conversion is a non-failure: a stop that is a failure is unrepresentable.
-    #[test]
-    fn a_stop_reason_converts_to_a_row_reason_that_is_not_a_failure(by in stopped_by()) {
-        let stopped = TransitionReason::from(StopReason::Stopped { by });
-        prop_assert_eq!(&stopped, &TransitionReason::Stopped { by });
-        prop_assert!(!stopped.is_failure());
-        let superseded = TransitionReason::from(StopReason::LaunchSuperseded);
-        prop_assert_eq!(&superseded, &TransitionReason::LaunchSuperseded);
-        prop_assert!(!superseded.is_failure());
     }
 
     /// Given any failure reason other than the launch's own, it converts into the same-named row

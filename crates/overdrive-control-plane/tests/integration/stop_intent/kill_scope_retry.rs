@@ -68,15 +68,8 @@ async fn a_stop_whose_vmm_cannot_be_reaped_keeps_the_row_running_and_re_drives_t
         .expect("an operator stop committed no stop intent before destroying");
     assert_eq!(fact.state, IntentState::Committed, "an operator stop commits its intent");
     assert!(
-        matches!(
-            fact.end,
-            IntendedEnd::Stopped {
-                terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-                decider: StopDecider::Operator,
-                ..
-            }
-        ),
-        "the intent carries the operator's claim and the operator's decider class, got {:?}",
+        matches!(fact.end, IntendedEnd::Stopped { decider: StopDecider::Operator }),
+        "the intent carries the operator's decider class, got {:?}",
         fact.end
     );
     let standing = stop_intents(&node, ID).await.get(&alloc).map(|bytes| decode(bytes));

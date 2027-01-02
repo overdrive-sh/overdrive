@@ -48,15 +48,8 @@ async fn a_stop_intent_stands_while_destruction_is_owed_and_the_end_carries_its_
     assert_eq!(fact.allocation, alloc, "the intent names its allocation");
     assert_eq!(fact.state, IntentState::Committed, "an operator stop commits its intent");
     assert!(
-        matches!(
-            fact.end,
-            IntendedEnd::Stopped {
-                terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-                decider: StopDecider::Operator,
-                ..
-            }
-        ),
-        "the intent carries the operator's claim and the operator's decider class, got {:?}",
+        matches!(fact.end, IntendedEnd::Stopped { decider: StopDecider::Operator }),
+        "the intent carries the operator's decider class, got {:?}",
         fact.end
     );
     assert_eq!(

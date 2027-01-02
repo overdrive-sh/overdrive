@@ -29,9 +29,7 @@ use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::stop_intent::{
     FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentFact,
 };
-use overdrive_core::transition_reason::{
-    FailureReason, StopReason, StoppedBy, TerminalCondition, TransitionReason,
-};
+use overdrive_core::transition_reason::{FailureReason, StoppedBy, TransitionReason};
 use proptest::prelude::*;
 use proptest::test_runner::Config as ProptestConfig;
 
@@ -72,33 +70,19 @@ fn intent(end: IntendedEnd, state: IntentState) -> StopIntentFact {
     }
 }
 
-/// The decider class of the destroyer that gives each stopper's claim (feature-delta section 3.4d,
-/// destroyers table). The join reads no decider; the fixture still carries a consistent one.
-const fn decider_of(by: StoppedBy) -> StopDecider {
-    match by {
-        StoppedBy::Operator => StopDecider::Operator,
-        StoppedBy::PlatformReclaimed => StopDecider::PlatformReclaimed,
-        StoppedBy::LivenessProbe => StopDecider::LivenessProbe,
-        StoppedBy::StartupProbe => StopDecider::StartupProbe,
-        _ => StopDecider::System,
-    }
+fn stopped(decider: StopDecider) -> IntendedEnd {
+    IntendedEnd::Stopped { decider }
 }
 
-fn stopped(by: StoppedBy) -> IntendedEnd {
-    IntendedEnd::Stopped {
-        reason: StopReason::Stopped { by },
-        terminal: Some(TerminalCondition::Stopped { by }),
-        decider: decider_of(by),
-    }
-}
-
-fn by() -> impl Strategy<Value = StoppedBy> {
+fn decider() -> impl Strategy<Value = StopDecider> {
     prop_oneof![
-        Just(StoppedBy::Operator),
-        Just(StoppedBy::Reconciler),
-        Just(StoppedBy::SystemGc),
-        Just(StoppedBy::LivenessProbe),
-        Just(StoppedBy::StartupProbe),
+        Just(StopDecider::Operator),
+        Just(StopDecider::System),
+        Just(StopDecider::Replacement),
+        Just(StopDecider::LivenessProbe),
+        Just(StopDecider::StartupProbe),
+        Just(StopDecider::PlatformReclaimed),
+        Just(StopDecider::LaunchEnded),
     ]
 }
 
@@ -146,8 +130,8 @@ fn host() -> impl Strategy<Value = HostStop> {
 fn standing() -> impl Strategy<Value = Option<StopIntentFact>> {
     prop_oneof![
         Just(None),
-        (by(), prop::sample::select(vec![IntentState::Recorded, IntentState::Committed]))
-            .prop_map(|(by, state)| Some(intent(stopped(by), state))),
+        (decider(), prop::sample::select(vec![IntentState::Recorded, IntentState::Committed]))
+            .prop_map(|(decider, state)| Some(intent(stopped(decider), state))),
         Just(Some(intent(
             IntendedEnd::Failed {
                 reason: FailureReason::LaunchDispositionLost,
@@ -214,20 +198,21 @@ proptest! {
         prop_assert!(class.stop_intent.is_none());
     }
 
-    /// An explained stop under a `Committed` intent reproduces the stopper's row exactly; a
-    /// non-explained exit is the exit's own end and never carries the intent's claim.
+    /// An explained stop under a `Committed` intent writes exactly the `reason()` and `terminal()` of
+    /// the intent's decider (feature-delta section 3.7.3 "Derivation"); a non-explained exit is the
+    /// exit's own end and never carries the intent's claim.
     #[test]
     fn an_exit_is_the_stops_own_end_only_when_explained_and_committed(
-        report in report(), host in host(), kind in kind(), oom in oom(), by in by()
+        report in report(), host in host(), kind in kind(), oom in oom(), decider in decider()
     ) {
-        let standing = intent(stopped(by), IntentState::Committed);
+        let standing = intent(stopped(decider), IntentState::Committed);
         let ev = event(report, host, kind.clone(), oom);
         let explained = explains(&ev);
         let class = classify_end(ObservedEnd::Exited(ev), Some(&standing));
         if explained {
             prop_assert_eq!(class.state, AllocState::Terminated);
-            prop_assert_eq!(class.reason, TransitionReason::Stopped { by });
-            prop_assert_eq!(class.terminal, Some(TerminalCondition::Stopped { by }));
+            prop_assert_eq!(class.reason, decider.reason());
+            prop_assert_eq!(class.terminal, decider.terminal());
         } else {
             let (state, reason) = head_class(&kind, oom);
             prop_assert_eq!(class.state, state);
@@ -243,7 +228,7 @@ proptest! {
     fn a_recorded_intent_does_not_explain_an_exit(
         report in report(), host in host(), kind in kind(), oom in oom()
     ) {
-        let standing = intent(stopped(StoppedBy::LivenessProbe), IntentState::Recorded);
+        let standing = intent(stopped(StopDecider::LivenessProbe), IntentState::Recorded);
         let ev = event(report, host, kind.clone(), oom);
         let class = classify_end(ObservedEnd::Exited(ev), Some(&standing));
         let (state, reason) = head_class(&kind, oom);
@@ -277,14 +262,14 @@ proptest! {
     /// observed exit; a lost execution is `Failed` / `ExecutionLost` with no claim, the intent
     /// alongside when one stands.
     #[test]
-    fn the_platforms_kill_and_a_lost_execution_end_as_the_table_says(by in by(), stands in any::<bool>()) {
-        let standing = intent(stopped(StoppedBy::PlatformReclaimed), IntentState::Committed);
+    fn the_platforms_kill_and_a_lost_execution_end_as_the_table_says(decider in decider(), stands in any::<bool>()) {
+        let standing = intent(stopped(StopDecider::PlatformReclaimed), IntentState::Committed);
         let killed = classify_end(ObservedEnd::KilledByPlatform, Some(&standing));
         prop_assert_eq!(killed.state, AllocState::Terminated);
         prop_assert_eq!(killed.reason, TransitionReason::Stopped { by: StoppedBy::PlatformReclaimed });
         prop_assert_eq!(killed.observed_exit, None);
 
-        let other = intent(stopped(by), IntentState::Committed);
+        let other = intent(stopped(decider), IntentState::Committed);
         let given = stands.then_some(&other);
         let lost = classify_end(ObservedEnd::Lost, given);
         prop_assert_eq!(lost.state, AllocState::Failed);

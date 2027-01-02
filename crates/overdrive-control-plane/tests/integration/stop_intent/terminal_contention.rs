@@ -218,15 +218,8 @@ async fn a_natural_crash_during_a_system_stop_is_the_exits_own_end() {
         .expect("the Deleting teardown committed no stop intent before destroying");
     assert_eq!(fact.state, IntentState::Committed, "a system stop commits its intent");
     assert!(
-        matches!(
-            fact.end,
-            IntendedEnd::Stopped {
-                terminal: Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }),
-                decider: StopDecider::System,
-                ..
-            }
-        ),
-        "the intent carries the system's claim and decider class, got {:?}",
+        matches!(fact.end, IntendedEnd::Stopped { decider: StopDecider::System }),
+        "the intent carries the system's decider class, got {:?}",
         fact.end
     );
 

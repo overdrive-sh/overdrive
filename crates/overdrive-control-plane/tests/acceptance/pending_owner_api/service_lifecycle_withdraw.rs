@@ -29,9 +29,8 @@ use overdrive_core::observation::{
 };
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext, TickNonce};
 use overdrive_core::traits::stop_intent::{
-    IntendedEnd, IntentState, ProbeKill, StopDecider, StopIntentFact,
+    IntendedEnd, IntentState, PlannedStopDecider, ProbeKill, StopDecider, StopIntentFact,
 };
-use overdrive_core::transition_reason::{StopReason, StoppedBy, TerminalCondition};
 use overdrive_reconcilers::service_lifecycle::{
     ServiceAllocFact, ServiceAllocPhase, ServiceBackendIdentity, ServiceLifecycleReconciler,
     ServiceLifecycleState, ServiceLifecycleView,
@@ -58,19 +57,11 @@ fn tick() -> TickContext {
     }
 }
 
-fn intent(by: StoppedBy, state: IntentState) -> StopIntentFact {
+fn intent(decider: StopDecider, state: IntentState) -> StopIntentFact {
     StopIntentFact {
         allocation: alloc(),
         recorded_at: UnixInstant::from_unix_duration(Duration::from_secs(5)),
-        end: IntendedEnd::Stopped {
-            reason: StopReason::Stopped { by },
-            terminal: Some(TerminalCondition::Stopped { by }),
-            decider: match by {
-                StoppedBy::LivenessProbe => StopDecider::LivenessProbe,
-                StoppedBy::StartupProbe => StopDecider::StartupProbe,
-                _ => StopDecider::Operator,
-            },
-        },
+        end: IntendedEnd::Stopped { decider },
         state,
     }
 }
@@ -146,10 +137,7 @@ fn plan(actual: &ServiceLifecycleState) -> Vec<Action> {
 fn is_kill(a: &Action) -> bool {
     matches!(
         a,
-        Action::StopAllocation {
-            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
-            ..
-        }
+        Action::StopAllocation { decider: PlannedStopDecider::LivenessProbe, .. }
     )
 }
 
@@ -164,7 +152,7 @@ enum Standing {
     RecordedLiveness,
     RecordedStartup,
     CommittedLiveness,
-    RecordedOtherCause(StoppedBy),
+    RecordedOtherCause(StopDecider),
 }
 
 fn standing() -> impl Strategy<Value = Standing> {
@@ -173,19 +161,19 @@ fn standing() -> impl Strategy<Value = Standing> {
         Just(Standing::RecordedLiveness),
         Just(Standing::RecordedStartup),
         Just(Standing::CommittedLiveness),
-        Just(Standing::RecordedOtherCause(StoppedBy::Operator)),
+        Just(Standing::RecordedOtherCause(StopDecider::Operator)),
     ]
 }
 
 fn fact_of(standing: &Standing) -> Option<StopIntentFact> {
     match standing {
         Standing::None => None,
-        Standing::RecordedLiveness => Some(intent(StoppedBy::LivenessProbe, IntentState::Recorded)),
-        Standing::RecordedStartup => Some(intent(StoppedBy::StartupProbe, IntentState::Recorded)),
+        Standing::RecordedLiveness => Some(intent(StopDecider::LivenessProbe, IntentState::Recorded)),
+        Standing::RecordedStartup => Some(intent(StopDecider::StartupProbe, IntentState::Recorded)),
         Standing::CommittedLiveness => {
-            Some(intent(StoppedBy::LivenessProbe, IntentState::Committed))
+            Some(intent(StopDecider::LivenessProbe, IntentState::Committed))
         }
-        Standing::RecordedOtherCause(by) => Some(intent(*by, IntentState::Recorded)),
+        Standing::RecordedOtherCause(decider) => Some(intent(*decider, IntentState::Recorded)),
     }
 }
 

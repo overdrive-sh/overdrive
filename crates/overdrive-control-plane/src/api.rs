@@ -1451,7 +1451,7 @@ impl From<overdrive_core::traits::driver::ExitKind> for ExitKindBody {
 /// Who decided an allocation's stop: the eight words of the class of the decider that committed the
 /// end (feature-delta sections 3.4e and 3.7.4). Projected from the intent's `decider` and from
 /// nothing else.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StopCauseBody {
     /// The operator's stop.

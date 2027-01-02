@@ -13,7 +13,7 @@ use overdrive_control_plane::api::{ExitKindBody, StopCauseBody};
 use overdrive_core::termination_history::PlacementRefusalCause;
 use overdrive_core::traits::driver::ExitKind;
 use overdrive_core::traits::stop_intent::{FailureDecider, IntendedEnd, StopDecider};
-use overdrive_core::transition_reason::{FailureReason, StopReason, StoppedBy, TerminalCondition};
+use overdrive_core::transition_reason::FailureReason;
 use overdrive_testing::placement;
 use proptest::prelude::*;
 
@@ -23,8 +23,8 @@ fn json<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_string(value).expect("serialises")
 }
 
-/// Given each placement-refusal cause
-/// Then its JSON is `{"kind":...}` with the `data` object only for the cap, and it round trips.
+/// Given the placement-refusal cause, the only one a production node produces
+/// Then its JSON is `{"kind":"admission_cap_reached","data":{...}}`, and it round trips.
 #[test]
 fn a_placement_refusal_cause_is_spelled_kind_and_data() {
     let cap = PlacementRefusalCause::AdmissionCapReached { held: 3, retiring: 1, cap: 4 };
@@ -32,12 +32,8 @@ fn a_placement_refusal_cause_is_spelled_kind_and_data() {
         json(&cap),
         r#"{"kind":"admission_cap_reached","data":{"held":3,"retiring":1,"cap":4}}"#
     );
-    assert_eq!(json(&PlacementRefusalCause::LeaseRetiring), r#"{"kind":"lease_retiring"}"#);
-    assert_eq!(json(&PlacementRefusalCause::PoolExhausted), r#"{"kind":"pool_exhausted"}"#);
-    for cause in [cap, PlacementRefusalCause::LeaseRetiring, PlacementRefusalCause::PoolExhausted] {
-        let back: PlacementRefusalCause = serde_json::from_str(&json(&cause)).expect("decodes");
-        assert_eq!(back, cause);
-    }
+    let back: PlacementRefusalCause = serde_json::from_str(&json(&cap)).expect("decodes");
+    assert_eq!(back, cap);
 }
 
 /// Given a clean exit and crashes with a code, a signal, both absent and both present
@@ -111,17 +107,9 @@ fn a_stop_cause_body_has_eight_snake_case_words() {
     }
 }
 
-fn stopped(decider: StopDecider, by: StoppedBy, claims: bool) -> IntendedEnd {
-    IntendedEnd::Stopped {
-        reason: StopReason::Stopped { by },
-        terminal: claims.then_some(TerminalCondition::Stopped { by }),
-        decider,
-    }
-}
-
 /// Given an end of each decider class
 /// Then the stop cause is the word of that decider, one to one: the replacement stop and the
-/// operator's stop carry the same claim and differ only by their decider.
+/// operator's stop carry the same claim, so only their decider separates them.
 #[test]
 #[should_panic(expected = "StopCauseBody does not project the decider")]
 fn the_stop_cause_is_the_word_of_the_decider_one_to_one() {
@@ -135,7 +123,7 @@ fn the_stop_cause_is_the_word_of_the_decider_one_to_one() {
         (StopDecider::LaunchEnded, StopCauseBody::LaunchEnded),
     ];
     for (decider, word) in stops {
-        let end = stopped(decider, StoppedBy::Operator, true);
+        let end = IntendedEnd::Stopped { decider };
         assert_eq!(
             StopCauseBody::from(&end),
             word,
@@ -160,26 +148,25 @@ fn the_stop_cause_is_the_word_of_the_decider_one_to_one() {
 }
 
 proptest! {
-    /// Given any decider and any reason, claim and detail, the word depends on the decider alone:
-    /// varying the other fields never changes it.
+    /// Given any failure decider and any reason and detail, the word depends on the decider alone:
+    /// varying the other fields never changes it, and the two failure deciders have two words.
     #[test]
-    #[should_panic(expected = "the stop cause does not separate two deciders")]
-    fn the_stop_cause_reads_the_decider_and_nothing_else(
-        pick in 0usize..7, by in prop_oneof![
-            Just(StoppedBy::Operator), Just(StoppedBy::Reconciler), Just(StoppedBy::SystemGc),
-            Just(StoppedBy::PlatformReclaimed), Just(StoppedBy::LivenessProbe), Just(StoppedBy::StartupProbe),
-        ],
-        claims in any::<bool>(),
+    #[should_panic(expected = "the stop cause read something besides the decider")]
+    fn the_stop_cause_of_a_failure_reads_the_decider_and_nothing_else(
+        fail_closed in any::<bool>(), detail in proptest::option::of("[a-z ]{0,16}"), lost in any::<bool>(),
     ) {
-        let deciders = [
-            StopDecider::Operator, StopDecider::System, StopDecider::Replacement,
-            StopDecider::LivenessProbe, StopDecider::StartupProbe, StopDecider::PlatformReclaimed,
-            StopDecider::LaunchEnded,
-        ];
-        let baseline = StopCauseBody::from(&stopped(deciders[pick], StoppedBy::Operator, true));
-        let varied = StopCauseBody::from(&stopped(deciders[pick], by, claims));
-        prop_assert_eq!(varied, baseline, "the stop cause read something besides the decider");
-        let other = StopCauseBody::from(&stopped(deciders[(pick + 1) % 7], by, claims));
-        prop_assert_ne!(other, varied, "the stop cause does not separate two deciders");
+        let decider = if fail_closed { FailureDecider::FailClosed } else { FailureDecider::LaunchEnded };
+        let word = if fail_closed { StopCauseBody::FailClosed } else { StopCauseBody::LaunchEnded };
+        let reason = if lost {
+            FailureReason::LaunchDispositionLost
+        } else {
+            FailureReason::DriverInternalError { detail: "x".to_owned() }
+        };
+        let end = IntendedEnd::Failed { reason, detail, decider };
+        prop_assert_eq!(
+            StopCauseBody::from(&end),
+            word,
+            "the stop cause read something besides the decider"
+        );
     }
 }

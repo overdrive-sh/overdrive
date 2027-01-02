@@ -36,7 +36,6 @@ use overdrive_core::observation::{
     ProbeIdx, ProbeResultRow, ProbeRole, ProbeRunSeq, ProbeStatus, SameStatusRuns,
 };
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext, TickNonce};
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
 use overdrive_reconcilers::service_lifecycle::{
     ServiceAllocFact, ServiceAllocPhase, ServiceBackendIdentity, ServiceLifecycleReconciler,
     ServiceLifecycleState, ServiceLifecycleView,
@@ -182,19 +181,10 @@ fn through_restart(view: &ServiceLifecycleView) -> ServiceLifecycleView {
     ciborium::from_reader(bytes.as_slice()).expect("the persisted View decodes")
 }
 
-fn kill_of(actions: &[Action], alloc: &str, by: StoppedBy) -> bool {
-    actions.iter().any(|a| {
-        matches!(
-            a,
-            Action::StopAllocation { alloc_id, terminal: Some(TerminalCondition::Stopped { by: b }), .. }
-                if alloc_id.as_str() == alloc && *b == by
-        )
-    })
-}
-
-fn any_kill(actions: &[Action], alloc: &str) -> bool {
-    kill_of(actions, alloc, StoppedBy::LivenessProbe)
-        || kill_of(actions, alloc, StoppedBy::StartupProbe)
+fn kill_of(actions: &[Action], alloc: &str) -> bool {
+    actions
+        .iter()
+        .any(|a| matches!(a, Action::StopAllocation { alloc_id, .. } if alloc_id.as_str() == alloc))
 }
 
 fn backoff_ms(attempts: u32) -> u64 {
@@ -244,7 +234,7 @@ fn a_persistently_owed_probe_kill_is_emitted_on_the_teardown_schedule() {
                 let run_seq = if newer_row_each_second { second + 1 } else { 1 };
                 let actual = liveness_crossed("svc-0", run_seq);
                 let (actions, next) = evaluate(&actual, &view, 10_000 + second * 1_000);
-                if kill_of(&actions, "svc-0", StoppedBy::LivenessProbe) {
+                if kill_of(&actions, "svc-0") {
                     emitted_at.push(second);
                 }
                 view = if restart_every_evaluation { through_restart(&next) } else { next };
@@ -281,7 +271,7 @@ proptest! {
             let now_ms = 10_000 + offset_ms;
             let actual = liveness_crossed("svc-0", run_seq);
             let (actions, next) = evaluate(&actual, &view, now_ms);
-            let emitted = kill_of(&actions, "svc-0", StoppedBy::LivenessProbe);
+            let emitted = kill_of(&actions, "svc-0");
             let due = model.due(now_ms);
             prop_assert!(
                 emitted == due,
@@ -300,22 +290,17 @@ proptest! {
 /// The first emission is immediate for each cause. GUARD: holds at HEAD.
 /// Given an allocation whose liveness verdict is crossed, and another whose startup verdict is crossed
 /// When each is evaluated with no entry
-/// Then each emits its own kill at once, carrying its own probe claim.
+/// Then each emits a kill at once (the decider each names is in
+/// `pending_owner_api/planned_stop_decider.rs`).
 #[test]
 fn the_first_emission_of_each_cause_is_immediate() {
     let (live, _) =
         evaluate(&liveness_crossed("svc-0", 1), &ServiceLifecycleView::default(), 10_000);
-    assert!(
-        kill_of(&live, "svc-0", StoppedBy::LivenessProbe),
-        "the liveness kill is immediate: {live:?}"
-    );
+    assert!(kill_of(&live, "svc-0"), "the liveness kill is immediate: {live:?}");
 
     let (startup, _) =
         evaluate(&startup_crossed("svc-0", 1), &ServiceLifecycleView::default(), 61_000);
-    assert!(
-        kill_of(&startup, "svc-0", StoppedBy::StartupProbe),
-        "the startup kill is immediate: {startup:?}"
-    );
+    assert!(kill_of(&startup, "svc-0"), "the startup kill is immediate: {startup:?}");
 }
 
 /// A held-back tick is re-evaluated when the deadline falls due.
@@ -326,12 +311,12 @@ fn the_first_emission_of_each_cause_is_immediate() {
 fn a_held_back_kill_is_re_evaluated_at_the_deadline() {
     let actual = liveness_crossed("svc-0", 1);
     let (first, view) = evaluate(&actual, &ServiceLifecycleView::default(), 10_000);
-    assert!(kill_of(&first, "svc-0", StoppedBy::LivenessProbe), "the first emission is immediate");
+    assert!(kill_of(&first, "svc-0"), "the first emission is immediate");
 
     let (held, next) = evaluate(&actual, &view, 10_500);
 
     assert!(
-        !kill_of(&held, "svc-0", StoppedBy::LivenessProbe),
+        !kill_of(&held, "svc-0"),
         "{RE_EMITTED_INSIDE_WINDOW}: at 0.5 s of a 1 s window, got {held:?}"
     );
     let deadline = ServiceLifecycleReconciler::new().next_evaluation_at(
@@ -359,23 +344,23 @@ fn a_held_back_kill_is_re_evaluated_at_the_deadline() {
 fn an_entry_is_dropped_when_the_verdict_recovers() {
     let crossed = liveness_crossed("svc-0", 1);
     let (first, view) = evaluate(&crossed, &ServiceLifecycleView::default(), 10_000);
-    assert!(kill_of(&first, "svc-0", StoppedBy::LivenessProbe), "the first emission is immediate");
+    assert!(kill_of(&first, "svc-0"), "the first emission is immediate");
 
     // A newer probe row still failing arrives inside the window: it does not reopen the decision.
     let (held, view) = evaluate(&liveness_crossed("svc-0", 2), &view, 10_100);
     assert!(
-        !kill_of(&held, "svc-0", StoppedBy::LivenessProbe),
+        !kill_of(&held, "svc-0"),
         "{RE_EMITTED_INSIDE_WINDOW}: a newer row at 0.1 s of a 1 s window, got {held:?}"
     );
 
     let mut recovered_fact = fact("svc-0");
     put_row(&mut recovered_fact, ProbeRole::Liveness, ProbeStatus::Pass, 3, 1);
     let (recovered, view) = evaluate(&state_of(vec![recovered_fact]), &view, 10_200);
-    assert!(!any_kill(&recovered, "svc-0"), "a recovered verdict owes no kill: {recovered:?}");
+    assert!(!kill_of(&recovered, "svc-0"), "a recovered verdict owes no kill: {recovered:?}");
 
     let (renewed, _) = evaluate(&liveness_crossed("svc-0", 4), &view, 10_300);
     assert!(
-        kill_of(&renewed, "svc-0", StoppedBy::LivenessProbe),
+        kill_of(&renewed, "svc-0"),
         "{HELD_PAST_DEADLINE}: a renewed verdict is a first emission, immediate after the entry was dropped"
     );
 }
@@ -393,7 +378,7 @@ fn a_terminal_allocation_is_owed_no_probe_kill() {
     );
     let (actions, _) =
         evaluate(&state_of(vec![terminal]), &ServiceLifecycleView::default(), 10_000);
-    assert!(!any_kill(&actions, "svc-0"), "a terminal row is owed no kill: {actions:?}");
+    assert!(!kill_of(&actions, "svc-0"), "a terminal row is owed no kill: {actions:?}");
 }
 
 /// Another allocation's kill is not delayed by this allocation's backoff.
@@ -407,7 +392,7 @@ fn a_terminal_allocation_is_owed_no_probe_kill() {
 fn an_unrelated_allocations_kill_is_not_delayed() {
     let (first, view) =
         evaluate(&liveness_crossed("svc-0", 1), &ServiceLifecycleView::default(), 10_000);
-    assert!(kill_of(&first, "svc-0", StoppedBy::LivenessProbe), "the first emission is immediate");
+    assert!(kill_of(&first, "svc-0"), "the first emission is immediate");
     // A newer probe row of allocation 0 arrives too: it does not reopen allocation 0's decision.
     let mut zero = fact("svc-0");
     put_row(&mut zero, ProbeRole::Liveness, fail(), 2, FAILURE_THRESHOLD);
@@ -417,11 +402,11 @@ fn an_unrelated_allocations_kill_is_not_delayed() {
     let (actions, _) = evaluate(&state_of(vec![zero, one]), &view, 10_500);
 
     assert!(
-        kill_of(&actions, "svc-1", StoppedBy::LivenessProbe),
+        kill_of(&actions, "svc-1"),
         "{HELD_PAST_DEADLINE}: allocation 1's first emission is immediate whatever allocation 0's backoff"
     );
     assert!(
-        !kill_of(&actions, "svc-0", StoppedBy::LivenessProbe),
+        !kill_of(&actions, "svc-0"),
         "{RE_EMITTED_INSIDE_WINDOW}: allocation 0 is inside its window at 0.5 s, got {actions:?}"
     );
 }
@@ -430,7 +415,9 @@ fn an_unrelated_allocations_kill_is_not_delayed() {
 /// decision is made on the planned set, never on the emitted set. GUARD: holds at HEAD.
 /// Given an allocation whose startup and liveness verdicts are both crossed
 /// When the startup stop is emitted at t=61 s and held back at t=61.5 s
-/// Then no liveness kill goes out at either instant.
+/// Then exactly one stop goes out at the first instant (the startup stop, whose decider is in
+/// `pending_owner_api/planned_stop_decider.rs`), so the liveness kill is excluded, and none at the
+/// second.
 #[test]
 fn a_held_back_startup_stop_still_excludes_the_allocation_from_liveness() {
     let mut f = fact("svc-0");
@@ -439,18 +426,12 @@ fn a_held_back_startup_stop_still_excludes_the_allocation_from_liveness() {
     let actual = state_of(vec![f]);
 
     let (first, view) = evaluate(&actual, &ServiceLifecycleView::default(), 61_000);
-    assert!(
-        kill_of(&first, "svc-0", StoppedBy::StartupProbe),
-        "the startup stop is emitted: {first:?}"
-    );
-    assert!(
-        !kill_of(&first, "svc-0", StoppedBy::LivenessProbe),
-        "and excludes liveness: {first:?}"
-    );
+    let stops = first.iter().filter(|a| matches!(a, Action::StopAllocation { .. })).count();
+    assert_eq!(stops, 1, "one stop is emitted and it excludes liveness: {first:?}");
 
     let (held, _) = evaluate(&actual, &view, 61_500);
     assert!(
-        !kill_of(&held, "svc-0", StoppedBy::LivenessProbe),
+        !kill_of(&held, "svc-0"),
         "a held-back startup stop does not let the liveness kill through: {held:?}"
     );
 }
@@ -493,7 +474,7 @@ fn a_persisted_view_with_or_without_the_markers_decodes_and_the_first_kill_is_im
             ciborium::from_reader(bytes.as_slice()).expect("a persisted View decodes");
         let (actions, _) = evaluate(&liveness_crossed("svc-0", 5), &view, 10_000);
         assert!(
-            kill_of(&actions, "svc-0", StoppedBy::LivenessProbe),
+            kill_of(&actions, "svc-0"),
             "a decoded View holds no entry: the first kill is immediate: {actions:?}"
         );
     }
@@ -542,7 +523,7 @@ fn two_reconcilers_pace_their_own_stop_of_one_allocation_independently() {
             &workload_view,
             &tick_at_ms(ms),
         );
-        let service_emitted = kill_of(&service_actions, shared.as_str(), StoppedBy::LivenessProbe);
+        let service_emitted = kill_of(&service_actions, shared.as_str());
         let workload_emitted = workload_actions.iter().any(
             |a| matches!(a, Action::StopAllocation { alloc_id, .. } if *alloc_id == workload_id),
         );

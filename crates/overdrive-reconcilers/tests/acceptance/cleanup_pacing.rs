@@ -29,7 +29,6 @@ use std::time::{Duration, Instant};
 
 use overdrive_core::id::AllocationId;
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext, TickNonce};
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{WorkloadLifecycle, WorkloadLifecycleState, WorkloadLifecycleView};
 use proptest::prelude::*;
@@ -102,25 +101,11 @@ fn through_restart(view: &WorkloadLifecycleView) -> WorkloadLifecycleView {
     ciborium::from_reader(bytes.as_slice()).expect("the persisted View decodes")
 }
 
-fn stops_of(actions: &[Action]) -> Vec<(AllocationId, Option<TerminalCondition>)> {
+fn stop_of(actions: &[Action], ordinal: u32) -> bool {
+    let wanted = opaque(ordinal);
     actions
         .iter()
-        .filter_map(|action| match action {
-            Action::StopAllocation { alloc_id, terminal, .. } => {
-                Some((alloc_id.clone(), terminal.clone()))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-#[allow(
-    clippy::option_option,
-    reason = "the outer Option is 'was a stop emitted', the inner the claim it carries"
-)]
-fn stop_of(actions: &[Action], ordinal: u32) -> Option<Option<TerminalCondition>> {
-    let wanted = opaque(ordinal);
-    stops_of(actions).into_iter().find(|(id, _)| *id == wanted).map(|(_, terminal)| terminal)
+        .any(|a| matches!(a, Action::StopAllocation { alloc_id, .. } if *alloc_id == wanted))
 }
 
 fn mints(actions: &[Action]) -> bool {
@@ -176,12 +161,7 @@ fn a_persistently_owed_stop_is_emitted_on_the_teardown_schedule() {
         let mut emitted_at = Vec::new();
         for second in 0..=240_u64 {
             let (actions, next) = evaluate(&desired, &actual, &view, second * 1_000);
-            if let Some(terminal) = stop_of(&actions, 1) {
-                assert_eq!(
-                    terminal,
-                    Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-                    "the stop carries its own claim"
-                );
+            if stop_of(&actions, 1) {
                 emitted_at.push(second);
             }
             view = if restart_every_evaluation { through_restart(&next) } else { next };
@@ -203,7 +183,7 @@ proptest! {
     /// View threaded and reloaded through CBOR at a generated subset of the steps
     /// Then a stop owed to the allocation is emitted exactly when the emission rule says it is due.
     #[test]
-    #[should_panic(expected = "an owed stop was re-emitted inside its backoff window at step 1")]
+    #[should_panic(expected = "an owed stop was re-emitted inside its backoff window at step")]
     fn an_owed_stop_is_emitted_exactly_when_the_pacing_rule_says_it_is_due(
         instants in proptest::collection::vec(0_u64..400_000, 2..40),
         restarts in proptest::collection::vec(any::<bool>(), 40),
@@ -213,7 +193,7 @@ proptest! {
         let mut model = Model::default();
         for (step, now_ms) in instants.iter().copied().enumerate() {
             let (actions, next) = evaluate(&desired, &actual, &view, now_ms);
-            let emitted = stop_of(&actions, 1).is_some();
+            let emitted = stop_of(&actions, 1);
             let due = model.due(now_ms);
             prop_assert!(
                 emitted == due,
@@ -243,12 +223,12 @@ proptest! {
 fn a_held_back_tick_mints_nothing_and_is_re_evaluated_at_the_deadline() {
     let (desired, actual) = world(&[1], Some(Phase::Stopped));
     let (first, view) = evaluate(&desired, &actual, &WorkloadLifecycleView::default(), 0);
-    assert!(stop_of(&first, 1).is_some(), "the first emission is immediate");
+    assert!(stop_of(&first, 1), "the first emission is immediate");
 
     let (held, next) = evaluate(&desired, &actual, &view, 500);
 
     assert!(
-        stop_of(&held, 1).is_none(),
+        !stop_of(&held, 1),
         "{RE_EMITTED_INSIDE_WINDOW}: at 0.5 s of a 1 s window, got {held:?}"
     );
     assert!(!mints(&held), "a held-back tick mints no successor: {held:?}");
@@ -277,16 +257,16 @@ fn an_unrelated_allocations_cleanup_is_not_delayed() {
     let (desired, only_first) = world(&[1], Some(Phase::Stopped));
     let (_, both) = world(&[1, 2], Some(Phase::Stopped));
     let (first, view) = evaluate(&desired, &only_first, &WorkloadLifecycleView::default(), 0);
-    assert!(stop_of(&first, 1).is_some(), "the first emission of allocation 1 is immediate");
+    assert!(stop_of(&first, 1), "the first emission of allocation 1 is immediate");
 
     let (actions, _) = evaluate(&desired, &both, &view, 500);
 
     assert!(
-        stop_of(&actions, 2).is_some(),
+        stop_of(&actions, 2),
         "{HELD_PAST_DEADLINE}: allocation 2's first emission is immediate whatever allocation 1's backoff"
     );
     assert!(
-        stop_of(&actions, 1).is_none(),
+        !stop_of(&actions, 1),
         "{RE_EMITTED_INSIDE_WINDOW}: allocation 1 is inside its window at 0.5 s, got {actions:?}"
     );
 }
@@ -305,23 +285,23 @@ fn an_entry_is_dropped_when_its_stop_is_no_longer_planned() {
     let (stopped, actual) = world(&[1], Some(Phase::Stopped));
     let (running_desired, _) = world(&[1], None);
     let (first, view) = evaluate(&stopped, &actual, &WorkloadLifecycleView::default(), 0);
-    assert!(stop_of(&first, 1).is_some(), "the first emission is immediate");
+    assert!(stop_of(&first, 1), "the first emission is immediate");
 
     let (held, view) = evaluate(&stopped, &actual, &view, 100);
     assert!(
-        stop_of(&held, 1).is_none(),
+        !stop_of(&held, 1),
         "{RE_EMITTED_INSIDE_WINDOW}: at 0.1 s of a 1 s window, got {held:?}"
     );
 
     let (reverted, view) = evaluate(&running_desired, &actual, &view, 200);
     assert!(
-        stop_of(&reverted, 1).is_none(),
+        !stop_of(&reverted, 1),
         "a running workload with no stop owed emits nothing: {reverted:?}"
     );
 
     let (renewed, _) = evaluate(&stopped, &actual, &view, 300);
     assert!(
-        stop_of(&renewed, 1).is_some(),
+        stop_of(&renewed, 1),
         "{HELD_PAST_DEADLINE}: a renewed need is a first emission, immediate after the entry was dropped"
     );
 }
@@ -345,28 +325,23 @@ fn a_changed_cause_emits_immediately_and_the_same_cause_continues_the_backoff() 
     let mut replacing = state(&[], true, 1);
     replacing.desired_to_stop = false;
     let (first, view) = evaluate(&stopped, &actual, &WorkloadLifecycleView::default(), 0);
-    assert_eq!(
-        stop_of(&first, 1),
-        Some(Some(TerminalCondition::Stopped { by: StoppedBy::Operator })),
-        "the first emission is immediate, with the operator's claim"
-    );
+    assert!(stop_of(&first, 1), "the first emission is immediate");
 
     let (same, view) = evaluate(&stopped, &actual, &view, 50);
     assert!(
-        stop_of(&same, 1).is_none(),
+        !stop_of(&same, 1),
         "{RE_EMITTED_INSIDE_WINDOW}: the same cause at 0.05 s of a 1 s window, got {same:?}"
     );
 
     let (changed, view) = evaluate(&replacing, &actual, &view, 100);
-    assert_eq!(
+    assert!(
         stop_of(&changed, 1),
-        Some(Some(TerminalCondition::Stopped { by: StoppedBy::Operator })),
         "{HELD_PAST_DEADLINE}: a changed cause (operator to replacement) emits immediately"
     );
 
     let (again, _) = evaluate(&replacing, &actual, &view, 150);
     assert!(
-        stop_of(&again, 1).is_none(),
+        !stop_of(&again, 1),
         "{RE_EMITTED_INSIDE_WINDOW}: the replacement stop repeated at 0.05 s after its own emission, got {again:?}"
     );
 }
@@ -396,10 +371,7 @@ fn a_running_allocation_with_no_stop_owed_emits_nothing() {
     let mut view = WorkloadLifecycleView::default();
     for second in 0..5_u64 {
         let (actions, next) = evaluate(&desired, &actual, &view, second * 1_000);
-        assert!(
-            stop_of(&actions, 1).is_none(),
-            "no stop is owed to a running allocation: {actions:?}"
-        );
+        assert!(!stop_of(&actions, 1), "no stop is owed to a running allocation: {actions:?}");
         view = next;
     }
 }
@@ -428,7 +400,7 @@ fn a_view_blob_without_the_pacing_field_decodes_and_the_first_emission_is_immedi
     let (actions, _) = evaluate(&desired, &actual, &view, 10_000);
 
     assert!(
-        stop_of(&actions, 1).is_some(),
+        stop_of(&actions, 1),
         "a decoded View with no entry emits the first stop immediately: {actions:?}"
     );
 }

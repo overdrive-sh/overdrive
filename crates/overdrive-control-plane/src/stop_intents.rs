@@ -26,7 +26,6 @@ use overdrive_core::traits::stop_intent::{
     StopIntentFact, StopIntentRecord, StopIntentV1, StopIntentView, StopIntentWithdraw,
     WithdrawOutcome, WithdrawRefusal,
 };
-use overdrive_core::transition_reason::{StopReason, TerminalCondition};
 use overdrive_core::wall_clock::UnixInstant;
 
 /// The one adapter of the five stop-intent ports. It holds no `Clock`: each operation takes its
@@ -64,15 +63,10 @@ impl StopIntentRecord for PersistentStopIntents {
         by: ProbeKill,
         now: UnixInstant,
     ) -> Result<StopIntentFact, StopIntentError> {
-        let stopper = by.stopped_by();
         Ok(StopIntentV1 {
             allocation: alloc.clone(),
             recorded_at: now,
-            end: IntendedEnd::Stopped {
-                reason: StopReason::Stopped { by: stopper },
-                terminal: Some(TerminalCondition::Stopped { by: stopper }),
-                decider: by.into(),
-            },
+            end: IntendedEnd::Stopped { decider: by.into() },
             state: IntentState::Recorded,
         })
     }

@@ -8,11 +8,15 @@
 //! (`EXIT <exited|signaled> <n> <none|term|kill>`) needs `BeaconMessage::Exit`'s in-place layout
 //! change and is authored under `pending_owner_api/exit_wire.rs`.
 //!
+//! The one validating constructor is `TryFrom<u8>`; its error is `OutOfRange(n)` with the number, and
+//! the parse error of non-numeric text is `NotANumber`, which carries no text (feature-delta
+//! section 3.7.7).
+//!
 //! Evidence tier: Tier 1, layer 1, default lane.
 
 #![allow(clippy::doc_markdown)]
 
-use overdrive_core::traits::exit_report::GuestSignal;
+use overdrive_core::traits::exit_report::{GuestSignal, GuestSignalError};
 use proptest::prelude::*;
 use proptest::test_runner::Config as ProptestConfig;
 
@@ -57,5 +61,34 @@ proptest! {
         ]
     ) {
         prop_assert!(text.parse::<GuestSignal>().is_err(), "`{text}` parsed");
+    }
+
+    /// `TryFrom<u8>` accepts exactly `1..=64`, names the refused number, and `get` returns the
+    /// number it was built from.
+    #[test]
+    fn the_one_validating_constructor_accepts_the_domain_and_names_a_refused_number(n in any::<u8>()) {
+        match GuestSignal::try_from(n) {
+            Ok(signal) => {
+                prop_assert!((1..=64).contains(&n), "{n} was accepted");
+                prop_assert_eq!(signal.get(), n);
+            }
+            Err(error) => {
+                prop_assert!(!(1..=64).contains(&n), "{n} was refused");
+                prop_assert_eq!(error, GuestSignalError::OutOfRange(u64::from(n)));
+            }
+        }
+    }
+
+    /// Non-numeric text is refused as `NotANumber`, and the error never echoes the text, because the
+    /// text is authored by the guest. An out-of-range number is `OutOfRange` with the parsed number.
+    #[test]
+    fn a_refusal_of_text_never_echoes_the_text(text in "[A-Z]{8}", n in 65u64..=9_999) {
+        let error = text.parse::<GuestSignal>().expect_err("not a number");
+        prop_assert_eq!(&error, &GuestSignalError::NotANumber);
+        prop_assert!(!error.to_string().contains(&text), "the error echoes the guest's text");
+        prop_assert_eq!(
+            n.to_string().parse::<GuestSignal>().expect_err("outside the domain"),
+            GuestSignalError::OutOfRange(n)
+        );
     }
 }

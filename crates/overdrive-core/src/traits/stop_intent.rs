@@ -4,10 +4,12 @@
 //!
 //! SCAFFOLD (restart-history-across-replacement): the types, the envelope, the port signatures and
 //! the constant below are the shapes the feature-delta pins (section 3.7.3 for the intended end and
-//! its reason and decider types). Three pure functions are inert and semantically wrong on purpose
-//! (`IntendedEnd::probe_kill`, `IntendedEnd::capped`, `StopIntentV1::is_withdrawable`), so an
+//! its reason and decider types). Five pure functions are inert and semantically wrong on purpose
+//! (`StopDecider::reason`, `StopDecider::terminal`, `IntendedEnd::probe_kill`,
+//! `IntendedEnd::capped`, `StopIntentV1::is_withdrawable`), so an
 //! acceptance test fails for the semantic reason until DELIVER replaces them. The intended end has no
-//! constructor and no error type: the class of an end is carried by the types of its fields (R38).
+//! constructor and no error type: the class of an end is carried by the types of its fields (R38),
+//! and a stop persists its decider only: its reason and claim are functions of the decider (R42).
 //! The codec (`archive_for_store`, `from_store_bytes`) is real, as the key is.
 
 use std::time::Duration;
@@ -17,7 +19,7 @@ use async_trait::async_trait;
 use crate::codec::{EnvelopeError, VersionedEnvelope, decode_envelope_bytes};
 use crate::id::{AllocationId, WorkloadId};
 use crate::traits::intent_store::IntentStoreError;
-use crate::transition_reason::{FailureReason, StopReason, StoppedBy, TerminalCondition};
+use crate::transition_reason::{FailureReason, StoppedBy, TerminalCondition, TransitionReason};
 use crate::wall_clock::UnixInstant;
 
 /// How long a committed stop may stay undestroyed before `describe` marks it overdue and the arm
@@ -75,6 +77,32 @@ pub enum StopDecider {
     LaunchEnded,
 }
 
+impl StopDecider {
+    /// The row's typed cause of a stop by this decider (feature-delta section 3.7.3,
+    /// "Derivation").
+    // SCAFFOLD (restart-history-across-replacement): DELIVER implements the table; this body answers
+    // `Stopped { by: Reconciler }` for every decider.
+    #[allow(
+        clippy::unused_self,
+        clippy::missing_const_for_fn,
+        reason = "SCAFFOLD: the real body matches on the decider"
+    )]
+    #[must_use]
+    pub fn reason(self) -> TransitionReason {
+        TransitionReason::Stopped { by: StoppedBy::Reconciler }
+    }
+
+    /// The terminal claim the row of a stop by this decider carries (feature-delta section 3.7.3,
+    /// "Derivation").
+    // SCAFFOLD (restart-history-across-replacement): DELIVER implements the table; this body answers
+    // `None` for every decider.
+    #[allow(clippy::unused_self, reason = "SCAFFOLD: the real body matches on the decider")]
+    #[must_use]
+    pub const fn terminal(self) -> Option<TerminalCondition> {
+        None
+    }
+}
+
 /// The class of the destroyer that committed a failure (feature-delta section 3.7.3, R37).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum FailureDecider {
@@ -130,18 +158,14 @@ impl From<ProbeKill> for StopDecider {
     }
 }
 
-/// The end a stop intends to give its allocation. Each variant's reason and decider types admit only
-/// the reasons and deciders of its own class, so no constructor validates it (feature-delta section
-/// 3.7.3, R38).
+/// The end a stop intends to give its allocation. Each variant's field types admit only the values of
+/// its own class, so no constructor validates it (feature-delta section 3.7.3, R38, R42).
 #[derive(Debug, Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum IntendedEnd {
     /// A stop: the row ends `Terminated`.
     Stopped {
-        /// The row's typed cause.
-        reason: StopReason,
-        /// The claim the row carries.
-        terminal: Option<TerminalCondition>,
-        /// The class of the destroyer that committed the end.
+        /// The class of the destroyer that committed the end; the row's reason and claim follow
+        /// from it ([`StopDecider::reason`], [`StopDecider::terminal`]).
         decider: StopDecider,
     },
     /// A failure: the row ends `Failed`.

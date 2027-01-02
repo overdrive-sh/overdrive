@@ -11,7 +11,7 @@
 
 use overdrive_core::traits::driver::ExitKind;
 use overdrive_core::traits::observation_store::AllocState;
-use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState};
+use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopDecider};
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
@@ -21,14 +21,8 @@ use super::{TICKS_PAST_EXIT, row_of, running_alloc, script_exit_during_stop};
 
 const ID: &str = "stopped-service";
 
-fn operator_claim(end: &IntendedEnd) -> bool {
-    matches!(
-        end,
-        IntendedEnd::Stopped {
-            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-            ..
-        }
-    )
+fn operator_decider(end: &IntendedEnd) -> bool {
+    matches!(end, IntendedEnd::Stopped { decider: StopDecider::Operator })
 }
 
 /// Given a running Service whose workload exits with code 1 in its SIGTERM handler
@@ -55,7 +49,7 @@ async fn a_voluntary_nonzero_exit_after_delivery_is_the_stops_end_with_its_code_
     assert_eq!(row.observed_exit, Some(exit), "the code the workload exited with rides on the row");
     let intent = row.stop_intent.expect("the intent rides beside the exit");
     assert_eq!(intent.state, IntentState::Committed);
-    assert!(operator_claim(&intent.end), "the intent carries the operator's claim: {:?}", intent.end);
+    assert!(operator_decider(&intent.end), "the intent carries the operator's decider: {:?}", intent.end);
     node.shutdown().await;
 }
 
@@ -86,7 +80,7 @@ async fn a_crash_during_a_stop_shows_the_stop_beside_the_crash() {
     ));
     assert_eq!(row.observed_exit, Some(exit));
     let intent = row.stop_intent.expect("the stop is shown beside the crash");
-    assert!(operator_claim(&intent.end), "{:?}", intent.end);
+    assert!(operator_decider(&intent.end), "{:?}", intent.end);
     node.shutdown().await;
 }
 
@@ -117,6 +111,6 @@ async fn a_stop_owed_across_a_process_death_is_a_lost_execution_with_the_intent_
     assert_eq!(row.reason, Some(TransitionReason::ExecutionLost));
     assert_eq!(row.terminal, None);
     let intent = row.stop_intent.expect("the committed intent is shown beside the lost end");
-    assert!(operator_claim(&intent.end), "{:?}", intent.end);
+    assert!(operator_decider(&intent.end), "{:?}", intent.end);
     rebooted.shutdown().await;
 }

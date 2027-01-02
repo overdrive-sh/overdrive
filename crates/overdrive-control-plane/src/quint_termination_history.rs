@@ -625,13 +625,12 @@ fn intent_class(fact: &StopIntentFact) -> &'static str {
     match &fact.end {
         IntendedEnd::Stopped {
             decider: StopDecider::LivenessProbe | StopDecider::StartupProbe,
-            ..
         } => match fact.state {
             IntentState::Recorded => "probe",
             IntentState::Committed => "probec",
         },
-        IntendedEnd::Stopped { decider: StopDecider::PlatformReclaimed, .. } => "platform",
-        IntendedEnd::Stopped { decider: StopDecider::LaunchEnded, .. }
+        IntendedEnd::Stopped { decider: StopDecider::PlatformReclaimed } => "platform",
+        IntendedEnd::Stopped { decider: StopDecider::LaunchEnded }
         | IntendedEnd::Failed { decider: FailureDecider::LaunchEnded, .. } => "launch",
         IntendedEnd::Stopped { .. } => "stop",
         IntendedEnd::Failed { decider: FailureDecider::FailClosed, .. } => "failclosed",

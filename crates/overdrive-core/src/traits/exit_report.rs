@@ -28,9 +28,10 @@ pub struct GuestSignal(u8);
 /// Why text is not a [`GuestSignal`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum GuestSignalError {
-    /// The text is not a canonical unsigned decimal number.
-    #[error("guest signal `{0}` is not an unsigned decimal number")]
-    NotANumber(String),
+    /// The text is not a canonical unsigned decimal number. It carries no text: the text is
+    /// guest-authored and never echoed (feature-delta section 3.7.7).
+    #[error("guest signal is not an unsigned decimal number")]
+    NotANumber,
     /// The number is `0` or above `_NSIG`.
     #[error("guest signal {0} is outside 1..=64")]
     OutOfRange(u64),
@@ -67,10 +68,9 @@ impl FromStr for GuestSignal {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(GuestSignalError::NotANumber(text.to_owned()));
+            return Err(GuestSignalError::NotANumber);
         }
-        let number: u64 =
-            text.parse().map_err(|_| GuestSignalError::NotANumber(text.to_owned()))?;
+        let number: u64 = text.parse().map_err(|_| GuestSignalError::NotANumber)?;
         let byte = u8::try_from(number).map_err(|_| GuestSignalError::OutOfRange(number))?;
         Self::try_from(byte)
     }

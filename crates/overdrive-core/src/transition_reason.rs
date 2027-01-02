@@ -293,33 +293,6 @@ pub enum TransitionReason {
     VmGuestExitedBeforeCommand { guest_exit_code: i32 },
 }
 
-/// The reasons a stop can intend (feature `restart-history-across-replacement`, feature-delta
-/// section 3.7.3, R38): a stop whose row ends `Terminated`. It admits only the variants of
-/// [`TransitionReason`] that are not failures and that a destroyer can intend; the four progress
-/// markers and `LaunchLostWithControlPlane` (written only by boot's closer when no intent stands)
-/// are excluded, so a stop that is a failure is unrepresentable.
-///
-/// SCAFFOLD (restart-history-across-replacement): the type and its conversion are the pinned shape.
-#[derive(Debug, Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-pub enum StopReason {
-    /// The row's reason is [`TransitionReason::Stopped`] with this stopper.
-    Stopped {
-        /// Who stopped the allocation.
-        by: StoppedBy,
-    },
-    /// The row's reason is [`TransitionReason::LaunchSuperseded`].
-    LaunchSuperseded,
-}
-
-impl From<StopReason> for TransitionReason {
-    fn from(reason: StopReason) -> Self {
-        match reason {
-            StopReason::Stopped { by } => Self::Stopped { by },
-            StopReason::LaunchSuperseded => Self::LaunchSuperseded,
-        }
-    }
-}
-
 /// The reasons a failing launch site, a fail-closed helper or `EndLaunch` can intend (feature
 /// `restart-history-across-replacement`, feature-delta section 3.7.3, R38): a failure whose row
 /// ends `Failed`. The payload fields are those of the same-named [`TransitionReason`] variants.

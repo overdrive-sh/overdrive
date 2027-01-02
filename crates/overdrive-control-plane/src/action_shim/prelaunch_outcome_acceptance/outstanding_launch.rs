@@ -35,7 +35,7 @@ use overdrive_core::traits::intent_store::{IntentStoreError, PutOutcome, TxnOp, 
 use overdrive_core::traits::stop_intent::{
     FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentEnvelope,
 };
-use overdrive_core::transition_reason::{FailureReason, StopReason};
+use overdrive_core::transition_reason::FailureReason;
 
 use super::*;
 
@@ -386,10 +386,7 @@ fn intends(site: Site, end: &IntendedEnd) -> bool {
             reason,
             FailureReason::MtlsInterceptInstallFailed { stage, .. } if stage == "identity_issue"
         ),
-        (
-            Site::SupersededWrite,
-            IntendedEnd::Stopped { reason, terminal, decider: StopDecider::LaunchEnded },
-        ) => matches!(reason, StopReason::LaunchSuperseded) && terminal.is_none(),
+        (Site::SupersededWrite, IntendedEnd::Stopped { decider: StopDecider::LaunchEnded }) => true,
         _ => false,
     }
 }

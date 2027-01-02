@@ -19,7 +19,7 @@ use overdrive_core::traits::exit_report::{
     ExitReport, OomObservation, OomReadFailure, StopDelivery,
 };
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
-use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState};
+use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopDecider};
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
@@ -56,12 +56,9 @@ fn assert_a_crash_beside_the_stop(row: &AllocStatusRow, exit: &ExitKind) {
     assert!(
         matches!(
             intent.end,
-            IntendedEnd::Stopped {
-                terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-                ..
-            }
+            IntendedEnd::Stopped { decider: StopDecider::Operator }
         ),
-        "the intent carries the operator's claim: {:?}",
+        "the intent carries the operator's decider: {:?}",
         intent.end
     );
 }

@@ -22,7 +22,7 @@ use overdrive_core::traits::stop_intent::{
     StopIntentCommit, StopIntentError, StopIntentRecord, StopIntentV1, StopIntentView,
     StopIntentWithdraw, WithdrawOutcome, WithdrawRefusal,
 };
-use overdrive_core::transition_reason::{FailureReason, StopReason, StoppedBy, TerminalCondition};
+use overdrive_core::transition_reason::FailureReason;
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_store_local::LocalIntentStore;
 use overdrive_testing::placement;
@@ -49,28 +49,15 @@ fn key() -> Bytes {
 }
 
 fn probe_end(kill: ProbeKill) -> IntendedEnd {
-    let by = kill.stopped_by();
-    IntendedEnd::Stopped {
-        reason: StopReason::Stopped { by },
-        terminal: Some(TerminalCondition::Stopped { by }),
-        decider: kill.into(),
-    }
+    IntendedEnd::Stopped { decider: kill.into() }
 }
 
 const fn operator_end() -> IntendedEnd {
-    IntendedEnd::Stopped {
-        reason: StopReason::Stopped { by: StoppedBy::Reconciler },
-        terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-        decider: StopDecider::Operator,
-    }
+    IntendedEnd::Stopped { decider: StopDecider::Operator }
 }
 
 const fn system_end() -> IntendedEnd {
-    IntendedEnd::Stopped {
-        reason: StopReason::Stopped { by: StoppedBy::Reconciler },
-        terminal: Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }),
-        decider: StopDecider::System,
-    }
+    IntendedEnd::Stopped { decider: StopDecider::System }
 }
 
 fn fail_closed_end() -> IntendedEnd {

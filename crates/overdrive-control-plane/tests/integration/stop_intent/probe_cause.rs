@@ -51,15 +51,8 @@ async fn a_probe_kill_that_is_only_recorded_is_withdrawn_when_the_probe_recovers
         .expect("a liveness verdict past its threshold recorded no stop intent");
     assert_eq!(recorded.state, IntentState::Recorded, "a probe kill is recorded before it commits");
     assert!(
-        matches!(
-            recorded.end,
-            IntendedEnd::Stopped {
-                terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
-                decider: StopDecider::LivenessProbe,
-                ..
-            }
-        ),
-        "the recorded intent carries the liveness probe's claim and decider, got {:?}",
+        matches!(recorded.end, IntendedEnd::Stopped { decider: StopDecider::LivenessProbe }),
+        "the recorded intent carries the liveness probe's decider, got {:?}",
         recorded.end
     );
     assert!(
@@ -126,15 +119,8 @@ async fn a_probe_kill_that_committed_before_the_probe_recovered_is_final() {
         .expect("a liveness verdict past its threshold committed no stop intent");
     assert_eq!(committed.state, IntentState::Committed, "an unfaulted probe kill commits");
     assert!(
-        matches!(
-            committed.end,
-            IntendedEnd::Stopped {
-                terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
-                decider: StopDecider::LivenessProbe,
-                ..
-            }
-        ),
-        "the committed intent carries the liveness probe's claim and decider, got {:?}",
+        matches!(committed.end, IntendedEnd::Stopped { decider: StopDecider::LivenessProbe }),
+        "the committed intent carries the liveness probe's decider, got {:?}",
         committed.end
     );
     assert_eq!(

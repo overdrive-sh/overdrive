@@ -4,8 +4,8 @@
 //! archived V1 bytes of one payload shape built from hand-pinned inputs: a `Recorded` probe intent
 //! (the only state a probe kill writes) and a `Committed` fail-closed end (the `Failed` arm), each
 //! carrying its decider (feature-delta section 3.7.3, R37: `decider` is a field of each `IntendedEnd`
-//! variant, so `StopIntentV1`'s four fields are unchanged). The envelope has not shipped, so the
-//! constants were regenerated for the typed-end layout (R38) with no `V2`. A later commit that
+//! variant, so `StopIntentV1`'s four fields are unchanged; R42: a stop persists its decider only).
+//! The envelope has not shipped, so the constants were regenerated for that layout with no `V2`. A later commit that
 //! appends a field to the V1 payload instead of minting `V2` breaks these tests.
 //!
 //! **The `FIXTURE_V1_*` constants are never touched.** A V2 adds a new constant and a new assertion
@@ -17,7 +17,7 @@ use overdrive_core::id::AllocationId;
 use overdrive_core::traits::stop_intent::{
     FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentEnvelope, StopIntentV1,
 };
-use overdrive_core::transition_reason::{FailureReason, StopReason, StoppedBy, TerminalCondition};
+use overdrive_core::transition_reason::FailureReason;
 use overdrive_core::wall_clock::UnixInstant;
 
 use super::harness::assert_envelope_v_roundtrip;
@@ -26,11 +26,7 @@ fn recorded_probe_kill() -> StopIntentV1 {
     StopIntentV1 {
         allocation: AllocationId::new("alloc-5").expect("alloc id"),
         recorded_at: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
-        end: IntendedEnd::Stopped {
-            reason: StopReason::Stopped { by: StoppedBy::LivenessProbe },
-            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
-            decider: StopDecider::LivenessProbe,
-        },
+        end: IntendedEnd::Stopped { decider: StopDecider::LivenessProbe },
         state: IntentState::Recorded,
     }
 }
@@ -52,10 +48,10 @@ fn committed_fail_closed() -> StopIntentV1 {
 }
 
 /// Hex-encoded rkyv bytes of `StopIntentEnvelope::V1(recorded_probe_kill())`.
-const FIXTURE_V1: &str = "0000000000000000616c6c6f632d35ff00f15365000000000000000000000000000005000000000001000000000000000105000000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000000000";
+const FIXTURE_V1: &str = "0000000000000000616c6c6f632d35ff00f1536500000000000000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
 /// Hex-encoded rkyv bytes of `StopIntentEnvelope::V1(committed_fail_closed())`.
-const FIXTURE_V1_FAILED_COMMITTED: &str = "73746167653d696e7374616c6c20636c6173733d6964656e74697479000000000000000000000000616c6c6f632d36ff64f15365000000000000000000000000010000000000000001000000696e7374616c6cff6964656e74697479000000000000000000000000010000009c00000094ffffff0100000000000000000000000100000000000000";
+const FIXTURE_V1_FAILED_COMMITTED: &str = "73746167653d696e7374616c6c20636c6173733d6964656e74697479000000000000000000000000616c6c6f632d36ff64f15365000000000000000000000000010000000000000001000000696e7374616c6cff6964656e74697479000000000000000000000000010000009c00000094ffffff010000000100000000000000";
 
 #[test]
 fn stop_intent_recorded_probe_kill_v1_decodes_through_current_envelope() {
