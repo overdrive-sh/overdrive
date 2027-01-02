@@ -186,3 +186,25 @@ Compiled and run on native metal (`cargo xtask metal run -- cargo nextest run -p
 | `placement_refusal::a_refused_workload_that_is_deleted_and_declared_again_starts_with_no_refusals` | `alloc_status carries no placement_refusals block` | MISSING_FUNCTIONALITY |
 
 No production source, scaffold or API was added; the tests name none that does not exist at HEAD. The sibling tests of `prelaunch_outcome_acceptance` still pass (76 of 76 selected tests in the run).
+
+## Probe kill and terminal contention composed through a node (RH-293 to RH-301)
+
+Compiled and run on native metal (`cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(stop_intent::)'`): 34 of 34 passed in that lane (the eight RED bodies on their matched `expected` text, the GUARD, and the earlier stop-intent cases). The wider run with `erase_volumes`, which also uses the `NoPool` node the harness change touches, passed 51 of 51.
+
+| Test | Failure text observed (`expected` substring, matched) | Classification |
+|---|---|---|
+| `stop_intent::probe_cause::a_probe_kill_that_is_only_recorded_is_withdrawn_when_the_probe_recovers` | `a liveness verdict past its threshold recorded no stop intent` | MISSING_FUNCTIONALITY (the verdict ends the allocation directly; no intent is recorded) |
+| `probe_cause::a_probe_kill_that_committed_before_the_probe_recovered_is_final` | `a liveness verdict past its threshold committed no stop intent` | MISSING_FUNCTIONALITY |
+| `terminal_contention::a_probe_kill_that_committed_first_outranks_a_later_operator_stop` | `a liveness verdict past its threshold committed no stop intent` | MISSING_FUNCTIONALITY |
+| `terminal_contention::an_operator_stop_supersedes_a_recorded_probe_kill` | `a liveness verdict past its threshold recorded no stop intent` | MISSING_FUNCTIONALITY |
+| `terminal_contention::a_system_stop_supersedes_a_recorded_probe_kill` | `a liveness verdict past its threshold recorded no stop intent` | MISSING_FUNCTIONALITY |
+| `terminal_contention::a_natural_crash_before_a_probe_kill_commits_is_the_exits_own_end` | `a liveness verdict past its threshold recorded no stop intent` | MISSING_FUNCTIONALITY |
+| `terminal_contention::a_natural_crash_during_a_system_stop_is_the_exits_own_end` | `the Deleting teardown committed no stop intent before destroying` | MISSING_FUNCTIONALITY (the teardown's stop records nothing before destroying) |
+| `terminal_contention::an_operator_stop_that_committed_first_outranks_a_later_system_stop` | `the operator's stop committed no stop intent before the deletion` | MISSING_FUNCTIONALITY |
+
+GUARD (passes with no marker): `probe_cause::a_liveness_verdict_past_its_threshold_ends_the_allocation_with_the_probes_claim`. It is the proof that the scripted dial, the production `ProbeRunner`, `ServiceLifecycle` and the stop arm produce a real kill at HEAD, so the RED texts above name a missing intent and not a kill that never happens.
+
+COMPILED-AT-ACTIVATION: none. No body names an API that does not exist at HEAD; the withdrawal is observed as the key leaving the store, never as `Action::WithdrawStopIntent`.
+
+Limit of the evidence: every RED test stops at its first read of the intent, so the assertions after it (the supersession's claim, the crash's `Failed` state, the record count, the clear) compile and are not run until DELIVER removes the marker. No production source, scaffold or API was added.
+
