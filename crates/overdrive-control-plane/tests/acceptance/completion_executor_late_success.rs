@@ -30,9 +30,7 @@ use overdrive_control_plane::action_shim::dispatch_with_guest_network_provisione
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::lineage::{
-    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, WORKLOAD_REVISION_RETENTION,
-    WorkloadHeadEnvelope, WorkloadHeadV1, WorkloadRevision, WorkloadRevisionBody,
-    WorkloadRevisionEnvelope, in_scope_alloc_rows,
+    AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1, in_scope_alloc_rows,
 };
 use overdrive_core::aggregate::{IntentKey, WorkloadKind};
 use overdrive_core::codec::VersionedEnvelope;
@@ -389,117 +387,4 @@ proptest! {
             Ok::<(), proptest::test_runner::TestCaseError>(())
         })?;
     }
-}
-
-// ---------------------------------------------------------------------------
-// The revision rows a completed deletion evicts
-// ---------------------------------------------------------------------------
-
-/// Seed one revision row of `generation` under its content-hash key; returns its hash.
-async fn seed_revision(
-    state: &AppState,
-    generation: u64,
-    body: WorkloadRevisionBody,
-) -> ContentHash {
-    let revision = WorkloadRevision { generation, body };
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadRevisionEnvelope::latest(revision))
-        .expect("archive the revision");
-    let hash = ContentHash::of(bytes.as_ref());
-    state
-        .store
-        .put(IntentKey::for_workload_revision(&workload(), &hash).as_bytes(), &bytes)
-        .await
-        .expect("seed the revision");
-    hash
-}
-
-async fn retained_generations(state: &AppState) -> Vec<u64> {
-    let rows = state
-        .store
-        .scan_prefix(IntentKey::workload_revision_prefix(&workload()).as_bytes())
-        .await
-        .expect("scan the revision rows");
-    let mut generations: Vec<u64> = rows
-        .iter()
-        .map(|(_key, value)| {
-            rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(value)
-                .expect("the revision decodes through its envelope")
-                .into_latest()
-                .expect("the revision projects")
-                .generation
-        })
-        .collect();
-    generations.sort_unstable();
-    generations
-}
-
-/// Outcome anchor: OUT-WD-REVISION-RETENTION
-/// CONTRACT_SHAPE: unbounded-preservation.
-///
-/// Given a Deleting workload holding two revision rows beyond the retention
-///   bound, whose oldest row is the `Declared` revision its `DeletionRequested`
-///   row withdraws
-/// When the completion is dispatched
-/// Then the two oldest rows that are not protected are evicted, leaving exactly
-///      the bound, and the withdrawn `Declared` row and the row the head names
-///      stay although one of them is the oldest.
-#[tokio::test]
-async fn completion_evicts_the_oldest_unprotected_generations_and_never_a_protected_row() {
-    let tmp = TempDir::new().expect("tempdir");
-    let state = app_state(&tmp);
-    let declared = seed_revision(
-        &state,
-        1,
-        WorkloadRevisionBody::Declared { intent: Bytes::from_static(&[1]) },
-    )
-    .await;
-    let bound = WORKLOAD_REVISION_RETENTION as u64;
-    for generation in 2..=bound + 1 {
-        let intent = Bytes::copy_from_slice(&generation.to_le_bytes());
-        seed_revision(&state, generation, WorkloadRevisionBody::Declared { intent }).await;
-    }
-    let deletion_generation = bound + 2;
-    let named = seed_revision(
-        &state,
-        deletion_generation,
-        WorkloadRevisionBody::DeletionRequested {
-            declared,
-            request: DeletionRequest {
-                actor: DeletionActor::Unattributed,
-                requested_at: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
-                volumes: false,
-            },
-        },
-    )
-    .await;
-    let head = WorkloadHeadV1 {
-        generation: deletion_generation,
-        revision: named,
-        phase: LifecyclePhase::Deleting,
-        alloc_floor: AllocFloor::ZERO,
-    };
-    let head_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
-        .expect("archive the head");
-    state
-        .store
-        .put(IntentKey::for_workload_head(&workload()).as_bytes(), &head_bytes)
-        .await
-        .expect("seed the head");
-    assert_eq!(
-        retained_generations(&state).await.len(),
-        WORKLOAD_REVISION_RETENTION + 2,
-        "precondition: the workload holds two rows beyond the bound"
-    );
-
-    let result = complete(&state, "revision eviction").await;
-
-    assert_eq!(result, Ok(()), "the completion must answer Ok");
-    let mut expected = vec![1];
-    expected.extend(4..=deletion_generation);
-    assert_eq!(
-        retained_generations(&state).await,
-        expected,
-        "completion must evict the oldest generations that are not protected, and keep the \
-         withdrawn Declared revision and the row the head names"
-    );
 }

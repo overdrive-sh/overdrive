@@ -2,7 +2,7 @@
   "roadmap": {
     "project_id": "fix-workload-delete-revision-eviction",
     "created_at": "2027-01-01T00:00:00+00:00",
-    "total_steps": 1,
+    "total_steps": 2,
     "scope": "bugfix",
     "summary": "Make appending a workload revision without its retention eviction unwritable: one crate-private builder produces the revision Put plus its eviction Deletes, used by create and delete, so a pending delete no longer holds 13 revision rows.",
     "rca_ref": "docs/feature/fix-workload-delete-revision-eviction/deliver/rca.md",
@@ -45,6 +45,32 @@
           ],
           "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
           "scenario_name": "a_pending_delete_keeps_the_revision_bound"
+        },
+        {
+          "id": "01-02",
+          "name": "Remove the unreachable completion-time eviction and the redundant protect sets",
+          "description": "User ruling 2027-01-02 (review-round decision, option 1): with create and delete both evicting through revision_append_ops, no production path holds more than WORKLOAD_REVISION_RETENTION rows, so completion's eviction can never remove a row and the delete's protect set can never match an eviction candidate (the withdrawn Declared row is always the newest). Remove completion's eviction call and its wrapper in complete_workload_deletion.rs, the `appended` and `protect` parameters of revision_retention::evicted_revisions / revision_append_ops that only those callers need, the delete's protect closure in handlers.rs, and, per development.md deletion discipline in the same commit, the acceptance test completion_evicts_the_oldest_unprotected_generations_and_never_a_protected_row with its seed helpers. Soften the builder doc: it is the one builder handlers use, by convention, not an enforced invariant.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/revision_retention.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/action_shim/complete_workload_deletion.rs",
+            "crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs"
+          ],
+          "criteria": [
+            "Completion commits no revision-row Delete; create and delete evict the lowest generations beyond the bound in the same txn as the append.",
+            "evicted_revisions / revision_append_ops take no protect or appended parameter; no protect closure remains at any call site.",
+            "The completion eviction acceptance test and its seed helpers are deleted; no production code is left only called from tests.",
+            "a_pending_delete_keeps_the_revision_bound, the revision_eviction tests and the workload_deletion and completion_executor_late_success suites pass on metal with --features integration-tests,kvm-tests."
+          ],
+          "implementation_notes": [
+            "Callers: create in handlers.rs declaration(), delete in decide_and_commit_delete's Declared arm, completion at complete_workload_deletion.rs ~109-114 and wrapper ~145-166.",
+            "The module doc of revision_retention.rs must describe the current callers (create and delete) only."
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/revision_eviction.rs",
+          "scenario_name": "eviction_on_every_append_path_removes_the_oldest_generations_and_never_a_protected_row",
+          "dependencies": [
+            "01-01"
+          ]
         }
       ]
     }

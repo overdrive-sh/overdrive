@@ -22,6 +22,20 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2027-01-02T01:07:09Z"
+    },
+    {
+      "sid": "01-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: removal of unreachable code; existing regression tests are the guard",
+      "t": "2027-01-02T03:52:31Z"
+    },
+    {
+      "sid": "01-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2027-01-02T04:23:07Z"
     }
   ]
 }

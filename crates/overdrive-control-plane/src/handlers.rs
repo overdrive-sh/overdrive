@@ -1087,14 +1087,11 @@ async fn declaration(
     let head_bytes =
         rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head.clone()))
             .map_err(|e| ControlPlaneError::internal("archive workload head", e))?;
-    // The appended row carries the highest generation and the head being
-    // written names it, so nothing needs protecting.
     let revision_ops = revision_retention::revision_append_ops(
         &*state.store,
         id,
         &IntentKey::for_workload_revision(id, &revision_hash),
         Bytes::copy_from_slice(revision_bytes.as_ref()),
-        |_rows| Ok(Vec::new()),
     )
     .await
     .map_err(revision_scan_error)?;
@@ -1450,16 +1447,13 @@ async fn decide_and_commit_delete(
                 }
                 let (revision_key, revision_bytes, head_bytes) =
                     deletion_rows(state, id, &read, volumes)?;
-                // The delete appends a row too: it evicts like a create, and
-                // keeps the `Declared` revision it withdraws. The scan is
-                // covered by `Require(head)`, as every append moves the head.
-                let withdrawn = IntentKey::for_workload_revision(id, &read.head.revision);
+                // The delete appends a row too: it evicts like a create. The scan
+                // is covered by `Require(head)`, as every append moves the head.
                 let revision_ops = revision_retention::revision_append_ops(
                     &*state.store,
                     id,
                     &revision_key,
                     revision_bytes,
-                    |_rows| Ok(vec![Bytes::copy_from_slice(withdrawn.as_bytes())]),
                 )
                 .await
                 .map_err(revision_scan_error)?;
