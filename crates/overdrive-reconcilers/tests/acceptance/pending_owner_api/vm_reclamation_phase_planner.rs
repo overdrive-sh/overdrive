@@ -1,6 +1,9 @@
 //! `plan_reclamation` over the allocation's phase (feature `restart-history-across-replacement`, D16,
 //! ADR-0442; feature-delta section 3.4f "Facts" and "Planner", Gate G-7).
 //!
+//! At activation, delete its HEAD-compilable twin `vm_reclamation_lost_execution_plan.rs` (this file
+//! supersedes it with `VmAllocPhase`).
+//!
 //! PENDING OWNER API, COMPILED-AT-ACTIVATION. The body is complete against the pinned shapes and is
 //! not declared in `tests/acceptance.rs`: it needs `VmAllocFacts.phase: VmAllocPhase` (`Pending`,
 //! `Running`, `Terminal`), the in-place replacement of `VmAllocFacts.terminal: bool`. The activating

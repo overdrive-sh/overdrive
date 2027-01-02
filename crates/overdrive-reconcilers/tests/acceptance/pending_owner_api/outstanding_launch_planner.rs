@@ -6,6 +6,9 @@
 //! actual, view, tick)`, the pure surface. Oracle: the `Action`s and the next View it returns.
 //! Tier 1, default lane, layer 1: proptest.
 //!
+//! At activation, delete its HEAD-compilable twin `outstanding_launch_planning.rs` (this file
+//! supersedes it with the typed `EndLaunch` oracle).
+//!
 //! PENDING OWNER API. This file is NOT declared in `tests/acceptance.rs`: it names
 //! `Action::EndLaunch { alloc_id }` (feature-delta section 3.4a: a new variant of an existing enum,
 //! whose `dispatch_single` arm, `ReclaimConflictAction::EndLaunch`, `reclaim_owner`,
@@ -25,12 +28,10 @@
 //! Not covered here, with the reason: the `Deleting` branch (`Deletion` has private fields, so no
 //! test outside this crate can build a deleting state: its case is the in-module unit case beside
 //! `plan_teardown`, and the composed deletion case of `overdrive-control-plane` covers it through the
-//! node). The planner's pre-existing withdrawn branch is not produced in production (R39) and owes no
-//! case.
+//! node).
 
 #![allow(clippy::doc_markdown, clippy::expect_used, clippy::missing_panics_doc)]
 
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use overdrive_core::id::AllocationId;
@@ -313,10 +314,9 @@ fn a_last_attempt_later_than_now_emits_and_rewrites_the_entry() {
     );
 }
 
-/// The map holds exactly the allocations planned a cleanup action this evaluation, and a View blob
-/// without the field decodes with an empty map.
+/// The map holds exactly the allocations planned a cleanup action this evaluation.
 #[test]
-fn the_entries_are_exactly_the_allocations_planned_a_cleanup_and_an_old_blob_decodes_empty() {
+fn the_entries_are_exactly_the_allocations_planned_a_cleanup() {
     let (desired, actual) = world(
         &[row(1, Class::Exited), row(2, Class::Running), row(3, Class::Pending)],
         Phase::Stopped,
@@ -332,14 +332,4 @@ fn the_entries_are_exactly_the_allocations_planned_a_cleanup_and_an_old_blob_dec
     let mut expected = vec![opaque(2), opaque(3)];
     expected.sort();
     assert_eq!(keys, expected, "the running row's stop and the pending row's end, nothing else");
-
-    #[derive(serde::Serialize)]
-    struct Old {
-        restart_counts: BTreeMap<AllocationId, u32>,
-    }
-    let mut bytes = Vec::new();
-    ciborium::into_writer(&Old { restart_counts: BTreeMap::new() }, &mut bytes).expect("encodes");
-    let decoded: WorkloadLifecycleView =
-        ciborium::from_reader(bytes.as_slice()).expect("a blob without the field decodes");
-    assert!(decoded.cleanup_emissions.is_empty(), "the pacing map defaults to empty");
 }

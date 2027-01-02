@@ -14,10 +14,6 @@
 //! reset the backoff; a persistently owed kill is re-emitted on the schedule although no newer row
 //! arrived.
 //!
-//! STATUS at HEAD. The pacing cases are RED: the run-sequence markers gate the emission, so a kill is
-//! emitted once per newer probe row (inside its window) and never for a stale last row (past its
-//! deadline). The cases that hold at HEAD and must keep holding are GUARDs.
-//!
 //! Not covered here, with the reason: the withdrawal entry (`Withdraw(ProbeKill)`), which needs
 //! `Action::WithdrawStopIntent` (`pending_owner_api/service_lifecycle_withdraw.rs`); the seeded
 //! persistent stop failure through the runtime (a registered `overdrive-sim` invariant is a registry

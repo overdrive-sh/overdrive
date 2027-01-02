@@ -16,17 +16,12 @@
 //! decides, the emission of the stop. The cases that name the field, the entry type or
 //! `Action::EndLaunch` are in `pending_owner_api/outstanding_launch_planner.rs`.
 //!
-//! STATUS at HEAD. The pacing tests are RED: every evaluation re-emits an owed stop (the runtime
-//! requeues `Immediate` after any evaluation that emitted a non-`Noop` action), so a stop is
-//! re-emitted inside its backoff window. The cases that hold at HEAD and must keep holding are GUARDs.
-//!
 //! Not covered here, with the reason: the `Deleting` teardown stop (`Deletion` has private fields, so
 //! no test outside this crate can build a deleting state: its pacing case is the in-module unit case
 //! beside `plan_teardown` in `overdrive-reconcilers/src/workload_lifecycle.rs`, and the composed
 //! deletion cases of `overdrive-control-plane` cover it through the node); the completion of a
 //! committed standing intent (its planner input is `StopIntentFact` state,
-//! `pending_owner_api/stop_intent_owed_completion.rs`). The planner's pre-existing withdrawn branch
-//! (`desired.job` absent) is not produced in production (R39) and owes no case here.
+//! `pending_owner_api/stop_intent_owed_completion.rs`).
 
 #![allow(clippy::doc_markdown, clippy::expect_used, clippy::missing_panics_doc)]
 

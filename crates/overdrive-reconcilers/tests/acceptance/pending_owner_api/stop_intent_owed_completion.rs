@@ -1,8 +1,7 @@
 //! The owed completion of a stop (restart-history-across-replacement D17, ADR-0443; feature-delta
 //! section 3.4e; Gate G-6 and Gate G-8): `WorkloadLifecycle` owes the destruction of every `Running`
 //! allocation that has a `Committed` standing stop intent, in every intent and in the phases a
-//! production path reaches (run and stopped; the withdrawn branch is not produced in production, R39,
-//! and the `Deleting` phase is below), with no give-up, and owes nothing for a `Recorded` probe
+//! production path reaches (run and stopped; the `Deleting` phase is below), with no give-up, and owes nothing for a `Recorded` probe
 //! intent, a `Pending` row or a terminal row.
 //!
 //! CONTRACT_SHAPE: pure-function. Owner path: `WorkloadLifecycle::canonical().reconcile(desired,

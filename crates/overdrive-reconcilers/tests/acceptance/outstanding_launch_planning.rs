@@ -12,14 +12,9 @@
 //! `Action::EndLaunch` lands. The cases that name the variant (`EndLaunch` in allocation-id order,
 //! the pacing entry of a held-back `EndLaunch`) are in `pending_owner_api/outstanding_launch_planner.rs`.
 //!
-//! STATUS at HEAD. "A `Pending` launch whose dispatch has returned is owed an end in every branch" is
-//! RED: the stop branch stops only `Running` rows, and the run branch reads a `Pending` current as a
-//! fresh placement (`Launch::Fresh`), which mints the next ordinal over it. "No successor is minted
-//! over a `Pending` row" is therefore RED in the run branch and a GUARD in the stopped branch (it
-//! mints nothing). The `Deleting` branch is not buildable outside the crate (`Deletion` has private
-//! fields): its case is the in-module unit case beside `plan_teardown`, and the composed deletion case
-//! of `overdrive-control-plane` covers it through the node. The planner's pre-existing withdrawn
-//! branch is not produced in production (R39) and owes no case.
+//! The `Deleting` branch is not buildable outside the crate (`Deletion` has private fields): its
+//! case is the in-module unit case beside `plan_teardown`, and the composed deletion case of
+//! `overdrive-control-plane` covers it through the node.
 
 #![allow(clippy::doc_markdown, clippy::expect_used, clippy::missing_panics_doc)]
 

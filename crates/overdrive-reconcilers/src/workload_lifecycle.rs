@@ -5010,10 +5010,7 @@ mod deleting_branch_outstanding_launch_and_pacing {
     //! `overdrive-control-plane`'s `outstanding_launch` module.
     //!
     //! CONTRACT_SHAPE: pure-function. Owner path: `WorkloadLifecycle::canonical().reconcile`, the pure
-    //! surface. Both cases are RED at HEAD: the teardown stops only `Running` rows and re-emits the stop
-    //! every evaluation.
-    //!
-    //! The pre-existing withdrawn branch is not produced in production (R39) and owes no case.
+    //! surface.
 
     use std::time::Duration;
 
