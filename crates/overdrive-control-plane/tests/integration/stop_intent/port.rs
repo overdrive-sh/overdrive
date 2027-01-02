@@ -61,7 +61,7 @@ fn probe_end(kill: ProbeKill) -> IntendedEnd {
     }
 }
 
-fn operator_end() -> IntendedEnd {
+const fn operator_end() -> IntendedEnd {
     IntendedEnd::Stopped {
         reason: StopReason::Stopped { by: StoppedBy::Reconciler },
         terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
@@ -69,7 +69,7 @@ fn operator_end() -> IntendedEnd {
     }
 }
 
-fn system_end() -> IntendedEnd {
+const fn system_end() -> IntendedEnd {
     IntendedEnd::Stopped {
         reason: StopReason::Stopped { by: StoppedBy::Reconciler },
         terminal: Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }),

@@ -362,10 +362,10 @@ proptest! {
     #[test]
     fn a_stop_intent_round_trips_through_the_store_codec(fact in fact()) {
         let bytes = fact.archive_for_store().expect("archives");
-        prop_assert_eq!(StopIntentV1::from_store_bytes(&bytes).expect("decodes"), fact.clone());
-        let direct = rkyv::to_bytes::<rkyv::rancor::Error>(&StopIntentEnvelope::latest(fact))
+        let direct = rkyv::to_bytes::<rkyv::rancor::Error>(&StopIntentEnvelope::latest(fact.clone()))
             .expect("archives");
         prop_assert_eq!(bytes.as_slice(), direct.as_slice());
+        prop_assert_eq!(StopIntentV1::from_store_bytes(&bytes).expect("decodes"), fact);
     }
 
     /// Given bytes that are not an archived envelope, decoding answers a typed error and never
