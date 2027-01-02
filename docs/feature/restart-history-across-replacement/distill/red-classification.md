@@ -149,7 +149,7 @@ COMPILED-AT-ACTIVATION, no RED text: `pending_owner_api/termination_history_type
 
 ## Rework for R37 to R39 and the rulings of 2027-01-01
 
-Each test below was compiled and run on native metal (`cargo xtask metal run -- cargo nextest run ... --features integration-tests,kvm-tests`) against the scaffold of this round; the `expected` substring matched the panic the body produced. The guest-placed bodies ran in the `cgroup-default` guest. Every observed failure is MISSING_FUNCTIONALITY: the assertion that names the behaviour fires, none is an import, fixture or setup failure. One fixture failure was found and fixed before the classification was taken: the closer cases reopened a data directory whose first lifetime still held the intent-store handle (`Database already open`), and the corrupt-head boot case proved unreachable (see RH-279); both were test bugs, not RED.
+Each test below was compiled and run on native metal (`cargo xtask metal run -- cargo nextest run ... --features integration-tests,kvm-tests`) against the scaffold of this round; the `expected` substring matched the panic the body produced. The guest-placed bodies ran in the `cgroup-default` guest. Every observed failure is MISSING_FUNCTIONALITY: the assertion that names the behaviour fires, none is an import, fixture or setup failure. One fixture failure was found and fixed before the classification was taken: the closer cases reopened a data directory whose first lifetime still held the intent-store handle (`Database already open`), and the corrupt-head boot case was first staged as unreachable; the design ruling of 2027-01-01 made it reachable and it is RH-304 and RH-305; both were test bugs, not RED.
 
 | Test | Failure text observed (`expected` substring, matched) | Classification |
 |---|---|---|
@@ -208,3 +208,19 @@ COMPILED-AT-ACTIVATION: none. No body names an API that does not exist at HEAD; 
 
 Limit of the evidence: every RED test stops at its first read of the intent, so the assertions after it (the supersession's claim, the crash's `Failed` state, the record count, the clear) compile and are not run until DELIVER removes the marker. No production source, scaffold or API was added.
 
+
+## Stop destruction, corrupt heads and unexplained exits (RH-302 to RH-313)
+
+Each test was run on native metal (`cargo xtask metal run -- cargo nextest run ... --features integration-tests,kvm-tests`); the `expected` substring matched the panic the body produced, and the `VmDriver` node tests ran in the `cgroup-default` guest. Every failure is MISSING_FUNCTIONALITY.
+
+| Test | Failure text observed | Classification |
+|---|---|---|
+| `stop_intent::kill_scope_retry::a_stop_whose_vmm_cannot_be_reaped_keeps_the_row_running_and_re_drives_the_kill_on_the_backoff` and `::a_kill_scope_that_fails_after_the_record_neither_loses_nor_duplicates_the_end` | `an operator stop committed no stop intent before destroying` | MISSING_FUNCTIONALITY (the assertions after it are not exercised at HEAD) |
+| `restart_history::completion::a_corrupt_head_no_boot_step_refuses_is_reported_by_id_and_the_pass_continues` and `::a_corrupt_head_of_a_workload_with_rows_is_reported_and_then_refuses_the_boot` | `the boot step did not report the corrupt head of` | MISSING_FUNCTIONALITY (the step does not exist; the boot refusal half of the second holds at HEAD and was asserted first) |
+| `exit_join::observer_join::a_kill_claim_over_a_stop_that_never_ran_is_a_crash_not_the_stop` and `::a_vmm_only_exit_without_a_terminate_is_a_crash_not_the_stop` | `the arm's stop, run after the exit, re-stamped the crash with its own claim` | MISSING_FUNCTIONALITY (at HEAD the arm writes a terminal row over the exit's; the while-parked assertion holds) |
+| `::a_vmm_only_exit_after_the_hosts_terminate_with_a_clear_oom_read_is_the_stops_own_end` | `the end carries the stopper's claim` | MISSING_FUNCTIONALITY |
+| `::a_vmm_only_exit_with_an_unreadable_oom_read_is_a_crash_not_the_stop` | `a VMM death with an unreadable OOM read was recorded as the stop's own end` | MISSING_FUNCTIONALITY |
+
+GUARD that passed at HEAD with no marker: `observer_join::a_kill_claim_over_a_failed_shutdown_write_is_a_crash_not_the_stop`.
+
+COMPILED-AT-ACTIVATION, no RED text: `exit_join/pending_owner_api/observed_exit_reader_cases.rs` (3 tests); it names `AllocStatusRow.observed_exit` and `AllocStatusRow.stop_intent`.
