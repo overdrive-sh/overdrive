@@ -268,7 +268,6 @@ async fn assert_only_the_oldest_are_evicted(
 ///      head names and the `Declared` revision a delete withdraws are retained.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the delete append: eviction must remove the oldest generations")]
 async fn eviction_on_every_append_path_removes_the_oldest_generations_and_never_a_protected_row() {
     let test =
         "eviction_on_every_append_path_removes_the_oldest_generations_and_never_a_protected_row";

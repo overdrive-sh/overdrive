@@ -299,7 +299,6 @@ async fn a_repeat_delete_after_completion_reports_already_deleted() {
 ///      `Declared` revision it withdraws are retained.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a pending delete must keep the revision rows at the retention bound")]
 async fn a_pending_delete_keeps_the_revision_bound() {
     let test = "a_pending_delete_keeps_the_revision_bound";
     let dir = TempDir::new().expect("tempdir");

@@ -631,7 +631,7 @@ async fn create_workload(
 
     // 5. One guarded transaction: body, kind, head and the Declared
     //    revision, led by `Require(head == the bytes read)`.
-    let (revision_key, revision_bytes, head_value, evicted, declared_head) =
+    let (revision_ops, head_value, declared_head) =
         match declaration(&state, &workload_id, archived.as_ref(), head_bytes.as_ref()).await {
             Ok(declaration) => declaration,
             Err(cause) => {
@@ -648,10 +648,9 @@ async fn create_workload(
             key: Bytes::copy_from_slice(kind_key.as_bytes()),
             value: Bytes::copy_from_slice(&[workload_kind.discriminator_byte()]),
         },
-        TxnOp::Put { key: Bytes::copy_from_slice(revision_key.as_bytes()), value: revision_bytes },
-        TxnOp::Put { key: Bytes::copy_from_slice(head_key.as_bytes()), value: head_value },
     ];
-    ops.extend(evicted.into_iter().map(|key| TxnOp::Delete { key }));
+    ops.extend(revision_ops);
+    ops.push(TxnOp::Put { key: Bytes::copy_from_slice(head_key.as_bytes()), value: head_value });
     let committed = state.store.txn(ops).await;
     let committed = match committed {
         Ok(outcome) => outcome,
@@ -1048,14 +1047,16 @@ fn log_rollback_failure(id: &WorkloadId, error: &ControlPlaneError) {
     tracing::warn!(name: "workload.create.rollback_failed", workload = %id, error = %error);
 }
 
-/// What a create commits besides the body and kind: the revision key and row
-/// bytes, the head bytes, and the revision rows its append evicts.
-type Declaration = (IntentKey, Bytes, Bytes, Vec<Bytes>, WorkloadHead);
+/// What a create commits besides the body and kind: the ops appending the
+/// revision row (with the evictions the append carries), the head bytes, and the
+/// head they describe.
+type Declaration = (Vec<TxnOp>, Bytes, WorkloadHead);
 
 /// The declaration a create commits for `id`: a first declaration (generation
 /// 1, floor zero) over no head, or a fresh declare over the `Deleted` head
 /// `prior_head` was read as (generation + 1, the floor it carries), and the
-/// revision rows beyond `WORKLOAD_REVISION_RETENTION` the append evicts.
+/// ops appending the revision row, which carry the eviction of the rows beyond
+/// `WORKLOAD_REVISION_RETENTION`.
 async fn declaration(
     state: &AppState,
     id: &WorkloadId,
@@ -1086,29 +1087,26 @@ async fn declaration(
     let head_bytes =
         rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head.clone()))
             .map_err(|e| ControlPlaneError::internal("archive workload head", e))?;
-    Ok((
-        IntentKey::for_workload_revision(id, &revision_hash),
+    // The appended row carries the highest generation and the head being
+    // written names it, so nothing needs protecting.
+    let revision_ops = revision_retention::revision_append_ops(
+        &*state.store,
+        id,
+        &IntentKey::for_workload_revision(id, &revision_hash),
         Bytes::copy_from_slice(revision_bytes.as_ref()),
-        Bytes::copy_from_slice(head_bytes.as_ref()),
-        evicted_by_append(state, id).await?,
-        head,
-    ))
+        |_rows| Ok(Vec::new()),
+    )
+    .await
+    .map_err(revision_scan_error)?;
+    Ok((revision_ops, Bytes::copy_from_slice(head_bytes.as_ref()), head))
 }
 
-/// The retained revision rows of `id` that appending one more row evicts: the
-/// lowest-generation rows beyond `WORKLOAD_REVISION_RETENTION`. The appended
-/// row carries the highest generation, so it is never among them, and the head
-/// being written names it.
-async fn evicted_by_append(
-    state: &AppState,
-    id: &WorkloadId,
-) -> Result<Vec<Bytes>, ControlPlaneError> {
-    revision_retention::evicted_revisions(&*state.store, id, 1, |_rows| Ok(Vec::new()))
-        .await
-        .map_err(|error| match error {
-            RevisionScanError::Intent(source) => ControlPlaneError::from(source),
-            other => ControlPlaneError::internal("decode workload revision", other),
-        })
+/// The control-plane error for a failed revision scan.
+fn revision_scan_error(error: RevisionScanError) -> ControlPlaneError {
+    match error {
+        RevisionScanError::Intent(source) => ControlPlaneError::from(source),
+        other => ControlPlaneError::internal("decode workload revision", other),
+    }
 }
 
 /// The VIP an `Unchanged` Service answer reports: the digest's memoised entry.
@@ -1452,28 +1450,36 @@ async fn decide_and_commit_delete(
                 }
                 let (revision_key, revision_bytes, head_bytes) =
                     deletion_rows(state, id, &read, volumes)?;
+                // The delete appends a row too: it evicts like a create, and
+                // keeps the `Declared` revision it withdraws. The scan is
+                // covered by `Require(head)`, as every append moves the head.
+                let withdrawn = IntentKey::for_workload_revision(id, &read.head.revision);
+                let revision_ops = revision_retention::revision_append_ops(
+                    &*state.store,
+                    id,
+                    &revision_key,
+                    revision_bytes,
+                    |_rows| Ok(vec![Bytes::copy_from_slice(withdrawn.as_bytes())]),
+                )
+                .await
+                .map_err(revision_scan_error)?;
                 let head_key = IntentKey::for_workload_head(id);
-                let committed = state
-                    .store
-                    .txn(vec![
-                        TxnOp::Require {
-                            key: Bytes::copy_from_slice(head_key.as_bytes()),
-                            expected: Some(read.bytes),
-                        },
-                        TxnOp::Require {
-                            key: Bytes::copy_from_slice(IntentKey::public_route_set().as_bytes()),
-                            expected: route_set,
-                        },
-                        TxnOp::Put {
-                            key: Bytes::copy_from_slice(revision_key.as_bytes()),
-                            value: revision_bytes,
-                        },
-                        TxnOp::Put {
-                            key: Bytes::copy_from_slice(head_key.as_bytes()),
-                            value: head_bytes,
-                        },
-                    ])
-                    .await?;
+                let mut ops = vec![
+                    TxnOp::Require {
+                        key: Bytes::copy_from_slice(head_key.as_bytes()),
+                        expected: Some(read.bytes),
+                    },
+                    TxnOp::Require {
+                        key: Bytes::copy_from_slice(IntentKey::public_route_set().as_bytes()),
+                        expected: route_set,
+                    },
+                ];
+                ops.extend(revision_ops);
+                ops.push(TxnOp::Put {
+                    key: Bytes::copy_from_slice(head_key.as_bytes()),
+                    value: head_bytes,
+                });
+                let committed = state.store.txn(ops).await?;
                 if matches!(committed, TxnOutcome::Committed) {
                     return Ok(DeleteDecision::Decided(DeleteOutcome::Accepted, volumes));
                 }

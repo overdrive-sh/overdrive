@@ -1,8 +1,9 @@
 //! Which retained workload revision rows a lineage transaction evicts.
 //!
-//! One scan-decode-sort-take-excess routine shared by the two writers that keep a
-//! workload's revision rows within [`WORKLOAD_REVISION_RETENTION`]: the delete
-//! handler (which appends a row) and the completion executor (which appends none).
+//! One scan-decode-sort-take-excess routine shared by every writer that keeps a
+//! workload's revision rows within [`WORKLOAD_REVISION_RETENTION`]: the create and
+//! delete handlers (which append a row, through [`revision_append_ops`]) and the
+//! completion executor (which appends none).
 
 use bytes::Bytes;
 use overdrive_core::aggregate::IntentKey;
@@ -11,7 +12,7 @@ use overdrive_core::aggregate::lineage::{
 };
 use overdrive_core::codec::{EnvelopeError, VersionedEnvelope};
 use overdrive_core::id::WorkloadId;
-use overdrive_core::traits::intent_store::{IntentStore, IntentStoreError};
+use overdrive_core::traits::intent_store::{IntentStore, IntentStoreError, TxnOp};
 
 /// Failure to read or decode the revision rows of a workload.
 #[derive(Debug, thiserror::Error)]
@@ -60,4 +61,28 @@ pub async fn evicted_revisions(
     }
     candidates.sort_by_key(|(generation, _key)| *generation);
     Ok(candidates.into_iter().take(excess).map(|(_generation, key)| key).collect())
+}
+
+/// The transaction ops that append one revision row of `id`: the `Put` of the
+/// row at `revision_key`, followed by the `Delete` of every row the append evicts
+/// (see [`evicted_revisions`]), never a row `protect` names.
+///
+/// This is the only way a handler builds a revision `Put`, so an append cannot
+/// be written without its eviction. The caller commits the ops in the same
+/// transaction as the head write, guarded by `Require(head)`.
+pub async fn revision_append_ops(
+    store: &dyn IntentStore,
+    id: &WorkloadId,
+    revision_key: &IntentKey,
+    revision_bytes: Bytes,
+    protect: impl FnOnce(&[(Bytes, Bytes)]) -> Result<Vec<Bytes>, RevisionScanError>,
+) -> Result<Vec<TxnOp>, RevisionScanError> {
+    let evicted = evicted_revisions(store, id, 1, protect).await?;
+    let mut ops = Vec::with_capacity(1 + evicted.len());
+    ops.push(TxnOp::Put {
+        key: Bytes::copy_from_slice(revision_key.as_bytes()),
+        value: revision_bytes,
+    });
+    ops.extend(evicted.into_iter().map(|key| TxnOp::Delete { key }));
+    Ok(ops)
 }

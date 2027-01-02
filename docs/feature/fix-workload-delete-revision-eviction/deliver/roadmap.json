@@ -23,11 +23,12 @@
         {
           "id": "01-01",
           "name": "GREEN: one revision-append builder carries eviction for create and delete",
-          "description": "Per docs/feature/fix-workload-delete-revision-eviction/deliver/rca.md § 'Approved fix': introduce one crate-private function in overdrive-control-plane that builds the ops for appending a workload revision (the revision Put plus the TxnOp::Delete eviction keys from revision_retention::evicted_revisions with appended = 1 and a protect set). Route create (declaration / evicted_by_append in handlers.rs) and delete (decide_and_commit_delete's Declared arm) through it, so no append path builds a revision Put without eviction. Delete protects the Declared revision it withdraws (read.head.revision); the scan sits inside the guarded retry loop after the head read and is covered by Require(head). Completion (complete_workload_deletion.rs) appends no revision and keeps calling the helper with appended = 0. Remove the pending #[should_panic] markers the acceptance designer placed on the regression and delete-path eviction tests, confirm their semantic RED first, then make them GREEN.",
+          "description": "Per docs/feature/fix-workload-delete-revision-eviction/deliver/rca.md \u00a7 'Approved fix': introduce one crate-private function in overdrive-control-plane that builds the ops for appending a workload revision (the revision Put plus the TxnOp::Delete eviction keys from revision_retention::evicted_revisions with appended = 1 and a protect set). Route create (declaration / evicted_by_append in handlers.rs) and delete (decide_and_commit_delete's Declared arm) through it, so no append path builds a revision Put without eviction. Delete protects the Declared revision it withdraws (read.head.revision); the scan sits inside the guarded retry loop after the head read and is covered by Require(head). Completion (complete_workload_deletion.rs) appends no revision and keeps calling the helper with appended = 0. Remove the pending #[should_panic] markers the acceptance designer placed on the regression and delete-path eviction tests, confirm their semantic RED first, then make them GREEN.",
           "files_to_modify": [
             "crates/overdrive-control-plane/src/handlers.rs",
             "crates/overdrive-control-plane/src/revision_retention.rs",
-            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs"
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/revision_eviction.rs"
           ],
           "criteria": [
             "With 12 retained revisions, a delete left Deleting (completion not run) leaves exactly 12 revision rows; the oldest generation is the one evicted; the DeletionRequested revision and the protected rows remain.",
