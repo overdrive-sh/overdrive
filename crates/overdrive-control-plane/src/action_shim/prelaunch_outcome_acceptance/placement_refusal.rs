@@ -180,12 +180,9 @@ async fn a_placement_that_loses_the_race_for_the_last_slot_is_counted_and_shown(
     rig.deploy().await;
     rig.fill_pool("held", MAX_GUEST_NETWORK_ATTACHMENTS - 1);
 
-    let baseline = rig.refusals().await;
-    assert_eq!(baseline["count"], json!(0), "a workload nothing has refused shows no refusal");
-    assert!(
-        baseline.get("last").is_none_or(Value::is_null),
-        "a workload nothing has refused shows no newest refusal: {baseline}"
-    );
+    // Read non-fatally: the block is the behaviour under test, asserted after the production
+    // path's own refusal, which holds at HEAD.
+    let baseline = rig.described().await.get("placement_refusals").cloned();
     let before = untouched(&rig).await;
 
     rig.race_for_the_last_slot("raced-last-slot");
@@ -193,6 +190,12 @@ async fn a_placement_that_loses_the_race_for_the_last_slot_is_counted_and_shown(
     let first = rig.tick(1).await;
 
     assert!(is_admission_refusal(&first), "the placement is refused at the cap: {first:?}");
+    let baseline = baseline.expect(NO_BLOCK);
+    assert_eq!(baseline["count"], json!(0), "a workload nothing has refused shows no refusal");
+    assert!(
+        baseline.get("last").is_none_or(Value::is_null),
+        "a workload nothing has refused shows no newest refusal: {baseline}"
+    );
     let shown = rig.refusals().await;
     assert_eq!(shown["count"], json!(1), "the refusal is counted once: {shown}");
     assert_eq!(shown["last"]["node_id"], json!(NODE), "the refusal names the refusing node");
