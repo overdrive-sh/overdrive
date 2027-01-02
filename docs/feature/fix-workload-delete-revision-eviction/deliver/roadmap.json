@@ -1,0 +1,51 @@
+{
+  "roadmap": {
+    "project_id": "fix-workload-delete-revision-eviction",
+    "created_at": "2027-01-01T00:00:00+00:00",
+    "total_steps": 1,
+    "scope": "bugfix",
+    "summary": "Make appending a workload revision without its retention eviction unwritable: one crate-private builder produces the revision Put plus its eviction Deletes, used by create and delete, so a pending delete no longer holds 13 revision rows.",
+    "rca_ref": "docs/feature/fix-workload-delete-revision-eviction/deliver/rca.md",
+    "validation": {
+      "status": "approved",
+      "reason": "Bug-fix scope. The RCA is the design SSOT and the fix direction was approved by the user on 2027-01-01 (the stronger fix). Test bodies are authored beforehand by the acceptance designer per .claude/rules/testing.md; this step activates them."
+    },
+    "exclusions": {
+      "phase_3_refactor": "Skip the L1-L6 refactor pass; the fix is minimal by design.",
+      "phase_5_mutation": "Mutation testing is disabled per project CLAUDE.md."
+    }
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "Evict on every revision append",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "GREEN: one revision-append builder carries eviction for create and delete",
+          "description": "Per docs/feature/fix-workload-delete-revision-eviction/deliver/rca.md § 'Approved fix': introduce one crate-private function in overdrive-control-plane that builds the ops for appending a workload revision (the revision Put plus the TxnOp::Delete eviction keys from revision_retention::evicted_revisions with appended = 1 and a protect set). Route create (declaration / evicted_by_append in handlers.rs) and delete (decide_and_commit_delete's Declared arm) through it, so no append path builds a revision Put without eviction. Delete protects the Declared revision it withdraws (read.head.revision); the scan sits inside the guarded retry loop after the head read and is covered by Require(head). Completion (complete_workload_deletion.rs) appends no revision and keeps calling the helper with appended = 0. Remove the pending #[should_panic] markers the acceptance designer placed on the regression and delete-path eviction tests, confirm their semantic RED first, then make them GREEN.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/revision_retention.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs"
+          ],
+          "criteria": [
+            "With 12 retained revisions, a delete left Deleting (completion not run) leaves exactly 12 revision rows; the oldest generation is the one evicted; the DeletionRequested revision and the protected rows remain.",
+            "Eviction on create and on delete removes the oldest generations and never a protected row.",
+            "No append path in overdrive-control-plane builds a workload revision Put outside the single builder.",
+            "The head-generation monotonicity proptest and the revision-key == content-hash tests stay green.",
+            "The delete_a_workload and workload-deletion tests of overdrive-control-plane pass on metal with --features integration-tests,kvm-tests."
+          ],
+          "implementation_notes": [
+            "revision_retention::evicted_revisions(store, id, appended, protect) is at crates/overdrive-control-plane/src/revision_retention.rs:42-63.",
+            "Create: evicted_by_append handlers.rs:1102-1113, txn Deletes at handlers.rs:654. Delete: decide_and_commit_delete handlers.rs:1432, txn at :1458-1477. Completion: complete_workload_deletion.rs:109-114, :145-170.",
+            "Error mapping: RevisionScanError::Intent -> ControlPlaneError::from, others -> ControlPlaneError::internal, as create does today.",
+            "The builder is internal structure (crate-private); no public API change is required."
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+          "scenario_name": "a_pending_delete_keeps_the_revision_bound"
+        }
+      ]
+    }
+  ]
+}
