@@ -2739,3 +2739,7 @@ async fn a_launch_that_won_its_boot_race_before_the_stop_signal_is_stopped_as_an
 // restart-history-across-replacement (D8, ADR-0433; Gates G-2 and G-3): the five write-failure
 // sites of the launch arms, driven through the same rig.
 mod outstanding_launch;
+
+// restart-history-across-replacement (D6, ADR-0436): a refused placement is counted and shown,
+// driven through the same rig.
+mod placement_refusal;
