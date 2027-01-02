@@ -7,9 +7,11 @@
 //! and close) and the intent store (`AllocatorFaultStore`: park and fail the completion's guarded
 //! commit). The oracle for "history" is the `alloc_status` handler's `terminations` block.
 
-use overdrive_core::aggregate::LifecyclePhase;
+use overdrive_control_plane::error::ControlPlaneError;
 use overdrive_core::aggregate::lineage::WorkloadHeadEnvelope;
+use overdrive_core::aggregate::{IntentKey, LifecyclePhase};
 use overdrive_core::codec::VersionedEnvelope as _;
+use overdrive_core::id::WorkloadId;
 use overdrive_testing::overdrive_test;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -269,9 +271,7 @@ async fn a_conflicting_head_write_leaves_the_history_exact_and_reclaims_nothing_
 /// Then the boot is not refused, each head's failure is reported as `history.reclaim.boot_failed`
 /// naming the workload, and the pass continued past the first failing head to the next.
 ///
-/// A head that does not decode cannot reach this step: every boot decodes the heads before it
-/// (`VmReclamationBoot` hydrates the desired side and refuses an undecodable one), so the pass's
-/// failing head is a failing reclamation.
+/// A failing reclamation is the fault of this case; the corrupt heads are the two cases below.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(expected = "the boot step did not report the head whose reclamation failed")]
@@ -315,4 +315,103 @@ async fn a_failing_reclamation_is_reported_per_head_and_does_not_refuse_the_boot
         "a failing head stopped the pass before the next head (visited {visited:?})"
     );
     node.shutdown().await;
+}
+
+/// The key of `id`'s head (`workloads/<id>/current`).
+fn head_key(id: &str) -> Vec<u8> {
+    let workload = WorkloadId::new(id).expect("a valid workload id");
+    IntentKey::for_workload_head(&workload).as_bytes().to_vec()
+}
+
+/// Given a deleted workload whose head (`Deleted`, kept for the life of the id) is corrupt on disk
+/// (storage corruption through the intent store's driven port), and a second workload that runs
+/// When the node boots again
+/// Then the boot completes (no boot step refuses it: the deletion removed the body, so the boot's
+/// reclamation join never reads this head), the boot step reports the corrupt head by workload id,
+/// skips its reclamation, and still reclaims the next head.
+///
+/// Every declarable workload at this commit is a VM workload (`DriverInput` has the one variant
+/// `Vm`), so "a corrupt head no boot step refuses" is staged as the head of a workload that is no
+/// longer declared: `hydrate_vm_reclamation_desired` reads a head only for a declared VM workload
+/// that has allocation rows.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "the boot step did not report the corrupt head of")]
+async fn a_corrupt_head_no_boot_step_refuses_is_reported_by_id_and_the_pass_continues() {
+    const EVENT: &str = "history.reclaim.boot_failed";
+    const CORRUPT: &str = "first-service";
+    let capture = EventCapture::install();
+    let dir = TempDir::new().expect("tempdir");
+    let slot: Slot = Arc::default();
+    let node = Node::boot_with(&dir, doubles_into(&slot)).await;
+    node.deploy_running_service("second-service", 8081).await;
+    node.deploy_running_service(CORRUPT, 8080).await;
+    let deleted = node.delete(CORRUPT, false).await;
+    assert!(deleted.ok(), "delete {CORRUPT}: {}", deleted.raw);
+    node.tick_until_deleted(CORRUPT).await;
+    assert!(node.head(CORRUPT).await.is_some(), "{CORRUPT} has no head to corrupt");
+    assert!(
+        !node.workload_keys(CORRUPT).await.contains_key("<body>"),
+        "{CORRUPT} is still declared"
+    );
+    node.write_intent_raw(&head_key(CORRUPT), b"not a head envelope").await;
+    slot.lock().expect("fault slot").take();
+
+    let next_slot: Slot = Arc::default();
+    let node = node.reboot_frozen_with(&dir, doubles_into(&next_slot)).await;
+
+    let reported = capture.named(EVENT);
+    assert!(
+        reported.iter().any(|event| event.fields.values().any(|v| v.contains(CORRUPT))),
+        "the boot step did not report the corrupt head of {CORRUPT} ({reported:?})"
+    );
+    let visited: Vec<String> =
+        faults_of(&next_slot).retire_calls().iter().map(|(w, _)| w.to_string()).collect();
+    assert!(
+        visited.iter().any(|w| w == "second-service"),
+        "a corrupt head stopped the pass before the next head (visited {visited:?})"
+    );
+    assert!(
+        !visited.iter().any(|w| w == CORRUPT),
+        "the boot step reclaimed below a head it could not decode (visited {visited:?})"
+    );
+    node.shutdown().await;
+}
+
+/// Given a running workload whose head is corrupt on disk (storage corruption through the intent
+/// store's driven port)
+/// When the node boots again
+/// Then the boot step reports the corrupt head by workload id, and the boot is then refused by
+/// `vm_reclamation_boot::converge` with the typed `VmReclamationBoot` error over the head's
+/// `IntentDecode`.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "the boot step did not report the corrupt head of")]
+async fn a_corrupt_head_of_a_workload_with_rows_is_reported_and_then_refuses_the_boot() {
+    const EVENT: &str = "history.reclaim.boot_failed";
+    const CORRUPT: &str = "running-service";
+    let capture = EventCapture::install();
+    let dir = TempDir::new().expect("tempdir");
+    let slot: Slot = Arc::default();
+    let node = Node::boot_with(&dir, doubles_into(&slot)).await;
+    node.deploy_running_service(CORRUPT, 8080).await;
+    node.write_intent_raw(&head_key(CORRUPT), b"not a head envelope").await;
+    slot.lock().expect("fault slot").take();
+
+    let next_slot: Slot = Arc::default();
+    let refusal = node.reboot_frozen_refused_with(&dir, doubles_into(&next_slot)).await;
+
+    assert!(
+        matches!(refusal, ControlPlaneError::VmReclamationBoot(_)),
+        "the boot was refused by another step than the reclamation boot drive: {refusal:?}"
+    );
+    assert!(
+        format!("{refusal:?}").contains("IntentDecode"),
+        "the boot refusal is not the head's intent decode: {refusal:?}"
+    );
+    let reported = capture.named(EVENT);
+    assert!(
+        reported.iter().any(|event| event.fields.values().any(|v| v.contains(CORRUPT))),
+        "the boot step did not report the corrupt head of {CORRUPT} ({reported:?})"
+    );
 }

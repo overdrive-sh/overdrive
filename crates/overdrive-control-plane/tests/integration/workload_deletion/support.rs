@@ -45,6 +45,7 @@ use overdrive_control_plane::api::SubmitWorkloadRequest;
 use overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAddrAllocator;
 use overdrive_control_plane::dns_responder::name_index::NameIndex;
 use overdrive_control_plane::dns_responder::{GuestDns, GuestDnsDeps, GuestDnsFactory};
+use overdrive_control_plane::error::ControlPlaneError;
 use overdrive_control_plane::node_adapters::IntentStoreAdapter;
 use overdrive_control_plane::view_store::ViewStore;
 use overdrive_control_plane::{
@@ -644,6 +645,20 @@ impl Node {
         volumes: VolumeNode,
         doubles: BootDoubles,
     ) -> Self {
+        Self::try_boot_inner_with(dir, dataplane, volumes, doubles).await.expect("production boot")
+    }
+
+    /// The production boot over `dir`; the boot's own refusal is returned, not unwrapped.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one composition of the production boot over every adapter the node supplies"
+    )]
+    async fn try_boot_inner_with(
+        dir: &TempDir,
+        dataplane: Arc<SimDataplane>,
+        volumes: VolumeNode,
+        doubles: BootDoubles,
+    ) -> Result<Self, ControlPlaneError> {
         let data_dir = dir.path().join("data");
         let operator_config_dir = dir.path().join("conf");
         std::fs::create_dir_all(&data_dir).expect("create data dir");
@@ -731,11 +746,10 @@ impl Node {
             Arc::new(SimSharedGuestNetworkOwner::default()),
             wiring,
         )
-        .await
-        .expect("production boot");
+        .await?;
         let bound = handle.local_addr().await.expect("server bound address");
         let ca = read_ca_from_trust_triple(&operator_config_dir);
-        Self {
+        Ok(Self {
             handle,
             clock,
             dataplane,
@@ -754,7 +768,7 @@ impl Node {
             vm_artifacts,
             probe_dial,
             host,
-        }
+        })
     }
 
     /// Take the node down with the injected clock frozen: no convergence tick
@@ -805,6 +819,28 @@ impl Node {
         let dataplane = Arc::clone(&self.dataplane);
         self.shutdown_frozen().await;
         Self::boot_inner_with(dir, dataplane, VolumeNode::None, doubles).await
+    }
+
+    /// As [`Node::reboot_frozen_with`], for a boot the production composition refuses: the
+    /// refusal `run_server` returns.
+    ///
+    /// # Panics
+    ///
+    /// When the boot is not refused.
+    pub async fn reboot_frozen_refused_with(
+        self,
+        dir: &TempDir,
+        doubles: BootDoubles,
+    ) -> ControlPlaneError {
+        let dataplane = Arc::clone(&self.dataplane);
+        self.shutdown_frozen().await;
+        match Self::try_boot_inner_with(dir, dataplane, VolumeNode::None, doubles).await {
+            Ok(node) => {
+                node.shutdown_frozen().await;
+                panic!("the boot was not refused")
+            }
+            Err(refusal) => refusal,
+        }
     }
 
     /// As [`Node::reboot_after_crash`], booting the new lifetime over the driven-port doubles
@@ -1138,6 +1174,33 @@ impl Node {
     #[must_use]
     pub const fn machine(&self) -> &Arc<VmMachine> {
         self.machine.as_ref().expect("the node launches on the simulated VMM")
+    }
+
+    /// Seed the node's OS with `alloc`'s cgroup scope (holding its VMM's pid) and count every
+    /// `kill_scope` call the node's composition makes on it. While `busy_while_unreaped` holds and
+    /// the VMM is killed and not reaped, the scope answers `ResourceBusy` (a populated cgroup
+    /// cannot be removed); otherwise a call proceeds to the scripted failures of
+    /// `host.script_kill_scope_failure` and then succeeds.
+    ///
+    /// # Panics
+    ///
+    /// When the node launches on the plain `SimDriver`, or the allocation has no VMM.
+    #[must_use]
+    pub fn count_scope_kills(
+        &self,
+        alloc: &AllocationId,
+        busy_while_unreaped: bool,
+    ) -> Arc<AtomicUsize> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let machine = Arc::clone(self.machine());
+        self.host.set_scope(alloc.clone(), BTreeSet::from([machine.pid_of(alloc)]));
+        let counter = Arc::clone(&calls);
+        let watched = alloc.clone();
+        self.host.hold_scope_while(alloc, move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            busy_while_unreaped && machine.is_unreaped(&watched)
+        });
+        calls
     }
 
     /// The guest-stream dial the node's probe runner probes through.
@@ -2431,6 +2494,52 @@ impl VmMachine {
             .get(alloc)
             .unwrap_or_else(|| panic!("{alloc} has no VMM"));
         assert!(self.vmm.exit_process(pid, None, Some(9)), "{alloc}'s VMM was live");
+        self.beacon.observe_vm_exits();
+    }
+
+    fn pid_of(&self, alloc: &AllocationId) -> u32 {
+        *self
+            .pids
+            .lock()
+            .expect("the pid map locks")
+            .get(alloc)
+            .unwrap_or_else(|| panic!("{alloc} has no VMM"))
+    }
+
+    /// The next `Vmm::terminate` of `alloc`'s VMM kills it and cannot reap it (the process stays
+    /// in the kernel, killed and not waited for): `terminate` answers `KilledNotReaped` after the
+    /// reap bound.
+    ///
+    /// # Panics
+    ///
+    /// When the allocation has no live VMM.
+    pub fn make_unreapable(&self, alloc: &AllocationId) {
+        assert!(
+            self.vmm.make_process_unreapable(self.pid_of(alloc)),
+            "{alloc}'s VMM was live and could be made unreapable"
+        );
+    }
+
+    /// Whether `alloc`'s VMM was killed and is not yet reaped.
+    ///
+    /// # Panics
+    ///
+    /// When the allocation never had a VMM.
+    #[must_use]
+    pub fn is_unreaped(&self, alloc: &AllocationId) -> bool {
+        self.vmm.is_unreaped(self.pid_of(alloc))
+    }
+
+    /// The kernel finally reaps `alloc`'s killed VMM: the exit watch fires once.
+    ///
+    /// # Panics
+    ///
+    /// When the VMM is neither live nor unreaped.
+    pub fn reap_late(&self, alloc: &AllocationId) {
+        assert!(
+            self.vmm.exit_process(self.pid_of(alloc), None, Some(9)),
+            "{alloc}'s VMM was unreaped or live"
+        );
         self.beacon.observe_vm_exits();
     }
 
