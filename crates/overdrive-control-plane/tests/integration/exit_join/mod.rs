@@ -24,6 +24,7 @@
     reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
 )]
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -82,13 +83,58 @@ pub async fn row_of(node: &Node, id: &str, alloc: &AllocationId) -> AllocStatusR
 pub struct LedgerDriver {
     inner: Arc<dyn Driver>,
     ledger: Arc<Mutex<Vec<String>>>,
+    park: Option<Arc<StopPark>>,
+}
+
+/// A gate the node's `Driver::stop` waits on before it reaches the inner driver: the stop has been
+/// asked for (the arm committed its intent first) and has not yet run. While held, a scripted exit
+/// lands over an execution whose host stop mark is `NotAttempted`.
+pub struct StopPark {
+    held: AtomicBool,
+    reached: AtomicUsize,
+}
+
+impl StopPark {
+    /// A gate that holds every stop until [`Self::release`].
+    #[must_use]
+    pub fn holding() -> Arc<Self> {
+        Arc::new(Self { held: AtomicBool::new(true), reached: AtomicUsize::new(0) })
+    }
+
+    /// Let the parked and every later stop through.
+    pub fn release(&self) {
+        self.held.store(false, Ordering::SeqCst);
+    }
+
+    /// How many stops reached the gate.
+    #[must_use]
+    pub fn reached(&self) -> usize {
+        self.reached.load(Ordering::SeqCst)
+    }
+
+    async fn pass(&self) {
+        self.reached.fetch_add(1, Ordering::SeqCst);
+        while self.held.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
 }
 
 impl LedgerDriver {
     /// Wrap `inner`, recording into `ledger`.
     #[must_use]
     pub fn over(inner: Arc<dyn Driver>, ledger: Arc<Mutex<Vec<String>>>) -> Self {
-        Self { inner, ledger }
+        Self { inner, ledger, park: None }
+    }
+
+    /// As [`Self::over`], holding every `Driver::stop` at `park` before it reaches `inner`.
+    #[must_use]
+    pub fn over_parking_stops(
+        inner: Arc<dyn Driver>,
+        ledger: Arc<Mutex<Vec<String>>>,
+        park: Arc<StopPark>,
+    ) -> Self {
+        Self { inner, ledger, park: Some(park) }
     }
 
     fn note(&self, entry: String) {
@@ -119,6 +165,9 @@ impl Driver for LedgerDriver {
     }
 
     async fn stop(&self, handle: &AllocationHandle) -> Result<(), DriverError> {
+        if let Some(park) = &self.park {
+            park.pass().await;
+        }
         self.inner.stop(handle).await
     }
 
@@ -181,4 +230,22 @@ pub async fn boot_with_faults(dir: &TempDir) -> (Node, Arc<IssueFaultStore>) {
     let node = Node::boot_with(dir, doubles).await;
     let faults = slot.lock().expect("fault slot").take().expect("the boot built the decorator");
     (node, faults)
+}
+
+/// A node whose every `Driver::stop` waits at the returned gate before reaching the driver.
+pub async fn boot_with_parked_stops(dir: &TempDir) -> (Node, Arc<StopPark>) {
+    let park = StopPark::holding();
+    let for_driver = Arc::clone(&park);
+    let doubles = BootDoubles {
+        observation: None,
+        ca_factory: None,
+        driver_wrap: Some(Box::new(move |inner| {
+            Arc::new(LedgerDriver::over_parking_stops(
+                inner,
+                Arc::new(Mutex::new(Vec::new())),
+                for_driver,
+            ))
+        })),
+    };
+    (Node::boot_with(dir, doubles).await, park)
 }
