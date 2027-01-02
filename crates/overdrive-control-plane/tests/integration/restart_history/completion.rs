@@ -10,7 +10,6 @@
 use overdrive_core::aggregate::LifecyclePhase;
 use overdrive_core::aggregate::lineage::WorkloadHeadEnvelope;
 use overdrive_core::codec::VersionedEnvelope as _;
-use overdrive_core::traits::intent_store::IntentStore as _;
 use overdrive_testing::overdrive_test;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -265,43 +264,55 @@ async fn a_conflicting_head_write_leaves_the_history_exact_and_reclaims_nothing_
     node.shutdown().await;
 }
 
-/// Given one workload whose head does not decode (storage corruption, its only producer) beside a
-/// healthy one, and a process that died
+/// Given two workloads' heads on disk and a reclamation that always fails
 /// When the node boots again
-/// Then the boot is not refused, the corrupt head is reported as `history.reclaim.boot_failed`
-/// naming the workload, and the healthy workload's history was still reclaimed.
+/// Then the boot is not refused, each head's failure is reported as `history.reclaim.boot_failed`
+/// naming the workload, and the pass continued past the first failing head to the next.
+///
+/// A head that does not decode cannot reach this step: every boot decodes the heads before it
+/// (`VmReclamationBoot` hydrates the desired side and refuses an undecodable one), so the pass's
+/// failing head is a failing reclamation.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the boot step did not report the head it could not decode")]
-async fn a_head_that_does_not_decode_is_reported_and_does_not_refuse_the_boot_or_stop_the_pass() {
+#[should_panic(expected = "the boot step did not report the head whose reclamation failed")]
+async fn a_failing_reclamation_is_reported_per_head_and_does_not_refuse_the_boot_or_stop_the_pass()
+{
     const EVENT: &str = "history.reclaim.boot_failed";
     let capture = EventCapture::install();
     let dir = TempDir::new().expect("tempdir");
     let slot: Slot = Arc::default();
     let node = Node::boot_with(&dir, doubles_into(&slot)).await;
-    node.deploy_running_service("healthy-service", 8080).await;
-    node.deploy_running_service("corrupt-service", 8081).await;
-    node.faults
-        .put(b"workloads/corrupt-service/current", b"not a head envelope")
-        .await
-        .expect("corrupt the head at the intent port");
-    drop(faults_of(&slot));
+    node.deploy_running_service("first-service", 8080).await;
+    node.deploy_running_service("second-service", 8081).await;
     slot.lock().expect("fault slot").take();
 
     let next_slot: Slot = Arc::default();
-    let node = node.reboot_after_crash_with(&dir, doubles_into(&next_slot)).await;
+    let captured = Arc::clone(&next_slot);
+    let failing = BootDoubles {
+        observation: Some(Box::new(move |inner| {
+            let faults = IssueFaultStore::over(inner);
+            faults.fail_retire_workload_history.store(true, Ordering::SeqCst);
+            *captured.lock().expect("fault slot") = Some(Arc::clone(&faults));
+            faults
+        })),
+        ca_factory: None,
+        driver_wrap: None,
+    };
+    let node = node.reboot_frozen_with(&dir, failing).await;
 
     let reported = capture.named(EVENT);
+    for expected in ["first-service", "second-service"] {
+        assert!(
+            reported.iter().any(|event| event.fields.values().any(|v| v.contains(expected))),
+            "the boot step did not report the head whose reclamation failed: {expected} ({reported:?})"
+        );
+    }
+    let visited: Vec<String> =
+        faults_of(&next_slot).retire_calls().iter().map(|(w, _)| w.to_string()).collect();
     assert!(
-        reported.iter().any(|event| event.fields.values().any(|v| v.contains("corrupt-service"))),
-        "the boot step did not report the head it could not decode: {reported:?}"
-    );
-    assert!(
-        faults_of(&next_slot)
-            .retire_calls()
-            .iter()
-            .any(|(workload, _)| workload.as_str() == "healthy-service"),
-        "a head that failed stopped the pass before the next head"
+        visited.iter().any(|w| w == "first-service")
+            && visited.iter().any(|w| w == "second-service"),
+        "a failing head stopped the pass before the next head (visited {visited:?})"
     );
     node.shutdown().await;
 }

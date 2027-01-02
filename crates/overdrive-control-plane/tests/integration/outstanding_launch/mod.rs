@@ -203,7 +203,7 @@ async fn a_persistently_failing_stop_is_re_emitted_on_the_backoff_not_every_eval
 #[should_panic(expected = "boot's closer did not write the standing intent's end")]
 async fn after_a_process_death_boots_closer_ends_the_pending_row_with_the_standing_intents_end() {
     let dir = TempDir::new().expect("tempdir");
-    let (node, _faults) = node_with_a_stuck_launch(&dir).await;
+    let (node, faults) = node_with_a_stuck_launch(&dir).await;
     let launch = node
         .alloc_rows(ID)
         .await
@@ -222,6 +222,9 @@ async fn after_a_process_death_boots_closer_ends_the_pending_row_with_the_standi
         .commit(&workload, &launch.alloc_id, end, now)
         .await
         .expect("the failing site's intent is committed before the process dies");
+    // The first lifetime's handles must be gone before its data directory is reopened.
+    drop(ports);
+    drop(faults);
 
     let node = node.reboot_after_crash(&dir).await;
 
@@ -253,13 +256,14 @@ async fn after_a_process_death_boots_closer_ends_the_pending_row_with_the_standi
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn with_no_intent_boots_closer_ends_the_pending_row_as_lost_with_the_control_plane() {
     let dir = TempDir::new().expect("tempdir");
-    let (node, _faults) = node_with_a_stuck_launch(&dir).await;
+    let (node, faults) = node_with_a_stuck_launch(&dir).await;
     let launch = node
         .alloc_rows(ID)
         .await
         .into_iter()
         .find(|row| row.state == AllocState::Pending)
         .expect("the stuck launch's Pending row");
+    drop(faults);
 
     let node = node.reboot_after_crash(&dir).await;
 

@@ -58,10 +58,11 @@ async fn a_sigkill_after_only_term_was_delivered_is_a_crash_not_the_stop() {
 
 /// Given a running Service whose guest reports that `KILL` was delivered
 /// When the operator stops it and the workload dies of `SIGKILL`
-/// Then the row is the stop's own end: `Terminated` with the operator's claim. GUARD: holds at HEAD,
-/// where every exit during a stop is the stop's own.
+/// Then the row is the stop's own end: `Terminated` with the operator's claim. RED at HEAD: the
+/// exit's row carries no stopper's claim, because the join reads no intent.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "the end carries the stopper's claim")]
 async fn a_sigkill_after_kill_was_delivered_is_the_stops_own_end() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

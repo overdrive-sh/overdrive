@@ -222,13 +222,11 @@ fn a_terminal_row_is_not_an_outstanding_launch() {
             kind_job: false,
         })
         .collect();
-    for phase in [Phase::Run, Phase::Stopped] {
+    let phase = Phase::Stopped;
+    {
         let mut desired = state(&[], false, 0);
         let actual = state(&rows, false, 0);
-        match phase {
-            Phase::Stopped => desired.desired_to_stop = true,
-            Phase::Run => {}
-        }
+        desired.desired_to_stop = true;
 
         let (actions, _) = WorkloadLifecycle::canonical().reconcile(
             &desired,

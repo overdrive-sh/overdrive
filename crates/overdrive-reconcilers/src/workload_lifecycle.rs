@@ -5017,6 +5017,9 @@ mod deleting_branch_outstanding_launch_and_pacing {
 
     use std::time::Duration;
 
+    use super::WorkloadLifecycleView;
+    use super::netns_density_lifecycle_fixture::{Intent, RowFact, aid, at, row, states, tick};
+    use super::{Deletion, HeldAddresses, WorkloadLifecycle, WorkloadLifecycleState};
     use overdrive_core::aggregate::WorkloadKind;
     use overdrive_core::aggregate::lineage::{DeletionActor, DeletionRequest};
     use overdrive_core::guest_network::GuestAttachmentOccupancy;
@@ -5024,13 +5027,6 @@ mod deleting_branch_outstanding_launch_and_pacing {
     use overdrive_core::reconcilers::{Action, Reconciler};
     use overdrive_core::traits::GuestAttachmentObservation;
     use overdrive_core::wall_clock::UnixInstant;
-    use overdrive_testing::placement;
-
-    use super::WorkloadLifecycleView;
-    use super::netns_density_lifecycle_fixture::{Intent, RowFact, aid, at, row, states, tick};
-    use super::{Deletion, HeldAddresses, WorkloadLifecycle, WorkloadLifecycleState};
-
-    placement!(host_pure);
 
     fn deleting(
         rows: Vec<overdrive_core::traits::observation_store::AllocStatusRow>,
