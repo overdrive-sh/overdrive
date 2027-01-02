@@ -35,6 +35,7 @@ use overdrive_core::transition_reason::TerminalCondition;
 
 use super::workload_deletion::support::{Node, VolumeNode, probed_service_spec};
 
+mod kill_scope_retry;
 mod lifetime;
 mod observable;
 mod order;
