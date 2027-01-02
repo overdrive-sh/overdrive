@@ -1,8 +1,15 @@
 # Document features before finalization
 
 After a feature's implementation and review are approved, update the website
-documentation and write a blog post before finalizing the feature. Both are
-required completion gates, not follow-up tasks.
+documentation and, when the feature warrants one, write a blog post before
+finalizing the feature. The docs update is a required completion gate, not a
+follow-up task, whenever the feature changes behaviour the docs describe.
+
+**Not every feature gets a blog post. It depends on the feature.** Write one
+when the feature gives a reader something to learn: a new capability, a change
+an operator sees, or a design decision with serious alternatives worth
+explaining. A small bugfix, an internal correction, or a refactor gets no post.
+Record the decision and its one-line reason in the finalization record.
 
 - Capture and review the feature's EDD expectations (`verification/expectations/`,
   `.claude/rules/verification.md`) before writing any docs page or blog post that
@@ -16,8 +23,8 @@ required completion gates, not follow-up tasks.
   runs, which run an output came from, map dumps or timings. Verification
   evidence lives in the EDD record and the blog post
   (`technical-writer` principles 10 and 12).
-- Write a post under `website/content/blog/` explaining the feature, its
-  rationale, and the engineering journey. Product documentation describes the
+- When the feature warrants a post, write it under `website/content/blog/`
+  explaining the feature, its rationale, and the engineering journey. Product documentation describes the
   current system; the blog may discuss the decisions and discoveries that led
   to it.
 - Follow `website/CLAUDE.md` and use the repository's `technical-writer` skill
@@ -26,7 +33,8 @@ required completion gates, not follow-up tasks.
 - Validate the content with the applicable existing website checks, including
   links, navigation, and blog discovery. Resolve failures caused by the change
   and record any pre-existing or environmental failures accurately.
-- Dispatch an independent reviewer agent for the documentation and blog post.
+- Dispatch an independent reviewer agent for the documentation and blog post
+  the feature changed. If it changed neither, there is nothing to review.
   The reviewer checks factual accuracy against the implemented behavior and
   evidence, the decision story below, compliance with the technical-writer skill
   throughout the content, current limitations, links, and validation results. It
@@ -48,7 +56,7 @@ required completion gates, not follow-up tasks.
   evidence the finalization record needs has been pulled back
   (`cargo xtask metal pull`), and record the cleanup in the finalization record.
 
-Do not mark the feature finalized while either deliverable is missing or its
+Do not mark the feature finalized while a required deliverable is missing or its
 required validation or reviewer approval remains unresolved. Deployment and
 publication are separate from this gate; completing the content does not
 authorize publishing the site.
