@@ -174,3 +174,15 @@ GUARDs that passed with no marker: `stop_intent_pure` (seven: the decider conver
 COMPILED-AT-ACTIVATION, no RED text (undeclared, compile against owner API that DELIVER adds): `exit_join/pending_owner_api/reclamation_executor_surface.rs` (4 tests), `overdrive-reconcilers` `pending_owner_api/probe_kill_emission_entries.rs` (3 tests) and the replacement-stop cases of `pending_owner_api/outstanding_launch_planner.rs`.
 
 Corrections to the earlier classification: the pending bodies that built `IntendedEnd` with a `TransitionReason` now build the typed end; the withdrawn phases were removed from the pacing and outstanding-launch planner tests; `outstanding_launch_planning::a_terminal_row_is_not_an_outstanding_launch` keeps its stopped phase only.
+
+## Composed refusal through the production start path (RH-290 to RH-292)
+
+Compiled and run on native metal (`cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --lib --features integration-tests,kvm-tests -E 'test(placement_refusal)'`); the `expected` substring matched the panic each body produced at its first read of the handler's block. To prove the bodies beyond that first read, the block read was temporarily replaced by a synthetic answer in a scratch run (not committed): the lost-race tick returned an admission refusal, the second refusal and the delete-to-`deleted` loop completed, and the failures then moved to the count assertions, so none of the RED texts below hides a fixture error.
+
+| Test | Failure text observed (`expected` substring, matched) | Classification |
+|---|---|---|
+| `action_shim::prelaunch_outcome_acceptance::placement_refusal::a_placement_that_loses_the_race_for_the_last_slot_is_counted_and_shown` | `alloc_status carries no placement_refusals block` | MISSING_FUNCTIONALITY (the handler answers no block; the shim's refusal is a log line only) |
+| `placement_refusal::the_count_is_exact_across_refusals_and_shows_the_newest` | `alloc_status carries no placement_refusals block` | MISSING_FUNCTIONALITY |
+| `placement_refusal::a_refused_workload_that_is_deleted_and_declared_again_starts_with_no_refusals` | `alloc_status carries no placement_refusals block` | MISSING_FUNCTIONALITY |
+
+No production source, scaffold or API was added; the tests name none that does not exist at HEAD. The sibling tests of `prelaunch_outcome_acceptance` still pass (76 of 76 selected tests in the run).
