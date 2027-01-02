@@ -13,7 +13,6 @@
 
 use std::time::Duration;
 
-use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::{IncarnationId, NodeId, WorkloadId};
 use overdrive_core::termination_history::{
     PlacementRefusalCause, PlacementRefusalTallyEnvelope, PlacementRefusalTallyV1,
@@ -73,23 +72,4 @@ fn placement_refusal_tally_pool_exhausted_v1_decodes_through_current_envelope() 
         FIXTURE_V1_POOL_EXHAUSTED,
         &exhausted(),
     );
-}
-
-// Fixture regeneration aid: run the ignored test with --no-capture and paste the output above.
-#[test]
-#[ignore = "fixture regeneration tool: run on demand when pinning a payload variant; the pinned FIXTURE_V1_* constants are the load-bearing artifact"]
-#[allow(
-    clippy::print_stdout,
-    reason = "fixture regeneration tool emits hex to stdout for the human to paste into FIXTURE_V1_*"
-)]
-fn print_placement_refusal_tally_fixture_v1_bytes() {
-    fn archive(payload: PlacementRefusalTallyV1) -> String {
-        hex::encode(
-            rkyv::to_bytes::<rkyv::rancor::Error>(&PlacementRefusalTallyEnvelope::latest(payload))
-                .expect("rkyv archive"),
-        )
-    }
-    println!("FIXTURE_V1 = \"{}\"", archive(cap()));
-    println!("FIXTURE_V1_LEASE_RETIRING = \"{}\"", archive(retiring()));
-    println!("FIXTURE_V1_POOL_EXHAUSTED = \"{}\"", archive(exhausted()));
 }

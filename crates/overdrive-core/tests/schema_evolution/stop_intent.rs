@@ -13,7 +13,6 @@
 
 use std::time::Duration;
 
-use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::AllocationId;
 use overdrive_core::traits::stop_intent::{
     FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentEnvelope, StopIntentV1,
@@ -69,26 +68,4 @@ fn stop_intent_committed_failed_v1_decodes_through_current_envelope() {
         FIXTURE_V1_FAILED_COMMITTED,
         &committed_fail_closed(),
     );
-}
-
-// Fixture regeneration aid: run the ignored test with --no-capture and paste the output above.
-#[test]
-#[ignore = "fixture regeneration tool: run on demand when pinning a payload variant; the pinned FIXTURE_V1 constants are the load-bearing artifact"]
-#[allow(
-    clippy::print_stdout,
-    reason = "fixture regeneration tool emits hex to stdout for the human to paste into FIXTURE_V1"
-)]
-fn print_stop_intent_fixture_v1_bytes() {
-    for (name, payload) in [
-        ("FIXTURE_V1", recorded_probe_kill()),
-        ("FIXTURE_V1_FAILED_COMMITTED", committed_fail_closed()),
-    ] {
-        println!(
-            "{name} = \"{}\"",
-            hex::encode(
-                rkyv::to_bytes::<rkyv::rancor::Error>(&StopIntentEnvelope::latest(payload))
-                    .expect("rkyv archive")
-            )
-        );
-    }
 }

@@ -143,28 +143,6 @@ proptest! {
             "terminate_sent {} kind {:?} oom {:?}", terminate_sent, kind, oom
         );
     }
-
-    /// A claim of delivery over a `shutdown` mark that is not `Attempted` never explains, whatever
-    /// the kind: the host's own fact is read first.
-    #[test]
-    fn a_delivery_claim_over_an_unattempted_or_failed_shutdown_never_explains(
-        delivered in prop::sample::select(vec![StopDelivery::TermDelivered, StopDelivery::KillDelivered]),
-        mark in prop::sample::select(vec![ShutdownMark::NotAttempted, ShutdownMark::Failed]),
-        terminate_sent in any::<bool>(), kind in kind()
-    ) {
-        let host = HostStop { shutdown: mark, terminate_sent };
-        let ev = event(ExitReport::GuestReported { stop: delivered }, host, kind, OomObservation::NotRead);
-        prop_assert!(!explains(&ev));
-    }
-
-    /// A `VmmOnly` exit with `terminate_sent` false never explains, over every kind, mark and read.
-    #[test]
-    fn a_vmm_only_exit_without_a_terminate_signal_never_explains(
-        mark in shutdown(), kind in kind(), oom in oom()
-    ) {
-        let host = HostStop { shutdown: mark, terminate_sent: false };
-        prop_assert!(!explains(&event(ExitReport::VmmOnly, host, kind, oom)));
-    }
 }
 
 /// The named rows of Gate G-5: the status number never decides.

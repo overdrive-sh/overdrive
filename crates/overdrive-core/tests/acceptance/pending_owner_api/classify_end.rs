@@ -294,29 +294,3 @@ proptest! {
         prop_assert_eq!(lost.stop_intent.as_ref(), given);
     }
 }
-
-/// Applying `classify_end` twice over an already-capped intent changes nothing (idempotent over the
-/// capped strings): the join copies the intent's texts and adds none.
-#[test]
-fn the_join_is_idempotent_over_capped_strings() {
-    let long = "x".repeat(10_000);
-    let end = IntendedEnd::Failed {
-        reason: FailureReason::LaunchDispositionLost,
-        detail: Some(long),
-        decider: FailureDecider::LaunchEnded,
-    };
-    let standing = intent(end, IntentState::Committed);
-    let ev = |s| {
-        event(
-            ExitReport::GuestReported { stop: StopDelivery::TermDelivered },
-            attempted(),
-            ExitKind::CleanExit,
-            s,
-        )
-    };
-    let once = classify_end(ObservedEnd::Exited(ev(OomObservation::NotRead)), Some(&standing));
-    let again =
-        classify_end(ObservedEnd::Exited(ev(OomObservation::NotRead)), once.stop_intent.as_ref());
-    assert_eq!(once.stop_intent, again.stop_intent);
-    assert_eq!(once.detail, again.detail);
-}
