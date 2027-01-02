@@ -138,16 +138,37 @@ impl OwnerStack {
         reconcilers: Vec<AnyReconciler>,
         observation: impl FnOnce(Arc<SimObservationStore>) -> Arc<dyn ObservationStore>,
     ) -> Result<Self, String> {
+        Self::build_with(
+            clock,
+            entropy_seed,
+            reconcilers,
+            observation,
+            |inner| inner as Arc<dyn Driver>,
+            |inner| inner as Arc<dyn IntentStore>,
+        )
+        .await
+    }
+
+    /// [`Self::build_over`] with the driver port and the intent port the owners see wrapped as
+    /// well: `driver` receives the `SimDriver` (`sim_driver` stays the unwrapped one, the handle a
+    /// world scripts) and `intent` the in-memory store. A decorator at a driven port only orders,
+    /// counts or refuses; it authors no row.
+    pub async fn build_with(
+        clock: Arc<SimClock>,
+        entropy_seed: u64,
+        reconcilers: Vec<AnyReconciler>,
+        observation: impl FnOnce(Arc<SimObservationStore>) -> Arc<dyn ObservationStore>,
+        driver: impl FnOnce(Arc<SimDriver>) -> Arc<dyn Driver>,
+        intent: impl FnOnce(Arc<LocalIntentStore>) -> Arc<dyn IntentStore>,
+    ) -> Result<Self, String> {
         let runtime = in_memory_runtime(reconcilers).await?;
-        let store = in_memory_intent_store()?;
+        let store = intent(in_memory_intent_store()?);
         let node = host_node()?;
         let sim_obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let obs = observation(Arc::clone(&sim_obs));
         let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
-        let driver: Arc<dyn Driver> = sim_driver.clone();
-        let allocator = overdrive_control_plane::test_default_allocator(
-            Arc::clone(&store) as Arc<dyn IntentStore>
-        );
+        let driver = driver(Arc::clone(&sim_driver));
+        let allocator = overdrive_control_plane::test_default_allocator(Arc::clone(&store));
         let vm = VmComposition::boot(clock.clone()).await?;
         let state = AppState::new(
             store,
