@@ -53,6 +53,7 @@ use overdrive_control_plane::{
 use overdrive_core::aggregate::lineage::{
     WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionEnvelope,
 };
+use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{
     DriverInput, IntentKey, JobSpecInput, ResourcesInput, VmInput, VmVolumeInput,
 };
@@ -61,8 +62,11 @@ use overdrive_core::byte_size::ByteSize;
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
+use overdrive_core::guest_transport::dial::GuestDialError;
+use overdrive_core::guest_transport::wire::KernelErrno;
 use overdrive_core::guest_transport::{GuestCid, LaunchToken, VsockListenPort};
 use overdrive_core::id::{AllocationId, ContentHash, MeshServiceName, NameAnswer, WorkloadId};
+use overdrive_core::observation::{ProbeIdx, ProbeRole};
 use overdrive_core::reconcilers::FrontendAddrView;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
@@ -74,6 +78,7 @@ use overdrive_core::traits::intent_store::{
     TxnOutcome,
 };
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationStore};
+use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopDecider, StopIntentV1};
 use overdrive_core::traits::vmm::{
     Result as VmmResult, VmControl, VmProcess, VmTermination, Vmm, VmmError, VmmProbeError,
 };
@@ -91,6 +96,7 @@ use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::driver::SimDriver;
 use overdrive_sim::adapters::guest_network::SimSharedGuestNetworkOwner;
+use overdrive_sim::adapters::guest_stream_dial::{SimDialScript, SimGuestStreamDial};
 use overdrive_sim::adapters::probers::{SimHttpProber, SimTcpProber};
 use overdrive_sim::adapters::{SimDataplaneComposer, SimGuestDnsFactory};
 use overdrive_sim::{
@@ -466,6 +472,32 @@ pub fn service_spec(id: &str, port: u16) -> SubmitSpecInput {
     })
 }
 
+/// The probed Service's liveness failure threshold: this many consecutive failed runs kill it.
+pub const PROBED_LIVENESS_FAILURE_THRESHOLD: u32 = 3;
+
+/// A VM Service spec with one replica, one tcp listener on `port`, no startup probe (the opt-out:
+/// `Stable` at its first look) and one TCP liveness probe on `port` that runs every second and
+/// kills after [`PROBED_LIVENESS_FAILURE_THRESHOLD`] consecutive failures.
+#[must_use]
+pub fn probed_service_spec(id: &str, port: u16) -> SubmitSpecInput {
+    match service_spec(id, port) {
+        SubmitSpecInput::Service(mut service) => {
+            service.liveness_probes = vec![ProbeDescriptor {
+                idx: ProbeIdx::new(0),
+                role: ProbeRole::Liveness,
+                mechanic: ProbeMechanic::Tcp { host: "0.0.0.0".to_owned(), port },
+                timeout_seconds: 1,
+                interval_seconds: 1,
+                max_attempts: 30,
+                failure_threshold: Some(PROBED_LIVENESS_FAILURE_THRESHOLD),
+                success_threshold: None,
+            }];
+            SubmitSpecInput::Service(service)
+        }
+        other => other,
+    }
+}
+
 /// A VM Service spec with one replica and the given `(port, protocol)` listeners.
 #[must_use]
 pub fn service_spec_with(id: &str, listeners: &[(u16, &str)]) -> SubmitSpecInput {
@@ -530,6 +562,9 @@ pub struct Node {
     machine: Option<Arc<VmMachine>>,
     /// Where the node's staged VM artifacts live, when it launches on the simulated VMM.
     vm_artifacts: Option<std::path::PathBuf>,
+    /// The guest-stream dial the node's production probe runner probes through (the driven port
+    /// every VM probe dials); `None` for the plain `SimDriver` node, which runs no probe runner.
+    probe_dial: Option<Arc<SimGuestStreamDial>>,
     /// The node's simulated OS (`boot.vm_host_state`): `set_scope` plus `hold_scope_while` leave a
     /// VM's cgroup scope standing, which keeps the allocation's guest-network lease held.
     pub host: SimVmHostState,
@@ -655,35 +690,36 @@ impl Node {
         };
         let wiring = GuestNetworkExecWiring::new(Arc::clone(&clock_port));
         let vm_root = dir.path().join("vm");
-        let (driver_port, machine, vm_artifacts): (Arc<dyn Driver>, _, _) = match &volumes {
-            VolumeNode::None => (driver.clone(), None, None),
-            VolumeNode::Pool(fixture) => {
-                stage_vm_artifacts(&vm_root);
-                let (port, machine) = compose_vm_driver(
-                    &vm_root,
-                    &clock_port,
-                    &boot.observation,
-                    &wiring,
-                    Some(fixture.recording_pool()),
-                    fixture.process_alive(),
-                )
-                .await;
-                (port, Some(machine), Some(vm_root))
-            }
-            VolumeNode::NoPool => {
-                stage_vm_artifacts(&vm_root);
-                let (port, machine) = compose_vm_driver(
-                    &vm_root,
-                    &clock_port,
-                    &boot.observation,
-                    &wiring,
-                    None,
-                    Arc::new(AtomicBool::new(true)),
-                )
-                .await;
-                (port, Some(machine), Some(vm_root))
-            }
-        };
+        let (driver_port, machine, vm_artifacts, probe_dial): (Arc<dyn Driver>, _, _, _) =
+            match &volumes {
+                VolumeNode::None => (driver.clone(), None, None, None),
+                VolumeNode::Pool(fixture) => {
+                    stage_vm_artifacts(&vm_root);
+                    let (port, machine, dial) = compose_vm_driver(
+                        &vm_root,
+                        &clock_port,
+                        &boot.observation,
+                        &wiring,
+                        Some(fixture.recording_pool()),
+                        fixture.process_alive(),
+                    )
+                    .await;
+                    (port, Some(machine), Some(vm_root), Some(dial))
+                }
+                VolumeNode::NoPool => {
+                    stage_vm_artifacts(&vm_root);
+                    let (port, machine, dial) = compose_vm_driver(
+                        &vm_root,
+                        &clock_port,
+                        &boot.observation,
+                        &wiring,
+                        None,
+                        Arc::new(AtomicBool::new(true)),
+                    )
+                    .await;
+                    (port, Some(machine), Some(vm_root), Some(dial))
+                }
+            };
         let driver_port = match doubles.driver_wrap {
             Some(wrap) => wrap(driver_port),
             None => driver_port,
@@ -716,6 +752,7 @@ impl Node {
             volumes,
             machine,
             vm_artifacts,
+            probe_dial,
             host,
         }
     }
@@ -1103,6 +1140,33 @@ impl Node {
         self.machine.as_ref().expect("the node launches on the simulated VMM")
     }
 
+    /// The guest-stream dial the node's probe runner probes through.
+    ///
+    /// # Panics
+    ///
+    /// When the node launches on the plain `SimDriver`, which runs no probe runner.
+    #[must_use]
+    pub const fn probe_dial(&self) -> &Arc<SimGuestStreamDial> {
+        self.probe_dial.as_ref().expect("the node runs the production probe runner")
+    }
+
+    /// Every probe of the node's workloads dials a guest that answers: TCP and HTTP probes pass
+    /// (the guest accepts, and answers an HTTP request `200`). The script enters at the probe
+    /// runner's driven port; the probe rows are authored by the production runner.
+    pub fn probes_pass(&self) {
+        self.probe_dial().script_default(SimDialScript::Accept {
+            reply: b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n".to_vec(),
+        });
+    }
+
+    /// Every probe of the node's workloads dials a guest application that refuses the connection:
+    /// a failed probe.
+    pub fn probes_fail(&self) {
+        self.probe_dial().script_default(SimDialScript::Refuse(GuestDialError::Refused {
+            errno: KernelErrno::ECONNREFUSED,
+        }));
+    }
+
     // ---- stored state, through the node's own ports ---------------------
 
     /// The observation store the node's production composition holds (read port for rows the
@@ -1348,6 +1412,10 @@ pub struct AllocatorFaultStore {
     fail_stop_intent_clears: AtomicBool,
     /// How many stop-intent deletes the armed fault has failed.
     failed_stop_intent_clears: AtomicUsize,
+    /// Whether a write that leaves a probe kill's intent `Committed` fails.
+    fail_probe_commits: AtomicBool,
+    /// How many probe commits the armed fault has failed.
+    failed_probe_commits: AtomicUsize,
     /// A shared ledger every delete of a stop-intent key is appended to (`clear:<alloc>`), so a
     /// test can order it against the other components' entries.
     ledger: std::sync::Mutex<Option<Arc<std::sync::Mutex<Vec<String>>>>>,
@@ -1410,6 +1478,8 @@ impl AllocatorFaultStore {
             failed_stop_intent_writes: AtomicUsize::new(0),
             fail_stop_intent_clears: AtomicBool::new(false),
             failed_stop_intent_clears: AtomicUsize::new(0),
+            fail_probe_commits: AtomicBool::new(false),
+            failed_probe_commits: AtomicUsize::new(0),
             ledger: std::sync::Mutex::new(None),
             competing: std::sync::Mutex::new(std::collections::VecDeque::new()),
             competing_landed: AtomicUsize::new(0),
@@ -1466,6 +1536,46 @@ impl AllocatorFaultStore {
     #[must_use]
     pub fn failed_stop_intent_clears(&self) -> usize {
         self.failed_stop_intent_clears.load(Ordering::SeqCst)
+    }
+
+    /// Arm or disarm the probe-commit failure: while armed every write that leaves a probe kill's
+    /// intent (`Stopped` with decider `LivenessProbe` or `StartupProbe`) in the `Committed` state
+    /// fails with `Busy` at the intent-store port and is counted. The record of the probe kill
+    /// (the `Recorded` state) and every other cause's commit, including the supersession of a
+    /// probe intent, are untouched.
+    pub fn fail_probe_commits(&self, armed: bool) {
+        self.fail_probe_commits.store(armed, Ordering::SeqCst);
+    }
+
+    /// How many probe commits the armed fault has failed so far.
+    #[must_use]
+    pub fn failed_probe_commits(&self) -> usize {
+        self.failed_probe_commits.load(Ordering::SeqCst)
+    }
+
+    /// Whether `value` is a stop intent whose state is `Committed` and whose end is a probe kill.
+    fn is_committed_probe_kill(value: &[u8]) -> bool {
+        StopIntentV1::from_store_bytes(value).is_ok_and(|fact| {
+            fact.state == IntentState::Committed
+                && matches!(
+                    fact.end,
+                    IntendedEnd::Stopped {
+                        decider: StopDecider::LivenessProbe | StopDecider::StartupProbe,
+                        ..
+                    }
+                )
+        })
+    }
+
+    fn refuses_probe_commit(&self, key: &[u8], value: &[u8]) -> bool {
+        if Self::is_stop_intent_key(key)
+            && self.fail_probe_commits.load(Ordering::SeqCst)
+            && Self::is_committed_probe_kill(value)
+        {
+            self.failed_probe_commits.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
+        false
     }
 
     /// Whether `key` is a stop-intent key (the delta's `workloads/<id>/stopping/<alloc>` format).
@@ -1693,7 +1803,7 @@ impl IntentStore for AllocatorFaultStore {
     }
 
     async fn put(&self, key: &[u8], value: &[u8]) -> Result<(), IntentStoreError> {
-        if self.refuses_stop_intent_write(key) {
+        if self.refuses_stop_intent_write(key) || self.refuses_probe_commit(key, value) {
             return Err(IntentStoreError::Busy);
         }
         self.inner.put(key, value).await
@@ -1704,7 +1814,7 @@ impl IntentStore for AllocatorFaultStore {
         key: &[u8],
         value: &[u8],
     ) -> Result<PutOutcome, IntentStoreError> {
-        if self.refuses_stop_intent_write(key) {
+        if self.refuses_stop_intent_write(key) || self.refuses_probe_commit(key, value) {
             return Err(IntentStoreError::Busy);
         }
         self.inner.put_if_absent(key, value).await
@@ -1725,7 +1835,10 @@ impl IntentStore for AllocatorFaultStore {
                 {
                     return Err(IntentStoreError::Busy);
                 }
-                TxnOp::Put { key, .. } if self.refuses_stop_intent_write(key) => {
+                TxnOp::Put { key, value }
+                    if self.refuses_stop_intent_write(key)
+                        || self.refuses_probe_commit(key, value) =>
+                {
                     return Err(IntentStoreError::Busy);
                 }
                 _ => {}
@@ -2559,7 +2672,7 @@ async fn compose_vm_driver(
     wiring: &GuestNetworkExecWiring,
     pool: Option<Arc<RecordingPool>>,
     alive: Arc<AtomicBool>,
-) -> (Arc<dyn Driver>, Arc<VmMachine>) {
+) -> (Arc<dyn Driver>, Arc<VmMachine>, Arc<SimGuestStreamDial>) {
     let machine = VmMachine::new(Arc::clone(clock), alive);
     let beacon = Arc::clone(&machine.beacon);
     let intake = BeaconIntake::bind(
@@ -2570,12 +2683,13 @@ async fn compose_vm_driver(
     .expect("the sim beacon listener binds");
     let beacon_port = intake.bound_port();
     let board = Arc::new(GuestListenerBoard::new());
+    let probe_dial = Arc::new(SimGuestStreamDial::new());
     let probe_runner = Arc::new(ProbeRunner::new(
         Arc::new(SimTcpProber::new()),
         Arc::new(SimHttpProber::new()),
         Arc::clone(clock),
         Arc::clone(observation),
-        Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
+        Arc::clone(&probe_dial) as Arc<dyn overdrive_core::guest_transport::dial::GuestStreamDial>,
         Arc::clone(&board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,
     ));
     let vmm = Arc::new(PoolVmm { machine: Arc::clone(&machine), pool: pool.clone() });
@@ -2605,5 +2719,5 @@ async fn compose_vm_driver(
     );
     let launches = Arc::new(Mutex::new(BTreeMap::new()));
     tokio::spawn(answer_guests(Arc::clone(&machine), beacon, beacon_port, Arc::clone(&launches)));
-    (Arc::new(RecordingDriver { inner: vm_driver, launches }), machine)
+    (Arc::new(RecordingDriver { inner: vm_driver, launches }), machine, probe_dial)
 }
