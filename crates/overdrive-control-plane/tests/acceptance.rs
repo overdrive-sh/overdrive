@@ -671,6 +671,6 @@ mod acceptance {
     // characterization golden. It is the sole expected baseline the 02-04
     // B-01/B-03 equivalence bars have after the single-cut S3 deletion. Captured
     // BEFORE 02-04 removes the free fns (hard sequencing gate).
-    mod hydration_characterization_golden;
     mod history_wire_spelling;
+    mod hydration_characterization_golden;
 }
