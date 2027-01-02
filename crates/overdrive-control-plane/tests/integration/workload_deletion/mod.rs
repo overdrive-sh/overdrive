@@ -22,4 +22,5 @@ mod erase_volumes;
 mod head_transitions;
 mod return_the_service_addresses;
 mod reuse_the_id;
+mod revision_eviction;
 mod stop_serving_a_deleted_service;

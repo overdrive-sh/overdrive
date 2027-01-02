@@ -286,3 +286,77 @@ async fn a_repeat_delete_after_completion_reports_already_deleted() {
     );
     node.shutdown().await;
 }
+
+/// Outcome anchor: OUT-WD-REVISION-RETENTION
+/// CONTRACT_SHAPE: unbounded-preservation.
+///
+/// Given a workload id holding `WORKLOAD_REVISION_RETENTION` revision rows and
+///   a Declared head, and its allocation unable to end yet
+/// When the operator deletes it, so the delete stays `Deleting`
+/// Then exactly `WORKLOAD_REVISION_RETENTION` revision rows remain,
+///  And the oldest generation is the one that left, every other row stays,
+///  And the delete's own `DeletionRequested` row, the row the head names and the
+///      `Declared` revision it withdraws are retained.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "a pending delete must keep the revision rows at the retention bound")]
+async fn a_pending_delete_keeps_the_revision_bound() {
+    let test = "a_pending_delete_keeps_the_revision_bound";
+    let dir = TempDir::new().expect("tempdir");
+    let node = Node::boot(&dir).await;
+    // Each create-and-delete cycle appends two revision rows: six cycles fill the bound.
+    for _ in 0..WORKLOAD_REVISION_RETENTION / 2 {
+        node.deploy_running_job("bounded").await;
+        let accepted = node.delete("bounded", false).await;
+        assert_delete_accepted(&accepted, test);
+        node.tick_until_deleted("bounded").await;
+    }
+    // The next create evicts the oldest row and leaves the bound full.
+    node.deploy_running_job("bounded").await;
+    let before = node.revisions("bounded").await;
+    assert_eq!(
+        before.len(),
+        WORKLOAD_REVISION_RETENTION,
+        "precondition: the workload holds the bound before the delete"
+    );
+
+    node.hold_allocation_stops();
+    let accepted = node.delete("bounded", false).await;
+    assert_delete_accepted(&accepted, test);
+    node.settle(5).await;
+    let after = node.revisions("bounded").await;
+
+    assert_eq!(
+        after.len(),
+        WORKLOAD_REVISION_RETENTION,
+        "a pending delete must keep the revision rows at the retention bound of \
+         {WORKLOAD_REVISION_RETENTION}: {} retained",
+        after.len()
+    );
+    let head = node.head("bounded").await.expect("the head persists");
+    assert_eq!(head.phase, LifecyclePhase::Deleting, "the delete is still pending");
+    let retained: Vec<&String> = after.iter().map(|(hash, _)| hash).collect();
+    let (oldest, _) = before.first().expect("the bound holds rows");
+    assert!(
+        !retained.contains(&oldest),
+        "the oldest generation must be the one evicted: {oldest} is still retained"
+    );
+    for (hash, _) in before.iter().skip(1) {
+        assert!(retained.contains(&hash), "only the oldest generation is evicted: {hash} left");
+    }
+    let named = after
+        .iter()
+        .find(|(hash, _)| *hash == head.revision.to_string())
+        .expect("the row the head names is retained");
+    let WorkloadRevisionBody::DeletionRequested { declared, .. } = &named.1.body else {
+        panic!("the head of a pending delete names its DeletionRequested revision");
+    };
+    assert!(
+        retained.contains(&&declared.to_string()),
+        "the Declared revision the delete withdraws is retained"
+    );
+
+    node.release_allocation_stops();
+    node.tick_until_deleted("bounded").await;
+    node.shutdown().await;
+}
