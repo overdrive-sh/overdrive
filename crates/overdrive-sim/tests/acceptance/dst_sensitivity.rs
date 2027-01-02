@@ -169,3 +169,8 @@ fn volume_data_survives_restart_is_seed_sensitive() {
 fn volume_no_drain_failure_charges_budget_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::VolumeNoDrainFailureChargesBudget);
 }
+
+#[test]
+fn teardown_trajectory_ordered_is_seed_sensitive() {
+    assert_scenario_is_sensitive(Invariant::TeardownTrajectoryOrdered);
+}

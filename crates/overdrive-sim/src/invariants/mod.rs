@@ -143,6 +143,12 @@ pub mod terminal_contention;
 // Closes #148 AC §1.3.
 pub mod workload_gc_absent_intent;
 
+// restart-history-across-replacement Gate G-1 (trajectory clauses). The
+// `TeardownTrajectoryOrdered` invariant drives the production `WorkloadLifecycle` teardown through
+// the `delete_workload` handler, the action shim and the exit observer, and pins the head phase
+// order, that a deleting workload mints nothing, and that completion sits over terminal rows.
+pub mod teardown_trajectory;
+
 /// The workflow durability scenarios on the timeline driver.
 pub mod workflow_timeline;
 
@@ -430,6 +436,16 @@ pub enum Invariant {
     /// neither fails nor creates a second VMM, and eventually attaches once the claim
     /// drains. The evaluator body lives in `crate::invariants::volume_launch`.
     VolumeNoDrainFailureChargesBudget,
+
+    /// restart-history-across-replacement Gate G-1 (trajectory clauses) — safety plus
+    /// convergence. A seeded timeline over the production `WorkloadLifecycle` teardown, the
+    /// `delete_workload` handler, the action shim and the exit observer, with read failures, a
+    /// failing stop and a crash of the running allocation placed before, at and after the delete:
+    /// the head phase never goes back, a deleting workload acquires no allocation beyond the ones
+    /// it held when the delete committed, a head that reads `Deleted` sits over terminal rows and
+    /// an absent body, and every deleted workload's head reads `Deleted` after the heal. The
+    /// scenario body lives in `crate::invariants::teardown_trajectory`.
+    TeardownTrajectoryOrdered,
 }
 
 impl Invariant {
@@ -487,6 +503,9 @@ impl Invariant {
         Self::VolumeSingleWriter,
         Self::VolumeDataSurvivesRestart,
         Self::VolumeNoDrainFailureChargesBudget,
+        // restart-history-across-replacement Gate G-1 (trajectory clauses). The scenario body
+        // lives in `crate::invariants::teardown_trajectory`.
+        Self::TeardownTrajectoryOrdered,
     ];
 
     /// The canonical kebab-case spelling of this invariant, as a static
@@ -520,6 +539,7 @@ impl Invariant {
             Self::VolumeSingleWriter => "volume-single-writer",
             Self::VolumeDataSurvivesRestart => "volume-data-survives-restart",
             Self::VolumeNoDrainFailureChargesBudget => "volume-no-drain-failure-charges-budget",
+            Self::TeardownTrajectoryOrdered => "teardown-trajectory-ordered",
         }
     }
 }

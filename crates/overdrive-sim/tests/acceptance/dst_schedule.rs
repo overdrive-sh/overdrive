@@ -83,7 +83,7 @@ fn planning_is_a_pure_function_of_the_seed_and_the_scenario() {
 }
 
 /// Contract: two scenarios never share a stream, so the same root seed gives each scenario its
-/// own run-time draws. Oracle: across the 19 scenarios, the three draws are pairwise distinct for
+/// own run-time draws. Oracle: across the catalogue's scenarios, the three draws are pairwise distinct for
 /// each of eight seeds. `CONTRACT_SHAPE`: pure-function.
 #[test]
 fn two_scenarios_never_share_a_draw_stream() {

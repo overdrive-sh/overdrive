@@ -188,7 +188,7 @@ mod tests {
 
         /// Contract: for every scenario's real plan, heal detection is true for the plan's heal
         /// row and false for every other row, so an oracle that always says "still fails"
-        /// removes every row but the heal row(s). Covers all nineteen row enums, the cluster's
+        /// removes every row but the heal row(s). Covers every scenario's row enum, the cluster's
         /// newtype-variant row included. Oracle: the stored `op` of each row before and after.
         /// Tier 1. `CONTRACT_SHAPE`: pure-function.
         #[test]

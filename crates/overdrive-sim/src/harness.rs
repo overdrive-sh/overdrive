@@ -26,6 +26,7 @@ use crate::invariants::exit_event_observable_outcome::ExitEventScenario;
 use crate::invariants::gateway_application::{GatewayLifecycleScenario, GatewayShutdownScenario};
 use crate::invariants::service_map_hydrator::HydratorScenario;
 use crate::invariants::svid_running_set::SvidRunningSetScenario;
+use crate::invariants::teardown_trajectory::TeardownTrajectoryScenario;
 use crate::invariants::terminal_contention::TerminalContentionScenario;
 use crate::invariants::view_write_through::WriteThroughOrdering;
 use crate::invariants::vm_reclamation::VmReclamationScenario;
@@ -330,6 +331,9 @@ impl Harness {
             Invariant::VolumeNoDrainFailureChargesBudget => {
                 scenario_file::<VolumeNoDrainScenario>(seed)
             }
+            Invariant::TeardownTrajectoryOrdered => {
+                scenario_file::<TeardownTrajectoryScenario>(seed)
+            }
         }
     }
 
@@ -371,6 +375,7 @@ impl Harness {
             Body::VolumeSingleWriter(plan) => run_plan::<VolumeSingleWriterScenario>(plan),
             Body::VolumeDataSurvives(plan) => run_plan::<VolumeDataSurvivesScenario>(plan),
             Body::VolumeNoDrain(plan) => run_plan::<VolumeNoDrainScenario>(plan),
+            Body::TeardownTrajectory(plan) => run_plan::<TeardownTrajectoryScenario>(plan),
             Body::WorkflowReplay(plan) => run_plan::<WorkflowScenario<ReplayEquivalence>>(plan),
             Body::WorkflowJournal(plan) => run_plan::<WorkflowScenario<JournalWriteOrdering>>(plan),
             Body::WorkflowExactlyOnce(plan) => {
@@ -670,6 +675,7 @@ pub const fn spec_coverage(invariant: Invariant) -> SpecCoverage {
         Invariant::VolumeSingleWriter => coverage::<VolumeSingleWriterScenario>(),
         Invariant::VolumeDataSurvivesRestart => coverage::<VolumeDataSurvivesScenario>(),
         Invariant::VolumeNoDrainFailureChargesBudget => coverage::<VolumeNoDrainScenario>(),
+        Invariant::TeardownTrajectoryOrdered => coverage::<TeardownTrajectoryScenario>(),
     }
 }
 

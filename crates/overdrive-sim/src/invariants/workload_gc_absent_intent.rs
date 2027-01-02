@@ -503,10 +503,10 @@ pub(crate) struct GcWorld<R> {
     rows_of_scenario: PhantomData<fn(&R)>,
 }
 
-/// A Service: the owner restarts a failed or rejected start under a fresh allocation, where a Job
-/// whose start the driver refused is finalised `Failed` for good.
-fn service_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
-    Service::from_submit(ServiceSpecInput {
+/// The spec of a Service: the owner restarts a failed or rejected start under a fresh allocation,
+/// where a Job whose start the driver refused is finalised `Failed` for good.
+pub(crate) fn service_spec_input(workload: &WorkloadId) -> ServiceSpecInput {
+    ServiceSpecInput {
         id: workload.to_string(),
         replicas: 1,
         resources: ResourcesInput {
@@ -525,9 +525,14 @@ fn service_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
         startup_probes: Vec::new(),
         readiness_probes: Vec::new(),
         liveness_probes: Vec::new(),
-    })
-    .map(WorkloadIntent::Service)
-    .map_err(|error| violation(format!("valid service spec for {workload}: {error:?}")))
+    }
+}
+
+/// The Service intent of [`service_spec_input`].
+pub(crate) fn service_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
+    Service::from_submit(service_spec_input(workload))
+        .map(WorkloadIntent::Service)
+        .map_err(|error| violation(format!("valid service spec for {workload}: {error:?}")))
 }
 
 const fn stamped_by_gc(row: &AllocStatusRow) -> bool {

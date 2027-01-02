@@ -1,6 +1,6 @@
 //! Catalogue membership after the static checks leave DST (ADR-0393).
 //!
-//! Contract: the DST catalogue holds exactly the 19 timeline scenarios, so the 27 checks that move
+//! Contract: the DST catalogue holds exactly the 20 timeline scenarios, so the 27 checks that move
 //! to their owning crates are no longer catalogue members. Owner path: `Invariant::ALL`.
 //! Evidence tier: Tier 1, in-process, default lane.
 
@@ -13,9 +13,10 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-/// The 19 timeline scenarios the catalogue keeps (feature-delta § "Scenarios, declared classes
-/// and spec coverage"): the oracle of the membership test.
-const TIMELINE_SCENARIOS: [&str; 19] = [
+/// The 20 timeline scenarios the catalogue keeps (feature-delta § "Scenarios, declared classes
+/// and spec coverage", and `teardown-trajectory-ordered` of restart-history-across-replacement):
+/// the oracle of the membership test.
+const TIMELINE_SCENARIOS: [&str; 20] = [
     "sim-observation-lww-converges",
     "replay-equivalence-provision-record",
     "write-through-ordering",
@@ -35,12 +36,13 @@ const TIMELINE_SCENARIOS: [&str; 19] = [
     "volume-single-writer",
     "volume-data-survives-restart",
     "volume-no-drain-failure-charges-budget",
+    "teardown-trajectory-ordered",
 ];
 
-/// Oracle: the set of canonical names in `Invariant::ALL` equals the 19 timeline scenarios, with
+/// Oracle: the set of canonical names in `Invariant::ALL` equals the 20 timeline scenarios, with
 /// no duplicates. `CONTRACT_SHAPE`: bounded-change.
 #[test]
-fn the_catalogue_holds_exactly_the_nineteen_timeline_scenarios() {
+fn the_catalogue_holds_exactly_the_twenty_timeline_scenarios() {
     let held: Vec<&str> = Invariant::ALL.iter().map(|i| i.as_canonical()).collect();
     let held_set: BTreeSet<&str> = held.iter().copied().collect();
     let expected: BTreeSet<&str> = TIMELINE_SCENARIOS.iter().copied().collect();
@@ -49,7 +51,7 @@ fn the_catalogue_holds_exactly_the_nineteen_timeline_scenarios() {
     assert_eq!(
         held_set,
         expected,
-        "the catalogue must hold exactly the 19 timeline scenarios; it holds {} entries",
+        "the catalogue must hold exactly the 20 timeline scenarios; it holds {} entries",
         held.len()
     );
 }

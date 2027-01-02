@@ -13,6 +13,7 @@ use crate::invariants::exit_event_observable_outcome::ExitRow;
 use crate::invariants::gateway_application::{GatewayLifecycleRow, GatewayShutdownRow};
 use crate::invariants::service_map_hydrator::HydratorRow;
 use crate::invariants::svid_running_set::SvidRow;
+use crate::invariants::teardown_trajectory::TeardownRow;
 use crate::invariants::terminal_contention::TerminalRow;
 use crate::invariants::view_write_through::ViewRow;
 use crate::invariants::vm_reclamation::VmRow;
@@ -258,6 +259,7 @@ bodies! {
     VolumeSingleWriter(TimelineFile<RunDraws, VolumeSingleWriterRow>),
     VolumeDataSurvives(TimelineFile<RunDraws, VolumeDataSurvivesRow>),
     VolumeNoDrain(TimelineFile<RunDraws, VolumeNoDrainRow>),
+    TeardownTrajectory(TimelineFile<RunDraws, TeardownRow>),
 }
 
 impl ScheduleFile {
@@ -331,6 +333,7 @@ impl ScheduleFile {
             Invariant::VolumeSingleWriter => Body::VolumeSingleWriter(typed(table)?),
             Invariant::VolumeDataSurvivesRestart => Body::VolumeDataSurvives(typed(table)?),
             Invariant::VolumeNoDrainFailureChargesBudget => Body::VolumeNoDrain(typed(table)?),
+            Invariant::TeardownTrajectoryOrdered => Body::TeardownTrajectory(typed(table)?),
         };
         Ok(Self { body })
     }

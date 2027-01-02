@@ -119,6 +119,10 @@ tracing.workspace        = true
 # `crates/overdrive-control-plane/tests/integration/workload_lifecycle/
 # exit_observer_running_gate.rs`.
 rkyv.workspace               = true
+# The `teardown-trajectory-ordered` scenario deletes a workload through the production
+# `delete_workload` handler, whose extractors are axum types (already in the graph through
+# `overdrive-control-plane`).
+axum.workspace               = true
 # `cargo dst` binary deps — the `[[bin]] name = "dst"` entry below
 # ships the DST harness as a runtime tool. See § "xtask is build /
 # test / dev orchestration, NOT a runtime entry point" in
