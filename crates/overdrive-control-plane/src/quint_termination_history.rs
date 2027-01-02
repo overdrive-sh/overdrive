@@ -140,7 +140,7 @@ use overdrive_core::traits::stop_intent::{
     FailureDecider, IntendedEnd, IntentState, StopDecider, StopIntentFact, StopIntentView,
 };
 use overdrive_core::traits::vm_host_state::VmHostState as _;
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::transition_reason::TransitionReason;
 use overdrive_sim::SimVmHostState;
 use overdrive_sim::adapters::ca::SimCa;
 use overdrive_sim::adapters::clock::SimClock;
@@ -760,6 +760,11 @@ struct ThCore {
     stop_gate: Option<Arc<Gate>>,
     inflight: Option<InFlight>,
     /// The refusal sequence: the n-th refusal's `refused_at`, as read back through the handler.
+    /// Reported as a design gap (review round 1, F-4): no pinned accessor yields the sequence number
+    /// of the refusal `placement_refusals.last` shows, and the injected clock also advances for
+    /// actions that are not refusals, so `lastRefShown` is mapped through the instants this driver
+    /// read back after each `Refuse` until the design pins an accessor or marks the variable
+    /// model-only.
     refusals: Vec<i64>,
     fillers: Vec<AllocationId>,
     down: bool,
@@ -835,12 +840,11 @@ impl ThCore {
         }
     }
 
-    /// `StopIntentView::standing`: the read-only port of the owner's own intent store. BLOCKER: the
-    /// concrete adapter of the five ports and its holder on `AppState` are named but not pinned by
-    /// the delta (section 3.4d, "Holders"); this is the one site that names it.
+    /// `StopIntentView::standing`: the read-only port of the owner's own intent store, reached through
+    /// `AppState.stop_intents` (feature-delta section 3.7.1) as the `StopIntentView` port.
     fn standing(&self, alloc: &AllocationId) -> Result<Option<StopIntentFact>, Why> {
         let serve = self.serve()?;
-        let view: &dyn StopIntentView = serve.state.stop_intent_view.as_ref();
+        let view: &dyn StopIntentView = serve.state.stop_intents.as_ref();
         Ok(self.reader.block_on(view.standing(&workload_id(), alloc))?)
     }
 
@@ -890,7 +894,7 @@ impl ThCore {
         }
         let body = self.reader.block_on(alloc_status(
             AxumState(serve.state.clone()),
-            Query(AllocStatusQuery { job: Some(WORKLOAD.to_owned()), ..Default::default() }),
+            Query(AllocStatusQuery { job: Some(WORKLOAD.to_owned()) }),
         ))?;
         let body = body.0;
         let term_cnt = live.then(|| i64::from(body.terminations.count));
@@ -1183,9 +1187,9 @@ impl ThCore {
                 Ok(())
             }
             "Withdrawn" => {
-                // BLOCKER: no handler withdraws a `Declared` workload's intent at HEAD (`job: None`
-                // is produced by an absent intent key); the operator's withdraw is the deletion of
-                // that key through the intent store the handlers write.
+                // No production path withdraws a `Declared` workload's intent (R39): the model action
+                // is pre-existing and this feature adds no mechanism for it. The driver deletes the
+                // body key through the intent store the handlers write; the step is test-only.
                 self.reader.block_on(serve.state.store.delete(
                     overdrive_core::aggregate::IntentKey::for_workload(&workload_id()).as_bytes(),
                 ))?;
@@ -1229,7 +1233,7 @@ impl ThCore {
         let serve = self.serve()?;
         let body = self.reader.block_on(alloc_status(
             AxumState(serve.state.clone()),
-            Query(AllocStatusQuery { job: Some(WORKLOAD.to_owned()), ..Default::default() }),
+            Query(AllocStatusQuery { job: Some(WORKLOAD.to_owned()) }),
         ))?;
         let last =
             body.0.placement_refusals.last.ok_or_else(|| why("the refusal was not recorded"))?;
@@ -1415,9 +1419,9 @@ impl ThCore {
     /// executor's own reclaim handle (the completion's second mutation is `ReclaimHistory`).
     fn delete_complete(&mut self) -> Result<(), Why> {
         self.enabled("DeleteComplete")?;
-        // BLOCKER: no seam fails the completion executor's history reclaim (`retire_workload_history`);
-        // the fault is named here and is the one fixture item the activating step pins.
-        self.node.obs.inject_retire_history_failure(io_fault());
+        // The reclaim fails at the observation store's own driven port: the scaffold seam
+        // `SimObservationStore::inject_retire_history_failure` (test support, section 3.7.1).
+        self.node.obs.inject_retire_history_failure(true);
         let result = self.tick_parking("workload-lifecycle", target());
         result
     }

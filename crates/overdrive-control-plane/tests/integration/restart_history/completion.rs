@@ -52,7 +52,9 @@ fn faults_of(slot: &Slot) -> Arc<IssueFaultStore> {
 /// the reclamation again.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "alloc_status carries no terminations block")]
+#[should_panic(
+    expected = "the completion executor never asked for the finished incarnation's reclamation"
+)]
 async fn a_failing_reclaim_after_the_head_transaction_leaves_no_history_visible_and_the_boot_reclaims()
  {
     let dir = TempDir::new().expect("tempdir");
@@ -64,11 +66,8 @@ async fn a_failing_reclaim_after_the_head_transaction_leaves_no_history_visible_
     for next in 2..=3 {
         crash_until_running_at(&node, ID, next).await;
     }
-    assert_eq!(
-        termination_count(&node, ID).await,
-        2,
-        "the first incarnation shows its two terminations"
-    );
+    // Read non-fatally: the block is another step's behaviour, asserted after the gate's own.
+    let before = terminations(&node, ID).await;
 
     let deleted = node.delete(ID, false).await;
     assert!(deleted.ok(), "delete {ID}: {}", deleted.raw);
@@ -80,6 +79,11 @@ async fn a_failing_reclaim_after_the_head_transaction_leaves_no_history_visible_
     assert!(
         faults.retire_calls().iter().any(|(workload, _)| workload.as_str() == ID),
         "the completion executor never asked for the finished incarnation's reclamation"
+    );
+    assert_eq!(
+        before.as_ref().and_then(|block| block.get("count")).and_then(Value::as_u64),
+        Some(2),
+        "the first incarnation shows its two terminations"
     );
 
     node.deploy_running_service(ID, 8080).await;
@@ -105,7 +109,9 @@ async fn a_failing_reclaim_after_the_head_transaction_leaves_no_history_visible_
 /// evaluation completes the deletion.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "alloc_status carries no terminations block")]
+#[should_panic(
+    expected = "the completion that followed the failed transaction never reclaimed the finished incarnation's history"
+)]
 async fn a_failing_completion_transaction_leaves_the_history_exact_and_reclaims_nothing() {
     let dir = TempDir::new().expect("tempdir");
     let slot: Slot = Arc::default();
@@ -113,23 +119,36 @@ async fn a_failing_completion_transaction_leaves_the_history_exact_and_reclaims_
     let faults = faults_of(&slot);
     node.deploy_running_service(ID, 8080).await;
     crash_until_running_at(&node, ID, 2).await;
-    assert_eq!(termination_count(&node, ID).await, 1, "the incarnation shows its termination");
 
     let deleted = node.delete(ID, false).await;
     assert!(deleted.ok(), "delete {ID}: {}", deleted.raw);
-    node.faults.park_next_guarded_commit();
+    // The failed commit is retried by the runtime as soon as its evaluation completes, so the retry
+    // is parked too: the head is observed between the failed commit and its successor.
+    node.faults.park_next_guarded_commits(2);
+    // One evaluation at a time: the dispatch of the tick that plans the completion reaches the
+    // store before the next tick plans it again, so exactly one completion commit is in flight.
     for _ in 0..super::super::workload_deletion::support::MAX_TICKS {
+        node.tick().await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         if node.faults.has_parked_commit() {
             break;
         }
-        node.tick().await;
     }
     assert!(
         node.faults.has_parked_commit(),
         "the completion's guarded commit never reached the intent store"
     );
     node.faults.fail_parked_commit();
-    node.settle(5).await;
+    for _ in 0..100 {
+        if node.faults.has_parked_commit() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        node.faults.has_parked_commit(),
+        "the failed completion was not retried: the next evaluation never re-planned it"
+    );
     assert!(
         !matches!(node.head(ID).await.map(|head| head.phase), Some(LifecyclePhase::Deleted { .. })),
         "a failed completion transaction must leave the head short of Deleted"
@@ -139,14 +158,19 @@ async fn a_failing_completion_transaction_leaves_the_history_exact_and_reclaims_
         "a failed head transaction was followed by a reclamation: {:?}",
         faults.retire_calls()
     );
-    let block: Value =
-        terminations(&node, ID).await.expect("alloc_status carries no terminations block");
+    // Read non-fatally: the block is another step's behaviour, asserted after the gate's own.
+    let block = terminations(&node, ID).await;
+    node.faults.release_parked_commit();
+    node.tick_until_deleted(ID).await;
+    assert!(
+        faults.retire_calls().iter().any(|(workload, _)| workload.as_str() == ID),
+        "the completion that followed the failed transaction never reclaimed the finished incarnation's history"
+    );
     assert_eq!(
-        block.get("count").and_then(Value::as_u64),
+        block.as_ref().and_then(|b| b.get("count")).and_then(Value::as_u64),
         Some(1),
         "the history stays exact after the failed transaction"
     );
-    node.tick_until_deleted(ID).await;
     node.shutdown().await;
 }
 
@@ -209,7 +233,9 @@ async fn the_boot_reclaims_every_head_before_it_closes_lost_launches_and_a_faili
 /// evaluation completes the deletion from the head it now reads.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "alloc_status carries no terminations block")]
+#[should_panic(
+    expected = "the completion that followed the conflict never reclaimed the finished incarnation"
+)]
 async fn a_conflicting_head_write_leaves_the_history_exact_and_reclaims_nothing_until_it_completes()
 {
     let dir = TempDir::new().expect("tempdir");
@@ -218,7 +244,6 @@ async fn a_conflicting_head_write_leaves_the_history_exact_and_reclaims_nothing_
     let faults = faults_of(&slot);
     node.deploy_running_service(ID, 8080).await;
     crash_until_running_at(&node, ID, 2).await;
-    assert_eq!(termination_count(&node, ID).await, 1, "the incarnation shows its termination");
 
     let deleted = node.delete(ID, false).await;
     assert!(deleted.ok(), "delete {ID}: {}", deleted.raw);
@@ -250,18 +275,18 @@ async fn a_conflicting_head_write_leaves_the_history_exact_and_reclaims_nothing_
         "a conflicted completion transaction was followed by a reclamation: {:?}",
         faults.retire_calls()
     );
-    let block: Value =
-        terminations(&node, ID).await.expect("alloc_status carries no terminations block");
-    assert_eq!(
-        block.get("count").and_then(Value::as_u64),
-        Some(1),
-        "the history stays exact after the conflicted transaction"
-    );
+    // Read non-fatally: the block is another step's behaviour, asserted after the gate's own.
+    let block = terminations(&node, ID).await;
 
     node.tick_until_deleted(ID).await;
     assert!(
         faults.retire_calls().iter().any(|(workload, _)| workload.as_str() == ID),
         "the completion that followed the conflict never reclaimed the finished incarnation"
+    );
+    assert_eq!(
+        block.as_ref().and_then(|b| b.get("count")).and_then(Value::as_u64),
+        Some(1),
+        "the history stays exact after the conflicted transaction"
     );
     node.shutdown().await;
 }

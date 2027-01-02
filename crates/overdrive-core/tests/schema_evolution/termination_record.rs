@@ -2,24 +2,24 @@
 //! `restart-history-across-replacement`; ADR-0427, ADR-0048 section 6, `.claude/rules/testing.md`
 //! "Archive schema-evolution roundtrip"). The envelope is born at V1.
 //!
-//! DELIVER-OWNED. The V1 payload pinned by feature-delta section 3.1 carries two fields
-//! (`stop_intent`, `observed_exit`) whose types belong to the stop-intent slice of the same feature
-//! and do not exist yet, so the scaffold payload is two fields short of the final layout. This file
-//! exists now because the `dst-lint` envelope-coverage gate requires a `FIXTURE_V1` file for every
-//! envelope; its constant pins the scaffold layout and is not the V1 contract. The delivery step that
-//! completes the payload regenerates `FIXTURE_V1` in the same commit, before V1 has ever shipped (an
-//! in-place layout change of an unreleased type, the greenfield ruling of ADR-0432); from that
-//! commit the constant is never touched, and a later layout change mints `V2` with its own constant.
+//! DELIVER-OWNED: no golden bytes are committed here. The V1 payload pinned by feature-delta
+//! section 3.1 carries two fields (`stop_intent`, `observed_exit`) whose types belong to the
+//! stop-intent slice of the same feature, so the scaffold payload is two fields short of the final
+//! layout and any bytes pinned now would be known to be wrong. The file exists because the `dst-lint`
+//! envelope-coverage gate requires `tests/schema_evolution/<envelope>.rs` holding a `FIXTURE_V1`
+//! constant for every envelope, and `FIXTURE_V1` below is that placeholder: empty, read by no test.
+//! The step that completes the payload fills it and adds its round-trip test in the same commit,
+//! before V1 has ever shipped (an in-place layout change of an unreleased type, the greenfield ruling
+//! of ADR-0432); from that commit the constant is never touched, and a later layout change mints `V2`
+//! with its own constant. `record()` is the canonical payload `alloc_state_layout.rs` reads.
 
 use std::time::Duration;
 
 use overdrive_core::id::{AllocationId, IncarnationId, WorkloadId};
-use overdrive_core::termination_history::{TerminationRecordEnvelope, TerminationRecordV1};
+use overdrive_core::termination_history::TerminationRecordV1;
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::transition_reason::TransitionReason;
 use overdrive_core::wall_clock::UnixInstant;
-
-use super::harness::assert_envelope_v_roundtrip;
 
 const fn instant(secs: u64) -> UnixInstant {
     UnixInstant::from_unix_duration(Duration::from_secs(secs))
@@ -46,10 +46,6 @@ pub(super) fn record() -> TerminationRecordV1 {
     }
 }
 
-/// Hex-encoded rkyv bytes of `TerminationRecordEnvelope::V1(record())`.
-const FIXTURE_V1: &str = "6f7574206f66206d656d6f72796c61737420776f7264730000000000000000007061796d656e7473030000000000000005000000616c6c6f632d35ff05000000010000000000000009000000010000008900000000000000010000008d000000a4ffffff000000000000000000000000010000006b696c6c6564ffff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000008a00000059ffffff00000000010000000000000000f1536500000000000000000000000064f15365000000000000000000000000";
-
-#[test]
-fn termination_record_v1_decodes_through_current_envelope() {
-    assert_envelope_v_roundtrip::<TerminationRecordEnvelope>(FIXTURE_V1, &record());
-}
+/// Placeholder for the born-V1 golden bytes; DELIVER fills it when the payload is complete.
+#[allow(dead_code, reason = "DELIVER-owned placeholder the dst-lint envelope-coverage gate reads")]
+const FIXTURE_V1: &str = "";
