@@ -31,13 +31,16 @@ use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::AllocationId;
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::stop_intent::{StopIntentEnvelope, StopIntentV1};
+use overdrive_core::transition_reason::TerminalCondition;
 
-use super::workload_deletion::support::Node;
+use super::workload_deletion::support::{Node, VolumeNode, probed_service_spec};
 
 mod lifetime;
 mod observable;
 mod order;
 mod port;
+mod probe_cause;
+mod terminal_contention;
 
 /// The allocation that is `Running` now.
 pub async fn running_alloc(node: &Node, id: &str) -> AllocationId {
@@ -84,4 +87,58 @@ pub async fn row_state(node: &Node, id: &str, alloc: &AllocationId) -> AllocStat
         .find(|row| &row.alloc_id == alloc)
         .expect("the allocation's row")
         .state
+}
+
+/// How many ticks a probed Service's liveness verdict, its kill and its recovery take at most: the
+/// probe runs every second and fails past three consecutive runs, and the convergence loop ticks
+/// every 100 ms of the injected clock.
+pub const VERDICT_TICKS: usize = 200;
+
+/// Advance the injected clock tick by tick until `pred` holds; `false` when it does not within
+/// `ticks` ticks (the caller's assertion names the missing behaviour).
+pub async fn holds_within<F, Fut>(node: &Node, ticks: usize, mut pred: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..ticks {
+        if pred().await {
+            return true;
+        }
+        node.tick().await;
+    }
+    pred().await
+}
+
+/// The probed Service `id`, on a node that launches on the simulated VMM under the production
+/// `VmDriver` and probes through the production probe runner over the guest-stream dial port, with
+/// every probe passing, ticked until its replica is `Running` and `Stable` (liveness supervision
+/// begins there). Returns the node and the running allocation.
+pub async fn boot_probed_service(dir: &tempfile::TempDir, id: &str) -> (Node, AllocationId) {
+    let node = Node::boot_with_volumes(dir, VolumeNode::NoPool).await;
+    node.probes_pass();
+    let reply = node.submit(probed_service_spec(id, 8080)).await;
+    assert!(reply.ok(), "submit {id}: {}", reply.raw);
+    node.tick_until(&format!("{id} is Running and Stable"), || async {
+        node.alloc_rows(id).await.iter().any(|row| {
+            row.state == AllocState::Running
+                && matches!(row.terminal, Some(TerminalCondition::Stable { .. }))
+        })
+    })
+    .await;
+    let alloc = running_alloc(&node, id).await;
+    (node, alloc)
+}
+
+/// The stop intent of `alloc`, once one stands within `ticks` ticks.
+pub async fn intent_within(
+    node: &Node,
+    id: &str,
+    alloc: &AllocationId,
+    ticks: usize,
+) -> Option<StopIntentV1> {
+    holds_within(node, ticks, || async { stop_intents(node, id).await.contains_key(alloc) })
+        .await
+        .then_some(())?;
+    stop_intents(node, id).await.get(alloc).map(|bytes| decode(bytes))
 }
