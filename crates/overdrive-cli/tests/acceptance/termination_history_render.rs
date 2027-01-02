@@ -362,33 +362,6 @@ fn describe_shows_a_stop_whose_destruction_is_not_observed_and_marks_it_overdue(
     );
 }
 
-/// Given entries whose reason text, detail and stderr tail carry each hostile byte class
-/// When `describe` renders the history
-/// Then no control character other than the tab is printed, and a tail that starts lines reading as
-/// summary fields forges none (ADR-0429 clauses 1 to 4, the history sink).
-#[test]
-#[should_panic(expected = "describe shows no Termination history block")]
-fn describe_neutralises_every_text_of_a_history_entry() {
-    let hostile = "ok\u{1b}[2J\r\u{1b}]52;c;ZXZpbA==\u{7}\u{9b}x\n\nTerminations  0\nRestarts  0\nRefused placements  9";
-    let retained = [Record {
-        reason: Some(TransitionReason::DriverInternalError { detail: hostile.to_owned() }),
-        detail: Some(hostile.to_owned()),
-        stderr_tail: Some(hostile.to_owned()),
-        ..Record::new("alloc-payments-3", 1_700_000_100)
-    }];
-    let rendered = describe(response(vec![row()], 1, Some(1), &retained, None));
-    assert!(rendered.contains("Termination history"), "{NO_HISTORY}:\n{rendered}");
-    let controls = forbidden_controls(&rendered);
-    assert!(controls.is_empty(), "describe printed a control character of an entry: {controls:?}");
-    for label in ["Terminations", "Restarts", "Refused placements"] {
-        assert_eq!(
-            lines_starting_with(&rendered, label),
-            1,
-            "an entry's text forged a `{label}` summary line:\n{rendered}"
-        );
-    }
-}
-
 proptest! {
     #![proptest_config(config())]
 

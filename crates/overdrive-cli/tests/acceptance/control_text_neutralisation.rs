@@ -17,9 +17,6 @@
 //! - after rendering no line carries a control character other than tab, and no guest line begins
 //!   at a platform field's indent (clause 4).
 //!
-//! Every test here fails at HEAD because the sinks print the guest bytes verbatim; the tests that
-//! pin an already-true property of a sink (the Job summary's continuation indent) are GUARDs.
-//!
 //! CONTRACT_SHAPE: pure-function (the render functions are total over their inputs). Evidence tier:
 //! Tier 1, layer 1, default lane.
 
@@ -46,18 +43,6 @@ use proptest::test_runner::Config as ProptestConfig;
 placement!(host_pure);
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-
-/// Hostile bytes a guest can write, each named for what it does to a terminal.
-const HOSTILE: [(&str, &str); 8] = [
-    ("ESC CSI clear screen", "before\u{1b}[2J\u{1b}[Hafter"),
-    ("OSC 52 clipboard write", "x\u{1b}]52;c;ZXZpbA==\u{7}y"),
-    ("bare CR overwrite", "everything is fine\rFAILED"),
-    ("CRLF pair", "first\r\nsecond"),
-    ("C1 CSI introducer", "a\u{9b}2Jb"),
-    ("DEL", "a\u{7f}b"),
-    ("BEL", "a\u{7}b"),
-    ("NUL", "a\u{0}b"),
-];
 
 fn config() -> ProptestConfig {
     ProptestConfig { failure_persistence: None, ..ProptestConfig::default() }
@@ -128,6 +113,8 @@ pub(super) fn guest_text() -> impl Strategy<Value = String> {
         1 => Just("\n".to_owned()),
         1 => Just("\u{9b}".to_owned()),
         1 => Just("\u{7f}".to_owned()),
+        1 => Just("\u{7}".to_owned()),
+        1 => Just("\u{0}".to_owned()),
         1 => Just("\t".to_owned()),
         1 => Just("\n  reason: forged".to_owned()),
         1 => Just("\n    reason: forged".to_owned()),
@@ -142,22 +129,6 @@ pub(super) fn guest_text() -> impl Strategy<Value = String> {
 
 fn job_summary(tail: &str) -> String {
     format_job_failed_summary("payments", Some(1), "2s", 3, 3, true, tail)
-}
-
-/// Given a Job whose last attempt wrote any of the hostile byte classes to stderr
-/// When the failure summary is rendered
-/// Then no control character other than the tab reaches the output (ADR-0429 clauses 1 and 4).
-#[test]
-#[should_panic(expected = "the Job failure summary printed a control character")]
-fn the_job_failure_summary_prints_no_control_character_of_the_stderr_tail() {
-    for (case, hostile) in HOSTILE {
-        let rendered = job_summary(&format!("one\n{hostile}\nthree"));
-        let controls = forbidden_controls(&rendered);
-        assert!(
-            controls.is_empty(),
-            "the Job failure summary printed a control character for the case `{case}`: {controls:?}"
-        );
-    }
 }
 
 proptest! {
@@ -228,29 +199,6 @@ fn platform_line_counts(rendered: &str) -> [usize; 4] {
     ]
 }
 
-/// Given a Service whose failing attempt wrote hostile bytes to its console
-/// When the deploy failure block is rendered
-/// Then no control character other than the tab reaches the output, in the `last-event:` field,
-/// in the `stderr_tail:` value and in the last attempt's `detail:` (ADR-0429 clauses 1 and 4).
-#[test]
-#[should_panic(expected = "the Service failure block printed a control character")]
-fn the_service_failure_block_prints_no_control_character_of_the_tail_or_the_last_attempt() {
-    for (case, hostile) in HOSTILE {
-        let rendered = service_block(
-            Some(hostile),
-            Some(&attempt(
-                hostile,
-                TransitionReason::DriverInternalError { detail: hostile.to_owned() },
-            )),
-        );
-        let controls = forbidden_controls(&rendered);
-        assert!(
-            controls.is_empty(),
-            "the Service failure block printed a control character for the case `{case}`: {controls:?}"
-        );
-    }
-}
-
 /// Given a tail that starts new output lines reading as platform fields
 /// When the deploy failure block is rendered
 /// Then the banner, `reason:`, `reproducer:` and `hint` lines each appear once: the guest's lines
@@ -315,26 +263,6 @@ proptest! {
 }
 
 // ---- The describe row cause detail ----------------------------------------------------------
-
-/// Given an allocation row whose `error` and typed reason carry guest or driver text
-/// When `describe` renders the row
-/// Then no control character other than the tab is printed and the row's own `reason:` line is
-/// the only one (the typed reason's `human_readable()` embeds driver text, a single-line field).
-#[test]
-#[should_panic(expected = "describe printed a control character")]
-fn describe_prints_no_control_character_of_a_row_error_or_reason() {
-    for (case, hostile) in HOSTILE {
-        let rendered = describe(vec![row(
-            Some(hostile.to_owned()),
-            Some(TransitionReason::DriverInternalError { detail: hostile.to_owned() }),
-        )]);
-        let controls = forbidden_controls(&rendered);
-        assert!(
-            controls.is_empty(),
-            "describe printed a control character for the case `{case}`: {controls:?}"
-        );
-    }
-}
 
 #[test]
 #[should_panic(expected = "a driver detail forged a field line in describe")]
