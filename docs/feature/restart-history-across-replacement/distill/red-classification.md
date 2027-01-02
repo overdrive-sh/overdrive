@@ -51,11 +51,9 @@ Each pending test was compiled and run on native metal with `--features integrat
 | `stop_intent_pure::an_intent_is_withdrawable_iff_recorded_and_a_probe_kill` | `is_withdrawable refuses a Recorded probe intent` | MISSING_FUNCTIONALITY (scaffold answers `false`) |
 | `stop_intent::order::a_stop_intent_stands_while_destruction_is_owed_and_the_end_carries_its_cause` | `no stop intent stands for an allocation whose destruction is owed` | MISSING_FUNCTIONALITY (nothing writes an intent; the arm already tried to stop, asserted before) |
 | `stop_intent::order::a_stopper_whose_intent_cannot_be_recorded_destroys_nothing_and_completes_once_it_can` | `the execution was destroyed while its stop intent could not be recorded` | MISSING_FUNCTIONALITY (the arm destroys without recording) |
-| `stop_intent::order::two_deciders_over_one_allocation_leave_the_first_intent_standing` | `no stop intent stands for an allocation whose destruction is owed` | MISSING_FUNCTIONALITY (the assertion that the standing intent is unchanged is behind this one) |
 | `stop_intent::order::an_undecodable_standing_intent_blocks_the_destruction_and_is_never_replaced` | `the execution was destroyed over an undecodable stop intent` | MISSING_FUNCTIONALITY (the arm reads no intent) |
 | `stop_intent::lifetime::a_failed_clear_leaves_an_orphan_that_the_boot_sweep_removes` | `a failed clear left no orphan: no stop intent was recorded for the stop` | MISSING_FUNCTIONALITY (the boot-sweep assertion is behind this one) |
 | `stop_intent::lifetime::a_restart_over_a_running_row_with_a_standing_intent_completes_the_stop` | `no stop intent stands for an allocation whose destruction is owed` | MISSING_FUNCTIONALITY (the survival, completion and clear assertions are behind this one) |
-| `stop_intent::observable::a_stuck_stop_is_shown_as_requested_and_marked_overdue_past_the_threshold` | `the alloc_status row carries no stop_pending for a committed stop` | MISSING_FUNCTIONALITY (no wire field; the below and above assertions are behind this one) |
 | `stop_intent::observable::the_allocation_leaves_its_backend_row_at_the_stop_intent` | `the allocation is still a backend of its service at its stop intent` | MISSING_FUNCTIONALITY (preconditions, one backend then the row still `Running`, held) |
 
 Assertions behind the first failing one in the composed tests are complete and are proven RED by the DELIVER step that makes the first assertion true, and GREEN by the same step.
@@ -96,10 +94,7 @@ Each test was compiled and run on native metal (`--features integration-tests`, 
 | `...::next_evaluation_ends_launch::*` (eight) | `the outstanding launch was not ended by the next evaluation` (the row stays `Pending`) | MISSING_FUNCTIONALITY |
 | `...::unrecordable_intent_destroys_nothing::*` (eight) | `an effect ran although the stop intent could not be recorded` | MISSING_FUNCTIONALITY (the sites destroy first) |
 | `...::a_competing_terminal_write_during_the_cleanup_stands_and_is_not_restamped` | `the competing terminal row did not stand` (the evaluation never reaches the cleanup, so the row is still `Pending`) | MISSING_FUNCTIONALITY |
-| `tests/integration` `outstanding_launch::a_stuck_launch_is_ended_before_any_successor_exists` | `a successor was minted over an outstanding launch` | MISSING_FUNCTIONALITY |
-| `outstanding_launch::a_stuck_launch_of_a_stopped_workload_is_ended` | `the stuck Pending launch was not ended in the stopped workload` | MISSING_FUNCTIONALITY |
 | `outstanding_launch::a_stuck_launch_does_not_block_the_deletion_of_its_workload` | `lifecycle must read deleted once teardown completes` (not reached within 600 ticks) | MISSING_FUNCTIONALITY |
-| `outstanding_launch::a_persistently_failing_stop_is_re_emitted_on_the_backoff_not_every_evaluation` | `a persistently failing stop was re-emitted inside its backoff window` | MISSING_FUNCTIONALITY |
 
 One correction made before commit: the run-branch "no successor" property was first authored as a GUARD; the run on metal showed HEAD mints `StartAllocation` ordinal 2 over a `Pending` current, so it is RED and the stopped and withdrawn halves are the GUARD. Four probe-kill cases first passed at HEAD because they reused one probe run sequence (the marker held them); they now arrive newer rows, as production's probe runner does, and are RED.
 
@@ -124,13 +119,10 @@ Run on native metal with `cargo xtask metal run -- cargo nextest run -p overdriv
 
 | Test | Failure text observed (`expected` substring, matched) | Classification |
 |---|---|---|
-| `overdrive-cli` acceptance `control_text_neutralisation::the_job_failure_summary_prints_no_control_character_of_the_stderr_tail` | `the Job failure summary printed a control character` | MISSING_FUNCTIONALITY (the sink prints the guest bytes verbatim) |
 | `control_text_neutralisation::the_job_failure_summary_neutralises_every_guest_text` | `the Job failure summary printed a control character` | MISSING_FUNCTIONALITY |
-| `control_text_neutralisation::the_service_failure_block_prints_no_control_character_of_the_tail_or_the_last_attempt` | `the Service failure block printed a control character` | MISSING_FUNCTIONALITY |
 | `control_text_neutralisation::a_service_tail_cannot_forge_a_platform_field_line` | `a guest line forged a platform field of the Service failure block` | MISSING_FUNCTIONALITY (the inline `last-event:` and `stderr_tail:` forms print raw newlines) |
 | `control_text_neutralisation::a_last_attempt_detail_cannot_start_a_new_output_line` | `a guest line forged a platform field of the Service failure block` | MISSING_FUNCTIONALITY |
 | `control_text_neutralisation::the_service_failure_block_neutralises_every_guest_text` | `the Service failure block printed a control character` | MISSING_FUNCTIONALITY |
-| `control_text_neutralisation::describe_prints_no_control_character_of_a_row_error_or_reason` | `describe printed a control character` | MISSING_FUNCTIONALITY |
 | `control_text_neutralisation::a_driver_detail_in_a_reason_cannot_start_a_new_describe_field_line` | `a driver detail forged a field line in describe` | MISSING_FUNCTIONALITY |
 | `control_text_neutralisation::describe_neutralises_every_row_text` | `describe printed a control character` | MISSING_FUNCTIONALITY |
 | `termination_history_render::describe_shows_the_summary_lines_and_the_history_newest_first` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY (the response decodes; `terminations` is not a field of `AllocStatusResponse` and is ignored) |
@@ -139,11 +131,10 @@ Run on native metal with `cargo xtask metal run -- cargo nextest run -p overdriv
 | `termination_history_render::describe_marks_a_truncated_entry` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY |
 | `termination_history_render::describe_shows_who_stopped_an_entry_and_a_crash_during_a_stop` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY |
 | `termination_history_render::describe_shows_a_stop_whose_destruction_is_not_observed_and_marks_it_overdue` | `describe does not show the stop requested` | MISSING_FUNCTIONALITY |
-| `termination_history_render::describe_neutralises_every_text_of_a_history_entry` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY (the neutralisation assertions after the presence assertion are proven by DELIVER's RED run) |
 | `termination_history_render::describe_neutralises_any_guest_text_in_the_history` | `describe shows no Termination history block` | MISSING_FUNCTIONALITY (same) |
 | `overdrive-control-plane` integration `restart_history::wire::the_allocation_state_schema_no_longer_declares_draining` | `the served AllocStateWire still declares draining` | MISSING_FUNCTIONALITY (the variant exists at HEAD) |
 
-GUARDs that passed at HEAD with no marker: `control_text_neutralisation::a_forged_platform_line_in_the_job_tail_stays_behind_the_continuation_indent`; `restart_history::wire::the_gateway_application_status_keeps_its_draining_generations` and `::the_teardown_stage_schema_gains_no_history_stage`; `overdrive-core` acceptance `free_capacity_reserves_until_the_terminal_row::an_allocation_reserves_capacity_exactly_while_its_row_is_running`; `overdrive-control-plane` acceptance `svid_lifecycle_actual_scoped_to_workload::a_held_svid_stays_until_the_allocations_terminal_row_is_written`, `streaming_submit::a_job_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim` and `::a_service_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim`.
+GUARDs that passed at HEAD with no marker: `control_text_neutralisation::a_forged_platform_line_in_the_job_tail_stays_behind_the_continuation_indent`; `overdrive-core` acceptance `free_capacity_reserves_until_the_terminal_row::an_allocation_reserves_capacity_exactly_while_its_row_is_running`; `overdrive-control-plane` acceptance `svid_lifecycle_actual_scoped_to_workload::a_held_svid_stays_until_the_allocations_terminal_row_is_written`, `streaming_submit::a_job_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim` and `::a_service_stream_announces_a_stop_only_from_the_event_carrying_the_stoppers_claim`.
 
 COMPILED-AT-ACTIVATION, no RED text: `pending_owner_api/termination_history_typed_render.rs` (2 tests), `restart_history/pending_owner_api/history_wire_round_trip.rs` (2 tests); they name `api::{TerminationRecordBody, ExitKindBody, StopIntentBody, StopCauseBody, TerminationHistoryBody, PlacementRefusalBody, PlacementRefusalLastBody}` and the two new `AllocStatusResponse` fields. They were written against the pinned names and are not compiled at HEAD.
 
@@ -158,7 +149,7 @@ Each test below was compiled and run on native metal (`cargo xtask metal run -- 
 | `overdrive-control-plane` integration `stop_intent::port::*` (13 tests) | `record wrote no key`, `the standing intent was not returned`, `commit wrote no key`, `the probe intent was not superseded`, `a probe's own commit keeps its first instant`, `the first committed intent was not returned`, `standing did not read the committed intent`, `an undecodable intent was not reported as an envelope error`, `the recorded probe intent was not withdrawn`, `a withdrawal that must refuse deleted or misnamed`, `a clear left the key standing`, `a failing store write was not reported as a store error`, `the second lost race was not a store error` | MISSING_FUNCTIONALITY (the inert adapter reads and writes nothing) |
 | `overdrive-control-plane` acceptance `history_wire_spelling::the_stop_cause_is_the_word_of_the_decider_one_to_one` | `StopCauseBody does not project the decider` | MISSING_FUNCTIONALITY (the scaffold answers `operator`) |
 | `history_wire_spelling::the_stop_cause_reads_the_decider_and_nothing_else` | `the stop cause does not separate two deciders` | MISSING_FUNCTIONALITY |
-| `stop_intent::observable::a_stuck_stop_is_overdue_exactly_at_the_threshold_and_not_a_millisecond_before` | `no stop intent stands to time the overdue boundary from` | MISSING_FUNCTIONALITY |
+| `stop_intent::observable::a_stuck_stop_is_overdue_exactly_at_the_threshold_and_not_a_millisecond_before` | `no stop intent stands to time the overdue boundary from` | MISSING_FUNCTIONALITY (the class and request-time assertions and the boundary are behind it) |
 | `stop_intent::observable::a_wall_clock_that_steps_back_is_not_overdue_and_never_panics_the_read` | `the alloc_status row carries no stop_pending for a committed stop` | MISSING_FUNCTIONALITY |
 | `stop_intent::observable::the_arm_logs_a_completion_overdue_event_only_at_or_past_the_threshold` | `the arm emitted no stop.completion_overdue event past the threshold` | MISSING_FUNCTIONALITY (the event is not emitted; the capture installs and sees no such event) |
 | `restart_history::completion::a_conflicting_head_write_leaves_the_history_exact_and_reclaims_nothing_until_it_completes` | `alloc_status carries no terminations block` | MISSING_FUNCTIONALITY (the competing write landed, so the conflict case is reached before the missing block) |
@@ -202,8 +193,6 @@ Compiled and run on native metal (`cargo xtask metal run -- cargo nextest run -p
 | `terminal_contention::a_natural_crash_during_a_system_stop_is_the_exits_own_end` | `the Deleting teardown committed no stop intent before destroying` | MISSING_FUNCTIONALITY (the teardown's stop records nothing before destroying) |
 | `terminal_contention::an_operator_stop_that_committed_first_outranks_a_later_system_stop` | `the operator's stop committed no stop intent before the deletion` | MISSING_FUNCTIONALITY |
 
-GUARD (passes with no marker): `probe_cause::a_liveness_verdict_past_its_threshold_ends_the_allocation_with_the_probes_claim`. It is the proof that the scripted dial, the production `ProbeRunner`, `ServiceLifecycle` and the stop arm produce a real kill at HEAD, so the RED texts above name a missing intent and not a kill that never happens.
-
 COMPILED-AT-ACTIVATION: none. No body names an API that does not exist at HEAD; the withdrawal is observed as the key leaving the store, never as `Action::WithdrawStopIntent`.
 
 Limit of the evidence: every RED test stops at its first read of the intent, so the assertions after it (the supersession's claim, the crash's `Failed` state, the record count, the clear) compile and are not run until DELIVER removes the marker. No production source, scaffold or API was added.
@@ -245,3 +234,9 @@ These are run by the DST binary, not by nextest, so the unit of evidence is a se
 | `oracles::tests` (3 tests) | COMPILED-AT-ACTIVATION | pass with the schedule shimmed at its HEAD value | not RED |
 
 Nothing in this section is RED in the `#[should_panic]` sense: the scenarios are not nextest tests. The registered invariant is the only one that runs in the gate at HEAD.
+
+## Review round 1 (subtractive and hygiene findings)
+
+Removed with their tests (`test-scenarios.md`, "Review round 1"): `stop_intent_store.rs` primitive cases (GUARDs), `order::two_deciders_over_one_allocation_leave_the_first_intent_standing`, `observable::a_stuck_stop_is_shown_as_requested_and_marked_overdue_past_the_threshold` (folded into the exact-threshold case), `outstanding_launch` run, stopped and backoff cases, the three hostile-class loop cases and the history example of `control_text_neutralisation` and `termination_history_render`, the gateway-application draining guard and the teardown-stage guard of `restart_history::wire`, and the liveness-kill sanity case of `probe_cause`. Re-run on metal after the change, with the same `expected` texts: every surviving test of `stop_intent`, `outstanding_launch`, `exit_join`, `restart_history` and `workload_deletion` (102 and 47 tests passed), `history_wire_spelling`, the cli `control_text_neutralisation` and `termination_history_render` cases, the reconciler pacing and planner cases, the store-local stop-intent and history cases and the core `schema_evolution` binary. The classification of `IntentKey::stopping_ids_of` in the test support made the stop-intent fault decorators inert at HEAD (the scaffold accepts nothing); no RED text changed.
+
+`TerminationRecordEnvelope`'s fixture file (RH-61) is DELIVER-OWNED and carries no GUARD status: it stays because `dst-lint` requires a `FIXTURE_V1` constant for every envelope.
