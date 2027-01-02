@@ -25,7 +25,7 @@ const fn instant(secs: u64) -> UnixInstant {
     UnixInstant::from_unix_duration(Duration::from_secs(secs))
 }
 
-fn record() -> TerminationRecordV1 {
+pub(super) fn record() -> TerminationRecordV1 {
     TerminationRecordV1 {
         workload_id: "payments".parse::<WorkloadId>().expect("workload id"),
         incarnation: "3".parse::<IncarnationId>().expect("incarnation"),

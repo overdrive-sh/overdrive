@@ -326,14 +326,16 @@ fn head_key(id: &str) -> Vec<u8> {
 /// Given a deleted workload whose head (`Deleted`, kept for the life of the id) is corrupt on disk
 /// (storage corruption through the intent store's driven port), and a second workload that runs
 /// When the node boots again
-/// Then the boot completes (no boot step refuses it: the deletion removed the body, so the boot's
-/// reclamation join never reads this head), the boot step reports the corrupt head by workload id,
-/// skips its reclamation, and still reclaims the next head.
+/// Then the boot completes (no boot step refuses it: `vm_reclamation_boot::converge` decodes only
+/// the heads of workloads that have allocation rows, and the deletion removed this one's), the boot
+/// step reports the corrupt head by workload id, skips its reclamation, and still reclaims the next
+/// head.
 ///
-/// Every declarable workload at this commit is a VM workload (`DriverInput` has the one variant
-/// `Vm`), so "a corrupt head no boot step refuses" is staged as the head of a workload that is no
-/// longer declared: `hydrate_vm_reclamation_desired` reads a head only for a declared VM workload
-/// that has allocation rows.
+/// The step's undecodable-head arm exists because decoding returns a `Result`; its only producer is
+/// storage corruption of a head value, so the corrupt head is observed through the store's fault
+/// seam and is not a state production produces. Every declarable workload is a VM workload
+/// (`DriverInput` has the one variant `Vm`), so the head with no allocation rows is the one of a
+/// workload that is no longer declared.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(expected = "the boot step did not report the corrupt head of")]

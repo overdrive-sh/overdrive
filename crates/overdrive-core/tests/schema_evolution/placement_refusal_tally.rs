@@ -2,8 +2,8 @@
 //! `restart-history-across-replacement`; ADR-0436, ADR-0048 section 6, `.claude/rules/testing.md`
 //! "Archive schema-evolution roundtrip"). The envelope is born at V1, so each `FIXTURE_V1_*` pins the
 //! archived V1 bytes of one payload shape built from hand-pinned inputs; a later commit that appends
-//! a field to the V1 payload instead of minting `V2` breaks these tests. One fixture per cause
-//! variant, because the cause is the payload's only enum.
+//! a field to the V1 payload instead of minting `V2` breaks these tests. The cause has one variant,
+//! so one fixture.
 //!
 //! **The `FIXTURE_V1_*` constants are never touched.** A V2 adds a new constant and a new assertion
 //! in the same commit.
@@ -36,40 +36,10 @@ fn cap() -> PlacementRefusalTallyV1 {
     tally(PlacementRefusalCause::AdmissionCapReached { held: 16_383, retiring: 1, cap: 16_384 })
 }
 
-fn retiring() -> PlacementRefusalTallyV1 {
-    tally(PlacementRefusalCause::LeaseRetiring)
-}
-
-fn exhausted() -> PlacementRefusalTallyV1 {
-    tally(PlacementRefusalCause::PoolExhausted)
-}
-
 /// Hex-encoded rkyv bytes of `PlacementRefusalTallyEnvelope::V1(cap())`.
 const FIXTURE_V1: &str = "00000000000000007061796d656e747303000000000000006e6f64652d61ffff070000000000000000000000ff3f0000010000000040000000f15365000000000000000000000000";
-
-/// Hex-encoded rkyv bytes of `PlacementRefusalTallyEnvelope::V1(retiring())`.
-const FIXTURE_V1_LEASE_RETIRING: &str = "00000000000000007061796d656e747303000000000000006e6f64652d61ffff07000000000000000100000000000000000000000000000000f15365000000000000000000000000";
-
-/// Hex-encoded rkyv bytes of `PlacementRefusalTallyEnvelope::V1(exhausted())`.
-const FIXTURE_V1_POOL_EXHAUSTED: &str = "00000000000000007061796d656e747303000000000000006e6f64652d61ffff07000000000000000200000000000000000000000000000000f15365000000000000000000000000";
 
 #[test]
 fn placement_refusal_tally_cap_v1_decodes_through_current_envelope() {
     assert_envelope_v_roundtrip::<PlacementRefusalTallyEnvelope>(FIXTURE_V1, &cap());
-}
-
-#[test]
-fn placement_refusal_tally_lease_retiring_v1_decodes_through_current_envelope() {
-    assert_envelope_v_roundtrip::<PlacementRefusalTallyEnvelope>(
-        FIXTURE_V1_LEASE_RETIRING,
-        &retiring(),
-    );
-}
-
-#[test]
-fn placement_refusal_tally_pool_exhausted_v1_decodes_through_current_envelope() {
-    assert_envelope_v_roundtrip::<PlacementRefusalTallyEnvelope>(
-        FIXTURE_V1_POOL_EXHAUSTED,
-        &exhausted(),
-    );
 }

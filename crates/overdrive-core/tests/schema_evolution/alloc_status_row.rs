@@ -32,7 +32,7 @@ use super::harness::{
 
 const GOLDEN_DISCRIMINANT_OFFSET_V1: usize = 416;
 
-fn canonical_v1_payload() -> AllocStatusRowLatest {
+pub(super) fn canonical_v1_payload() -> AllocStatusRowLatest {
     AllocStatusRowV1 {
         alloc_id: AllocationId::new("alloc-test-01").expect("valid alloc id"),
         workload_id: WorkloadId::new("svc-payments").expect("valid workload id"),

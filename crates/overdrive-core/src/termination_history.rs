@@ -85,8 +85,8 @@ impl VersionedEnvelope for TerminationRecordEnvelope {
 
 /// Why a placement was refused at guest-network admission (ADR-0436). The wire spelling is the
 /// convention of `TransitionReason` and `TerminalCondition` (feature-delta section 3.7.4):
-/// `{"kind":"admission_cap_reached","data":{"held":H,"retiring":R,"cap":C}}`,
-/// `{"kind":"lease_retiring"}`, `{"kind":"pool_exhausted"}`.
+/// `{"kind":"admission_cap_reached","data":{"held":H,"retiring":R,"cap":C}}`, the only value: a
+/// cause a production node cannot produce is not a variant (ADR-0436).
 #[derive(
     Debug,
     Clone,
@@ -111,10 +111,6 @@ pub enum PlacementRefusalCause {
         /// The cap.
         cap: u32,
     },
-    /// The allocation's previous lease is still retiring.
-    LeaseRetiring,
-    /// No free address offset.
-    PoolExhausted,
 }
 
 /// The V1 payload of one node's placement-refusal tally cell of one incarnation (ADR-0436).

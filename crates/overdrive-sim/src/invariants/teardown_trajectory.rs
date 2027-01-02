@@ -23,7 +23,7 @@
 //!   beyond the ones it held when the delete committed, whatever its allocations do meanwhile (a
 //!   crash is not replaced in a deleting workload);
 //! * `teardown.completes_over_terminal_rows`: a head that reads `Deleted` sits over allocations none
-//!   of which is `Pending`, `Running` or `Draining`, and over an absent body key.
+//!   of which is non-terminal (`!AllocState::is_terminal`), and over an absent body key.
 //!
 //! Liveness, from the `heal` row: every deleted workload's head reads `Deleted`.
 //!
@@ -285,10 +285,6 @@ struct Track {
     phase: Phase,
     /// Whether the body key was present at the last observation.
     body_present: bool,
-}
-
-const fn live(state: AllocState) -> bool {
-    matches!(state, AllocState::Pending | AllocState::Running | AllocState::Draining)
 }
 
 fn id_list(ids: &BTreeSet<AllocationId>) -> String {
@@ -611,7 +607,7 @@ impl TimelineWorld for TeardownWorld {
                 }
             }
             if track.phase == Phase::Deleted {
-                if let Some(row) = self.rows_of(workload).find(|row| live(row.state)) {
+                if let Some(row) = self.rows_of(workload).find(|row| !row.state.is_terminal()) {
                     return Err(violation(format!(
                         "teardown.completes_over_terminal_rows violated: the head of `{workload}` \
                          reads deleted over allocation `{}` in state {:?}",

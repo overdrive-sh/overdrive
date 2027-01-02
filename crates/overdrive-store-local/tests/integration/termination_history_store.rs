@@ -362,16 +362,22 @@ run_on_both!(
 const CAP: PlacementRefusalCause =
     PlacementRefusalCause::AdmissionCapReached { held: 3, retiring: 1, cap: 4 };
 
+const CAP_LATER: PlacementRefusalCause =
+    PlacementRefusalCause::AdmissionCapReached { held: 4, retiring: 0, cap: 4 };
+
 /// Given a node that refuses three placements of one incarnation
 /// When the refusals are read
 /// Then the cell was created at 1 and incremented, the count is exactly 3 and the newest cause and
 /// time show.
 async fn refusals_are_counted_exactly_with_the_newest_cause(store: &impl ObservationStore) {
     let w = workload("refused");
-    for (n, cause) in
-        [CAP, PlacementRefusalCause::LeaseRetiring, PlacementRefusalCause::PoolExhausted]
-            .into_iter()
-            .enumerate()
+    for (n, cause) in [
+        CAP,
+        PlacementRefusalCause::AdmissionCapReached { held: 4, retiring: 0, cap: 4 },
+        PlacementRefusalCause::AdmissionCapReached { held: 2, retiring: 2, cap: 4 },
+    ]
+    .into_iter()
+    .enumerate()
     {
         store
             .record_placement_refusal(
@@ -391,7 +397,7 @@ async fn refusals_are_counted_exactly_with_the_newest_cause(store: &impl Observa
     let last = seen.last.expect("a count above zero names the newest refusal");
     assert_eq!(
         last.cause,
-        PlacementRefusalCause::PoolExhausted,
+        PlacementRefusalCause::AdmissionCapReached { held: 2, retiring: 2, cap: 4 },
         "the newest refusal's cause shows"
     );
     assert_eq!(last.refused_at, at(3), "the newest refusal's time shows");
@@ -406,23 +412,11 @@ async fn the_count_sums_the_cells_of_every_node(store: &impl ObservationStore) {
     let inc = IncarnationId::first();
     store.record_placement_refusal(&w, inc, &node("node-b"), CAP, at(9)).await.expect("record");
     store
-        .record_placement_refusal(
-            &w,
-            inc,
-            &node("node-a"),
-            PlacementRefusalCause::LeaseRetiring,
-            at(4),
-        )
+        .record_placement_refusal(&w, inc, &node("node-a"), CAP_LATER, at(4))
         .await
         .expect("record");
     store
-        .record_placement_refusal(
-            &w,
-            inc,
-            &node("node-a"),
-            PlacementRefusalCause::LeaseRetiring,
-            at(5),
-        )
+        .record_placement_refusal(&w, inc, &node("node-a"), CAP_LATER, at(5))
         .await
         .expect("record");
     let seen = store.workload_placement_refusals(&w, inc).await.expect("read");

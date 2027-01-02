@@ -26,6 +26,9 @@ overdrive_test_default!(host_pure);
 mod schema_evolution {
     mod alloc_lifecycle_occurrence_row;
     mod alloc_status_row;
+    // restart-history-across-replacement (deletion of `AllocState::Draining`): the archived tags of
+    // every layout that embeds `AllocState`.
+    mod alloc_state_layout;
     mod gateway_application_status_row;
     mod harness;
     mod node_health_row;
