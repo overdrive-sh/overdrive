@@ -9,10 +9,7 @@
 //!
 //! Evidence tier: Tier 1 (sim adapter) and Tier 2 (single redb transaction on the local adapter).
 //!
-//! Every case here is PENDING: the scaffold adapters return an empty history and record nothing, so
-//! each test fails at the assertion that names the missing behaviour. Each carries
-//! `#[should_panic(expected = ...)]` with that text; the DELIVER step that implements the family
-//! removes the marker. The one row constructor, `row`, is in HEAD's row shape; the cases that need
+//! The one row constructor, `row`, is in HEAD's row shape; the cases that need
 //! the row's own incarnation stamp and end time (`AllocStatusRow.incarnation`, `.ended_at`) are in
 //! `pending_owner_api/termination_history_identity.rs`, and `row` is the one function DELIVER edits
 //! when the row layout changes in place.

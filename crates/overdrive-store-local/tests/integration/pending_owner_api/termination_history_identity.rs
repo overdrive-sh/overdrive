@@ -14,7 +14,7 @@
 #![allow(clippy::expect_used)]
 
 use overdrive_core::id::IncarnationId;
-use overdrive_core::traits::observation_store::{AllocState, ObservationStore, TransitionSource};
+use overdrive_core::traits::observation_store::{AllocState, ObservationStore};
 
 use super::termination_history_store::{row, run_on_both, workload, write};
 
@@ -64,7 +64,6 @@ async fn a_re_stamp_adds_no_record_and_keeps_the_first_end_time(store: &impl Obs
     write(store, stamped("again", 1, AllocState::Terminated, 9, 1)).await;
     let second = store.workload_terminations(&workload("again"), IncarnationId::first()).await.expect("read");
     assert_eq!(first, second, "a terminal-to-terminal re-stamp changed the record set");
-    let _ = TransitionSource::Reconciler;
 }
 
 run_on_both!(
