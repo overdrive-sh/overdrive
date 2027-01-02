@@ -16,7 +16,7 @@
 use overdrive_core::id::IncarnationId;
 use overdrive_core::traits::observation_store::{AllocState, ObservationStore};
 
-use super::termination_history_store::{row, run_on_both, workload, write};
+use super::termination_history_store::{node, row, run_on_both, workload, write};
 
 fn stamped(workload_name: &str, ord: u32, state: AllocState, counter: u64, inc: u64) -> overdrive_core::traits::observation_store::AllocStatusRow {
     let mut r = row(workload_name, ord, state, counter, None);

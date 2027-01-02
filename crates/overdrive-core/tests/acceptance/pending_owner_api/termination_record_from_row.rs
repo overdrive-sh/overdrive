@@ -97,7 +97,7 @@ proptest! {
     #[test]
     fn a_custom_terminal_claim_is_capped_never_dropped(
         type_name in ".{0,9000}",
-        detail in ".{0,9000}",
+        detail in proptest::collection::vec(any::<u8>(), 0..9000),
     ) {
         let mut ended = row(AllocState::Terminated, Some(at(1)), None, None);
         ended.terminal = Some(TerminalCondition::Custom { type_name: type_name.clone(), detail: Some(detail.clone()) });

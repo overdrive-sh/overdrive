@@ -10,7 +10,7 @@
 
 use crate::codec::{EnvelopeError, VersionedEnvelope};
 use crate::id::{AllocationId, AllocationOrdinal, IncarnationId, NodeId, WorkloadId};
-use crate::traits::observation_store::AllocState;
+use crate::traits::observation_store::{AllocState, AllocStatusRow};
 use crate::transition_reason::{TerminalCondition, TransitionReason};
 use crate::wall_clock::UnixInstant;
 
@@ -53,6 +53,33 @@ pub struct TerminationRecordV1 {
 
 /// The termination record (alias of the latest payload).
 pub type TerminationRecord = TerminationRecordV1;
+
+/// Why a row is not the source of a termination record (feature-delta section 3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TerminationRecordError {
+    /// The row's state is not terminal.
+    #[error("the row is not terminal")]
+    NotTerminal,
+    /// The terminal row carries no end time.
+    #[error("the terminal row carries no end time")]
+    MissingEndTime,
+}
+
+impl TerminationRecordV1 {
+    /// The one constructor of a record: pure and return-only (feature-delta section 3.1).
+    ///
+    /// # Errors
+    ///
+    /// [`TerminationRecordError::NotTerminal`] for a non-terminal row and
+    /// [`TerminationRecordError::MissingEndTime`] for a terminal row with no end time.
+    // SCAFFOLD (restart-history-across-replacement): DELIVER implements the constructor; this body
+    // refuses every row, so an acceptance test fails for the semantic reason. The row's `ended_at`
+    // and `incarnation` fields are an in-place layout change that DELIVER owns.
+    pub const fn from_ended_row(row: &AllocStatusRow) -> Result<Self, TerminationRecordError> {
+        let _ = row;
+        Err(TerminationRecordError::MissingEndTime)
+    }
+}
 
 /// Codec-internal versioned envelope of [`TerminationRecord`], born at V1 (ADR-0048).
 #[derive(Debug, Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]

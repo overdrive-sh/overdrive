@@ -9,7 +9,8 @@
 //!
 //! Evidence tier: Tier 1 (sim adapter) and Tier 2 (single redb transaction on the local adapter).
 //!
-//! The one row constructor, `row`, is in HEAD's row shape; the cases that need
+//! The one row constructor, `row`, is in HEAD's row shape (`row`, `node`, `workload`, `write` and
+//! `run_on_both!` are `pub(super)` for the identity cases); the cases that need
 //! the row's own incarnation stamp and end time (`AllocStatusRow.incarnation`, `.ended_at`) are in
 //! `pending_owner_api/termination_history_identity.rs`, and `row` is the one function DELIVER edits
 //! when the row layout changes in place.
@@ -31,11 +32,11 @@ use overdrive_core::traits::observation_store::{
 };
 use overdrive_core::transition_reason::{StoppedBy, TransitionReason};
 
-fn node(name: &str) -> NodeId {
+pub(super) fn node(name: &str) -> NodeId {
     NodeId::from_str(name).expect("node id")
 }
 
-fn workload(name: &str) -> WorkloadId {
+pub(super) fn workload(name: &str) -> WorkloadId {
     WorkloadId::from_str(name).expect("workload id")
 }
 
@@ -53,7 +54,7 @@ const fn at(secs: u64) -> UnixInstant {
 
 /// A row of `workload_name`'s allocation `ord` in `state`, written at logical time `counter`, in
 /// HEAD's row shape. The one line DELIVER edits when the row gains `ended_at` and `incarnation`.
-fn row(
+pub(super) fn row(
     workload_name: &str,
     ord: u32,
     state: AllocState,
@@ -80,7 +81,7 @@ fn row(
     }
 }
 
-async fn write(store: &impl ObservationStore, row: AllocStatusRow) {
+pub(super) async fn write(store: &impl ObservationStore, row: AllocStatusRow) {
     store.write_alloc_lifecycle(row, TransitionSource::Reconciler).await.expect("write");
 }
 
@@ -133,6 +134,9 @@ macro_rules! run_on_both {
         )+
     };
 }
+
+#[allow(unused_imports, reason = "used by the identity cases once their file is declared")]
+pub(super) use run_on_both;
 
 // -----------------------------------------------------------------------------
 // The termination record family (ADR-0427, ADR-0430)
