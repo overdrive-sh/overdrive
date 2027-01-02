@@ -8,10 +8,7 @@
 //! field name (`terminations`, `placement_refusals`), which is the surface an operator's `describe`
 //! renders.
 //!
-//! Every scenario is PENDING: the handler answers no history today, so each test fails at the
-//! assertion that names the missing block and carries `#[should_panic(expected = ...)]` with that
-//! text. The DELIVER step that makes the behaviour true removes the marker. Placement: guest group
-//! `cgroup-default`, as every body that boots `run_server`.
+//! Placement: guest group `cgroup-default`, as every body that boots `run_server`.
 
 #![allow(
     clippy::doc_markdown,

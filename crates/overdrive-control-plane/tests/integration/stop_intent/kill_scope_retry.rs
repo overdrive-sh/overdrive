@@ -16,9 +16,6 @@
 //! failure queue. A held `Vmm::terminate` (`hold_allocation_stops`) keeps a committed intent
 //! standing over a running allocation. The end is written by the production exit observer from the
 //! driver's event; no row is seeded.
-//!
-//! Every scenario is PENDING: nothing writes a stop intent at HEAD, so each fails at the assertion
-//! that names the missing behaviour and carries `#[should_panic(expected = ...)]` with that text.
 
 use std::io::ErrorKind;
 use std::sync::atomic::Ordering;

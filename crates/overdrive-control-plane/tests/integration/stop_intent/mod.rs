@@ -14,10 +14,7 @@
 //! envelope. The composed cases do not name the concrete adapter of the five ports; `port.rs` drives it
 //! directly over the real intent store (`PersistentStopIntents`, feature-delta section 3.7.1).
 //!
-//! Every scenario is PENDING: nothing writes a stop intent at HEAD, so each fails at the assertion
-//! that names the missing behaviour and carries `#[should_panic(expected = ...)]` with that text.
-//! The DELIVER step that makes the behaviour true removes the marker. Placement: guest group
-//! `cgroup-default`, as every body that boots `run_server`.
+//! Placement: guest group `cgroup-default`, as every body that boots `run_server`.
 
 #![allow(
     clippy::doc_markdown,
@@ -27,6 +24,7 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use overdrive_core::aggregate::IntentKey;
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::id::AllocationId;
 use overdrive_core::traits::observation_store::AllocState;
@@ -53,19 +51,19 @@ pub async fn running_alloc(node: &Node, id: &str) -> AllocationId {
         .alloc_id
 }
 
-/// The intent key of one allocation, spelled by the delta's pinned format.
-pub fn stopping_key(id: &str, alloc: &AllocationId) -> String {
-    format!("workloads/{id}/stopping/{alloc}")
+/// The intent key of one allocation.
+pub fn stopping_key(id: &str, alloc: &AllocationId) -> IntentKey {
+    IntentKey::for_workload_stopping(&id.parse().expect("a workload id"), alloc)
 }
 
 /// Every stop-intent key of `id` as it stands in the intent store, by allocation, with its bytes.
 pub async fn stop_intents(node: &Node, id: &str) -> BTreeMap<AllocationId, Bytes> {
-    node.workload_keys(id)
+    node.intent_entries()
         .await
         .into_iter()
-        .filter_map(|(suffix, bytes)| {
-            let alloc = suffix.strip_prefix("stopping/")?;
-            Some((AllocationId::new(alloc).expect("a valid allocation id in the key"), bytes))
+        .filter_map(|(key, bytes)| {
+            let (workload, alloc) = IntentKey::stopping_ids_of(key.as_bytes())?;
+            (workload.as_str() == id).then_some((alloc, bytes))
         })
         .collect()
 }

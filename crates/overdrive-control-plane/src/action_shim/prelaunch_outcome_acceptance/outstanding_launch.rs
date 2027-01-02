@@ -20,12 +20,6 @@
 //! reason is compared by its variant name. So every test compiles at HEAD and stays valid after the
 //! action lands.
 //!
-//! STATUS at HEAD. Every test that asserts the new behaviour is RED and carries
-//! `#[should_panic(expected = ...)]` with its own assertion text: no site records the end it intends,
-//! a `Pending` row left by a failed write is never ended (the run branch mints a successor over it),
-//! and the effects run although the intent could not be recorded. The cases that hold at HEAD are
-//! named GUARD.
-//!
 //! Not covered here, with the reason: a restart-arm site 3 whose predecessor cleanup fails in the
 //! same dispatch (a second fault beside the write fault, not a site of its own); the process-death
 //! case (boot's closer writes the intent's end), which is the boot closer's composed case in

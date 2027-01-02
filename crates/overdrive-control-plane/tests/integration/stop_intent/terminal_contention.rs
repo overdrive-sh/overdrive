@@ -14,9 +14,6 @@
 //! (`hold_allocation_stops`) keeps a committed intent standing over a running allocation, and the
 //! intent-store decorator's `fail_probe_commits` leaves a probe kill recorded and not committed.
 //! Nothing is seeded.
-//!
-//! Every scenario is PENDING: nothing writes a stop intent at HEAD, so each fails at the assertion
-//! that names the missing behaviour and carries `#[should_panic(expected = ...)]` with that text.
 
 use overdrive_core::id::AllocationId;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};

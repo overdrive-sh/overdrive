@@ -14,10 +14,8 @@
 //! the intent-store port (`fail_probe_commits`): a write that would leave a probe kill's intent
 //! `Committed` fails, and nothing else does. No row, key, record or head is seeded.
 //!
-//! Every scenario is PENDING: nothing writes a stop intent at HEAD, so each fails at the assertion
-//! that names the missing behaviour and carries `#[should_panic(expected = ...)]` with that text.
-//! The body names no API that does not exist yet (the withdrawal is observed as the key leaving the
-//! store and the row staying put, never as an action), so it compiles at HEAD.
+//! The withdrawal is observed as the key leaving the store and the row staying put, never as an
+//! action.
 
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::stop_intent::{IntendedEnd, IntentState, StopDecider};
@@ -175,38 +173,5 @@ async fn a_probe_kill_that_committed_before_the_probe_recovered_is_final() {
         "the stop intent outlived its allocation's durable terminal row"
     );
     assert_eq!(termination_count(&node, ID).await, 1, "the end is recorded exactly once");
-    node.shutdown().await;
-}
-
-/// Given a running, stable Service whose liveness probe starts failing at the guest
-/// When the verdict holds past its threshold
-/// Then the allocation ends with the liveness probe's claim, exactly once, and the workload's
-/// restart authority starts its successor: the probe owner's rows drive a real kill through the
-/// production arm, so the scenarios above observe the intent of a kill that happens.
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_liveness_verdict_past_its_threshold_ends_the_allocation_with_the_probes_claim() {
-    let dir = TempDir::new().expect("tempdir");
-    let (node, alloc) = boot_probed_service(&dir, ID).await;
-
-    node.probes_fail();
-    assert!(
-        holds_within(&node, VERDICT_TICKS, || async {
-            row_state(&node, ID, &alloc).await.is_terminal()
-        })
-        .await,
-        "a liveness verdict past its threshold did not end the allocation"
-    );
-    let row = node
-        .alloc_rows(ID)
-        .await
-        .into_iter()
-        .find(|row| row.alloc_id == alloc)
-        .expect("the ended row");
-    assert_eq!(
-        row.terminal,
-        Some(TerminalCondition::Stopped { by: StoppedBy::LivenessProbe }),
-        "the end carries the liveness probe's claim"
-    );
     node.shutdown().await;
 }

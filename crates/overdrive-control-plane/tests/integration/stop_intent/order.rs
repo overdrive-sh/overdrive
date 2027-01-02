@@ -1,6 +1,7 @@
 //! The order of a stop: its intent is durable before the execution is destroyed, the first intent
 //! stands, a failing record destroys nothing, and the end carries the recorded cause (Gate G-6,
-//! Gate G-8; feature-delta sections 3.4d and 3.4e).
+//! Gate G-8; feature-delta sections 3.4d and 3.4e). A second decider over a committed intent is
+//! covered by `terminal_contention.rs` and `port.rs`.
 //!
 //! CONTRACT_SHAPE: bounded-change. Universe: the one allocation's intent key, its row and its
 //! execution (the driver's stop calls); the oracle is the intent store's key and value, the row read
@@ -12,7 +13,7 @@ use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
 
-use super::super::workload_deletion::support::{Node, assert_delete_accepted};
+use super::super::workload_deletion::support::Node;
 use super::{decode, row_state, running_alloc, stop_intents};
 
 const ID: &str = "stopper";
@@ -137,40 +138,6 @@ async fn a_stopper_whose_intent_cannot_be_recorded_destroys_nothing_and_complete
         stop_intents(&node, ID).await.is_empty(),
         "the stop intent outlived its allocation's durable terminal row"
     );
-    node.shutdown().await;
-}
-
-/// Given an allocation whose operator stop is committed and whose destruction is owed
-/// When a second decider (a deletion of the workload) acts on the same allocation
-/// Then the standing intent is unchanged: the first committed intent stands, byte for byte.
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "no stop intent stands for an allocation whose destruction is owed")]
-async fn two_deciders_over_one_allocation_leave_the_first_intent_standing() {
-    let dir = TempDir::new().expect("tempdir");
-    let node = Node::boot(&dir).await;
-    node.deploy_running_job(ID).await;
-    let alloc = running_alloc(&node, ID).await;
-
-    node.hold_allocation_stops();
-    let reply = node.stop(ID).await;
-    assert!(reply.ok(), "stop {ID}: {}", reply.raw);
-    node.settle(5).await;
-    let first = stop_intents(&node, ID)
-        .await
-        .get(&alloc)
-        .cloned()
-        .expect("no stop intent stands for an allocation whose destruction is owed");
-
-    let deletion = node.delete(ID, false).await;
-    assert_delete_accepted(&deletion, "two_deciders_over_one_allocation");
-    node.settle(8).await;
-
-    let after =
-        stop_intents(&node, ID).await.get(&alloc).cloned().expect(
-            "the standing intent vanished while the allocation is still owed its destruction",
-        );
-    assert_eq!(first, after, "a second decider replaced the first committed intent");
     node.shutdown().await;
 }
 

@@ -28,11 +28,6 @@
 //! of the issuing action or the refusal cause type: the handler's answer is read as JSON by field
 //! name, so every test compiles at HEAD and stays valid after the behaviour lands.
 //!
-//! STATUS at HEAD. The shim's refusal is a log line only and the handler answers no
-//! `placement_refusals` block, so each test fails at the assertion that names the missing block and
-//! carries `#[should_panic(expected = ...)]` with that text. The DELIVER step that records the
-//! refusal removes the markers.
-//!
 //! Not covered here, with the reason: the count surviving a control-plane restart is the store
 //! contract's (`LocalObservationStore` cases RH-27 to RH-31, host_pure), because this rig's
 //! observation store is the in-memory sim; a refused workload's history starting from zero after

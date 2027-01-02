@@ -1,17 +1,18 @@
-//! For every stop cause the first and only terminal write of the stopped allocation is the exit
-//! observer's, and its effects run in the pinned order: the driver's terminal hook, the row, the
-//! intent's clear, then the release of the supervision claim (Gate G-5 "Ordering"; D13, D17, D19;
-//! feature-delta section 3.4c, "The observer's effect order"). This is the replacement of the seeded
-//! terminal-contention invariant, whose subject (two terminal writers racing one row, the stop arm's
-//! proposal parked) does not exist once the arm writes no row.
+//! For the stop causes a node can be driven to (the operator's stop and the replacement stop of a
+//! restart) the first and only terminal write of the stopped allocation is the exit observer's, and
+//! its effects run in the pinned order: the driver's terminal hook, the row, the intent's clear,
+//! then the release of the supervision claim (Gate G-5 "Ordering"; D13, D17, D19; feature-delta
+//! section 3.4c, "The observer's effect order").
+//!
+//! Delete this file when the seeded stop-contention world (`terminal-contention-converges`)
+//! activates: it asserts the same order for every cause.
 //!
 //! CONTRACT_SHAPE: bounded-change. Universe: the stopped allocation's four effects, read from one
 //! ledger the driven ports append to (`LedgerDriver`: hook and release; `IssueFaultStore`: each
 //! accepted terminal row; `AllocatorFaultStore`: each delete of a stop-intent key). The injected
-//! clock is the only time source, so a run is reproducible; the scenarios are examples over the
-//! stop causes a node can be driven to (the operator's stop and the replacement stop of a restart).
-//! A probe kill, a system stop and a fail-closed stop need a scriptable prober or a failing launch
-//! site that the node harness does not expose (see the scenario catalogue).
+//! clock is the only time source, so a run is reproducible. A probe kill, a system stop and a
+//! fail-closed stop need a scriptable prober or a failing launch site that the node harness does not
+//! expose (see the scenario catalogue).
 
 use std::sync::{Arc, Mutex};
 

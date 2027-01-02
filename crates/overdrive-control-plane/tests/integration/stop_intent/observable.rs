@@ -25,49 +25,6 @@ async fn stop_pending(node: &Node) -> Option<Value> {
     node.allocation_rows_json(ID).await.into_iter().next()?.get("stop_pending").cloned()
 }
 
-/// Given a committed stop whose destruction is not observed
-/// When the operator reads the allocation status below and then above the overdue threshold
-/// Then the row shows the stop as requested by the operator, not overdue at first and overdue after
-/// 108 seconds have passed since the intent was recorded.
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the alloc_status row carries no stop_pending for a committed stop")]
-async fn a_stuck_stop_is_shown_as_requested_and_marked_overdue_past_the_threshold() {
-    let dir = TempDir::new().expect("tempdir");
-    let node = Node::boot(&dir).await;
-    node.deploy_running_job(ID).await;
-    let _alloc = running_alloc(&node, ID).await;
-
-    node.hold_allocation_stops();
-    let reply = node.stop(ID).await;
-    assert!(reply.ok(), "stop {ID}: {}", reply.raw);
-    node.settle(3).await;
-
-    let shown = stop_pending(&node)
-        .await
-        .expect("the alloc_status row carries no stop_pending for a committed stop");
-    assert_eq!(shown.get("by").and_then(Value::as_str), Some("operator"), "the stop's class");
-    assert!(shown.get("requested_at").is_some(), "the request time is shown");
-    assert_eq!(shown.get("overdue").and_then(Value::as_bool), Some(false), "below the threshold");
-
-    node.clock.tick(Duration::from_secs(100));
-    let below = stop_pending(&node).await.expect("still shown");
-    assert_eq!(
-        below.get("overdue").and_then(Value::as_bool),
-        Some(false),
-        "about 100 s after the request is below the 108 s threshold"
-    );
-
-    node.clock.tick(Duration::from_secs(10));
-    let above = stop_pending(&node).await.expect("still shown");
-    assert_eq!(
-        above.get("overdue").and_then(Value::as_bool),
-        Some(true),
-        "about 110 s after the request is above the 108 s threshold"
-    );
-    node.shutdown().await;
-}
-
 /// Given a running Service whose stop is committed and whose destruction is owed
 /// When its backend rows are read
 /// Then the allocation has left them at the intent, while its row is still `Running`.
@@ -101,7 +58,8 @@ async fn the_allocation_leaves_its_backend_row_at_the_stop_intent() {
 /// stop read one millisecond before the threshold is not overdue and one read exactly at it is.
 /// Given a committed stop whose destruction is owed, timed from the intent's own `recorded_at`
 /// When the clock stands one millisecond short of the threshold, then exactly at it
-/// Then `stop_pending.overdue` is false, then true.
+/// Then the row shows the stop as requested by the operator with its request time, and
+/// `stop_pending.overdue` is false, then true.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(expected = "no stop intent stands to time the overdue boundary from")]
@@ -124,6 +82,8 @@ async fn a_stuck_stop_is_overdue_exactly_at_the_threshold_and_not_a_millisecond_
     let remaining = threshold_at.saturating_sub(node.clock.unix_now());
     node.clock.tick(remaining.saturating_sub(Duration::from_millis(1)));
     let short = stop_pending(&node).await.expect("the stop is shown");
+    assert_eq!(short.get("by").and_then(Value::as_str), Some("operator"), "the stop's class");
+    assert!(short.get("requested_at").is_some(), "the request time is shown");
     assert_eq!(
         short.get("overdue").and_then(Value::as_bool),
         Some(false),

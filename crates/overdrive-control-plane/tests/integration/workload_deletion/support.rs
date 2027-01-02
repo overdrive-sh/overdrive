@@ -1286,10 +1286,10 @@ impl Node {
         ))
     }
 
-    /// Write `value` at `key` of the node's intent store. Storage corruption
-    /// is the only way a stop-intent key comes to hold a value that does not decode (feature-delta
+    /// Write `value` at `key` of the node's intent store. Storage corruption is the only way a
+    /// stop-intent key or a workload head comes to hold a value that does not decode (feature-delta
     /// section 3.4d, "An undecodable standing intent"), and this is its injection at the driven
-    /// port; no other test writes through it.
+    /// port.
     pub async fn write_intent_raw(&self, key: &[u8], value: &[u8]) {
         self.intent.put(key, value).await.expect("the intent store writes");
     }
@@ -1641,9 +1641,9 @@ impl AllocatorFaultStore {
         false
     }
 
-    /// Whether `key` is a stop-intent key (the delta's `workloads/<id>/stopping/<alloc>` format).
+    /// Whether `key` is a stop-intent key, by the key type's own classifier.
     fn is_stop_intent_key(key: &[u8]) -> bool {
-        key.starts_with(b"workloads/") && key.windows(10).any(|w| w == b"/stopping/")
+        IntentKey::stopping_ids_of(key).is_some()
     }
 
     fn refuses_stop_intent_write(&self, key: &[u8]) -> bool {
@@ -1655,11 +1655,9 @@ impl AllocatorFaultStore {
     }
 
     fn refuses_stop_intent_clear(&self, key: &[u8]) -> bool {
-        if Self::is_stop_intent_key(key)
+        if let Some((_, alloc)) = IntentKey::stopping_ids_of(key)
             && let Some(ledger) = self.ledger.lock().expect("ledger slot").as_ref()
         {
-            let text = String::from_utf8_lossy(key);
-            let alloc = text.rsplit('/').next().unwrap_or_default().to_owned();
             ledger.lock().expect("ledger").push(format!("clear:{alloc}"));
         }
         if Self::is_stop_intent_key(key) && self.fail_stop_intent_clears.load(Ordering::SeqCst) {

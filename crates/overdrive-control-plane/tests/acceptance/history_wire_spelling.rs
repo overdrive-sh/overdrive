@@ -5,8 +5,7 @@
 //! CONTRACT_SHAPE: pure-function. The spellings are a wire contract, so each is pinned as the exact
 //! JSON text the delta gives (and as a round trip); the projection is pinned over every decider and
 //! over generated reason, claim and detail values to show that it reads the decider and nothing else.
-//! Tier 1, layer 1, default lane. The spellings hold at HEAD with the scaffold types (GUARD); the
-//! projection is RED: the scaffold answers `operator` for every end.
+//! Tier 1, layer 1, default lane.
 
 #![allow(clippy::doc_markdown)]
 

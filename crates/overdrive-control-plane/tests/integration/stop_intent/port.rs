@@ -8,10 +8,6 @@
 //! driven port (`AllocatorFaultStore`: a failing stop-intent write, competing writes between a
 //! transaction's read and its commit). The oracle is the returned fact and the bytes at the key,
 //! decoded through the envelope codec. Tier 2 (real redb), example-only (Mandate 9, layer 3).
-//!
-//! Every scenario is PENDING: the scaffold's operations read and write nothing, so each fails at the
-//! assertion that names the missing behaviour and carries `#[should_panic(expected = ...)]` with that
-//! text. The DELIVER step that implements the adapter removes the markers.
 
 use std::sync::Arc;
 use std::time::Duration;
